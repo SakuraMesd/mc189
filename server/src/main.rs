@@ -5,6 +5,7 @@
 //!   MC189_WORLD — папка мира, по умолчанию ./world
 //!   MC189_MOTD  — описание в списке серверов
 
+mod modules;
 mod proto;
 mod space;
 mod world;
@@ -227,7 +228,9 @@ async fn main() -> Result<()> {
         space::info();
         return Ok(());
     }
-    let addr = std::env::var("MC189_ADDR").unwrap_or_else(|_| "0.0.0.0:25565".into());
+    // панель (Pterodactyl) даёт порт в SERVER_PORT
+    let addr = std::env::var("MC189_ADDR").unwrap_or_else(|_| format!("0.0.0.0:{}", std::env::var("SERVER_PORT").unwrap_or_else(|_| "25565".into())));
+    let started = std::time::Instant::now();
     let dir = std::env::var("MC189_WORLD").unwrap_or_else(|_| "world".into());
     let motd = std::env::var("MC189_MOTD").unwrap_or_else(|_| "§bСервер 1.8.9 на Rust".into());
     let sh = Arc::new(Shared {
@@ -242,6 +245,9 @@ async fn main() -> Result<()> {
     });
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
     println!("mc189-server: слушаю {addr}, мир в {dir}");
+    modules::init(sh.clone());
+    // эту строку ждёт панель, чтобы показать «запущен»
+    println!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
 
     // время суток + автосохранение
     {
@@ -270,9 +276,20 @@ async fn main() -> Result<()> {
         let sh = sh.clone();
         tokio::spawn(async move {
             let _ = tokio::signal::ctrl_c().await;
-            let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
-            println!("остановка: сохранено чанков {c}");
-            std::process::exit(0);
+            stop(&sh);
+        });
+    }
+    // консоль (панель шлёт сюда команды, кнопка «Стоп» — stop)
+    {
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let sh = sh.clone();
+                // модули могут думать долго — не в потоке приёма
+                tokio::task::spawn_blocking(move || console(&sh, line.trim()));
+            }
         });
     }
 
@@ -288,6 +305,67 @@ async fn main() -> Result<()> {
             }
         });
     }
+}
+
+/// Сохранить миры, выключить модули, выйти.
+fn stop(sh: &Shared) -> ! {
+    let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
+    println!("остановка: сохранено чанков {c}");
+    modules::shutdown();
+    std::process::exit(0);
+}
+
+fn console(sh: &Arc<Shared>, line: &str) {
+    let args: Vec<&str> = line.split_whitespace().collect();
+    match args.first().copied().unwrap_or("") {
+        "" => {}
+        "stop" | "end" | "exit" => stop(sh),
+        "help" | "?" => println!("stop, list, say <текст>, save, module list|reload [id]|load <файл>|unload <id>"),
+        "list" => {
+            let names: Vec<String> = sh.players.lock().unwrap().values().map(|p| p.name.clone()).collect();
+            println!("онлайн ({}): {}", names.len(), names.join(", "));
+        }
+        "say" => sh.broadcast_chat(&format!("§d[Сервер] {}", args[1..].join(" "))),
+        "save" => {
+            let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
+            println!("сохранено кубов: {c}");
+        }
+        "module" | "modules" => modules::console(&args[1..]),
+        c => println!("неизвестная команда {c}. help — список"),
+    }
+}
+
+/// Поставить блок в мире и показать всем (кроме except — он уже видит). None — не изменился. Возвращает старый.
+fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, except: Option<i32>) -> Option<BlockState> {
+    let old = {
+        let mut w = sh.worlds[wid].lock().unwrap();
+        let old = w.get(x, y, z);
+        if !w.set(x, y, z, b) {
+            return None;
+        }
+        old
+    };
+    sh.broadcast_with(None, |v| {
+        let cy = y - v.wy;
+        (v.wid == wid && !v.tall && (0..v.ch).contains(&cy)).then(|| block_change(x, cy, z, b))
+    });
+    // высокому клиенту — секция целиком и соседние сплошные (их могли не слать как закрытые)
+    let groups = {
+        let w = sh.worlds[wid].lock().unwrap();
+        changed_cubes(&w, x >> 4, y >> 4, z >> 4)
+    };
+    for ((cx, cz), cubes) in groups {
+        sh.broadcast_with(None, |v| if v.tall && v.wid == wid { cubes_msg(cx, cz, v.wy >> 4, v.ch >> 4, &cubes) } else { None });
+    }
+    if b == AIR && old != AIR {
+        // частицы и звук разрушения для остальных
+        let data = ((old >> 4) as i32) | (((old & 15) as i32) << 12);
+        sh.broadcast_with(except, |v| {
+            let cy = y - v.wy;
+            (v.wid == wid && (0..v.ch).contains(&cy)).then(|| Buf::packet(0x28).i32(2001).position(x, cy, z).i32(data).bool(false).take())
+        });
+    }
+    Some(old)
 }
 
 async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
@@ -563,6 +641,7 @@ impl Conn {
         self.pending_y = Some(sy - self.wy as f64);
         self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
         self.msg("§7Команды: /help");
+        modules::join(self.eid);
 
         // keep-alive
         {
@@ -593,6 +672,7 @@ impl Conn {
     fn leave(&self, name: &str, uuid: &[u8; 16]) {
         let removed = self.sh.players.lock().unwrap().remove(&self.eid).is_some();
         if removed {
+            modules::quit(self.eid);
             self.sh.broadcast(player_list_remove(uuid), None);
             self.sh.broadcast(Buf::packet(0x13).varint(1).varint(self.eid).take(), None);
             self.sh.broadcast_chat(&format!("§e{name} вышел"));
@@ -977,38 +1057,18 @@ impl Conn {
             self.msg("§cВ зоне замеров строить нельзя");
             return;
         }
-        let old = {
-            let mut w = self.sh.worlds[self.wid].lock().unwrap();
-            let old = w.get(x, y, z);
-            let fresh = !w.is_modified(x >> 4, y >> 4, z >> 4);
-            if !w.set(x, y, z, b) {
-                return;
-            }
-            if fresh && self.wid == SPACE {
-                self.rocks_stale.set(true);
-            }
-            old
-        };
-        let wid = self.wid;
-        self.sh.broadcast_with(None, |v| {
-            let cy = y - v.wy;
-            (v.wid == wid && !v.tall && (0..v.ch).contains(&cy)).then(|| block_change(x, cy, z, b))
-        });
-        // высокому клиенту — секция целиком и соседние сплошные (их могли не слать как закрытые)
-        let groups = {
+        // модули могут запретить
+        let (old, fresh) = {
             let w = self.sh.worlds[self.wid].lock().unwrap();
-            changed_cubes(&w, x >> 4, y >> 4, z >> 4)
+            (w.get(x, y, z), !w.is_modified(x >> 4, y >> 4, z >> 4))
         };
-        for ((cx, cz), cubes) in groups {
-            self.sh.broadcast_with(None, |v| if v.tall && v.wid == wid { cubes_msg(cx, cz, v.wy >> 4, v.ch >> 4, &cubes) } else { None });
+        let cancel = if b == AIR { modules::block_break(self.eid, self.wid, x, y, z, old) } else { modules::block_place(self.eid, self.wid, x, y, z, b) };
+        if cancel {
+            self.resync_block(x, y, z);
+            return;
         }
-        if b == AIR && old != AIR {
-            // частицы и звук разрушения для остальных
-            let data = ((old >> 4) as i32) | (((old & 15) as i32) << 12);
-            self.sh.broadcast_with(Some(self.eid), |v| {
-                let cy = y - v.wy;
-                (v.wid == wid && (0..v.ch).contains(&cy)).then(|| Buf::packet(0x28).i32(2001).position(x, cy, z).i32(data).bool(false).take())
-            });
+        if apply_block(&self.sh, self.wid, x, y, z, b, Some(self.eid)).is_some() && fresh && self.wid == SPACE {
+            self.rocks_stale.set(true);
         }
     }
 
@@ -1043,7 +1103,12 @@ impl Conn {
     fn command(&mut self, line: &str) {
         let args: Vec<&str> = line.split_whitespace().collect();
         match args.first().copied().unwrap_or("") {
-            "help" => self.msg("§7/space, /earth, /gm <0|1|2|3>, /spawn, /y <высота>, /bench, /tp <ник>, /list, /save"),
+            "help" => {
+                self.msg("§7/space, /earth, /gm <0|1|2|3>, /spawn, /y <высота>, /bench, /tp <ник>, /list, /save");
+                for (c, h) in modules::help() {
+                    self.msg(&format!("§7/{c} — {h}"));
+                }
+            }
             "space" => self.switch_world(SPACE),
             "earth" => self.switch_world(EARTH),
             "y" => match args.get(1).and_then(|s| s.parse::<i32>().ok()) {
@@ -1108,7 +1173,12 @@ impl Conn {
                 let c: usize = self.sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
                 self.msg(&format!("§aСохранено кубов: {c}"));
             }
-            _ => self.msg("§cНеизвестная команда. /help"),
+            name => {
+                let rest = line.trim_start().strip_prefix(name).unwrap_or("").trim();
+                if !modules::command(self.eid, name, rest) {
+                    self.msg("§cНеизвестная команда. /help");
+                }
+            }
         }
     }
 
@@ -1123,7 +1193,9 @@ impl Conn {
                     let name = self.sh.players.lock().unwrap().get(&self.eid).map(|p| p.name.clone()).unwrap_or_default();
                     // '§' — цвета, "${" — защита старых клиентов от Log4Shell
                     let clean: String = text.chars().filter(|c| *c != '§').collect::<String>().replace("${", "$ {");
-                    self.sh.broadcast_chat(&format!("<{name}> {clean}"));
+                    if !modules::chat(self.eid, &clean) {
+                        self.sh.broadcast_chat(&format!("<{name}> {clean}"));
+                    }
                 }
             }
             0x03 => {}

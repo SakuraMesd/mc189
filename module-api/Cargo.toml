@@ -1,0 +1,8 @@
+[package]
+name = "mc189-module-api"
+version = "0.1.0"
+edition = "2021"
+description = "API модулей сервера MC189: модуль — динамическая библиотека (cdylib) с C-интерфейсом"
+
+[lib]
+path = "src/lib.rs"

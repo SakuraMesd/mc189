@@ -1,0 +1,11 @@
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2021"
+description = "Пример модуля сервера MC189: /hello, /where, приветствие при входе"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mc189-module-api = { path = "../../module-api" }

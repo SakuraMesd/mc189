@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["server", "launcher"]
+members = ["server", "launcher", "module-api", "modules/*"]
 
 [profile.release]
 opt-level = 3

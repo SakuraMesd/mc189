@@ -810,6 +810,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "hello"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+]
+
+[[package]]
 name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1115,11 +1122,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc189-module-api"
+version = "0.1.0"
+
+[[package]]
 name = "mc189-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "flate2",
+ "libloading",
+ "mc189-module-api",
  "md5",
  "serde_json",
  "tokio",

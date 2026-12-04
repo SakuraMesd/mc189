@@ -12,8 +12,10 @@ name = "mc189-bot"
 path = "src/bot.rs"
 
 [dependencies]
-tokio = { version = "=1.43.0", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal"] }
+tokio = { version = "=1.43.0", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal", "io-std"] }
 flate2 = "1"
 serde_json = "1"
 md5 = "0.7"
 anyhow = "1"
+libloading = "0.8"
+mc189-module-api = { path = "../module-api" }

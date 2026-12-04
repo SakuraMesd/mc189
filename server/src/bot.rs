@@ -562,6 +562,19 @@ async fn main() -> Result<()> {
     let d = wait_payload(&mut t, &mut st, "MC189|World").await?;
     println!("   /earth: мир {}", i32::from_be_bytes(d[0..4].try_into()?));
 
+    // 14. модуль hello (если сервер запущен с ним: MC189_BOT_MODULES=1)
+    if std::env::var("MC189_BOT_MODULES").is_ok() {
+        t.send(Buf::packet(0x01).string("/hello").take()).await?;
+        loop {
+            let c = t.wait_for(0x02, &mut st).await?;
+            let text = String::from_utf8_lossy(&c);
+            if text.contains("модуль hello") || text.contains("Это модуль hello") {
+                println!("14) модуль hello ответил на /hello");
+                break;
+            }
+        }
+    }
+
     // 12. дальность по вертикали из лаунчера: Hi(2, 1)
     let mut v = Bot::login(&addr, "BotV").await?;
     let mut sv = Stats::default();

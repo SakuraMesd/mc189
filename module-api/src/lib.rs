@@ -1,0 +1,280 @@
+//! API модулей сервера MC189.
+//!
+//! Модуль — динамическая библиотека (`crate-type = ["cdylib"]`: `.so` на Linux, `.dll` на Windows) в папке `module/`
+//! рядом с сервером. Сервер грузит её без пересборки ядра; заменить файл и `module reload` в консоли — можно на ходу.
+//! Между сервером и модулем — только C-интерфейс ([`Host`], [`ModuleVTable`]), поэтому модуль не обязан собираться
+//! той же версией Rust, что и сервер.
+//!
+//! Модуль пишется так (полный пример — `modules/hello`):
+//! ```ignore
+//! use mc189_module_api::*;
+//! #[derive(Default)]
+//! struct Hello;
+//! impl Module for Hello {
+//!     fn enable(&self, s: &Server) { s.register_command("hello", "поздороваться"); }
+//!     fn command(&self, s: &Server, player: Player, name: &str, _args: &str) -> bool {
+//!         if name != "hello" { return false; }
+//!         s.send_message(player, "§aПривет!");
+//!         true
+//!     }
+//! }
+//! module!(Hello, "hello", "0.1.0");
+//! ```
+//! Обработчики зовутся из разных потоков одновременно: своё состояние держите в `Mutex`/атомиках.
+
+use std::ffi::c_void;
+
+/// Версия C-интерфейса. Сервер не грузит модуль с другой версией.
+pub const ABI: u32 = 1;
+
+/// Строка UTF-8 (указатель + длина), живёт только во время вызова.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Str {
+    pub ptr: *const u8,
+    pub len: usize,
+}
+
+impl Str {
+    pub fn new(s: &str) -> Str {
+        Str { ptr: s.as_ptr(), len: s.len() }
+    }
+    /// # Safety
+    /// ptr/len должны указывать на живые байты UTF-8.
+    pub unsafe fn as_str<'a>(self) -> &'a str {
+        if self.ptr.is_null() {
+            return "";
+        }
+        std::str::from_utf8(std::slice::from_raw_parts(self.ptr, self.len)).unwrap_or("")
+    }
+}
+
+/// Положение игрока: мир (0 — Земля, 1 — космос) и мировые координаты.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Pos {
+    pub world: u32,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+/// Функции сервера для модуля. `ctx` — контекст этого модуля, передавать первым аргументом.
+#[repr(C)]
+pub struct Host {
+    pub abi: u32,
+    pub ctx: *mut c_void,
+    pub log: extern "C" fn(*mut c_void, Str),
+    pub broadcast: extern "C" fn(*mut c_void, Str),
+    pub send_message: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    /// имя игрока в буфер, возвращает длину (0 — нет такого)
+    pub player_name: extern "C" fn(*mut c_void, i32, *mut u8, usize) -> usize,
+    pub player_pos: extern "C" fn(*mut c_void, i32, *mut Pos) -> bool,
+    /// id игроков онлайн в буфер, возвращает сколько всего
+    pub players: extern "C" fn(*mut c_void, *mut i32, usize) -> usize,
+    /// id игрока по нику (без учёта регистра), -1 — нет
+    pub find_player: extern "C" fn(*mut c_void, Str) -> i32,
+    /// блок: id << 4 | meta (как в 1.8.9)
+    pub get_block: extern "C" fn(*mut c_void, u32, i32, i32, i32) -> u32,
+    pub set_block: extern "C" fn(*mut c_void, u32, i32, i32, i32, u32) -> bool,
+    pub register_command: extern "C" fn(*mut c_void, Str, Str),
+}
+
+/// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
+/// true у command — команда обработана.
+#[repr(C)]
+pub struct ModuleVTable {
+    pub abi: u32,
+    pub id: Str,
+    pub version: Str,
+    pub state: *mut c_void,
+    pub enable: extern "C" fn(*mut c_void, *const Host),
+    pub disable: extern "C" fn(*mut c_void),
+    pub drop: extern "C" fn(*mut c_void),
+    pub command: extern "C" fn(*mut c_void, i32, Str, Str) -> bool,
+    pub join: extern "C" fn(*mut c_void, i32),
+    pub quit: extern "C" fn(*mut c_void, i32),
+    pub chat: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    pub block_break: extern "C" fn(*mut c_void, i32, u32, i32, i32, i32, u32) -> bool,
+    pub block_place: extern "C" fn(*mut c_void, i32, u32, i32, i32, i32, u32) -> bool,
+}
+
+/// Имя экспорта модуля.
+pub const ENTRY: &[u8] = b"mc189_module\0";
+
+// ---------- удобная обёртка для авторов модулей ----------
+
+/// Игрок (id сущности, пока он онлайн).
+pub type Player = i32;
+
+/// Сервер глазами модуля.
+pub struct Server {
+    host: *const Host,
+}
+
+unsafe impl Send for Server {}
+unsafe impl Sync for Server {}
+
+impl Server {
+    /// # Safety
+    /// host живёт, пока модуль загружен.
+    pub unsafe fn from_raw(host: *const Host) -> Server {
+        Server { host }
+    }
+    fn h(&self) -> &Host {
+        unsafe { &*self.host }
+    }
+    pub fn log(&self, msg: &str) {
+        (self.h().log)(self.h().ctx, Str::new(msg))
+    }
+    /// Сообщение в чат всем (§ — цвета).
+    pub fn broadcast(&self, msg: &str) {
+        (self.h().broadcast)(self.h().ctx, Str::new(msg))
+    }
+    pub fn send_message(&self, p: Player, msg: &str) -> bool {
+        (self.h().send_message)(self.h().ctx, p, Str::new(msg))
+    }
+    pub fn player_name(&self, p: Player) -> Option<String> {
+        let mut b = [0u8; 64];
+        let n = (self.h().player_name)(self.h().ctx, p, b.as_mut_ptr(), b.len());
+        (n > 0).then(|| String::from_utf8_lossy(&b[..n.min(b.len())]).into_owned())
+    }
+    pub fn player_pos(&self, p: Player) -> Option<Pos> {
+        let mut pos = Pos::default();
+        (self.h().player_pos)(self.h().ctx, p, &mut pos).then_some(pos)
+    }
+    pub fn players(&self) -> Vec<Player> {
+        let mut v = vec![0i32; 256];
+        let n = (self.h().players)(self.h().ctx, v.as_mut_ptr(), v.len());
+        if n > v.len() {
+            v = vec![0; n];
+            let m = (self.h().players)(self.h().ctx, v.as_mut_ptr(), v.len());
+            v.truncate(m.min(n));
+        } else {
+            v.truncate(n);
+        }
+        v
+    }
+    pub fn find_player(&self, name: &str) -> Option<Player> {
+        let id = (self.h().find_player)(self.h().ctx, Str::new(name));
+        (id >= 0).then_some(id)
+    }
+    /// Блок (id << 4 | meta) в мире world (0 — Земля, 1 — космос).
+    pub fn get_block(&self, world: u32, x: i32, y: i32, z: i32) -> u32 {
+        (self.h().get_block)(self.h().ctx, world, x, y, z)
+    }
+    /// Поставить блок (id << 4 | meta) — все игроки увидят сразу.
+    pub fn set_block(&self, world: u32, x: i32, y: i32, z: i32, block: u32) -> bool {
+        (self.h().set_block)(self.h().ctx, world, x, y, z, block)
+    }
+    /// Команда /name (в /help). Звать в enable.
+    pub fn register_command(&self, name: &str, help: &str) {
+        (self.h().register_command)(self.h().ctx, Str::new(name), Str::new(help))
+    }
+}
+
+/// Модуль. Все методы необязательны.
+#[allow(unused_variables)]
+pub trait Module: Send + Sync + 'static {
+    fn enable(&self, s: &Server) {}
+    fn disable(&self, s: &Server) {}
+    fn command(&self, s: &Server, player: Player, name: &str, args: &str) -> bool {
+        false
+    }
+    fn join(&self, s: &Server, player: Player) {}
+    fn quit(&self, s: &Server, player: Player) {}
+    /// true — не показывать сообщение в чате
+    fn chat(&self, s: &Server, player: Player, msg: &str) -> bool {
+        false
+    }
+    /// true — запретить ломать
+    fn block_break(&self, s: &Server, player: Player, world: u32, x: i32, y: i32, z: i32, old: u32) -> bool {
+        false
+    }
+    /// true — запретить ставить
+    fn block_place(&self, s: &Server, player: Player, world: u32, x: i32, y: i32, z: i32, block: u32) -> bool {
+        false
+    }
+}
+
+#[doc(hidden)]
+pub struct Holder<M: Module> {
+    pub m: M,
+    pub server: std::sync::OnceLock<Server>,
+}
+
+#[doc(hidden)]
+pub mod glue {
+    use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    fn with<M: Module, R>(st: *mut c_void, def: R, f: impl FnOnce(&M, &Server) -> R) -> R {
+        let h = unsafe { &*(st as *const Holder<M>) };
+        let Some(s) = h.server.get() else { return def };
+        // паника модуля не должна ронять сервер (через C-границу она и не пройдёт)
+        catch_unwind(AssertUnwindSafe(|| f(&h.m, s))).unwrap_or_else(|_| {
+            eprintln!("[module] паника в обработчике");
+            def
+        })
+    }
+    pub extern "C" fn enable<M: Module>(st: *mut c_void, host: *const Host) {
+        let h = unsafe { &*(st as *const Holder<M>) };
+        let _ = h.server.set(unsafe { Server::from_raw(host) });
+        with::<M, ()>(st, (), |m, s| m.enable(s))
+    }
+    pub extern "C" fn disable<M: Module>(st: *mut c_void) {
+        with::<M, ()>(st, (), |m, s| m.disable(s))
+    }
+    pub extern "C" fn drop<M: Module>(st: *mut c_void) {
+        unsafe { std::mem::drop(Box::from_raw(st as *mut Holder<M>)) }
+    }
+    pub extern "C" fn command<M: Module>(st: *mut c_void, p: i32, n: Str, a: Str) -> bool {
+        with::<M, bool>(st, false, |m, s| unsafe { m.command(s, p, n.as_str(), a.as_str()) })
+    }
+    pub extern "C" fn join<M: Module>(st: *mut c_void, p: i32) {
+        with::<M, ()>(st, (), |m, s| m.join(s, p))
+    }
+    pub extern "C" fn quit<M: Module>(st: *mut c_void, p: i32) {
+        with::<M, ()>(st, (), |m, s| m.quit(s, p))
+    }
+    pub extern "C" fn chat<M: Module>(st: *mut c_void, p: i32, t: Str) -> bool {
+        with::<M, bool>(st, false, |m, s| unsafe { m.chat(s, p, t.as_str()) })
+    }
+    pub extern "C" fn block_break<M: Module>(st: *mut c_void, p: i32, w: u32, x: i32, y: i32, z: i32, b: u32) -> bool {
+        with::<M, bool>(st, false, |m, s| m.block_break(s, p, w, x, y, z, b))
+    }
+    pub extern "C" fn block_place<M: Module>(st: *mut c_void, p: i32, w: u32, x: i32, y: i32, z: i32, b: u32) -> bool {
+        with::<M, bool>(st, false, |m, s| m.block_place(s, p, w, x, y, z, b))
+    }
+    pub fn vtable<M: Module>(m: M, id: &'static str, version: &'static str) -> ModuleVTable {
+        let st = Box::into_raw(Box::new(Holder { m, server: std::sync::OnceLock::new() })) as *mut c_void;
+        ModuleVTable {
+            abi: ABI,
+            id: Str::new(id),
+            version: Str::new(version),
+            state: st,
+            enable: enable::<M>,
+            disable: disable::<M>,
+            drop: drop::<M>,
+            command: command::<M>,
+            join: join::<M>,
+            quit: quit::<M>,
+            chat: chat::<M>,
+            block_break: block_break::<M>,
+            block_place: block_place::<M>,
+        }
+    }
+}
+
+/// Объявить модуль: `module!(Тип, "id", "версия")`; тип — `Default`.
+#[macro_export]
+macro_rules! module {
+    ($t:ty, $id:expr, $ver:expr) => {
+        #[no_mangle]
+        pub extern "C" fn mc189_module() -> $crate::ModuleVTable {
+            $crate::glue::vtable::<$t>(<$t as Default>::default(), $id, $ver)
+        }
+    };
+}
