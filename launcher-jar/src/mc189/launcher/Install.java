@@ -145,13 +145,20 @@ public final class Install {
         try { return readAll(in); } finally { in.close(); }
     }
 
+    static final AtomicInteger TMP = new AtomicInteger();
+
+    /** Запись через временный файл (своё имя у каждой записи — потоки не мешают друг другу). */
     static void write(File f, byte[] b) throws IOException {
         f.getParentFile().mkdirs();
-        File tmp = new File(f.getPath() + ".part");
+        File tmp = new File(f.getPath() + "." + TMP.incrementAndGet() + ".part");
         FileOutputStream o = new FileOutputStream(tmp);
         try { o.write(b); } finally { o.close(); }
-        if (f.exists() && !f.delete()) throw new IOException("не заменить " + f);
-        if (!tmp.renameTo(f)) throw new IOException("не переименовать " + tmp);
+        if (f.exists() && !f.delete() && f.exists()) { tmp.delete(); throw new IOException("не заменить " + f); }
+        if (!tmp.renameTo(f)) {
+            tmp.delete();
+            // тот же файл уже положил другой поток — годится, если он такой же
+            if (!(f.isFile() && f.length() == b.length)) throw new IOException("не переименовать " + tmp);
+        }
     }
 
     static String str(JsonObject o, String k) throws IOException {
@@ -210,8 +217,10 @@ public final class Install {
 
     /** Качает список файлов в 16 потоков (уже скачанные пропускает). */
     static void downloadAll(final Progress p, final String what, List<Job> all) throws IOException {
+        // в индексе ресурсов один и тот же файл встречается под разными именами — качаем его один раз
         final List<Job> jobs = new ArrayList<Job>();
-        for (Job j : all) if (!j.ok()) jobs.add(j);
+        Set<String> seen = new HashSet<String>();
+        for (Job j : all) if (seen.add(j.path.getAbsolutePath()) && !j.ok()) jobs.add(j);
         if (jobs.isEmpty()) return;
         p.log(what + ": скачиваю " + jobs.size() + " файлов");
         p.total = jobs.size();

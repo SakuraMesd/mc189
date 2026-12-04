@@ -115,7 +115,9 @@ impl Job {
 
 /// Качает список файлов в 16 потоков (уже скачанные пропускает).
 fn download_all(p: &Shared, what: &str, jobs: Vec<Job>) -> Res<()> {
-    let jobs: Vec<Job> = jobs.into_iter().filter(|j| !j.ok()).collect();
+    // в индексе ресурсов один и тот же файл встречается под разными именами — качаем его один раз
+    let mut seen = std::collections::HashSet::new();
+    let jobs: Vec<Job> = jobs.into_iter().filter(|j| seen.insert(j.path.clone()) && !j.ok()).collect();
     if jobs.is_empty() {
         return Ok(());
     }
