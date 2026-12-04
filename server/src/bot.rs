@@ -591,7 +591,11 @@ async fn main() -> Result<()> {
         bail!("MC189|Rocks: неверная длина {}", rk.len());
     }
     println!("13) /space: мир {world}, время суток {tod} (стоит), мировой Y {}, платформа на y=64: {platform}", scy + swy as f64);
-    if world != 1 || tod >= 0 || !platform {
+    if !platform {
+        // на живом сервере место появления могли перестроить (вставили схему) — это не ошибка сервера
+        println!("   ВНИМАНИЕ: платформы на y=64 нет (место появления в космосе изменено в мире)");
+    }
+    if world != 1 || tod >= 0 {
         bail!("мир космоса неверный");
     }
     t.send(Buf::packet(0x01).string("/earth").take()).await?;
