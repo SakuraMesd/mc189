@@ -1,0 +1,578 @@
+package mc189.launcher;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.Charset;
+import java.security.MessageDigest;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Установка и запуск (то же, что launcher/src/install.rs, но на Java и для любой ОС): Java от Mojang, Minecraft 1.8.9,
+ * библиотеки и natives под эту ОС, ресурсы, OptiFine игрока, наш загрузчик модов (вшит в этот jar).
+ */
+public final class Install {
+    static final String VERSION = "1.8.9";
+    static final String MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+    static final String JAVA_ALL = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
+    static final String MAVEN = "https://repo1.maven.org/maven2/";
+    static final String[][] LOADER_LIBS = {
+            {"org/ow2/asm/asm/9.8/asm-9.8.jar", "dc19ecb3f7889b7860697215cae99c0f9b6f6b4b"},
+            {"org/ow2/asm/asm-tree/9.8/asm-tree-9.8.jar", "018419ca5b77a2f81097c741e7872e6ab8d2f40d"}};
+    static final String LOADER_MAIN = "mc189.loader.Main";
+    static final Charset UTF8 = Charset.forName("UTF-8");
+
+    // ---------- ОС ----------
+
+    enum Os { WINDOWS, MAC, LINUX }
+
+    static final Os OS;
+    static {
+        String n = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        OS = n.contains("win") ? Os.WINDOWS : n.contains("mac") || n.contains("darwin") ? Os.MAC : Os.LINUX;
+    }
+    static final boolean ARM = System.getProperty("os.arch", "").contains("aarch64") || System.getProperty("os.arch", "").contains("arm");
+
+    /** имя ОС в правилах библиотек Mojang */
+    static String mojangOs() {
+        return OS == Os.WINDOWS ? "windows" : OS == Os.MAC ? "osx" : "linux";
+    }
+
+    /** платформа в манифесте Java Mojang */
+    static String javaPlatform() {
+        if (OS == Os.WINDOWS) return "windows-x64";
+        if (OS == Os.MAC) return ARM ? "mac-os-arm64" : "mac-os";
+        return "linux";
+    }
+
+    // ---------- прогресс ----------
+
+    /** Что видит окно лаунчера. */
+    static final class Progress {
+        volatile String status = "";
+        volatile int done, total;
+        final List<String> log = Collections.synchronizedList(new ArrayList<String>());
+        Runnable onChange = new Runnable() { public void run() {} };
+
+        void status(String s) { log.add(s); status = s; done = 0; total = 0; onChange.run(); }
+        void log(String s) { log.add(s); onChange.run(); }
+    }
+
+    // ---------- пути ----------
+
+    static final class Paths {
+        final File root;
+
+        Paths() {
+            String home = System.getProperty("user.home");
+            if (OS == Os.WINDOWS) {
+                String la = System.getenv("LOCALAPPDATA");
+                root = new File(la != null ? la : home, "MC189"); // тот же каталог, что у Launcher189.exe
+            } else if (OS == Os.MAC) {
+                root = new File(home, "Library/Application Support/MC189");
+            } else {
+                root = new File(home, ".mc189");
+            }
+        }
+        File game() { return new File(root, "game"); }
+        File libs() { return new File(root, "libraries"); }
+        File assets() { return new File(root, "assets"); }
+        File versionDir() { return new File(root, "versions/" + VERSION); }
+        File natives() { return new File(versionDir(), "natives"); }
+        File javaDir(String c) { return new File(root, "runtime/" + c); }
+        File loaderJar() { return new File(libs(), "mc189/mc189-loader.jar"); }
+        File optifineDir() { return new File(root, "optifine"); }
+    }
+
+    // ---------- сеть и файлы ----------
+
+    static byte[] get(String url) throws IOException {
+        IOException last = null;
+        for (int i = 0; i < 3; i++) {
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(60000);
+                c.setRequestProperty("User-Agent", "mc189-launcher");
+                if (c.getResponseCode() != 200) throw new IOException(url + ": HTTP " + c.getResponseCode());
+                InputStream in = c.getInputStream();
+                try { return readAll(in); } finally { in.close(); }
+            } catch (IOException e) {
+                last = e;
+            }
+        }
+        throw last;
+    }
+
+    static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] b = new byte[65536];
+        for (int n; (n = in.read(b)) > 0; ) bo.write(b, 0, n);
+        return bo.toByteArray();
+    }
+
+    static JsonObject json(byte[] b) {
+        return new JsonParser().parse(new String(b, UTF8)).getAsJsonObject();
+    }
+
+    static JsonObject getJson(String url) throws IOException {
+        return json(get(url));
+    }
+
+    static String sha1(byte[] data) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-1").digest(data);
+            StringBuilder s = new StringBuilder();
+            for (byte x : d) s.append(String.format("%02x", x & 0xFF));
+            return s.toString();
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    static byte[] read(File f) throws IOException {
+        FileInputStream in = new FileInputStream(f);
+        try { return readAll(in); } finally { in.close(); }
+    }
+
+    static void write(File f, byte[] b) throws IOException {
+        f.getParentFile().mkdirs();
+        File tmp = new File(f.getPath() + ".part");
+        FileOutputStream o = new FileOutputStream(tmp);
+        try { o.write(b); } finally { o.close(); }
+        if (f.exists() && !f.delete()) throw new IOException("не заменить " + f);
+        if (!tmp.renameTo(f)) throw new IOException("не переименовать " + tmp);
+    }
+
+    static String str(JsonObject o, String k) throws IOException {
+        JsonElement e = o.get(k);
+        if (e == null || e.isJsonNull()) throw new IOException("нет поля " + k);
+        return e.getAsString();
+    }
+
+    static String optStr(JsonObject o, String k) {
+        JsonElement e = o == null ? null : o.get(k);
+        return e == null || e.isJsonNull() ? null : e.getAsString();
+    }
+
+    static long optLong(JsonObject o, String k) {
+        JsonElement e = o == null ? null : o.get(k);
+        return e == null || e.isJsonNull() ? -1 : e.getAsLong();
+    }
+
+    static JsonObject obj(JsonObject o, String k) {
+        JsonElement e = o == null ? null : o.get(k);
+        return e != null && e.isJsonObject() ? e.getAsJsonObject() : null;
+    }
+
+    static final class Job {
+        final String url, sha1;
+        final File path;
+        final long size;
+        boolean exec;
+
+        Job(String url, File path, String sha1, long size) { this.url = url; this.path = path; this.sha1 = sha1; this.size = size; }
+
+        Job(JsonObject d, File path) throws IOException { this(str(d, "url"), path, optStr(d, "sha1"), optLong(d, "size")); }
+
+        boolean ok() {
+            if (!path.isFile()) return false;
+            if (size >= 0 && path.length() != size) return false;
+            // большие наборы (ресурсы) сверяем по размеру, jar-ы — по sha1
+            if (sha1 != null && (size < 0 || size > 64 * 1024)) {
+                try { return sha1(read(path)).equals(sha1); } catch (IOException e) { return false; }
+            }
+            return true;
+        }
+
+        void fetch() throws IOException {
+            String last = "";
+            for (int i = 0; i < 3; i++) {
+                byte[] b = get(url);
+                if (sha1 != null && !sha1(b).equals(sha1)) { last = "sha1 не совпал"; continue; }
+                write(path, b);
+                if (exec) path.setExecutable(true, false);
+                return;
+            }
+            throw new IOException(url + ": " + last);
+        }
+    }
+
+    /** Качает список файлов в 16 потоков (уже скачанные пропускает). */
+    static void downloadAll(final Progress p, final String what, List<Job> all) throws IOException {
+        final List<Job> jobs = new ArrayList<Job>();
+        for (Job j : all) if (!j.ok()) jobs.add(j);
+        if (jobs.isEmpty()) return;
+        p.log(what + ": скачиваю " + jobs.size() + " файлов");
+        p.total = jobs.size();
+        p.done = 0;
+        p.status = what + ": 0/" + jobs.size();
+        final AtomicInteger done = new AtomicInteger();
+        final AtomicReference<IOException> err = new AtomicReference<IOException>();
+        ExecutorService ex = Executors.newFixedThreadPool(16);
+        for (final Job j : jobs) {
+            ex.execute(new Runnable() {
+                public void run() {
+                    if (err.get() != null) return;
+                    try {
+                        j.fetch();
+                        int n = done.incrementAndGet();
+                        p.done = n;
+                        p.status = what + ": " + n + "/" + jobs.size();
+                        p.onChange.run();
+                    } catch (IOException e) {
+                        err.compareAndSet(null, e);
+                    }
+                }
+            });
+        }
+        ex.shutdown();
+        try { ex.awaitTermination(1, TimeUnit.DAYS); } catch (InterruptedException e) { throw new IOException(e); }
+        if (err.get() != null) throw err.get();
+    }
+
+    // ---------- Java ----------
+
+    /** Компонент Java у Mojang: 25 → java-runtime-epsilon, 8 → jre-legacy. */
+    static String javaComponent(int major) {
+        return major == 8 ? "jre-legacy" : "java-runtime-epsilon";
+    }
+
+    /** Найти bin/java(w) в распакованной Java (на Mac — внутри jre.bundle/Contents/Home). */
+    static File findJava(File dir, boolean gui) {
+        String name = OS == Os.WINDOWS ? (gui ? "javaw.exe" : "java.exe") : "java";
+        File[] cands = {new File(dir, "bin/" + name), new File(dir, "jre.bundle/Contents/Home/bin/" + name)};
+        for (File f : cands) if (f.isFile()) return f;
+        return null;
+    }
+
+    static File installJava(Progress p, Paths paths, int major) throws IOException {
+        String comp = javaComponent(major);
+        File dir = paths.javaDir(comp);
+        File marker = new File(dir, ".ok");
+        File java = findJava(dir, true);
+        if (java != null && marker.isFile()) return java;
+        String what = "Java " + major;
+        p.status(what + ": получаю список файлов");
+        JsonObject all = getJson(JAVA_ALL);
+        JsonObject plat = obj(all, javaPlatform());
+        JsonArray arr = plat == null || !plat.has(comp) ? null : plat.getAsJsonArray(comp);
+        if (arr == null || arr.size() == 0) throw new IOException("у Mojang нет " + comp + " для " + javaPlatform());
+        JsonObject man = getJson(str(obj(arr.get(0).getAsJsonObject(), "manifest"), "url"));
+        List<Job> jobs = new ArrayList<Job>();
+        List<String[]> links = new ArrayList<String[]>();
+        for (Map.Entry<String, JsonElement> e : obj(man, "files").entrySet()) {
+            JsonObject f = e.getValue().getAsJsonObject();
+            File dest = new File(dir, e.getKey());
+            String type = optStr(f, "type");
+            if ("directory".equals(type)) {
+                dest.mkdirs();
+            } else if ("file".equals(type)) {
+                Job j = new Job(obj(obj(f, "downloads"), "raw"), dest);
+                j.exec = f.has("executable") && f.get("executable").getAsBoolean();
+                jobs.add(j);
+            } else if ("link".equals(type)) {
+                links.add(new String[] {e.getKey(), optStr(f, "target")});
+            }
+        }
+        downloadAll(p, what, jobs);
+        // символьные ссылки в Java для Mac/Linux (например, legal/…): просто копии
+        for (String[] l : links) {
+            File dest = new File(dir, l[0]);
+            File target = new File(dest.getParentFile(), l[1]);
+            if (!dest.exists() && target.isFile()) write(dest, read(target));
+        }
+        java = findJava(dir, true);
+        if (java == null) throw new IOException("после скачивания нет java в " + dir);
+        write(marker, "ok".getBytes(UTF8));
+        return java;
+    }
+
+    // ---------- Minecraft ----------
+
+    static boolean rulesAllow(JsonObject lib) {
+        if (!lib.has("rules")) return true;
+        boolean allow = false;
+        for (JsonElement re : lib.getAsJsonArray("rules")) {
+            JsonObject r = re.getAsJsonObject();
+            String os = optStr(obj(r, "os"), "name");
+            if (os == null || os.equals(mojangOs())) allow = "allow".equals(optStr(r, "action"));
+        }
+        return allow;
+    }
+
+    static final class Installed {
+        File java;
+        int javaMajor;
+        String logArg;
+        File logConfig;
+        List<File> classpath = new ArrayList<File>();
+        File clientJar;
+        JsonObject version;
+        File optifine;
+    }
+
+    static Installed install(Progress p, Paths paths, int javaMajor) throws IOException {
+        Installed in = new Installed();
+        in.javaMajor = javaMajor;
+        in.java = installJava(p, paths, javaMajor);
+
+        p.status("Minecraft 1.8.9: описание версии");
+        File vjson = new File(paths.versionDir(), VERSION + ".json");
+        JsonObject version;
+        try {
+            version = json(read(vjson));
+        } catch (Exception e) {
+            String url = null;
+            for (JsonElement v : getJson(MANIFEST).getAsJsonArray("versions")) {
+                if (VERSION.equals(optStr(v.getAsJsonObject(), "id"))) url = optStr(v.getAsJsonObject(), "url");
+            }
+            if (url == null) throw new IOException("в манифесте Mojang нет 1.8.9");
+            byte[] b = get(url);
+            write(vjson, b);
+            version = json(b);
+        }
+        in.version = version;
+
+        in.clientJar = new File(paths.versionDir(), VERSION + ".jar");
+        List<Job> jobs = new ArrayList<Job>();
+        jobs.add(new Job(obj(obj(version, "downloads"), "client"), in.clientJar));
+        List<File> natives = new ArrayList<File>();
+        for (JsonElement le : version.getAsJsonArray("libraries")) {
+            JsonObject lib = le.getAsJsonObject();
+            if (!rulesAllow(lib)) continue;
+            JsonObject dl = obj(lib, "downloads");
+            JsonObject a = obj(dl, "artifact");
+            if (a != null) {
+                File f = new File(paths.libs(), str(a, "path"));
+                in.classpath.add(f);
+                jobs.add(new Job(a, f));
+            }
+            String key = optStr(obj(lib, "natives"), mojangOs());
+            if (key != null) {
+                JsonObject c = obj(obj(dl, "classifiers"), key.replace("${arch}", "64"));
+                if (c != null) {
+                    File f = new File(paths.libs(), str(c, "path"));
+                    natives.add(f);
+                    jobs.add(new Job(c, f));
+                }
+            }
+        }
+        for (String[] l : LOADER_LIBS) jobs.add(new Job(MAVEN + l[0], new File(paths.libs(), l[0]), l[1], -1));
+        // Log4Shell: конфиг логов от Mojang, в нём подстановки ${...} в сообщениях выключены
+        JsonObject lc = obj(obj(version, "logging"), "client");
+        JsonObject lf = obj(lc, "file");
+        if (lc == null || lf == null) throw new IOException("в описании версии нет конфига логов — без него игра уязвима к Log4Shell");
+        in.logConfig = new File(paths.assets(), "log_configs/" + str(lf, "id"));
+        in.logArg = str(lc, "argument");
+        jobs.add(new Job(lf, in.logConfig));
+        downloadAll(p, "Библиотеки", jobs);
+
+        p.status("Распаковка natives");
+        paths.natives().mkdirs();
+        for (File n : natives) extractNatives(n, paths.natives());
+
+        p.status("Ресурсы: индекс");
+        JsonObject ai = obj(version, "assetIndex");
+        File idx = new File(paths.assets(), "indexes/" + str(ai, "id") + ".json");
+        Job ij = new Job(str(ai, "url"), idx, optStr(ai, "sha1"), -1);
+        if (!ij.ok()) ij.fetch();
+        jobs = new ArrayList<Job>();
+        for (Map.Entry<String, JsonElement> e : obj(json(read(idx)), "objects").entrySet()) {
+            JsonObject o = e.getValue().getAsJsonObject();
+            String h = str(o, "hash");
+            jobs.add(new Job("https://resources.download.minecraft.net/" + h.substring(0, 2) + "/" + h,
+                    new File(paths.assets(), "objects/" + h.substring(0, 2) + "/" + h), h, optLong(o, "size")));
+        }
+        downloadAll(p, "Ресурсы", jobs);
+
+        // загрузчик модов: вшитая копия, если изменилась
+        InputStream ls = Install.class.getResourceAsStream("/mc189-loader.jar");
+        if (ls == null) throw new IOException("в лаунчере нет mc189-loader.jar (собирай build-launcher-jar)");
+        byte[] lj = readAll(ls);
+        ls.close();
+        File lf2 = paths.loaderJar();
+        if (!lf2.isFile() || !Arrays.equals(read(lf2), lj)) write(lf2, lj);
+
+        in.optifine = findOptifine(p, paths, in.java, in.clientJar);
+        new File(paths.game(), "mods").mkdirs();
+        p.status("Готово");
+        return in;
+    }
+
+    static void extractNatives(File jar, File dest) throws IOException {
+        ZipFile z = new ZipFile(jar);
+        try {
+            for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
+                ZipEntry e = en.nextElement();
+                String n = e.getName();
+                if (n.startsWith("META-INF") || e.isDirectory() || n.contains("..")) continue;
+                File out = new File(dest, n);
+                if (out.exists()) continue;
+                InputStream in = z.getInputStream(e);
+                try { write(out, readAll(in)); } finally { in.close(); }
+            }
+        } finally {
+            z.close();
+        }
+    }
+
+    // ---------- OptiFine ----------
+
+    static boolean isOptifine(File f) {
+        String n = f.getName().toLowerCase(Locale.ROOT);
+        return n.startsWith("optifine") && n.contains("1.8.9") && n.endsWith(".jar") && !n.contains("ready");
+    }
+
+    /** OptiFine нельзя раздавать самим (лицензия): берём jar, который игрок скачал с optifine.net (папка optifine или «Загрузки»). */
+    static File findOptifine(Progress p, Paths paths, File java, File clientJar) throws IOException {
+        File dir = paths.optifineDir();
+        dir.mkdirs();
+        File ready = new File(dir, "OptiFine-1.8.9-ready.jar");
+        if (ready.isFile()) return ready;
+        File src = null;
+        File[] own = dir.listFiles();
+        if (own != null) for (File f : own) if (isOptifine(f)) src = f;
+        if (src == null) {
+            File[] dl = new File(System.getProperty("user.home"), "Downloads").listFiles();
+            if (dl != null) for (File f : dl) if (isOptifine(f)) src = f;
+            if (src != null) {
+                File to = new File(dir, src.getName());
+                write(to, read(src));
+                p.log("OptiFine взят из Загрузок: " + src);
+                src = to;
+            }
+        }
+        if (src == null) {
+            p.log("OptiFine не найден — запуск без него. Нажмите «Скачать OptiFine», скачайте файл и снова «Играть».");
+            return null;
+        }
+        // новые сборки OptiFine хранят правки как .xdelta — их собирает штатный Patcher
+        boolean xdelta = false;
+        ZipFile z = new ZipFile(src);
+        try {
+            for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) if (en.nextElement().getName().endsWith(".xdelta")) { xdelta = true; break; }
+        } finally {
+            z.close();
+        }
+        if (xdelta) {
+            p.status("OptiFine: сборка под 1.8.9");
+            File jc = findJava(java.getParentFile().getParentFile(), false);
+            try {
+                Process pr = new ProcessBuilder(jc.getPath(), "-cp", src.getPath(), "optifine.Patcher", clientJar.getPath(), src.getPath(), ready.getPath())
+                        .redirectErrorStream(true).start();
+                readAll(pr.getInputStream());
+                if (pr.waitFor() == 0 && ready.isFile()) return ready;
+            } catch (InterruptedException e) {
+                throw new IOException(e);
+            }
+            p.log("OptiFine Patcher не сработал — пробую jar как есть");
+        }
+        write(ready, read(src));
+        return ready;
+    }
+
+    // ---------- запуск ----------
+
+    static String offlineUuid(String name) {
+        try {
+            byte[] d = MessageDigest.getInstance("MD5").digest(("OfflinePlayer:" + name).getBytes(UTF8));
+            d[6] = (byte) ((d[6] & 0x0f) | 0x30);
+            d[8] = (byte) ((d[8] & 0x3f) | 0x80);
+            StringBuilder s = new StringBuilder();
+            for (byte x : d) s.append(String.format("%02x", x & 0xFF));
+            return s.toString();
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    static final class Opts {
+        String nick, server, gc = "zgc";
+        int ramMb = 2048, vrd;
+        boolean jfr;
+    }
+
+    static List<String> command(Paths paths, Installed in, Opts o) {
+        String host = o.server, port = "25565";
+        int c = o.server.lastIndexOf(':');
+        if (c > 0) {
+            try { Integer.parseInt(o.server.substring(c + 1)); host = o.server.substring(0, c); port = o.server.substring(c + 1); } catch (NumberFormatException ignored) {}
+        }
+        List<File> cp = new ArrayList<File>();
+        cp.add(paths.loaderJar());
+        for (String[] l : LOADER_LIBS) cp.add(new File(paths.libs(), l[0]));
+        if (in.optifine != null) cp.add(in.optifine);
+        cp.addAll(in.classpath);
+        cp.add(in.clientJar);
+        StringBuilder cps = new StringBuilder();
+        for (File f : cp) cps.append(cps.length() > 0 ? File.pathSeparator : "").append(f.getPath());
+
+        List<String> a = new ArrayList<String>();
+        a.add(in.java.getPath());
+        // вся память сразу: Java не тратит время на расширение кучи во время игры
+        a.add("-Xmx" + o.ramMb + "M");
+        a.add("-Xms" + o.ramMb + "M");
+        a.add("-XX:+AlwaysPreTouch");
+        if (in.javaMajor >= 25) {
+            if ("g1".equals(o.gc)) { a.add("-XX:+UseG1GC"); a.add("-XX:MaxGCPauseMillis=10"); } else a.add("-XX:+UseZGC");
+            a.add("-XX:+UseCompactObjectHeaders");
+            if (o.jfr) {
+                File dir = new File(paths.game(), "bench");
+                dir.mkdirs();
+                a.add("-XX:StartFlightRecording=settings=profile,maxsize=300m,dumponexit=true,filename=" + new File(dir, "rec-" + System.currentTimeMillis() / 1000 + ".jfr"));
+            }
+            // старые LWJGL 2 / Netty / OptiFine лезут во внутренности JDK
+            for (String m : new String[] {"java.base/java.lang", "java.base/java.lang.reflect", "java.base/java.nio", "java.base/sun.nio.ch", "java.base/java.util", "java.base/java.io", "java.base/java.net", "java.base/jdk.internal.misc", "java.desktop/sun.awt"}) {
+                a.add("--add-opens");
+                a.add(m + "=ALL-UNNAMED");
+            }
+            a.add("--enable-native-access=ALL-UNNAMED");
+            a.add("--sun-misc-unsafe-memory-access=allow");
+        } else {
+            a.add("-XX:+UseG1GC");
+        }
+        if (OS == Os.MAC) a.add("-Xdock:name=Minecraft 1.8.9");
+        a.add(in.logArg.replace("${path}", in.logConfig.getPath()));
+        a.add("-Dlog4j2.formatMsgNoLookups=true");
+        a.add("-Dfile.encoding=UTF-8");
+        a.add("-Dmc189.vrd=" + o.vrd);
+        if (in.javaMajor >= 25) { a.add("-Dstdout.encoding=UTF-8"); a.add("-Dstderr.encoding=UTF-8"); }
+        a.add("-Djava.library.path=" + paths.natives().getPath());
+        a.add("-cp");
+        a.add(cps.toString());
+        a.add(LOADER_MAIN);
+        String uuid = offlineUuid(o.nick);
+        String tmpl = optStr(in.version, "minecraftArguments");
+        for (String t : (tmpl == null ? "" : tmpl).trim().split("\\s+")) {
+            if (t.isEmpty()) continue;
+            if (t.equals("${auth_player_name}")) t = o.nick;
+            else if (t.equals("${version_name}")) t = VERSION + "-mc189";
+            else if (t.equals("${game_directory}")) t = paths.game().getPath();
+            else if (t.equals("${assets_root}")) t = paths.assets().getPath();
+            else if (t.equals("${assets_index_name}")) t = optStr(obj(in.version, "assetIndex"), "id");
+            else if (t.equals("${auth_uuid}")) t = uuid;
+            else if (t.equals("${auth_access_token}")) t = "0";
+            else if (t.equals("${user_properties}")) t = "{}";
+            else if (t.equals("${user_type}")) t = "legacy";
+            a.add(t);
+        }
+        // сразу на наш сервер
+        a.add("--server"); a.add(host);
+        a.add("--port"); a.add(port);
+        if (in.optifine != null) { a.add("--tweakClass"); a.add("optifine.OptiFineTweaker"); }
+        return a;
+    }
+
+    private Install() {}
+}

@@ -1,0 +1,18 @@
+# Лаунчер одним jar-файлом (macOS, Windows, Linux): dist\MC189-Launcher.jar. Нужен JDK 8+ и собранный загрузчик.
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+if (-not (Test-Path "$root\launcher\assets\mc189-loader.jar")) { & "$root\build-loader.ps1" }
+$out = "$root\launcher-jar\build"
+Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$out\classes", "$root\dist" | Out-Null
+$gson = "$root\loader\lib\gson-2.2.4.jar"
+$src = @(Get-ChildItem -Recurse "$root\launcher-jar\src" -Filter *.java | ForEach-Object FullName)
+javac -nowarn -encoding UTF-8 --release 8 -cp $gson -d "$out\classes" @src
+if ($LASTEXITCODE) { throw 'javac launcher-jar' }
+Push-Location "$out\classes"
+jar xf $gson com
+Pop-Location
+Copy-Item "$root\launcher\assets\mc189-loader.jar" "$out\classes\mc189-loader.jar"
+jar --create --file "$root\dist\MC189-Launcher.jar" --main-class mc189.launcher.Main -C "$out\classes" .
+if ($LASTEXITCODE) { throw 'jar launcher-jar' }
+Write-Host "Лаунчер-jar: $root\dist\MC189-Launcher.jar"

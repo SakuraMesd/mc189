@@ -38,9 +38,19 @@
 - Проверка без окна игры: `Launcher189.exe --prepare-only --verify [--java 8]` — грузит все 2507 классов 1.8.9 через загрузчик.
 
 ## Боевой сервер
-RU `2.152.87.39:25590` — служба `mc189` (systemd, пользователь mc189), бинарник `/opt/mc189/mc189-server`,
-мир `/opt/mc189/world`, исходники для сборки `/opt/mc189/src`. Обновить: `bash deploy-server.sh`.
-Логи: `ssh honoka-ru journalctl -u mc189 -f`. Этот адрес вшит в лаунчер по умолчанию.
+- В панели Pterodactyl (нода RU), id 13: игра на `2.152.87.39:25590`. Выкладка — `tools/deploy.sh` (см. DEV.md).
+- Консоль сервера (в панели): `stop`, `list`, `say <текст>`, `save`, `module list|reload [id]|load <файл>|unload <id>`.
+- Порт берётся из `SERVER_PORT` (панель) или `MC189_ADDR`; при старте печатает `Done (...)! For help, type "help"`.
+
+## Модули сервера
+- `module-api/` — C-интерфейс модуля (динамическая библиотека), обёртка `Module` + макрос `module!`.
+- `modules/hello` — пример: /hello, /where, приветствие при входе, счётчик сломанных блоков.
+- Сервер грузит `module/*.so|dll|dylib` (копия в `module/.loaded/`, оригинал можно менять на ходу) — подробности в DEV.md.
+
+## Лаунчер-jar (macOS, Windows, Linux)
+- `launcher-jar/` (Java 8+, Swing, gson внутри): то же, что Launcher189.exe, но файлы Java/natives — под текущую ОС
+  (на Mac — `jre.bundle`, LWJGL 2.9.2 для OS X). Сборка `build-launcher-jar.ps1` / `.sh` → `dist/MC189-Launcher.jar`.
+- `java -jar dist/MC189-Launcher.jar --prepare-only [--java 8|25] [--verify]` — проверка без окна.
 
 ## Сборка и запуск
     .\build.ps1                       # загрузчик (javac, JDK 17+) → лаунчер, сервер, бот
