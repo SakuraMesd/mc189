@@ -257,6 +257,7 @@ public final class Tall {
         Object mc = fMcInst.get(null);
         Object world = fMcWorld.get(mc);
         if (world == null || k == 0) return;
+        lightQueue.clear(); // координаты окна сдвигаются; столбцы придут заново со своими лампами
 
         // 1. существа (позиции, рамки, цели плавного движения)
         List<?> entities = new ArrayList<Object>((List<?>) fWorldEntities.get(world));
@@ -368,6 +369,14 @@ public final class Tall {
 
     /** Вызывается каждый кадр (Perf.beforeSwap). */
     static void pump() {
+        if (queue.isEmpty() && !lightQueue.isEmpty() && ready) {
+            try {
+                Object w = fMcWorld.get(fMcInst.get(null));
+                if (w != null) relight(w);
+                else lightQueue.clear();
+            } catch (Throwable ignored) {
+            }
+        }
         if (queue.isEmpty() || !ready) return;
         long t0 = System.nanoTime();
         try {
@@ -408,6 +417,7 @@ public final class Tall {
                     byte[] d = p.d;
                     for (int j = 0, a = at + 1; j < 4096; j++, a += 2) data[j] = (char) ((d[a] & 0xFF) | (d[a + 1] & 0xFF) << 8);
                     Arrays.fill((byte[]) fNibData.get(fSecSky.get(sec)), (byte) 0xFF); // свет неба — полный
+                    findEmitters(data, cx, i, cz); // свет блоков сервер не шлёт — светящиеся досчитаем сами
                     mSecRecount.invoke(sec);
                     st[i] = sec;
                     lo = Math.min(lo, i);
@@ -432,10 +442,59 @@ public final class Tall {
                 TallView.setRange(cx, cz, blo, bhi);
                 fRgDirty.setBoolean(rg, true);
             }
+            relight(world);
         } catch (Throwable t) {
             queue.clear();
             System.err.println("[tall] ошибка разбора столбцов: " + t);
             t.printStackTrace();
+        }
+    }
+
+    // ---------- свет от светящихся блоков ----------
+    // Сервер шлёт свет блоков нулём (полный свет неба). Клиент сам пересчитывает свет только при смене блока, поэтому
+    // фонари, факелы, морские фонари в пришедших секциях ничего не освещали (особенно заметно в космосе — там «день»
+    // и затенение гранями). Каждый светящийся блок пришедшей секции → World.checkLightFor(BLOCK), когда соседи загружены.
+
+    static boolean[] emits;
+    static final java.util.ArrayDeque<long[]> lightQueue = new java.util.ArrayDeque<long[]>();
+    static Method mCheckLight;
+    static Object skyBlock;
+
+    static void findEmitters(char[] data, int cx, int sy, int cz) throws Exception {
+        if (emits == null) {
+            ClassLoader cl = Launch.classLoader;
+            Class<?> cBlock = Class.forName("afh", false, cl);
+            Method byId = cBlock.getMethod("c", int.class), light = cBlock.getMethod("r");
+            boolean[] e = new boolean[4096];
+            for (int id = 1; id < 4096; id++) {
+                Object b = byId.invoke(null, id);
+                if (b != null && (Integer) light.invoke(b) > 0) e[id] = true;
+            }
+            Class<?> sky = Class.forName("ads", false, cl);
+            skyBlock = sky.getField("b").get(null);
+            mCheckLight = Class.forName("adm", false, cl).getMethod("c", sky, Class.forName("cj", false, cl));
+            emits = e;
+        }
+        for (int j = 0; j < 4096; j++) {
+            int id = data[j] >> 4;
+            if (id != 0 && emits[id]) lightQueue.add(new long[] {(cx << 4) + (j & 15), (sy << 4) + (j >> 8), (cz << 4) + ((j >> 4) & 15), 0});
+        }
+    }
+
+    /** Не больше 256 за кадр; checkLightFor = false — соседние чанки ещё не пришли, попробуем позже. */
+    static void relight(Object world) {
+        if (lightQueue.isEmpty() || mCheckLight == null) return;
+        try {
+            int n = Math.min(256, lightQueue.size());
+            for (int k = 0; k < n; k++) {
+                long[] p = lightQueue.poll();
+                Object pos = kPos.newInstance((int) p[0], (int) p[1], (int) p[2]);
+                // ~10 с ждём соседние чанки, потом бросаем (край загруженной области)
+                if (!(Boolean) mCheckLight.invoke(world, skyBlock, pos) && ++p[3] < 600) lightQueue.add(p);
+            }
+        } catch (Throwable t) {
+            lightQueue.clear();
+            System.err.println("[tall] свет блоков: " + t);
         }
     }
 

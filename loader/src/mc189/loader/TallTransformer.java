@@ -216,7 +216,9 @@ public class TallTransformer implements IClassTransformer {
                 MethodInsnNode mi = (MethodInsnNode) in;
                 if (!mi.owner.equals("bfd") || !mi.name.equals("a") || !mi.desc.equals("([I)V")) continue;
                 m.instructions.insertBefore(in, new VarInsnNode(Opcodes.ALOAD, 2));
-                m.instructions.set(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Light", "addQuad", "(Ljava/lang/Object;[ILjava/lang/Object;)V", false));
+                m.instructions.insertBefore(in, new VarInsnNode(Opcodes.ALOAD, 1)); // мир (кэш чанков сборки) — свет ламп
+                m.instructions.insertBefore(in, new VarInsnNode(Opcodes.ALOAD, 3)); // позиция блока
+                m.instructions.set(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Light", "addQuad", "(Ljava/lang/Object;[ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false));
                 count(cn, m, "addVertexData → Light.addQuad");
             }
         }

@@ -21,10 +21,12 @@ public final class Light {
     /** направление на солнце от камеры (обновляет Space каждый кадр); грани чанков берут его при сборке */
     static volatile double[] sunDir = {0, 0.17, 0.98};
 
-    static final MethodHandle ADD, GET_BLOCK, LIGHT_VALUE;
+    static final MethodHandle ADD, GET_BLOCK, LIGHT_VALUE, COMBINED, POS_NEW, POS_X, POS_Y, POS_Z;
+    /** цвет света ламп (тёплый) */
+    static final float LAMP_R = 1.00f, LAMP_G = 0.88f, LAMP_B = 0.70f;
 
     static {
-        MethodHandle h = null, gb = null, lv = null;
+        MethodHandle h = null, gb = null, lv = null, cl2 = null, pn = null, px = null, py = null, pz = null;
         try {
             ClassLoader cl = Launch.classLoader;
             Class<?> wr = Class.forName("bfd", false, cl), state = Class.forName("alz", false, cl), block = Class.forName("afh", false, cl);
@@ -32,12 +34,23 @@ public final class Light {
             h = lk.findVirtual(wr, "a", MethodType.methodType(void.class, int[].class)).asType(MethodType.methodType(void.class, Object.class, int[].class));
             gb = lk.findVirtual(state, "c", MethodType.methodType(block)).asType(MethodType.methodType(Object.class, Object.class));
             lv = lk.findVirtual(block, "r", MethodType.methodType(int.class)).asType(MethodType.methodType(int.class, Object.class));
+            Class<?> access = Class.forName("adq", false, cl), pos = Class.forName("cj", false, cl);
+            cl2 = lk.findVirtual(access, "b", MethodType.methodType(int.class, pos, int.class)).asType(MethodType.methodType(int.class, Object.class, Object.class, int.class));
+            pn = lk.findConstructor(pos, MethodType.methodType(void.class, int.class, int.class, int.class)).asType(MethodType.methodType(Object.class, int.class, int.class, int.class));
+            px = lk.findVirtual(pos, "n", MethodType.methodType(int.class)).asType(MethodType.methodType(int.class, Object.class));
+            py = lk.findVirtual(pos, "o", MethodType.methodType(int.class)).asType(MethodType.methodType(int.class, Object.class));
+            pz = lk.findVirtual(pos, "p", MethodType.methodType(int.class)).asType(MethodType.methodType(int.class, Object.class));
         } catch (Throwable t) {
             System.err.println("[light] " + t);
         }
         ADD = h;
         GET_BLOCK = gb;
         LIGHT_VALUE = lv;
+        COMBINED = cl2;
+        POS_NEW = pn;
+        POS_X = px;
+        POS_Y = py;
+        POS_Z = pz;
     }
 
     static final ThreadLocal<int[]> scratch = new ThreadLocal<int[]>() {
@@ -50,7 +63,32 @@ public final class Light {
         return new float[] {AMB_R + SUN_R * lam, AMB_G + SUN_G * lam, AMB_B + SUN_B * lam};
     }
 
+    /** Свет ламп у грани (0..1): блочный свет клетки, куда смотрит грань (для внутренних граней моделей — своя). */
+    static float lamp(Object world, Object pos, double nx, double ny, double nz) {
+        if (world == null || pos == null || COMBINED == null) return 0f;
+        try {
+            double ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+            int dx = 0, dy = 0, dz = 0;
+            if (ay >= ax && ay >= az) dy = ny > 0 ? 1 : -1;
+            else if (ax >= az) dx = nx > 0 ? 1 : -1;
+            else dz = nz > 0 ? 1 : -1;
+            Object p = POS_NEW.invokeExact((int) POS_X.invokeExact(pos) + dx, (int) POS_Y.invokeExact(pos) + dy, (int) POS_Z.invokeExact(pos) + dz);
+            int c = (int) COMBINED.invokeExact(world, p, 0);
+            int bl = (c >> 4) & 15;
+            if (bl == 0) return 0f;
+            float f = bl / 15f;
+            return f * f * (3 - 2 * f); // мягкий спад к краю света
+        } catch (Throwable t) {
+            return 0f;
+        }
+    }
+
+    /** Старый вызов (без мира) — на случай чужих вставок. */
     public static void addQuad(Object wr, int[] d, Object state) throws Throwable {
+        addQuad(wr, d, state, null, null);
+    }
+
+    public static void addQuad(Object wr, int[] d, Object state, Object world, Object pos) throws Throwable {
         // 28 = 4 вершины × 7 (обычный формат блоков; у шейдеров — свой, не трогаем); светящиеся блоки (солнце, уран) — как есть
         if (!Space.active || d.length != 28 || (int) LIGHT_VALUE.invokeExact(GET_BLOCK.invokeExact(state)) > 0) {
             ADD.invokeExact(wr, d);
@@ -68,6 +106,13 @@ public final class Light {
             return;
         }
         float[] s = shade(nx / len, ny / len, nz / len, sunDir);
+        // лампы рядом: грань не темнее их тёплого света (солнце и лампа — что ярче)
+        float lp = lamp(world, pos, nx, ny, nz);
+        if (lp > 0) {
+            s[0] = Math.max(s[0], lp * LAMP_R);
+            s[1] = Math.max(s[1], lp * LAMP_G);
+            s[2] = Math.max(s[2], lp * LAMP_B);
+        }
         for (int v = 0; v < 4; v++) {
             int c = d[v * 7 + 3]; // ABGR; запечённое затенение игры заменяем своим, белый цвет грани сохраняем
             int a = c >>> 24;

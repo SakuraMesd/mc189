@@ -93,6 +93,24 @@ final class Verify {
             }
             System.out.println("VERIFY: варианты моделей для состояний: " + states + (vbad.length() > 0 ? " ОШИБКИ:" + vbad.substring(0, Math.min(vbad.length(), 600)) : " — все на месте"));
             if (vbad.length() > 0) fail++;
+            // свет блоков: таблица светящихся (для досчёта света в пришедших секциях) и поиск в секции
+            try {
+                char[] sec = new char[4096];
+                sec[0] = (char) (89 << 4);    // светокамень
+                sec[100] = (char) (169 << 4); // морской фонарь
+                Tall.lightQueue.clear();
+                Tall.findEmitters(sec, 0, 0, 0);
+                int n = 0;
+                for (boolean b : Tall.emits) if (b) n++;
+                StringBuilder ours = new StringBuilder();
+                for (Blocks.Def d : Blocks.defs) if (d.id < 4096 && Tall.emits[d.id] && ours.length() < 120) ours.append(" ").append(d.name);
+                System.out.println("VERIFY: светящихся блоков " + n + ", в тестовой секции найдено " + Tall.lightQueue.size() + "/2; наши:" + ours);
+                if (Tall.lightQueue.size() != 2) fail++;
+                Tall.lightQueue.clear();
+            } catch (Throwable t) {
+                fail++;
+                System.out.println("VERIFY: свет блоков — таблица не строится: " + t);
+            }
             fail += bakeModels(lcl, byId, fromMeta, props, pname, vname);
         } catch (Throwable t) {
             fail++;
