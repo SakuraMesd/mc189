@@ -19,10 +19,12 @@ import java.lang.reflect.Method;
 public final class Fonts {
     static final int MAX = 0x10000;
     static final short[] X = new short[MAX], Y = new short[MAX];
-    static final byte[] ADV = new byte[MAX];
+    static final float[] ADV = new float[MAX];
     static final boolean[] HAS = new boolean[MAX];
     static int cellH, capTop, texW, texH;
     static float scale;
+    /** векторный шрифт: атлас сглаженный, фильтр линейный (пиксельный — «ближайший») */
+    static boolean smooth;
     static boolean ready, failed;
 
     static Object main;      // основной FontRenderer (узнаём по текстуре ascii.png)
@@ -43,6 +45,7 @@ public final class Fonts {
             capTop = Integer.parseInt(h[2]);
             texW = Integer.parseInt(h[3]);
             texH = Integer.parseInt(h[4]);
+            smooth = h.length > 5 && h[5].equals("1");
             for (String l; (l = r.readLine()) != null; ) {
                 String[] p = l.trim().split(" ");
                 if (p.length < 4) continue;
@@ -50,7 +53,7 @@ public final class Fonts {
                 if (c < 0 || c >= MAX) continue;
                 X[c] = (short) Integer.parseInt(p[1]);
                 Y[c] = (short) Integer.parseInt(p[2]);
-                ADV[c] = (byte) Integer.parseInt(p[3]);
+                ADV[c] = Float.parseFloat(p[3]);
                 HAS[c] = true;
             }
             r.close();
@@ -103,14 +106,17 @@ public final class Fonts {
     public static float render(Object fr, char c, boolean italic) {
         if (!ours(fr, c)) return -1f;
         try {
-            // шаг — целый, как getCharWidth (иначе ширина строки у игры и отрисовка разойдутся); сам глиф — точного размера
-            float adv = Math.max(1, Math.round(ADV[c] * scale));
+            float adv = ADV[c] * scale; // шаг с дробью, как getCharWidthFloat у OptiFine — ширина строки сходится
             if (c == ' ') return adv;
             float x = fPosX.getFloat(fr), y = fPosY.getFloat(fr) - capTop * scale;
-            bind.invoke(fEngine.get(fr), atlas);
+            Object engine = fEngine.get(fr);
+            bind.invoke(engine, atlas);
+            if (smooth) mipmaps(engine); // линейный фильтр
             float u0 = X[c] / (float) texW, v0 = Y[c] / (float) texH;
-            float u1 = (X[c] + ADV[c]) / (float) texW, v1 = (Y[c] + cellH) / (float) texH;
-            float w = ADV[c] * scale, h = cellH * scale, sh = italic ? 1f : 0f;
+            // клетка глифа шире шага (выступы «j», «f», курсив) — рисуем её целиком
+            float cw = (float) Math.ceil(ADV[c]) + 2;
+            float u1 = (X[c] + cw) / (float) texW, v1 = (Y[c] + cellH) / (float) texH;
+            float w = cw * scale, h = cellH * scale, sh = italic ? 1f : 0f;
             GL11.glBegin(GL11.GL_TRIANGLE_STRIP);
             GL11.glTexCoord2f(u0, v0);
             GL11.glVertex3f(x + sh, y, 0f);
@@ -127,14 +133,23 @@ public final class Fonts {
         }
     }
 
+    /**
+     * Сглаженный шрифт: атлас крупный (заглавная 28 текселей), линейный фильтр — при масштабе интерфейса 2 это ровно
+     * половина, чисто. (Мип-уровни пробовал: у текстуры игры они ломают прозрачность — сплошные прямоугольники.)
+     */
+    static void mipmaps(Object engine) {
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+    }
+
     /** getCharWidth: целая ширина; −1 — не наш символ. */
     public static int width(Object fr, char c) {
-        return ours(fr, c) ? Math.max(1, Math.round(ADV[c] * scale)) : -1;
+        return ours(fr, c) ? Math.max(1, Math.round(ADV[c] * scale)) : -1; // целая — для старой раскладки игры
     }
 
     /** getCharWidthFloat (OptiFine): ширина как у renderChar; −1 — не наш. */
     public static float widthF(Object fr, char c) {
-        return ours(fr, c) ? Math.max(1, Math.round(ADV[c] * scale)) : -1f;
+        return ours(fr, c) ? ADV[c] * scale : -1f;
     }
 
     private Fonts() {}
