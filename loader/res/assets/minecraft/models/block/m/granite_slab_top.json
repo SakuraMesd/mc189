@@ -1,0 +1,8 @@
+{
+ "parent": "block/m/slab_top",
+ "textures": {
+  "bottom": "block/granite",
+  "side": "block/granite",
+  "top": "block/granite"
+ }
+}

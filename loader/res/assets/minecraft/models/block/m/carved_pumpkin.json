@@ -1,0 +1,8 @@
+{
+ "parent": "block/m/orientable",
+ "textures": {
+  "front": "block/carved_pumpkin",
+  "side": "block/pumpkin_side",
+  "top": "block/pumpkin_top"
+ }
+}

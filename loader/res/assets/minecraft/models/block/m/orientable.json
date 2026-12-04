@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/orientable_with_bottom",
+ "textures": {
+  "bottom": "#top"
+ }
+}

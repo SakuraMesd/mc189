@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/leaves",
+ "textures": {
+  "all": "block/pale_oak_leaves"
+ }
+}

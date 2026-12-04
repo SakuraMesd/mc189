@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/cube_column",
+ "textures": {
+  "end": "block/stripped_warped_stem",
+  "side": "block/stripped_warped_stem"
+ }
+}

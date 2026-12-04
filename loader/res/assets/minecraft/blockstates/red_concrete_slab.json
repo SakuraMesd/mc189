@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/red_concrete_slab"
+  },
+  "type=double": {
+   "model": "m/red_concrete"
+  },
+  "type=top": {
+   "model": "m/red_concrete_slab_top"
+  }
+ }
+}

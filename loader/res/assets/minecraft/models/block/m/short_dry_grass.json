@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/cross",
+ "textures": {
+  "cross": "block/short_dry_grass"
+ }
+}

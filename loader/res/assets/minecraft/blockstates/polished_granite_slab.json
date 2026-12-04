@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/polished_granite_slab"
+  },
+  "type=double": {
+   "model": "m/polished_granite"
+  },
+  "type=top": {
+   "model": "m/polished_granite_slab_top"
+  }
+ }
+}

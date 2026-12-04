@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/polished_andesite_slab"
+  },
+  "type=double": {
+   "model": "m/polished_andesite"
+  },
+  "type=top": {
+   "model": "m/polished_andesite_slab_top"
+  }
+ }
+}

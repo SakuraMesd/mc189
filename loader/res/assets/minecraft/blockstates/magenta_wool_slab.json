@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/magenta_wool_slab"
+  },
+  "type=double": {
+   "model": "m/magenta_wool"
+  },
+  "type=top": {
+   "model": "m/magenta_wool_slab_top"
+  }
+ }
+}

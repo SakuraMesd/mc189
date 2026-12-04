@@ -15,7 +15,7 @@ import java.util.List;
 /**
  * Лаунчер Minecraft 1.8.9 + OptiFine одним jar-файлом — для macOS, Windows и Linux (нужна любая Java 8+, чтобы его открыть;
  * для игры Java он скачает сам). Настройки — те же, что у Launcher189.exe (launcher.json в папке MC189).
- * {@code java -jar MC189-Launcher.jar --prepare-only [--java 8|25] [--verify]} — без окна: всё скачать, показать команду,
+ * {@code java -jar MC189-Launcher.jar --prepare-only [--java 8|25] [--verify] [--no-optifine]} — без окна: всё скачать, показать команду,
  * с --verify ещё и прогнать классы игры через загрузчик модов.
  */
 public final class Main {
@@ -98,6 +98,7 @@ public final class Main {
                 System.exit(1);
                 return;
             }
+            if (av.contains("--no-optifine")) in.optifine = null; // проверка моделей своих блоков (печь без окна можно только без OptiFine)
             Config cfg = loadConfig();
             List<String> cmd = Install.command(paths, in, opts(cfg, validNick(cfg.nick) ? cfg.nick : "Player"));
             System.out.println("OptiFine: " + (in.optifine != null ? in.optifine : "нет"));

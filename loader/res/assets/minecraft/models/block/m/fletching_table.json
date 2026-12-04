@@ -1,0 +1,12 @@
+{
+ "parent": "block/m/cube",
+ "textures": {
+  "down": "block/birch_planks",
+  "east": "block/fletching_table_side",
+  "north": "block/fletching_table_front",
+  "particle": "block/fletching_table_front",
+  "south": "block/fletching_table_front",
+  "up": "block/fletching_table_top",
+  "west": "block/fletching_table_side"
+ }
+}

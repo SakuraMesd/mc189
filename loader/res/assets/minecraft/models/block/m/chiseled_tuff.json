@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/cube_column",
+ "textures": {
+  "end": "block/chiseled_tuff_top",
+  "side": "block/chiseled_tuff"
+ }
+}

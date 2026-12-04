@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/bamboo_mosaic_slab"
+  },
+  "type=double": {
+   "model": "m/bamboo_mosaic"
+  },
+  "type=top": {
+   "model": "m/bamboo_mosaic_slab_top"
+  }
+ }
+}

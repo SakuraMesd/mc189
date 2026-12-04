@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/cube_all",
+ "textures": {
+  "all": "block/pale_oak_planks"
+ }
+}

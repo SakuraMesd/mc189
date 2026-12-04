@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/crimson_slab"
+  },
+  "type=double": {
+   "model": "m/crimson_planks"
+  },
+  "type=top": {
+   "model": "m/crimson_slab_top"
+  }
+ }
+}

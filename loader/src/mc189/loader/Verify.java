@@ -64,6 +64,36 @@ final class Verify {
             }
             System.out.println("VERIFY: свои блоки " + good + "/" + Blocks.defs.size() + (bad.length() > 0 ? " ОШИБКИ:" + bad : " — блок, состояние и предмет на месте"));
             if (good != Blocks.defs.size()) fail++;
+            // каждое состояние (meta 0..15) → вариант в blockstates/<имя>.json, и meta туда-обратно сходится
+            java.lang.reflect.Method fromMeta = block.getDeclaredMethod("a", int.class), toMeta = block.getDeclaredMethod("c", Class.forName("alz", false, lcl));
+            java.lang.reflect.Method props = Class.forName("alz", false, lcl).getMethod("b");
+            java.lang.reflect.Method pname = Class.forName("amo", false, lcl).getMethod("a"), vname = Class.forName("amo", false, lcl).getMethod("a", Comparable.class);
+            int states = 0;
+            StringBuilder vbad = new StringBuilder();
+            for (Blocks.Def d : Blocks.defs) {
+                Object b = byId.invoke(null, d.id);
+                java.io.InputStream in = lcl.getResourceAsStream("assets/minecraft/blockstates/" + d.name + ".json");
+                if (in == null) { vbad.append(" ").append(d.name).append(":нет json"); continue; }
+                com.google.gson.JsonObject vs = new com.google.gson.JsonParser().parse(new java.io.InputStreamReader(in, "UTF-8")).getAsJsonObject().getAsJsonObject("variants");
+                in.close();
+                for (int meta = 0; meta < 16; meta++) {
+                    Object st = fromMeta.invoke(b, meta);
+                    int back = (Integer) toMeta.invoke(b, st);
+                    if (fromMeta.invoke(b, back) != st) vbad.append(" ").append(d.name).append(":meta").append(meta);
+                    StringBuilder key = new StringBuilder();
+                    java.util.TreeMap<String, String> sorted = new java.util.TreeMap<String, String>();
+                    for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) props.invoke(st)).entrySet())
+                        sorted.put((String) pname.invoke(e.getKey()), (String) vname.invoke(e.getKey(), e.getValue()));
+                    for (java.util.Map.Entry<String, String> e : sorted.entrySet())
+                        key.append(key.length() > 0 ? "," : "").append(e.getKey()).append("=").append(e.getValue());
+                    String k = key.length() == 0 ? "normal" : key.toString();
+                    if (!vs.has(k)) vbad.append(" ").append(d.name).append(":нет варианта ").append(k);
+                    else states++;
+                }
+            }
+            System.out.println("VERIFY: варианты моделей для состояний: " + states + (vbad.length() > 0 ? " ОШИБКИ:" + vbad.substring(0, Math.min(vbad.length(), 600)) : " — все на месте"));
+            if (vbad.length() > 0) fail++;
+            fail += bakeModels(lcl, byId, fromMeta, props, pname, vname);
         } catch (Throwable t) {
             fail++;
             System.out.println("VERIFY: свои блоки НЕ зарегистрированы: " + t);
@@ -122,5 +152,83 @@ final class Verify {
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
+    }
+
+    /**
+     * Модели своих блоков так, как их грузит игра (ModelBakery 1.8.9, без окна и без OpenGL): каждый вариант
+     * blockstate и предмет должны испечься. Ошибки JSON новых версий видны тут, а не фиолетовыми кубами в игре.
+     */
+    static int bakeModels(ClassLoader lcl, java.lang.reflect.Method byId, java.lang.reflect.Method fromMeta, java.lang.reflect.Method props,
+                          java.lang.reflect.Method pname, java.lang.reflect.Method vname) {
+        try {
+            try {
+                Class.forName("Config", false, lcl);
+                System.out.println("VERIFY: модели своих блоков — пропущено (с OptiFine печь модели без окна нельзя; "
+                        + "запусти проверку без него: MC189-Launcher.jar --prepare-only --verify --no-optifine)");
+                return 0;
+            } catch (ClassNotFoundException noOptiFine) {
+            }
+            // загрузка текстур трогает OpenGL — невидимый контекст
+            new org.lwjgl.opengl.Pbuffer(16, 16, new org.lwjgl.opengl.PixelFormat(), null).makeCurrent();
+            // и спрашивает настройки у Minecraft.getMinecraft(): пустой экземпляр без конструктора + настройки по умолчанию
+            Class<?> mcc = Class.forName("ave", true, lcl);
+            java.lang.reflect.Field inst = mcc.getDeclaredField("S"), settings = mcc.getDeclaredField("t");
+            inst.setAccessible(true);
+            settings.setAccessible(true);
+            if (inst.get(null) == null) {
+                Class<?> uc = Class.forName("sun.misc.Unsafe");
+                java.lang.reflect.Field uf = uc.getDeclaredField("theUnsafe");
+                uf.setAccessible(true);
+                Object mc = uc.getMethod("allocateInstance", Class.class).invoke(uf.get(null), mcc);
+                settings.set(mc, Class.forName("avh", true, lcl).getConstructor().newInstance());
+                inst.set(null, mc);
+            }
+            try { // OptiFine читает настройки игры (их нет без окна) — пустые по умолчанию
+                java.lang.reflect.Field gs = Class.forName("Config", true, lcl).getDeclaredField("gameSettings");
+                gs.setAccessible(true);
+                if (gs.get(null) == null) gs.set(null, Class.forName("avh", true, lcl).getConstructor().newInstance());
+            } catch (ClassNotFoundException noOptiFine) {
+            }
+            Class<?> ms = Class.forName("bny", true, lcl), rm = Class.forName("bnn", true, lcl), pack = Class.forName("bna", true, lcl);
+            Class<?> tm = Class.forName("bmh", true, lcl), mm = Class.forName("bou", true, lcl), bakery = Class.forName("bot", true, lcl);
+            Class<?> mrl = Class.forName("bov", true, lcl), reg = Class.forName("db", true, lcl);
+            Object res = rm.getConstructor(ms).newInstance(ms.getConstructor().newInstance());
+            rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, pack.getConstructor(java.util.Map.class).newInstance(new java.util.HashMap<String, java.io.File>()));
+            Object tex = tm.getConstructor(String.class).newInstance("textures");
+            Object man = mm.getConstructor(tm).newInstance(tex);
+            Object shapes = mm.getMethod("c").invoke(man);
+            Object mb = bakery.getConstructor(Class.forName("bni", false, lcl), tm, Class.forName("bgc", false, lcl)).newInstance(res, tex, shapes);
+            Object baked = bakery.getMethod("a").invoke(mb);
+            java.lang.reflect.Method get = reg.getMethod("a", Object.class);
+            java.lang.reflect.Constructor<?> loc = mrl.getConstructor(String.class, String.class);
+            int ok = 0, all = 0;
+            StringBuilder bad = new StringBuilder();
+            for (Blocks.Def d : Blocks.defs) {
+                Object b = byId.invoke(null, d.id);
+                java.util.Set<String> keys = new java.util.TreeSet<String>();
+                keys.add("inventory");
+                for (int meta = 0; meta < 16; meta++) {
+                    java.util.TreeMap<String, String> sorted = new java.util.TreeMap<String, String>();
+                    for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) props.invoke(fromMeta.invoke(b, meta))).entrySet())
+                        sorted.put((String) pname.invoke(e.getKey()), (String) vname.invoke(e.getKey(), e.getValue()));
+                    StringBuilder k = new StringBuilder();
+                    for (java.util.Map.Entry<String, String> e : sorted.entrySet()) k.append(k.length() > 0 ? "," : "").append(e.getKey()).append("=").append(e.getValue());
+                    keys.add(k.length() == 0 ? "normal" : k.toString());
+                }
+                for (String k : keys) {
+                    all++;
+                    if (get.invoke(baked, loc.newInstance("minecraft:" + d.name, k)) != null) ok++;
+                    else if (bad.length() < 600) bad.append(" ").append(d.name).append("#").append(k);
+                }
+            }
+            System.out.println("VERIFY: модели своих блоков испеклись: " + ok + "/" + all + (bad.length() > 0 ? " НЕТ:" + bad : ""));
+            return ok == all ? 0 : 1;
+        } catch (Throwable t) {
+            Throwable c = t;
+            while (c.getCause() != null) c = c.getCause();
+            System.out.println("VERIFY: модели своих блоков — проверка не прошла: " + c);
+            c.printStackTrace(System.out);
+            return 1;
+        }
     }
 }

@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/sulfur_slab"
+  },
+  "type=double": {
+   "model": "m/sulfur"
+  },
+  "type=top": {
+   "model": "m/sulfur_slab_top"
+  }
+ }
+}

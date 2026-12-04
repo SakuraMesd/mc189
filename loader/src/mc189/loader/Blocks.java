@@ -14,14 +14,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Свои блоки (как у модов): космическая порода, метеориты, руды. Список — mc189_blocks.txt в загрузчике
- * (id;имя;название;свечение;металл), текстуры и модели — assets/minecraft/... там же (их отдаёт игра
- * со своего classpath). id 200+ совпадают с сервером (server/src/space.rs).
+ * Свои блоки (как у модов): космическая порода, метеориты, руды и блоки новых версий (loader/tools/make_modern_blocks.py).
+ * Список — mc189_blocks.txt в загрузчике (id;имя;название;свечение;металл[;вид;слой;оттенок;материал]),
+ * модели — assets/minecraft/... там же, текстуры новых блоков лаунчер достаёт из client.jar новой версии.
+ * Сервер читает тот же список (server/src/blocks.rs). Классы блоков — Mc189* в loader/src-mc (без пакета).
  */
 public final class Blocks {
     static final class Def {
-        int id, light;
-        String name, title;
+        int id, light, tint = 0xFFFFFF;
+        String name, title, kind = "cube", layer = "solid", mat;
         boolean metal;
         Object block;
     }
@@ -45,6 +46,13 @@ public final class Blocks {
             d.title = p[2];
             d.light = Integer.parseInt(p[3]);
             d.metal = p[4].equals("1");
+            d.mat = d.metal ? "metal" : "rock";
+            if (p.length >= 9) {
+                d.kind = p[5];
+                d.layer = p[6];
+                if (!p[7].isEmpty()) d.tint = Integer.parseInt(p[7], 16);
+                d.mat = p[8];
+            }
             defs.add(d);
         }
         r.close();
@@ -62,34 +70,90 @@ public final class Blocks {
         return x.get(null);
     }
 
+    /** материал → {поле Material, поле SoundType, твёрдость} */
+    static final Map<String, Object[]> MATS = new java.util.HashMap<String, Object[]>();
+    static {
+        MATS.put("rock", new Object[] {"e", "e", 1.5f});
+        MATS.put("wood", new Object[] {"d", "f", 2f});
+        MATS.put("metal", new Object[] {"f", "j", 5f});
+        MATS.put("leaves", new Object[] {"j", "h", 0.2f});
+        MATS.put("plant", new Object[] {"k", "h", 0f});
+        MATS.put("glass", new Object[] {"s", "k", 0.3f});
+        MATS.put("ground", new Object[] {"c", "g", 0.5f});
+        MATS.put("cloth", new Object[] {"n", "l", 0.8f});
+    }
+
+    static Class<?> mc(String name) throws Exception {
+        return Class.forName(name, true, cl());
+    }
+
     /** Вшито в начало Block.registerBlocks — до таблицы состояний блоков. */
     public static void registerBlocks() {
         try {
             load();
             Class<?> block = Class.forName("afh", false, cl()), material = Class.forName("arm", false, cl());
             Class<?> sound = Class.forName("afh$b", false, cl()), tabs = Class.forName("yz", true, cl());
-            Constructor<?> k = block.getDeclaredConstructor(material);
-            k.setAccessible(true);
+            Class<?> state = Class.forName("alz", false, cl());
             Method hard = m(block, "c", float.class), resist = m(block, "b", float.class), step = m(block, "a", sound);
             Method uname = m(block, "c", String.class), tab = m(block, "a", tabs), light = m(block, "a", float.class);
-            Method reg = m(block, "a", int.class, String.class, block);
-            Object rock = f(material, "e"), iron = f(material, "f"), stone = f(block, "e"), metal = f(block, "j"), tabBlock = f(tabs, "b");
-            for (Def d : defs) {
-                Object b = k.newInstance(d.metal ? iron : rock);
-                hard.invoke(b, d.metal ? 5f : 3f);
-                resist.invoke(b, 10f);
-                step.invoke(b, d.metal ? metal : stone);
-                uname.invoke(b, d.name);
-                tab.invoke(b, tabBlock);
-                if (d.light > 0) light.invoke(b, d.light / 15f);
-                reg.invoke(null, d.id, d.name, b);
-                d.block = b;
+            Method reg = m(block, "a", int.class, String.class, block), defState = m(block, "Q");
+            Object tabBlock = f(tabs, "b"), tabDeco = f(tabs, "c");
+            Map<String, Class<?>> kinds = new java.util.HashMap<String, Class<?>>();
+            kinds.put("cube", mc("Mc189Block"));
+            kinds.put("pillar", mc("Mc189Pillar"));
+            kinds.put("facing", mc("Mc189Facing"));
+            kinds.put("slab", mc("Mc189Slab"));
+            kinds.put("plant", mc("Mc189Plant"));
+            Method setup = kinds.get("cube").getMethod("setup", boolean.class, int.class, int.class, boolean.class);
+            Constructor<?> stairs = mc("Mc189Stairs").getConstructor(state);
+            Map<String, Object> made = new java.util.HashMap<String, Object>();
+            int count = 0;
+            for (int pass = 0; pass < 2; pass++) { // ступеньки — вторым проходом: им нужен блок-основа
+                for (Def d : defs) {
+                    if (d.kind.equals("stairs") != (pass == 1)) continue;
+                    Object[] mat = MATS.containsKey(d.mat) ? MATS.get(d.mat) : MATS.get("rock");
+                    Object b;
+                    if (d.kind.equals("stairs")) {
+                        b = stairs.newInstance(defState.invoke(base(d, made, mat, material, block, setup, hard, resist, step)));
+                    } else {
+                        Class<?> k = kinds.containsKey(d.kind) ? kinds.get(d.kind) : kinds.get("cube");
+                        Constructor<?> c = k.getConstructor(material);
+                        b = c.newInstance(f(material, (String) mat[0]));
+                        int layer = d.layer.equals("translucent") ? 2 : d.layer.equals("cutout") ? 1 : 0;
+                        setup.invoke(b, layer == 0, layer, d.tint, d.name.contains("glass"));
+                        boolean old = d.id <= 216; // свои космические — как раньше
+                        hard.invoke(b, old ? (d.metal ? 5f : 3f) : (Float) mat[2]);
+                        resist.invoke(b, old ? 10f : Math.max(1f, (Float) mat[2] * 5f));
+                        step.invoke(b, f(block, (String) mat[1]));
+                    }
+                    uname.invoke(b, d.name);
+                    tab.invoke(b, d.kind.equals("plant") ? tabDeco : tabBlock);
+                    if (d.light > 0) light.invoke(b, d.light / 15f);
+                    reg.invoke(null, d.id, d.name, b);
+                    d.block = b;
+                    made.put(d.name, b);
+                    count++;
+                }
             }
-            System.out.println("[blocks] зарегистрировано " + defs.size() + " своих блоков (id " + defs.get(0).id + "…)");
+            System.out.println("[blocks] зарегистрировано " + count + " своих блоков (id " + defs.get(0).id + "…)");
         } catch (Throwable t) {
             System.err.println("[blocks] не удалось зарегистрировать блоки: " + t);
             t.printStackTrace();
         }
+    }
+
+    /** Основа ступенек: блок того же вида (tuff_brick_stairs → tuff_bricks), иначе незарегистрированный блок того же материала. */
+    static Object base(Def d, Map<String, Object> made, Object[] mat, Class<?> material, Class<?> block, Method setup,
+                       Method hard, Method resist, Method step) throws Exception {
+        String n = d.name.substring(0, d.name.length() - "_stairs".length());
+        for (String c : new String[] {n, n + "s", n + "_planks", n + "_block", n.replace("brick", "bricks"), n.replace("tile", "tiles")})
+            if (made.containsKey(c)) return made.get(c);
+        Object b = mc("Mc189Block").getConstructor(material).newInstance(f(material, (String) mat[0]));
+        setup.invoke(b, true, 0, 0xFFFFFF, false);
+        hard.invoke(b, (Float) mat[2]);
+        resist.invoke(b, Math.max(1f, (Float) mat[2] * 5f));
+        step.invoke(b, f(block, (String) mat[1]));
+        return b;
     }
 
     /** Вшито в конец Item.registerItems: предметы-блоки. */

@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/polished_tuff_slab"
+  },
+  "type=double": {
+   "model": "m/polished_tuff"
+  },
+  "type=top": {
+   "model": "m/polished_tuff_slab_top"
+  }
+ }
+}

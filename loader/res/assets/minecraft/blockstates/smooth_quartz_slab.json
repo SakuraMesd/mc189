@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/smooth_quartz_slab"
+  },
+  "type=double": {
+   "model": "m/smooth_quartz"
+  },
+  "type=top": {
+   "model": "m/smooth_quartz_slab_top"
+  }
+ }
+}

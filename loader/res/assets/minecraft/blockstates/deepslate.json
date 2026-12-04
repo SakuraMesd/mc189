@@ -1,0 +1,62 @@
+{
+ "variants": {
+  "axis=x": [
+   {
+    "model": "m/deepslate",
+    "x": 90,
+    "y": 90
+   },
+   {
+    "model": "m/deepslate_mirrored",
+    "x": 90,
+    "y": 90
+   },
+   {
+    "model": "m/deepslate",
+    "x": 90,
+    "y": 90
+   },
+   {
+    "model": "m/deepslate_mirrored",
+    "x": 90,
+    "y": 90
+   }
+  ],
+  "axis=y": [
+   {
+    "model": "m/deepslate"
+   },
+   {
+    "model": "m/deepslate_mirrored"
+   },
+   {
+    "model": "m/deepslate",
+    "y": 180
+   },
+   {
+    "model": "m/deepslate_mirrored",
+    "y": 180
+   }
+  ],
+  "axis=z": [
+   {
+    "model": "m/deepslate",
+    "x": 90
+   },
+   {
+    "model": "m/deepslate_mirrored",
+    "x": 90
+   },
+   {
+    "model": "m/deepslate",
+    "x": 90,
+    "y": 180
+   },
+   {
+    "model": "m/deepslate_mirrored",
+    "x": 90,
+    "y": 180
+   }
+  ]
+ }
+}

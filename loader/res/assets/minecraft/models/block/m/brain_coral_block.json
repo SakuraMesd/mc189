@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/cube_all",
+ "textures": {
+  "all": "block/brain_coral_block"
+ }
+}

@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/polished_blackstone_slab"
+  },
+  "type=double": {
+   "model": "m/polished_blackstone"
+  },
+  "type=top": {
+   "model": "m/polished_blackstone_slab_top"
+  }
+ }
+}

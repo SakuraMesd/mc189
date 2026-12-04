@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/cube_column",
+ "textures": {
+  "end": "block/cherry_log",
+  "side": "block/cherry_log"
+ }
+}

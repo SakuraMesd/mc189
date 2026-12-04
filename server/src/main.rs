@@ -5,6 +5,7 @@
 //!   MC189_WORLD — папка мира, по умолчанию ./world
 //!   MC189_MOTD  — описание в списке серверов
 
+mod blocks;
 mod modules;
 mod proto;
 mod space;
@@ -1266,12 +1267,31 @@ impl Conn {
                     4 => (x - 1, y, z),
                     _ => (x + 1, y, z),
                 };
-                let placeable = matches!(item, Some((id, _, _)) if (1..256).contains(&id));
-                let target = self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4;
+                // точка клика внутри клетки (0..15 → 0..1)
+                let _hx = r.u8().unwrap_or(8);
+                let hy = r.u8().unwrap_or(8) as f32 / 16.0;
+                let own = item.and_then(|(id, _, _)| blocks::get(id as u16));
+                let placeable = matches!(item, Some((id, _, _)) if (1..256).contains(&id)) || own.is_some();
+                let (clicked, target) = {
+                    let w = self.sh.worlds[self.wid].lock().unwrap();
+                    (w.get(x, y, z), w.get(tx, ty, tz) >> 4)
+                };
                 let replaceable = matches!(target, 0 | 8 | 9 | 10 | 11 | 31 | 78);
-                if placeable && replaceable && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty) {
+                let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
+                // полублок на такую же половинку — двойной (кликнули по верху нижней или по низу верхней)
+                let joins = own.is_some_and(|d| d.kind == blocks::Kind::Slab)
+                    && item.is_some_and(|(id, _, _)| clicked >> 4 == id as u16)
+                    && ((face == 1 && clicked & 15 == 0) || (face == 0 && clicked & 15 == 1));
+                if joins && self.gamemode < 2 {
+                    self.set_block(x, y, z, block(clicked >> 4, 2));
+                    self.resync_block(tx, ty, tz); // клиент уже нарисовал половинку рядом
+                } else if placeable && replaceable && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty) {
                     let (id, _, dmg) = item.unwrap();
-                    self.set_block(tx, ty, tz, block(id as u16, (dmg & 15) as u16));
+                    let meta = match own {
+                        Some(d) => blocks::place_meta(d.kind, face, hy, yaw),
+                        None => (dmg & 15) as u16,
+                    };
+                    self.set_block(tx, ty, tz, block(id as u16, meta));
                 } else {
                     self.resync_block(tx, ty, tz);
                     self.resync_block(x, y, z);

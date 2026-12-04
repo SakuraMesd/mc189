@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/prismarine_brick_slab"
+  },
+  "type=double": {
+   "model": "m/prismarine_bricks"
+  },
+  "type=top": {
+   "model": "m/prismarine_brick_slab_top"
+  }
+ }
+}

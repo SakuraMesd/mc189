@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/mangrove_slab"
+  },
+  "type=double": {
+   "model": "m/mangrove_planks"
+  },
+  "type=top": {
+   "model": "m/mangrove_slab_top"
+  }
+ }
+}

@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/warped_slab"
+  },
+  "type=double": {
+   "model": "m/warped_planks"
+  },
+  "type=top": {
+   "model": "m/warped_slab_top"
+  }
+ }
+}

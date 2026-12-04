@@ -1,0 +1,12 @@
+{
+ "parent": "block/m/cube",
+ "textures": {
+  "down": "block/dark_oak_planks",
+  "east": "block/cartography_table_side3",
+  "north": "block/cartography_table_side3",
+  "particle": "block/cartography_table_side3",
+  "south": "block/cartography_table_side1",
+  "up": "block/cartography_table_top",
+  "west": "block/cartography_table_side2"
+ }
+}

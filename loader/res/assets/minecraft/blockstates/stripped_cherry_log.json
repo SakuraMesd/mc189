@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "axis=x": {
+   "model": "m/stripped_cherry_log_x"
+  },
+  "axis=y": {
+   "model": "m/stripped_cherry_log_y"
+  },
+  "axis=z": {
+   "model": "m/stripped_cherry_log_z"
+  }
+ }
+}

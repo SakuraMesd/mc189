@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/red_nether_brick_slab"
+  },
+  "type=double": {
+   "model": "m/red_nether_bricks"
+  },
+  "type=top": {
+   "model": "m/red_nether_brick_slab_top"
+  }
+ }
+}

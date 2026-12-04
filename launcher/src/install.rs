@@ -23,6 +23,13 @@ const LOADER_LIBS: [(&str, &str); 2] = [
 /// Наш загрузчик модов (собирается build-loader.ps1), вшит в лаунчер.
 const LOADER_JAR: &[u8] = include_bytes!("../assets/mc189-loader.jar");
 pub const LOADER_MAIN: &str = "mc189.loader.Main";
+/// Свежая версия, из которой взяты новые блоки (loader/tools/make_modern_blocks.py): лаунчер берёт из её
+/// client.jar только текстуры блоков и кладёт их папкой в classpath. Сами файлы Mojang мы не раздаём.
+const MODERN: (&str, &str, &str) = (
+    "26.3",
+    "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar",
+    "e877b6a07acd633fb3bb475002175cec036e7b87",
+);
 
 /// Что видит окно лаунчера.
 #[derive(Default)]
@@ -272,6 +279,41 @@ pub struct Installed {
     pub client_jar: PathBuf,
     pub version: Value,
     pub optifine: Option<PathBuf>,
+    /// папка с текстурами блоков новой версии (в classpath)
+    pub modern: Option<PathBuf>,
+}
+
+/// Текстуры блоков новой версии: один раз скачать её client.jar, достать textures/block/*, jar удалить.
+fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
+    let (ver, url, sha1) = MODERN;
+    let dir = paths.root.join("modern").join(ver);
+    let mark = dir.join(".done");
+    if std::fs::read_to_string(&mark).ok().as_deref() == Some(sha1) {
+        return Ok(dir);
+    }
+    let jar = paths.root.join("modern").join(format!("{ver}-client.jar"));
+    download_all(p, &format!("Блоки {ver}"), vec![Job { url: url.into(), path: jar.clone(), sha1: Some(sha1.into()), size: None }])?;
+    status(p, &format!("Блоки {ver}: текстуры"));
+    let f = std::fs::File::open(&jar).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+        let name = e.name().to_string();
+        if !name.starts_with("assets/minecraft/textures/block/") || !(name.ends_with(".png") || name.ends_with(".mcmeta")) || name.contains("..") {
+            continue;
+        }
+        let out = dir.join(&name);
+        std::fs::create_dir_all(out.parent().unwrap()).map_err(|e| e.to_string())?;
+        let mut b = Vec::new();
+        e.read_to_end(&mut b).map_err(|e| e.to_string())?;
+        std::fs::write(&out, b).map_err(|e| e.to_string())?;
+        n += 1;
+    }
+    std::fs::write(&mark, sha1).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&jar);
+    p.lock().unwrap().log.push(format!("Блоки {ver}: {n} текстур"));
+    Ok(dir)
 }
 
 pub fn install(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
@@ -399,9 +441,17 @@ pub fn install(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
     }
 
     let optifine = find_optifine(p, paths, &java, &client_jar);
+    // без текстур новых блоков игра всё равно запустится (будут фиолетовые клетки)
+    let modern = match install_modern(p, paths) {
+        Ok(d) => Some(d),
+        Err(e) => {
+            p.lock().unwrap().log.push(format!("Текстуры новых блоков не скачались: {e}"));
+            None
+        }
+    };
     std::fs::create_dir_all(paths.game().join("mods")).ok();
     status(p, "Готово");
-    Ok(Installed { java, java_major, log_config, classpath, client_jar, version, optifine })
+    Ok(Installed { java, java_major, log_config, classpath, client_jar, version, optifine, modern })
 }
 
 fn extract_natives(jar: &Path, dest: &Path) -> Res<()> {
@@ -526,6 +576,7 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
         _ => (o.server.clone(), "25565".to_string()),
     };
     let mut cp: Vec<PathBuf> = vec![paths.loader_jar()];
+    cp.extend(inst.modern.iter().cloned());
     for (rel, _) in LOADER_LIBS {
         cp.push(paths.libs().join(rel));
     }

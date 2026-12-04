@@ -215,6 +215,42 @@ async fn main() -> Result<()> {
     }
     println!("   сломан");
 
+    // 5б. блоки новых версий: ступеньки смотрят по взгляду (yaw 90 — на запад → meta 1),
+    //     полублок снизу, клик по его верху — двойной (meta 2)
+    b.send(Buf::packet(0x05).f32(90.0).f32(0.0).bool(true).take()).await?;
+    let place = |id: i16| {
+        let mut s = Buf::default();
+        s.i16(id).u8(1).i16(0).u8(0);
+        s.0
+    };
+    async fn change_at(a: &mut Bot, sa: &mut Stats, at: (i32, i32, i32)) -> Result<i32> {
+        loop {
+            let body = a.wait_for(0x23, sa).await?;
+            let mut r = Reader::new(&body);
+            if r.position()? == at {
+                return Ok(r.varint()?);
+            }
+        }
+    }
+    let at = (3, gy + 1, 3);
+    b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(221)).u8(8).u8(16).u8(8).take()).await?;
+    let st = change_at(&mut a, &mut sa, at).await?;
+    if st != (221 << 4 | 1) {
+        bail!("ступеньки: {} meta {}, ждал 221 meta 1", st >> 4, st & 15);
+    }
+    b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+    change_at(&mut a, &mut sa, at).await?;
+    b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(220)).u8(8).u8(16).u8(8).take()).await?;
+    let st = change_at(&mut a, &mut sa, at).await?;
+    b.send(Buf::packet(0x08).position(3, gy + 1, 3).u8(1).bytes(&place(220)).u8(8).u8(8).u8(8).take()).await?;
+    let st2 = change_at(&mut a, &mut sa, at).await?;
+    if st != 220 << 4 || st2 != (220 << 4 | 2) {
+        bail!("полублок: {} → {}, ждал 220:0 → 220:2", st, st2);
+    }
+    b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+    change_at(&mut a, &mut sa, at).await?;
+    println!("5б) новые блоки: ступеньки повёрнуты по взгляду, полублок собрался в двойной");
+
     // 6. движение B видно A
     b.send(Buf::packet(0x04).f64(5.5).f64(y).f64(5.5).bool(true).take()).await?;
     let body = a.wait_for(0x18, &mut sa).await?;

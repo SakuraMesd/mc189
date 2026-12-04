@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/polished_diorite_slab"
+  },
+  "type=double": {
+   "model": "m/polished_diorite"
+  },
+  "type=top": {
+   "model": "m/polished_diorite_slab_top"
+  }
+ }
+}

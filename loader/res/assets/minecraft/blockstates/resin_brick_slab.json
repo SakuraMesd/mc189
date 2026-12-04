@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/resin_brick_slab"
+  },
+  "type=double": {
+   "model": "m/resin_bricks"
+  },
+  "type=top": {
+   "model": "m/resin_brick_slab_top"
+  }
+ }
+}

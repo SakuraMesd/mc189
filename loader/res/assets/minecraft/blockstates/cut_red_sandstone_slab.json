@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/cut_red_sandstone_slab"
+  },
+  "type=double": {
+   "model": "m/cut_red_sandstone"
+  },
+  "type=top": {
+   "model": "m/cut_red_sandstone_slab_top"
+  }
+ }
+}

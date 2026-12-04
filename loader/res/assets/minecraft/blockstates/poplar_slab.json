@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/poplar_slab"
+  },
+  "type=double": {
+   "model": "m/poplar_planks"
+  },
+  "type=top": {
+   "model": "m/poplar_slab_top"
+  }
+ }
+}

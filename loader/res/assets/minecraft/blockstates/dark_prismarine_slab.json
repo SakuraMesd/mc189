@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/dark_prismarine_slab"
+  },
+  "type=double": {
+   "model": "m/dark_prismarine"
+  },
+  "type=top": {
+   "model": "m/dark_prismarine_slab_top"
+  }
+ }
+}

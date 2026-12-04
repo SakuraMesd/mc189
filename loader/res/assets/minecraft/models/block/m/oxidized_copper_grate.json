@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/cube_all",
+ "textures": {
+  "all": "block/oxidized_copper_grate"
+ }
+}

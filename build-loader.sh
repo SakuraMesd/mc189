@@ -6,6 +6,11 @@ LIB=loader/lib; OUT=loader/build
 rm -rf "$OUT"; mkdir -p "$OUT/classes" "$OUT/example"
 LWJGL=$LIB/lwjgl-2.9.4-nightly-20150209.jar
 [ -f "$LWJGL" ] || curl -sSfo "$LWJGL" https://libraries.minecraft.net/org/lwjgl/lwjgl/lwjgl/2.9.4-nightly-20150209/lwjgl-2.9.4-nightly-20150209.jar
+# игра 1.8.9 и guava — только для сборки своих блоков (loader/src-mc, подклассы классов игры); в git не кладутся
+MCJAR=$LIB/minecraft-1.8.9.jar; GUAVA=$LIB/guava-17.0.jar
+[ -f "$MCJAR" ] || curl -sSfo "$MCJAR" https://launcher.mojang.com/v1/objects/3870888a6c3d349d3771a3e9d16c9bf5e076b908/client.jar
+[ -f "$GUAVA" ] || curl -sSfo "$GUAVA" https://libraries.minecraft.net/com/google/guava/guava/17.0/guava-17.0.jar
+javac -nowarn -encoding UTF-8 --release 8 -cp "$MCJAR:$GUAVA" -d "$OUT/classes" loader/src-mc/*.java
 CP="$LIB/asm-9.8.jar:$LIB/asm-tree-9.8.jar:$LIB/gson-2.2.4.jar:$LIB/log4j-api-2.0-beta9.jar:$LWJGL"
 javac -nowarn -encoding UTF-8 --release 8 -cp "$CP" -d "$OUT/classes" $(find loader/src -name '*.java')
 cp -R loader/res/. "$OUT/classes/"

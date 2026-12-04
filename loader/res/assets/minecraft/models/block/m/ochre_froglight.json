@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/cube_column",
+ "textures": {
+  "end": "block/ochre_froglight_top",
+  "side": "block/ochre_froglight_side"
+ }
+}

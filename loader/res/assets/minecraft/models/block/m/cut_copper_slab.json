@@ -1,0 +1,8 @@
+{
+ "parent": "block/m/slab",
+ "textures": {
+  "bottom": "block/cut_copper",
+  "side": "block/cut_copper",
+  "top": "block/cut_copper"
+ }
+}

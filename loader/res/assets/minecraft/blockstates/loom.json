@@ -1,0 +1,19 @@
+{
+ "variants": {
+  "facing=east": {
+   "model": "m/loom",
+   "y": 90
+  },
+  "facing=north": {
+   "model": "m/loom"
+  },
+  "facing=south": {
+   "model": "m/loom",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/loom",
+   "y": 270
+  }
+ }
+}

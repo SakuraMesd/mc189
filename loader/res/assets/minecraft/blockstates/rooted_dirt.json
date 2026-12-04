@@ -1,0 +1,21 @@
+{
+ "variants": {
+  "normal": [
+   {
+    "model": "m/rooted_dirt"
+   },
+   {
+    "model": "m/rooted_dirt",
+    "y": 90
+   },
+   {
+    "model": "m/rooted_dirt",
+    "y": 180
+   },
+   {
+    "model": "m/rooted_dirt",
+    "y": 270
+   }
+  ]
+ }
+}

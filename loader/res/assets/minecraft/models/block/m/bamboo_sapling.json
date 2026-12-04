@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/tinted_cross",
+ "textures": {
+  "cross": "block/bamboo_stage0"
+ }
+}

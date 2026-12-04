@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "axis=x": {
+   "model": "m/cherry_wood",
+   "x": 90,
+   "y": 90
+  },
+  "axis=y": {
+   "model": "m/cherry_wood"
+  },
+  "axis=z": {
+   "model": "m/cherry_wood",
+   "x": 90
+  }
+ }
+}

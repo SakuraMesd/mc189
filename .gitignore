@@ -8,6 +8,9 @@
 /launcher/assets/mc189-loader.jar
 /mods/example/example-mod.jar
 /launcher-jar/build/
+# скачивает build-loader (файлы Mojang, не раздаём)
+/loader/lib/minecraft-1.8.9.jar
+/loader/lib/guava-17.0.jar
 # миры локального сервера
 /world/
 /world_space/

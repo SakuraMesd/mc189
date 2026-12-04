@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/cherry_slab"
+  },
+  "type=double": {
+   "model": "m/cherry_planks"
+  },
+  "type=top": {
+   "model": "m/cherry_slab_top"
+  }
+ }
+}

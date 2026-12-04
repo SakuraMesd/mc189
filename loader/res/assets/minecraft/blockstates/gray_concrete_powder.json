@@ -1,0 +1,21 @@
+{
+ "variants": {
+  "normal": [
+   {
+    "model": "m/gray_concrete_powder"
+   },
+   {
+    "model": "m/gray_concrete_powder",
+    "y": 90
+   },
+   {
+    "model": "m/gray_concrete_powder",
+    "y": 180
+   },
+   {
+    "model": "m/gray_concrete_powder",
+    "y": 270
+   }
+  ]
+ }
+}

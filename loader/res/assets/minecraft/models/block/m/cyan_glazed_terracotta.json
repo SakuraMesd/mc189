@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/template_glazed_terracotta",
+ "textures": {
+  "pattern": "block/cyan_glazed_terracotta"
+ }
+}

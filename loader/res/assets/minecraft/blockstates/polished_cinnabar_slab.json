@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/polished_cinnabar_slab"
+  },
+  "type=double": {
+   "model": "m/polished_cinnabar"
+  },
+  "type=top": {
+   "model": "m/polished_cinnabar_slab_top"
+  }
+ }
+}

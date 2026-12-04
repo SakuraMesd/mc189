@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/oxidized_cut_copper_slab"
+  },
+  "type=double": {
+   "model": "m/oxidized_cut_copper"
+  },
+  "type=top": {
+   "model": "m/oxidized_cut_copper_slab_top"
+  }
+ }
+}

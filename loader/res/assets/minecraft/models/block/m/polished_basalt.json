@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/cube_column",
+ "textures": {
+  "end": "block/polished_basalt_top",
+  "side": "block/polished_basalt_side"
+ }
+}

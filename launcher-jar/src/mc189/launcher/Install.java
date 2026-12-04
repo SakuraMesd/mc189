@@ -329,6 +329,43 @@ public final class Install {
         File clientJar;
         JsonObject version;
         File optifine;
+        /** папка с текстурами блоков новой версии (в classpath) */
+        File modern;
+    }
+
+    /** Свежая версия, из которой взяты новые блоки (loader/tools/make_modern_blocks.py): из её client.jar берём только
+     *  текстуры блоков и кладём папкой в classpath. Сами файлы Mojang мы не раздаём. То же в launcher/src/install.rs. */
+    static final String MODERN = "26.3",
+            MODERN_URL = "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar",
+            MODERN_SHA1 = "e877b6a07acd633fb3bb475002175cec036e7b87";
+
+    static File installModern(Progress p, Paths paths) throws IOException {
+        File dir = new File(new File(paths.root, "modern"), MODERN), mark = new File(dir, ".done");
+        if (mark.isFile() && MODERN_SHA1.equals(new String(read(mark), "UTF-8"))) return dir;
+        File jar = new File(new File(paths.root, "modern"), MODERN + "-client.jar");
+        List<Job> one = new ArrayList<Job>();
+        one.add(new Job(MODERN_URL, jar, MODERN_SHA1, -1));
+        downloadAll(p, "Блоки " + MODERN, one);
+        p.status("Блоки " + MODERN + ": текстуры");
+        int n = 0;
+        ZipFile z = new ZipFile(jar);
+        try {
+            for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
+                ZipEntry e = en.nextElement();
+                String name = e.getName();
+                if (!name.startsWith("assets/minecraft/textures/block/") || name.contains("..") || !(name.endsWith(".png") || name.endsWith(".mcmeta"))) continue;
+                InputStream in = z.getInputStream(e);
+                write(new File(dir, name), readAll(in));
+                in.close();
+                n++;
+            }
+        } finally {
+            z.close();
+        }
+        write(mark, MODERN_SHA1.getBytes("UTF-8"));
+        jar.delete();
+        p.log("Блоки " + MODERN + ": " + n + " текстур");
+        return dir;
     }
 
     static Installed install(Progress p, Paths paths, int javaMajor) throws IOException {
@@ -414,6 +451,11 @@ public final class Install {
         if (!lf2.isFile() || !Arrays.equals(read(lf2), lj)) write(lf2, lj);
 
         in.optifine = findOptifine(p, paths, in.java, in.clientJar);
+        try { // без текстур новых блоков игра всё равно запустится (будут фиолетовые клетки)
+            in.modern = installModern(p, paths);
+        } catch (IOException e) {
+            p.log("Текстуры новых блоков не скачались: " + e.getMessage());
+        }
         new File(paths.game(), "mods").mkdirs();
         p.status("Готово");
         return in;
@@ -520,6 +562,7 @@ public final class Install {
         }
         List<File> cp = new ArrayList<File>();
         cp.add(paths.loaderJar());
+        if (in.modern != null) cp.add(in.modern);
         for (String[] l : LOADER_LIBS) cp.add(new File(paths.libs(), l[0]));
         if (in.optifine != null) cp.add(in.optifine);
         cp.addAll(in.classpath);

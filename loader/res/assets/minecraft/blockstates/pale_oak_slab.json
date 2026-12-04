@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/pale_oak_slab"
+  },
+  "type=double": {
+   "model": "m/pale_oak_planks"
+  },
+  "type=top": {
+   "model": "m/pale_oak_slab_top"
+  }
+ }
+}

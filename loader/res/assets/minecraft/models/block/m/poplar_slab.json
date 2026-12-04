@@ -1,0 +1,8 @@
+{
+ "parent": "block/m/slab",
+ "textures": {
+  "bottom": "block/poplar_planks",
+  "side": "block/poplar_planks",
+  "top": "block/poplar_planks"
+ }
+}

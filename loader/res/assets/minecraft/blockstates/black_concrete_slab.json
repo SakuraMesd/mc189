@@ -1,0 +1,13 @@
+{
+ "variants": {
+  "type=bottom": {
+   "model": "m/black_concrete_slab"
+  },
+  "type=double": {
+   "model": "m/black_concrete"
+  },
+  "type=top": {
+   "model": "m/black_concrete_slab_top"
+  }
+ }
+}

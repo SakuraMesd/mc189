@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/cross",
+ "textures": {
+  "cross": "block/horn_coral"
+ }
+}

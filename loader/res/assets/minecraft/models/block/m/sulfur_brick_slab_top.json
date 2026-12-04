@@ -1,0 +1,8 @@
+{
+ "parent": "block/m/slab_top",
+ "textures": {
+  "bottom": "block/sulfur_bricks",
+  "side": "block/sulfur_bricks",
+  "top": "block/sulfur_bricks"
+ }
+}
