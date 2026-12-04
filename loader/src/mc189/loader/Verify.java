@@ -148,6 +148,8 @@ final class Verify {
             System.out.println("VERIFY: TallView НЕ собрался: " + t);
         }
         System.out.println("VERIFY: скины из лаунчера (методов NetworkPlayerInfo): " + HookTransformer.injectedSkins + " из 3");
+        System.out.println("VERIFY: свой шрифт вшит в FontRenderer (методов): " + HookTransformer.injectedFont + " (без OptiFine 2, с ним 3)");
+        if (HookTransformer.injectedFont < 2) fail++;
         if (!miss.isEmpty() || !HookTransformer.injectedPayload || !HookTransformer.injectedClouds || HookTransformer.injectedSkins != 3) fail++;
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
@@ -237,6 +239,7 @@ final class Verify {
             }
             System.out.println("VERIFY: модели Blockbench в реестре: " + bbOk + "/" + bbAll + ", четырёхугольников " + quads);
             if (bbOk != bbAll) return 1;
+            fontShot(lcl, res);
             return ok == all ? 0 : 1;
         } catch (Throwable t) {
             Throwable c = t;
@@ -244,6 +247,65 @@ final class Verify {
             System.out.println("VERIFY: модели своих блоков — проверка не прошла: " + c);
             c.printStackTrace(System.out);
             return 1;
+        }
+    }
+
+    /**
+     * Свой шрифт настоящим FontRenderer игры (невидимый GL-контекст): строки → PNG в папке игры (font-test.png).
+     * Глазами проверить вид без запуска игры; в журнал — ширина строк (она же идёт на раскладку меню).
+     */
+    static void fontShot(ClassLoader lcl, Object resManager) {
+        try {
+            int W = 640, H = 200;
+            new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 8, 0), null).makeCurrent();
+            Class<?> cTm = Class.forName("bmj", true, lcl), cFr = Class.forName("avn", true, lcl), cLoc = Class.forName("jy", true, lcl);
+            Class<?> cRm = Class.forName("bni", false, lcl), cGs = Class.forName("avh", true, lcl);
+            // FontRenderer читает ресурсы через Minecraft.getMinecraft().getResourceManager()
+            Class<?> cMc = Class.forName("ave", true, lcl);
+            java.lang.reflect.Field fInst = cMc.getDeclaredField("S"), fRm = cMc.getDeclaredField("ay");
+            fInst.setAccessible(true);
+            fRm.setAccessible(true);
+            if (fInst.get(null) != null) fRm.set(fInst.get(null), resManager);
+            Object tm = cTm.getConstructor(cRm).newInstance(resManager);
+            Object gs = cGs.getConstructor().newInstance();
+            Object fr = cFr.getConstructor(cGs, cLoc, cTm, boolean.class).newInstance(gs, cLoc.getConstructor(String.class).newInstance("textures/font/ascii.png"), tm, false);
+            cFr.getMethod("a", cRm).invoke(fr, resManager);
+            java.lang.reflect.Method draw = cFr.getMethod("a", String.class, float.class, float.class, int.class, boolean.class);
+            java.lang.reflect.Method width = cFr.getMethod("a", String.class);
+            org.lwjgl.opengl.GL11.glViewport(0, 0, W, H);
+            org.lwjgl.opengl.GL11.glMatrixMode(org.lwjgl.opengl.GL11.GL_PROJECTION);
+            org.lwjgl.opengl.GL11.glLoadIdentity();
+            org.lwjgl.opengl.GL11.glOrtho(0, W / 2.0, H / 2.0, 0, -1, 1); // масштаб интерфейса 2
+            org.lwjgl.opengl.GL11.glMatrixMode(org.lwjgl.opengl.GL11.GL_MODELVIEW);
+            org.lwjgl.opengl.GL11.glLoadIdentity();
+            org.lwjgl.opengl.GL11.glClearColor(0.16f, 0.17f, 0.2f, 1f);
+            org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT);
+            org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_TEXTURE_2D);
+            org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_BLEND);
+            org.lwjgl.opengl.GL11.glBlendFunc(org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+            org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_ALPHA_TEST);
+            org.lwjgl.opengl.GL11.glAlphaFunc(org.lwjgl.opengl.GL11.GL_GREATER, 0.1f);
+            String[] lines = {"Привет, мир! Hello World 123", "§eЖёлтый §cкрасный §lжирный §r§oкурсив", "Одиночная игра  Настройки  Выход", "§7Космическая железная руда (#0208)", "Unicode: ☺ ∞ — «кавычки» №5"};
+            StringBuilder ws = new StringBuilder();
+            for (int i = 0; i < lines.length; i++) {
+                draw.invoke(fr, lines[i], 4f, 4f + i * 12f, 0xFFFFFF, true);
+                ws.append(" ").append(width.invoke(fr, lines[i]));
+            }
+            java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    int o = ((H - 1 - y) * W + x) * 4;
+                    img.setRGB(x, y, (buf.get(o) & 255) << 16 | (buf.get(o + 1) & 255) << 8 | (buf.get(o + 2) & 255));
+                }
+            java.io.File out = new java.io.File(net.minecraft.launchwrapper.Launch.minecraftHome, "font-test.png");
+            javax.imageio.ImageIO.write(img, "png", out);
+            System.out.println("VERIFY: шрифт: строки нарисованы → " + out + ", ширины:" + ws);
+        } catch (Throwable t) {
+            Throwable c = t;
+            while (c.getCause() != null) c = c.getCause();
+            System.out.println("VERIFY: шрифт — картинку не сделать: " + c);
         }
     }
 }

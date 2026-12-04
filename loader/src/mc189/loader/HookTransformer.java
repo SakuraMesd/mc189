@@ -45,7 +45,8 @@ public class HookTransformer implements IClassTransformer {
         boolean clouds = "anm".equals(transformedName);
         boolean skins = "bdc".equals(transformedName);
         boolean bakery = "bot".equals(transformedName);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery) return bytes;
+        boolean font = "avn".equals(transformedName);
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !font) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -57,6 +58,7 @@ public class HookTransformer implements IClassTransformer {
             if (clouds) changed |= patchClouds(cn);
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
+            if (font) changed |= patchFont(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -177,6 +179,45 @@ public class HookTransformer implements IClassTransformer {
     }
 
     static volatile boolean injectedBakery;
+    static volatile int injectedFont;
+
+    /**
+     * FontRenderer: в начало renderChar(CZ)F, getCharWidth(C)I и getCharWidthFloat(C)F (OptiFine) —
+     * «r = Fonts.x(this, c[, italic]); if (r >= 0) return r;» (свой шрифт для всего текста).
+     */
+    private boolean patchFont(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            String hook, desc;
+            boolean isFloat;
+            if (m.name.equals("a") && m.desc.equals("(CZ)F")) { hook = "render"; desc = "(Ljava/lang/Object;CZ)F"; isFloat = true; }
+            else if (m.name.equals("a") && m.desc.equals("(C)I")) { hook = "width"; desc = "(Ljava/lang/Object;C)I"; isFloat = false; }
+            else if (m.name.equals("getCharWidthFloat") && m.desc.equals("(C)F")) { hook = "widthF"; desc = "(Ljava/lang/Object;C)F"; isFloat = true; }
+            else continue;
+            boolean two = hook.equals("render");
+            LabelNode go = new LabelNode();
+            InsnList l = new InsnList();
+            l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            l.add(new VarInsnNode(Opcodes.ILOAD, 1));
+            if (two) l.add(new VarInsnNode(Opcodes.ILOAD, 2));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Fonts", hook, desc, false));
+            l.add(new InsnNode(Opcodes.DUP));
+            if (isFloat) {
+                l.add(new InsnNode(Opcodes.FCONST_0));
+                l.add(new InsnNode(Opcodes.FCMPL));
+            }
+            l.add(new JumpInsnNode(Opcodes.IFLT, go));
+            l.add(new InsnNode(isFloat ? Opcodes.FRETURN : Opcodes.IRETURN));
+            l.add(go);
+            Object[] locals = two ? new Object[] {cn.name, Opcodes.INTEGER, Opcodes.INTEGER} : new Object[] {cn.name, Opcodes.INTEGER};
+            l.add(new FrameNode(Opcodes.F_NEW, locals.length, locals, 1, new Object[] {isFloat ? Opcodes.FLOAT : Opcodes.INTEGER}));
+            l.add(new InsnNode(Opcodes.POP));
+            m.instructions.insert(l);
+            injectedFont++;
+            changed = true;
+        }
+        return changed;
+    }
 
     /** ModelBakery.setupModelRegistry()IRegistry: перед return — BBModels.inject(реестр, this), реестр остаётся на стеке. */
     private boolean patchBakery(ClassNode cn) {
