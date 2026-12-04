@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/stepladder"
+  },
+  "facing=south": {
+   "model": "bb/stepladder"
+  },
+  "facing=east": {
+   "model": "bb/stepladder"
+  },
+  "facing=west": {
+   "model": "bb/stepladder"
+  }
+ }
+}

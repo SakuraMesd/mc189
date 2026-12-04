@@ -442,3 +442,20 @@
 817;yellow_poplar_leaves;Жёлтые тополиные листья;0;0;cube;cutout;;leaves
 818;yellow_wool_slab;Жёлтая шерстяная плита;0;0;slab;solid;;cloth
 819;yellow_wool_stairs;Жёлтые шерстяные ступеньки;0;0;stairs;solid;;cloth
+820;mc189_hydrant;Гидрант;0;0;model;cutout;;metal
+821;mc189_trash_bin;Урна;0;0;model;cutout;;metal
+822;mc189_traffic_cone;Дорожный конус;0;0;model;cutout;;metal
+823;mc189_cone_stack;Стопка конусов;0;0;model;cutout;;metal
+824;mc189_leaning_ladder;Приставная лестница;0;0;model;cutout;;metal
+825;mc189_stepladder;Стремянка;0;0;model;cutout;;metal
+826;mc189_road_barrier;Дорожное ограждение;0;0;model;cutout;;metal
+827;mc189_caution_sign;Табличка «Осторожно»;0;0;model;cutout;;metal
+828;mc189_funny_tv;Весёлый телевизор;0;0;model;cutout;;metal
+829;mc189_bracket_monitor;Монитор на кронштейне;0;0;model;cutout;;metal
+830;mc189_monitor_cluster;Связка мониторов;0;0;model;cutout;;metal
+831;mc189_hanging_tv;Телевизор на проводах;0;0;model;cutout;;metal
+832;mc189_terminal_desk;Терминал;0;0;model;cutout;;metal
+833;mc189_control_desk;Пульт управления;0;0;model;cutout;;metal
+834;mc189_space_workbench;Космический верстак;0;0;model;cutout;;metal
+835;mc189_snack_machine;Автомат с едой;0;0;model;cutout;;metal
+836;mc189_drink_machine;Автомат с напитками;0;0;model;cutout;;metal

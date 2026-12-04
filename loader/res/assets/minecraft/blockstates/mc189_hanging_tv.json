@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/hanging_tv"
+  },
+  "facing=south": {
+   "model": "bb/hanging_tv"
+  },
+  "facing=east": {
+   "model": "bb/hanging_tv"
+  },
+  "facing=west": {
+   "model": "bb/hanging_tv"
+  }
+ }
+}

@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/snack_machine"
+  },
+  "facing=south": {
+   "model": "bb/snack_machine"
+  },
+  "facing=east": {
+   "model": "bb/snack_machine"
+  },
+  "facing=west": {
+   "model": "bb/snack_machine"
+  }
+ }
+}

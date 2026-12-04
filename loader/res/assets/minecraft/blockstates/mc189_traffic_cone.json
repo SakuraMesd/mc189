@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/traffic_cone"
+  },
+  "facing=south": {
+   "model": "bb/traffic_cone"
+  },
+  "facing=east": {
+   "model": "bb/traffic_cone"
+  },
+  "facing=west": {
+   "model": "bb/traffic_cone"
+  }
+ }
+}

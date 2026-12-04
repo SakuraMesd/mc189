@@ -1,0 +1,26 @@
+{
+ "json_reload": true,
+ "png_bytes_equal": true,
+ "atlas": [
+  64,
+  64
+ ],
+ "uuids_unique": true,
+ "face_problems": [],
+ "connected": true,
+ "isolated": [],
+ "bounds_blocks": {
+  "min": [
+   -0.4,
+   -0.02,
+   -0.54
+  ],
+  "max": [
+   0.4,
+   1.96,
+   0.07
+  ]
+ },
+ "elements": 12,
+ "level": "Проверены JSON, UV, альфа, стыки с учётом наклонов и программные рендеры. В Blockbench и в игре не открывалось."
+}

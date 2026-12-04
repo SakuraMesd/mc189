@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/leaning_ladder"
+  },
+  "facing=south": {
+   "model": "bb/leaning_ladder"
+  },
+  "facing=east": {
+   "model": "bb/leaning_ladder"
+  },
+  "facing=west": {
+   "model": "bb/leaning_ladder"
+  }
+ }
+}

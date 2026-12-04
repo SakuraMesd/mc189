@@ -104,6 +104,7 @@ public final class Blocks {
             kinds.put("facing", mc("Mc189Facing"));
             kinds.put("slab", mc("Mc189Slab"));
             kinds.put("plant", mc("Mc189Plant"));
+            kinds.put("model", mc("Mc189Model"));
             Method setup = kinds.get("cube").getMethod("setup", boolean.class, int.class, int.class, boolean.class);
             Constructor<?> stairs = mc("Mc189Stairs").getConstructor(state);
             Map<String, Object> made = new java.util.HashMap<String, Object>();
@@ -121,13 +122,17 @@ public final class Blocks {
                         b = c.newInstance(f(material, (String) mat[0]));
                         int layer = d.layer.equals("translucent") ? 2 : d.layer.equals("cutout") ? 1 : 0;
                         setup.invoke(b, layer == 0, layer, d.tint, d.name.contains("glass"));
+                        if (d.kind.equals("model")) {
+                            float[] box = BBModels.box(d.name);
+                            if (box != null) k.getMethod("setBox", float[].class).invoke(b, (Object) box);
+                        }
                         boolean old = d.id <= 216; // свои космические — как раньше
                         hard.invoke(b, old ? (d.metal ? 5f : 3f) : (Float) mat[2]);
                         resist.invoke(b, old ? 10f : Math.max(1f, (Float) mat[2] * 5f));
                         step.invoke(b, f(block, (String) mat[1]));
                     }
                     uname.invoke(b, d.name);
-                    tab.invoke(b, d.kind.equals("plant") ? tabDeco : tabBlock);
+                    tab.invoke(b, d.kind.equals("plant") || d.kind.equals("model") ? tabDeco : tabBlock);
                     if (d.light > 0) light.invoke(b, d.light / 15f);
                     reg.invoke(null, d.id, d.name, b);
                     d.block = b;

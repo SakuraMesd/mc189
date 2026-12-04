@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/road_barrier"
+  },
+  "facing=south": {
+   "model": "bb/road_barrier"
+  },
+  "facing=east": {
+   "model": "bb/road_barrier"
+  },
+  "facing=west": {
+   "model": "bb/road_barrier"
+  }
+ }
+}

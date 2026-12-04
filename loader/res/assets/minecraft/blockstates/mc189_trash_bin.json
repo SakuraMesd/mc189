@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/trash_bin"
+  },
+  "facing=south": {
+   "model": "bb/trash_bin"
+  },
+  "facing=east": {
+   "model": "bb/trash_bin"
+  },
+  "facing=west": {
+   "model": "bb/trash_bin"
+  }
+ }
+}

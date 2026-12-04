@@ -1,0 +1,33 @@
+{
+ "json_reload": true,
+ "png_bytes_equal": true,
+ "resolution_ok": true,
+ "uuids_unique": true,
+ "outliner_refs_ok": true,
+ "bounds": {
+  "from": [
+   -8,
+   0,
+   -8
+  ],
+  "to": [
+   24,
+   24,
+   24
+  ],
+  "blocks": [
+   2.0,
+   1.5,
+   2.0
+  ]
+ },
+ "java_range_ok": true,
+ "face_problems": [],
+ "connected_3d": true,
+ "isolated": [],
+ "floating_on_purpose": [
+  "Голограмма детали"
+ ],
+ "element_count": 16,
+ "level": "Проверены JSON, UV, альфа, повороты java, диапазон координат, связность и программные рендеры. В Blockbench и в игре не открывалось."
+}

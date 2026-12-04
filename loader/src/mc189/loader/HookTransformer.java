@@ -44,7 +44,8 @@ public class HookTransformer implements IClassTransformer {
                 && contains(bytes, PAYLOAD_BYTES);
         boolean clouds = "anm".equals(transformedName);
         boolean skins = "bdc".equals(transformedName);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins) return bytes;
+        boolean bakery = "bot".equals(transformedName);
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -55,6 +56,7 @@ public class HookTransformer implements IClassTransformer {
             if (payload) changed |= patchPayload(cn);
             if (clouds) changed |= patchClouds(cn);
             if (skins) changed |= patchSkins(cn);
+            if (bakery) changed |= patchBakery(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -172,6 +174,25 @@ public class HookTransformer implements IClassTransformer {
             if (here) injectedSkins++;
         }
         return changed;
+    }
+
+    static volatile boolean injectedBakery;
+
+    /** ModelBakery.setupModelRegistry()IRegistry: перед return — BBModels.inject(реестр, this), реестр остаётся на стеке. */
+    private boolean patchBakery(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("()Ldb;")) continue;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() != Opcodes.ARETURN) continue;
+                InsnList l = new InsnList();
+                l.add(new InsnNode(Opcodes.DUP));
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/BBModels", "inject", "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
+                m.instructions.insertBefore(in, l);
+                injectedBakery = true;
+            }
+        }
+        return injectedBakery;
     }
 
     /** WorldProvider.getCloudHeight()F: облака на настоящей высоте. */

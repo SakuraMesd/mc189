@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/caution_sign"
+  },
+  "facing=south": {
+   "model": "bb/caution_sign"
+  },
+  "facing=east": {
+   "model": "bb/caution_sign"
+  },
+  "facing=west": {
+   "model": "bb/caution_sign"
+  }
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "textures": {
+  "particle": "blocks/bb/terminal_desk_0",
+  "t0": "blocks/bb/terminal_desk_0"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    1,
+    1,
+    1
+   ],
+   "faces": {
+    "up": {
+     "texture": "#t0"
+    }
+   }
+  }
+ ]
+}

@@ -32,7 +32,7 @@ fn table() -> &'static [Option<Def>; 4096] {
             let Ok(id) = p[0].parse::<usize>() else { continue };
             let kind = match p.get(5).copied().unwrap_or("cube") {
                 "pillar" => Kind::Pillar,
-                "facing" => Kind::Facing,
+                "facing" | "model" => Kind::Facing, // model — модель Blockbench: ставится лицом к игроку
                 "slab" => Kind::Slab,
                 "stairs" => Kind::Stairs,
                 "plant" => Kind::Plant,

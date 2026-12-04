@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/cone_stack"
+  },
+  "facing=south": {
+   "model": "bb/cone_stack"
+  },
+  "facing=east": {
+   "model": "bb/cone_stack"
+  },
+  "facing=west": {
+   "model": "bb/cone_stack"
+  }
+ }
+}

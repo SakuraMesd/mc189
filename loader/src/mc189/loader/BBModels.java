@@ -1,0 +1,149 @@
+package mc189.loader;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import net.minecraft.launchwrapper.Launch;
+
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Модели Blockbench (tools/bbmodel_to_blocks.py → mc189_bb/<id>.json): после того как игра испекла свои модели
+ * (ModelBakery.setupModelRegistry, вшито в return), кладём в реестр свои — из готовых четырёхугольников, на 4 поворота
+ * и для предмета (уменьшенную в блок). Рисуются в сетке чанка, как обычные блоки: стоят только свои полигоны.
+ */
+public final class BBModels {
+    static final String[] FACINGS = {"north", "east", "south", "west"}; // поворот 0°, 90°, 180°, 270° по часовой
+    public static volatile int injected;
+
+    static JsonObject mesh(String id) throws Exception {
+        InputStream in = BBModels.class.getResourceAsStream("/mc189_bb/" + id + ".json");
+        if (in == null) return null;
+        try {
+            return new JsonParser().parse(new InputStreamReader(in, "UTF-8")).getAsJsonObject();
+        } finally {
+            in.close();
+        }
+    }
+
+    /** Рамка столкновений (при взгляде на север) для Mc189Model. */
+    static float[] box(String name) {
+        try {
+            JsonObject m = mesh(name.substring("mc189_".length()));
+            if (m == null) return null;
+            JsonArray b = m.getAsJsonArray("box");
+            float[] r = new float[6];
+            for (int i = 0; i < 6; i++) r[i] = b.get(i).getAsFloat();
+            return r;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Вшито в конец ModelBakery.setupModelRegistry: registry — то, что он возвращает. */
+    public static void inject(Object registry, Object bakery) {
+        try {
+            ClassLoader cl = Launch.classLoader != null ? Launch.classLoader : BBModels.class.getClassLoader();
+            Class<?> cBakery = Class.forName("bot", false, cl), cTexMap = Class.forName("bmh", false, cl);
+            Class<?> cSprite = Class.forName("bmi", false, cl), cFacing = Class.forName("cq", false, cl);
+            Class<?> cQuad = Class.forName("bgg", false, cl), cMrl = Class.forName("bov", false, cl), cReg = Class.forName("db", false, cl);
+            Field fTex = cBakery.getDeclaredField("j");
+            fTex.setAccessible(true);
+            Object texMap = fTex.get(bakery);
+            Method getSprite = cTexMap.getMethod("a", String.class), u = cSprite.getMethod("a", double.class), v = cSprite.getMethod("b", double.class);
+            Constructor<?> kQuad = cQuad.getConstructor(int[].class, int.class, cFacing);
+            Constructor<?> kMrl = cMrl.getConstructor(String.class, String.class);
+            Method get = cReg.getMethod("a", Object.class), put = cReg.getMethod("a", Object.class, Object.class);
+            Object[] faces = cFacing.getEnumConstants(); // вниз, вверх, север, юг, запад, восток
+            Constructor<?> kModel = null;
+            // повороты в руке и т.п. — как у обычного блока (камень)
+            Object stone = get.invoke(registry, kMrl.newInstance("minecraft:stone", "inventory"));
+            Object transforms = stone != null ? stone.getClass().getMethod("f").invoke(stone) : Class.forName("bgr", true, cl).getField("a").get(null);
+            int n = 0;
+            for (Blocks.Def d : Blocks.defs) {
+                if (!"model".equals(d.kind)) continue;
+                JsonObject m = mesh(d.name.substring("mc189_".length()));
+                if (m == null) continue;
+                if (kModel == null) kModel = Class.forName("Mc189BakedModel", true, cl).getConstructors()[0];
+                JsonArray tex = m.getAsJsonArray("tex");
+                Object[] sprites = new Object[tex.size()];
+                for (int i = 0; i < sprites.length; i++) sprites[i] = getSprite.invoke(texMap, "minecraft:" + tex.get(i).getAsString());
+                JsonArray quads = m.getAsJsonArray("quads");
+                for (int r = 0; r < 4; r++) {
+                    List<Object> list = build(quads, sprites, r, null, u, v, kQuad, faces);
+                    put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "facing=" + FACINGS[r]), kModel.newInstance(list, sprites[0], transforms));
+                }
+                // предмет: вся модель уменьшена в один блок, стоит на дне по центру
+                JsonArray b = m.getAsJsonArray("bounds");
+                float[] lo = {b.get(0).getAsJsonArray().get(0).getAsFloat(), b.get(0).getAsJsonArray().get(1).getAsFloat(), b.get(0).getAsJsonArray().get(2).getAsFloat()};
+                float[] hi = {b.get(1).getAsJsonArray().get(0).getAsFloat(), b.get(1).getAsJsonArray().get(1).getAsFloat(), b.get(1).getAsJsonArray().get(2).getAsFloat()};
+                float size = Math.max(hi[0] - lo[0], Math.max(hi[1] - lo[1], hi[2] - lo[2]));
+                float s = size > 1f ? 1f / size : 1f;
+                float[] fit = {s, 0.5f - (lo[0] + hi[0]) / 2 * s, -lo[1] * s, 0.5f - (lo[2] + hi[2]) / 2 * s};
+                put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "inventory"), kModel.newInstance(build(quads, sprites, 0, fit, u, v, kQuad, faces), sprites[0], transforms));
+                n++;
+            }
+            injected = n;
+            if (n > 0) System.out.println("[bb] моделей Blockbench: " + n);
+        } catch (Throwable t) {
+            System.err.println("[bb] модели не встали: " + t);
+            t.printStackTrace();
+        }
+    }
+
+    /** Четырёхугольники: поворот r×90° по часовой вокруг центра клетки, fit — {масштаб, сдвиг x, y, z} для предмета. */
+    static List<Object> build(JsonArray quads, Object[] sprites, int r, float[] fit, Method u, Method v, Constructor<?> kQuad, Object[] faces) throws Exception {
+        List<Object> out = new ArrayList<Object>(quads.size());
+        for (int qi = 0; qi < quads.size(); qi++) {
+            JsonArray q = quads.get(qi).getAsJsonArray();
+            Object sprite = sprites[Math.min(q.get(0).getAsInt(), sprites.length - 1)];
+            int[] data = new int[28];
+            for (int k = 0; k < 4; k++) {
+                int o = 1 + k * 5;
+                float x = q.get(o).getAsFloat(), y = q.get(o + 1).getAsFloat(), z = q.get(o + 2).getAsFloat();
+                if (fit != null) {
+                    x = x * fit[0] + fit[1];
+                    y = y * fit[0] + fit[2];
+                    z = z * fit[0] + fit[3];
+                }
+                float[] p = rot(x, z, r);
+                data[k * 7] = Float.floatToRawIntBits(p[0]);
+                data[k * 7 + 1] = Float.floatToRawIntBits(y);
+                data[k * 7 + 2] = Float.floatToRawIntBits(p[1]);
+                data[k * 7 + 4] = Float.floatToRawIntBits((Float) u.invoke(sprite, q.get(o + 3).getAsDouble() * 16.0));
+                data[k * 7 + 5] = Float.floatToRawIntBits((Float) v.invoke(sprite, q.get(o + 4).getAsDouble() * 16.0));
+            }
+            float nx = q.get(21).getAsFloat(), ny = q.get(22).getAsFloat(), nz = q.get(23).getAsFloat();
+            float[] nr = rot(nx + 0.5f, nz + 0.5f, r);
+            nx = nr[0] - 0.5f;
+            nz = nr[1] - 0.5f;
+            // затенение граней как у игры: верх 1.0, низ 0.5, север/юг 0.8, запад/восток 0.6 — по нормали
+            float shade = nx * nx * 0.6f + nz * nz * 0.8f + ny * ny * (ny > 0 ? 1f : 0.5f);
+            int c = Math.max(0, Math.min(255, (int) (shade * 255f)));
+            int color = 0xFF000000 | c << 16 | c << 8 | c;
+            for (int k = 0; k < 4; k++) data[k * 7 + 3] = color;
+            float ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+            int face = ay >= ax && ay >= az ? (ny < 0 ? 0 : 1) : az >= ax ? (nz < 0 ? 2 : 3) : (nx < 0 ? 4 : 5);
+            out.add(kQuad.newInstance(data, -1, faces[face]));
+        }
+        return out;
+    }
+
+    /** (x, z) вокруг центра клетки на r×90° по часовой сверху: север → восток → юг → запад. */
+    static float[] rot(float x, float z, int r) {
+        for (int i = 0; i < r; i++) {
+            float nx = 1f - z, nz = x;
+            x = nx;
+            z = nz;
+        }
+        return new float[] {x, z};
+    }
+
+    private BBModels() {}
+}

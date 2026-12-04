@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/monitor_cluster"
+  },
+  "facing=south": {
+   "model": "bb/monitor_cluster"
+  },
+  "facing=east": {
+   "model": "bb/monitor_cluster"
+  },
+  "facing=west": {
+   "model": "bb/monitor_cluster"
+  }
+ }
+}

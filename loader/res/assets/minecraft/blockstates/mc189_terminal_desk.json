@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/terminal_desk"
+  },
+  "facing=south": {
+   "model": "bb/terminal_desk"
+  },
+  "facing=east": {
+   "model": "bb/terminal_desk"
+  },
+  "facing=west": {
+   "model": "bb/terminal_desk"
+  }
+ }
+}

@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/space_workbench"
+  },
+  "facing=south": {
+   "model": "bb/space_workbench"
+  },
+  "facing=east": {
+   "model": "bb/space_workbench"
+  },
+  "facing=west": {
+   "model": "bb/space_workbench"
+  }
+ }
+}

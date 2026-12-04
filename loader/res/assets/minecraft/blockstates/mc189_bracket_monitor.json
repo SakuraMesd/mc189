@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "facing=north": {
+   "model": "bb/bracket_monitor"
+  },
+  "facing=south": {
+   "model": "bb/bracket_monitor"
+  },
+  "facing=east": {
+   "model": "bb/bracket_monitor"
+  },
+  "facing=west": {
+   "model": "bb/bracket_monitor"
+  }
+ }
+}

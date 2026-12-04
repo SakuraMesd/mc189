@@ -222,6 +222,21 @@ final class Verify {
                 }
             }
             System.out.println("VERIFY: модели своих блоков испеклись: " + ok + "/" + all + (bad.length() > 0 ? " НЕТ:" + bad : ""));
+            // модели Blockbench: в реестре — наши запечённые, на 4 поворота и предмет
+            int bbOk = 0, bbAll = 0, quads = 0;
+            for (Blocks.Def d : Blocks.defs) {
+                if (!"model".equals(d.kind)) continue;
+                for (String k : new String[] {"facing=north", "facing=east", "facing=south", "facing=west", "inventory"}) {
+                    bbAll++;
+                    Object mdl = get.invoke(baked, loc.newInstance("minecraft:" + d.name, k));
+                    if (mdl != null && mdl.getClass().getName().equals("Mc189BakedModel")) {
+                        bbOk++;
+                        if (k.equals("facing=north")) quads += ((java.util.List<?>) mdl.getClass().getMethod("a").invoke(mdl)).size();
+                    }
+                }
+            }
+            System.out.println("VERIFY: модели Blockbench в реестре: " + bbOk + "/" + bbAll + ", четырёхугольников " + quads);
+            if (bbOk != bbAll) return 1;
             return ok == all ? 0 : 1;
         } catch (Throwable t) {
             Throwable c = t;

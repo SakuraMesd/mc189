@@ -1,0 +1,21 @@
+{
+ "json_reload": true,
+ "png_bytes_equal": true,
+ "all_elements_in_bones": true,
+ "uuids_unique": true,
+ "animation": {
+  "name": "idle",
+  "length": 4.0,
+  "loop": "loop",
+  "keyframes": 36
+ },
+ "loop_seamless": true,
+ "motion_collisions": {},
+ "tightest_gaps_px": {
+  "Резец ↔ Площадка проектора": 0.208,
+  "Голограмма детали ↔ Площадка проектора": 0.5,
+  "Головка ↔ Площадка проектора": 0.5,
+  "Резец ↔ Столешница": 0.5
+ },
+ "level": "Проверены JSON, кости, петля, столкновения в движении и программные рендеры. В Blockbench и в игре не открывалось."
+}
