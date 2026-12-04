@@ -795,6 +795,109 @@ async fn main() -> Result<()> {
         let m = chat_until(&mut e, &mut se, "undo:").await?;
         println!("    {m} за {:.1} с", t1.elapsed().as_secs_f64());
     }
+    // 18. корабли: BotE (оператор) создаёт corabll, BotW (не оператор) наблюдает. SHOW → BOARD/START → POSE (вперёд) →
+    //     SHOW у BotW → нелепая поза → CORRECT → EXIT/END → /ship remove → HIDE. Всё убирается за собой.
+    struct ShipMsg {
+        id: i32,
+        pos: [f64; 3],
+        q: [f32; 4],
+        pilot: i32,
+    }
+    // сообщение MC189|Ship с нужной операцией; show-подобные (1) и START (3) разбираются в ShipMsg
+    async fn ship_msg(b: &mut Bot, st: &mut Stats, op: u8) -> Result<ShipMsg> {
+        loop {
+            let d = wait_payload(b, st, "MC189|Ship").await?;
+            if d[0] != op {
+                continue;
+            }
+            let mut r = Reader::new(&d[1..]);
+            return Ok(match op {
+                1 => {
+                    let id = r.i32()?;
+                    let _kind = r.string(32)?;
+                    let pos = [r.f64()?, r.f64()?, r.f64()?];
+                    let q = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
+                    ShipMsg { id, pos, q, pilot: r.i32()? }
+                }
+                2 => ShipMsg { id: r.i32()?, pos: [0.0; 3], q: [0.0; 4], pilot: -1 },
+                4 => ShipMsg { id: 0, pos: [0.0; 3], q: [0.0; 4], pilot: -1 },
+                _ => {
+                    // 3 START, 5 CORRECT: (id у START) x y z q
+                    let id = if op == 3 { r.i32()? } else { 0 };
+                    let pos = [r.f64()?, r.f64()?, r.f64()?];
+                    let q = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
+                    ShipMsg { id, pos, q, pilot: -1 }
+                }
+            });
+        }
+    }
+    fn pose_pkt(p: [f64; 3], q: [f32; 4]) -> Vec<u8> {
+        Buf::packet(0x17).string("MC189|ShipC").u8(1).f64(p[0]).f64(p[1]).f64(p[2]).f32(q[0]).f32(q[1]).f32(q[2]).f32(q[3]).take()
+    }
+    let mut w = Bot::login(&addr, "BotW").await?;
+    let mut sw = Stats::default();
+    w.wait_for(0x08, &mut sw).await?;
+    e.send(Buf::packet(0x01).string("/ship spawn corabll").take()).await?;
+    let ship = ship_msg(&mut e, &mut se, 1).await?;
+    let seen = ship_msg(&mut w, &mut sw, 1).await?;
+    if seen.id != ship.id || seen.pilot != -1 {
+        bail!("корабль: BotW увидел другой корабль/пилота");
+    }
+    println!("18) корабль {} создан в ({:.1} {:.1} {:.1}), q {:?}; BotW его видит", ship.id, ship.pos[0], ship.pos[1], ship.pos[2], ship.q);
+    e.send(Buf::packet(0x17).string("MC189|ShipC").u8(2).i32(ship.id).take()).await?;
+    let start = ship_msg(&mut e, &mut se, 3).await?;
+    if start.id != ship.id || start.pos != ship.pos {
+        bail!("корабль: START с другим кораблём или позой");
+    }
+    let boarded = loop {
+        let m = ship_msg(&mut w, &mut sw, 1).await?;
+        if m.pilot > 0 {
+            break m;
+        }
+    };
+    println!("   посадка: START получен, BotW видит пилота eid {}", boarded.pilot);
+    let mut p = start.pos;
+    for _ in 0..5 {
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        p[2] += 1.5; // нос +Z: вперёд
+        e.send(pose_pkt(p, start.q)).await?;
+    }
+    let moved = loop {
+        let m = ship_msg(&mut w, &mut sw, 1).await?;
+        if (m.pos[2] - p[2]).abs() < 1e-6 {
+            break m;
+        }
+    };
+    println!("   полёт: BotW получил позу z {:.1} (+{:.1} от старта), пилот eid {}", moved.pos[2], moved.pos[2] - start.pos[2], moved.pilot);
+    if moved.pilot != boarded.pilot || moved.pos[2] - start.pos[2] < 7.0 {
+        bail!("корабль: обновление позы неверное");
+    }
+    tokio::time::sleep(Duration::from_millis(70)).await;
+    e.send(pose_pkt([p[0], p[1], p[2] + 1000.0], start.q)).await?; // телепорт на 1000 блоков
+    let bad = ship_msg(&mut e, &mut se, 5).await?;
+    println!("   нелепая поза (+1000) отклонена: CORRECT z {:.1}", bad.pos[2]);
+    if (bad.pos[2] - p[2]).abs() > 1e-6 {
+        bail!("корабль: CORRECT должен вернуть последнюю принятую позу");
+    }
+    e.send(Buf::packet(0x17).string("MC189|ShipC").u8(3).take()).await?;
+    ship_msg(&mut e, &mut se, 4).await?;
+    let tp = e.wait_for(0x08, &mut se).await?;
+    let mut r = Reader::new(&tp);
+    let (tx, ty, tz) = (r.f64()?, r.f64()?, r.f64()?);
+    println!("   выход: END, телепорт пилота в ({tx:.1} {ty:.1} {tz:.1}) — рядом с кораблём (z корабля {:.1})", p[2]);
+    loop {
+        let m = ship_msg(&mut w, &mut sw, 1).await?;
+        if m.pilot == -1 && (m.pos[2] - p[2]).abs() < 1e-6 {
+            break;
+        }
+    }
+    e.send(Buf::packet(0x01).string("/ship remove").take()).await?;
+    let hid = ship_msg(&mut w, &mut sw, 2).await?;
+    if hid.id != ship.id {
+        bail!("корабль: HIDE с другим id");
+    }
+    println!("18) корабли: spawn, BOARD/START, POSE→SHOW, отказ → CORRECT, EXIT/END, remove → HIDE — ок");
+    drop(w);
     drop(e);
 
     println!("ВСЁ ОК");

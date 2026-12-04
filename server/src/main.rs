@@ -10,6 +10,7 @@ mod edit;
 mod modules;
 mod perms;
 mod proto;
+mod ships;
 mod space;
 mod world;
 
@@ -84,6 +85,7 @@ struct Shared {
     ticks: AtomicI64,
     motd: String,
     perms: Mutex<perms::Perms>,
+    ships: Mutex<ships::Ships>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -258,7 +260,9 @@ async fn main() -> Result<()> {
         ticks: AtomicI64::new(6000),
         motd,
         perms: Mutex::new(perms::Perms::load()),
+        ships: Mutex::new(ships::Ships::load(vec![dir.clone().into(), format!("{dir}_space").into()])),
     });
+    ships::spawn_ticker(sh.clone());
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
     println!("mc189-server: слушаю {addr}, мир в {dir}");
     modules::init(sh.clone());
@@ -326,6 +330,7 @@ async fn main() -> Result<()> {
 /// Сохранить миры, выключить модули, выйти.
 fn stop(sh: &Shared) -> ! {
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
+    sh.ships.lock().unwrap().save_all();
     println!("остановка: сохранено чанков {c}");
     modules::shutdown();
     std::process::exit(0);
@@ -607,6 +612,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         bar_y: i32::MIN,
         edit: edit::Session::default(),
         name: name.clone(),
+        ship: None,
     };
     let res = conn.play(&mut rd, name.clone(), uuid).await;
     conn.leave(&name, &uuid);
@@ -654,6 +660,8 @@ struct Conn {
     /// редактор мира: выделение, буфер, отмена
     edit: edit::Session,
     name: String,
+    /// id корабля, которым я управляю (ships.rs)
+    ship: Option<i32>,
 }
 
 impl Conn {
@@ -776,6 +784,7 @@ impl Conn {
         self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
         self.msg("§7Команды: /help");
         modules::join(self.eid);
+        self.ship_sync(None);
 
         // keep-alive
         {
@@ -800,6 +809,7 @@ impl Conn {
             let mut r = Reader::new(&body);
             let id = r.varint()?;
             self.on_packet(id, &mut r)?;
+            self.ship_tick();
         }
     }
 
@@ -821,6 +831,8 @@ impl Conn {
     }
 
     fn leave(&self, name: &str, uuid: &[u8; 16]) {
+        self.sh.ship_release(self.eid, "", false);
+        self.sh.ships.lock().unwrap().pending_tp.remove(&self.eid);
         let removed = self.sh.players.lock().unwrap().remove(&self.eid).is_some();
         if removed {
             modules::quit(self.eid);
@@ -1137,6 +1149,8 @@ impl Conn {
         if nw == self.wid {
             return self.msg("§7Ты уже здесь");
         }
+        self.ship_drop();
+        let old_wid = self.wid;
         let me = self.eid;
         let old: Vec<i32> = {
             let ps = self.sh.players.lock().unwrap();
@@ -1189,6 +1203,7 @@ impl Conn {
                 }
             }
         }
+        self.ship_sync(Some(old_wid));
         self.msg(if nw == SPACE { "§bКосмос. Назад — /earth" } else { "§aЗемля. В космос — /space" });
     }
 
@@ -1274,6 +1289,7 @@ impl Conn {
             "gm" | "gamemode" => Some("gamemode"),
             "y" | "bench" | "tp" => Some("tp"),
             "save" => Some("save"),
+            "ship" => Some("ship"),
             "op" | "deop" | "ops" => Some("op"),
             "group" | "perm" => Some("group"),
             _ => None,
@@ -1283,7 +1299,11 @@ impl Conn {
                 return self.msg(&format!("§cНет прав (нужно: {p})"));
             }
         }
+        if matches!(first, "y" | "bench" | "tp" | "spawn") {
+            self.ship_drop();
+        }
         match first {
+            "ship" => self.ship_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
                     let on = first == "op";
@@ -1305,7 +1325,7 @@ impl Conn {
             }
             "help" => {
                 let mut cmds = vec!["/spawn", "/list"];
-                for (p, c) in [("world", "/space, /earth"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"),
+                for (p, c) in [("world", "/space, /earth"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|list|tp"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -1650,6 +1670,7 @@ impl Conn {
                         }
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
+                    "MC189|ShipC" => self.on_ship_packet(r.rest())?,
                     "MC189|Ack" => {
                         let w = r.i32()?;
                         if self.pending_y.is_none() {

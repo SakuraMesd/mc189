@@ -46,7 +46,9 @@ public class HookTransformer implements IClassTransformer {
         boolean skins = "bdc".equals(transformedName);
         boolean bakery = "bot".equals(transformedName);
         boolean font = "avn".equals(transformedName);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !font) return bytes;
+        boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
+                || "bew".equals(transformedName) || "avo".equals(transformedName);
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !font && !shipCls) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -59,6 +61,8 @@ public class HookTransformer implements IClassTransformer {
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
             if (font) changed |= patchFont(cn);
+            if (shipCls) changed |= patchShips(cn);
+            if (mc) changed |= patchShipClicks(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -234,6 +238,100 @@ public class HookTransformer implements IClassTransformer {
             }
         }
         return injectedBakery;
+    }
+
+
+    /** какие вставки кораблей сделаны (имя → да); ждём 8: отрисовка, камера, рука, прицел-под-курсором, мышь, тик, HUD, ПКМ+ЛКМ */
+    static final Map<String, Boolean> injectedShips = new ConcurrentHashMap<String, Boolean>();
+
+    /** Вставка «if (Ships.x(...)) return;» в начало метода; args — загрузки аргументов, desc — описание хука (boolean). */
+    private static void guard(MethodNode m, String cls, String hook, String hookDesc, InsnList args, Object[] locals) {
+        LabelNode go = new LabelNode();
+        InsnList l = new InsnList();
+        l.add(args);
+        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/" + cls, hook, hookDesc, false));
+        l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+        l.add(new InsnNode(Opcodes.RETURN));
+        l.add(go);
+        l.add(new FrameNode(Opcodes.F_NEW, locals.length, locals, 0, new Object[0]));
+        m.instructions.insert(l);
+    }
+
+    /**
+     * Корабли: RenderGlobal.renderEntities (в конце — Ships.render), EntityRenderer.orientCamera f(F)V / renderHand b(FI)V /
+     * getMouseOver a(F)V, Entity.setAngles c(FF)V, EntityPlayerSP.onUpdate t_()V, GuiIngame.showCrosshair b()Z.
+     */
+    private boolean patchShips(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if ((m.access & Opcodes.ACC_STATIC) != 0) continue;
+            if (cn.name.equals("bfr") && m.name.equals("a") && m.desc.equals("(Lpk;Lbia;F)V")) {
+                for (AbstractInsnNode in : m.instructions.toArray()) {
+                    if (in.getOpcode() != Opcodes.RETURN) continue;
+                    InsnList l = new InsnList();
+                    l.add(new VarInsnNode(Opcodes.FLOAD, 3));
+                    l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Ships", "render", "(F)V", false));
+                    m.instructions.insertBefore(in, l);
+                }
+                injectedShips.put("render", true);
+                changed = true;
+            } else if (cn.name.equals("bfk") && m.name.equals("f") && m.desc.equals("(F)V")) {
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                guard(m, "Ships", "orient", "(F)Z", a, new Object[] {cn.name, Opcodes.FLOAT});
+                injectedShips.put("orient", true);
+                changed = true;
+            } else if (cn.name.equals("bfk") && m.name.equals("b") && m.desc.equals("(FI)V")) {
+                guard(m, "Ships", "noHand", "()Z", new InsnList(), new Object[] {cn.name, Opcodes.FLOAT, Opcodes.INTEGER});
+                injectedShips.put("hand", true);
+                changed = true;
+            } else if (cn.name.equals("bfk") && m.name.equals("a") && m.desc.equals("(F)V")) {
+                guard(m, "Ships", "noPick", "()Z", new InsnList(), new Object[] {cn.name, Opcodes.FLOAT});
+                injectedShips.put("pick", true);
+                changed = true;
+            } else if (cn.name.equals("pk") && m.name.equals("c") && m.desc.equals("(FF)V")) {
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                a.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                a.add(new VarInsnNode(Opcodes.FLOAD, 2));
+                guard(m, "Ships", "angles", "(Ljava/lang/Object;FF)Z", a, new Object[] {cn.name, Opcodes.FLOAT, Opcodes.FLOAT});
+                injectedShips.put("angles", true);
+                changed = true;
+            } else if (cn.name.equals("bew") && m.name.equals("t_") && m.desc.equals("()V")) {
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                guard(m, "Ships", "playerTick", "(Ljava/lang/Object;)Z", a, new Object[] {cn.name});
+                injectedShips.put("tick", true);
+                changed = true;
+            } else if (cn.name.equals("avo") && m.name.equals("b") && m.desc.equals("()Z")) {
+                LabelNode go = new LabelNode();
+                InsnList l = new InsnList();
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Ships", "crosshair", "()Z", false));
+                l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+                l.add(new InsnNode(Opcodes.ICONST_0));
+                l.add(new InsnNode(Opcodes.IRETURN));
+                l.add(go);
+                l.add(new FrameNode(Opcodes.F_NEW, 1, new Object[] {cn.name}, 0, new Object[0]));
+                m.instructions.insert(l);
+                injectedShips.put("hud", true);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /** Minecraft.clickMouse aw()V (ЛКМ) и rightClickMouse ax()V (ПКМ): корабль съедает клик. */
+    private boolean patchShipClicks(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if ((m.access & Opcodes.ACC_STATIC) != 0 || !m.desc.equals("()V")) continue;
+            boolean left = m.name.equals("aw"), right = m.name.equals("ax");
+            if (!left && !right) continue;
+            guard(m, "Ships", left ? "leftClick" : "rightClick", "()Z", new InsnList(), new Object[] {cn.name});
+            injectedShips.put(left ? "left" : "right", true);
+            changed = true;
+        }
+        return changed;
     }
 
     /** WorldProvider.getCloudHeight()F: облака на настоящей высоте. */

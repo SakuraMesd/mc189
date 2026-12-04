@@ -192,8 +192,11 @@ public final class Tall {
             mBufReadBytes.invoke(buf, (Object) d);
             if (ch.equals("MC189|Hello")) {
                 sendHi(handler);
+                Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 byte[] skin = Skins.mine();
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
+            } else if (ch.equals("MC189|Ship")) {
+                Ships.onPayload(d);
             } else if (ch.equals("MC189|Skin")) {
                 Skins.onSkin(d);
             } else if (ch.equals("MC189|Win")) {

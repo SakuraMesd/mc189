@@ -1,0 +1,2 @@
+# kind;scale;seat_x,seat_y,seat_z;half_x,half_y,half_z;speed;boost;title  (генерирует tools/bbmodel_to_ship.py)
+corabll;1;0,1.04,-0.18;3.522,1.284,6.613;30;50;Corabll

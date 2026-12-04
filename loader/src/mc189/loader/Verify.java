@@ -129,7 +129,7 @@ final class Verify {
         patched.add("nt");
         patched.add("bcy");
         patched.add("anm");
-        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt"));
+        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk"));
         int verr = 0;
         for (String c : patched) {
             try {
@@ -169,6 +169,7 @@ final class Verify {
         System.out.println("VERIFY: свой шрифт вшит в FontRenderer (методов): " + HookTransformer.injectedFont + " (без OptiFine 2, с ним 3)");
         if (HookTransformer.injectedFont < 2) fail++;
         if (!miss.isEmpty() || !HookTransformer.injectedPayload || !HookTransformer.injectedClouds || HookTransformer.injectedSkins != 3) fail++;
+        fail += ships();
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
@@ -258,6 +259,7 @@ final class Verify {
             System.out.println("VERIFY: модели Blockbench в реестре: " + bbOk + "/" + bbAll + ", четырёхугольников " + quads);
             if (bbOk != bbAll) return 1;
             fontShot(lcl, res);
+            shipShot();
             return ok == all ? 0 : 1;
         } catch (Throwable t) {
             Throwable c = t;
@@ -324,6 +326,144 @@ final class Verify {
             Throwable c = t;
             while (c.getCause() != null) c = c.getCause();
             System.out.println("VERIFY: шрифт — картинку не сделать: " + c);
+        }
+    }
+
+    /** Корабли: вставки в игру, сетка из ресурсов, полёт без GL (разгон, форсаж, стена, крен). */
+    static int ships() {
+        int fail = 0;
+        String[] want = {"render", "orient", "hand", "pick", "angles", "tick", "hud", "left", "right"};
+        StringBuilder miss = new StringBuilder();
+        for (String w : want) if (!HookTransformer.injectedShips.containsKey(w)) miss.append(" ").append(w);
+        System.out.println("VERIFY: корабли, вставки в игру: " + HookTransformer.injectedShips.size() + "/" + want.length
+                + (miss.length() > 0 ? " НЕТ:" + miss : " — отрисовка, камера, рука, мышь, тик, HUD, клики"));
+        if (miss.length() > 0) fail++;
+        try {
+            Ships.Kind k = Ships.kind("corabll");
+            if (k == null || k.triangles() == 0) {
+                System.out.println("VERIFY: корабли — сетка не загрузилась");
+                return fail + 1;
+            }
+            System.out.println("VERIFY: корабль " + k.name + ": треугольников " + k.triangles() + ", клеток корпуса " + k.hull.length / 3
+                    + ", скорость/форсаж " + k.speed + "/" + k.boost + ", радиус " + String.format(java.util.Locale.ROOT, "%.2f", k.radius));
+            if (k.triangles() != 3328) fail++;
+            // полёт без графики: мир — пол на y<0 и стена z>=300
+            Pilot.Collider world = new Pilot.Collider() {
+                public boolean solid(int bx, int by, int bz) {
+                    return by < 0 || bz >= 300;
+                }
+            };
+            Pilot p = new Pilot(1, k, 0, 50, 0, Quat.id());
+            Pilot.Input in = new Pilot.Input();
+            in.fwd = true;
+            for (int i = 0; i < 80; i++) p.tick(in, world);
+            double v1 = p.speed();
+            in.sprint = true;
+            for (int i = 0; i < 80; i++) p.tick(in, world);
+            double v2 = p.speed(), z2 = p.z;
+            System.out.println("VERIFY: полёт: W 4 с → " + String.format(java.util.Locale.ROOT, "%.1f", v1) + " б/с (цель 30), Ctrl+W ещё 4 с → "
+                    + String.format(java.util.Locale.ROOT, "%.1f", v2) + " б/с (цель 50), z " + String.format(java.util.Locale.ROOT, "%.0f", z2));
+            if (Math.abs(v1 - 30) > 0.5 || Math.abs(v2 - 50) > 0.5) fail++;
+            for (int i = 0; i < 200; i++) p.tick(in, world);
+            double reach = p.z + k.half[2];
+            System.out.println("VERIFY: полёт: стена на z=300 → корабль остановился на z " + String.format(java.util.Locale.ROOT, "%.1f", p.z) + ", скорость "
+                    + String.format(java.util.Locale.ROOT, "%.1f", p.speed()) + (p.z < 300 ? " — не прошёл" : " — ПРОШЁЛ СКВОЗЬ СТЕНУ"));
+            if (p.z >= 300 || !(p.z > 250)) fail++;
+            Pilot r = new Pilot(2, k, 0, 50, 0, Quat.id());
+            Pilot.Input ri = new Pilot.Input();
+            ri.right = true;
+            for (int i = 0; i < 20; i++) r.tick(ri, world); // 1 с крена вправо
+            double[] up = Quat.rotate(r.q, 0, 1, 0);
+            double roll = Math.toDegrees(Math.atan2(up[0], up[1]));
+            System.out.println("VERIFY: полёт: D 1 с → крен " + String.format(java.util.Locale.ROOT, "%.0f", Math.abs(roll)) + "° (до 120°/с с разгоном 480°/с²)");
+            if (Math.abs(roll) < 90 || Math.abs(roll) > 125) fail++;
+            Pilot m = new Pilot(3, k, 0, 50, 0, Quat.id());
+            for (int i = 0; i < 60; i++) {
+                m.mouse(2, 0); // мышь вправо — прицел до предела 35°, нос идёт к нему
+                m.tick(new Pilot.Input(), world);
+            }
+            double[] nose = Quat.rotate(m.q, 0, 0, 1);
+            System.out.println("VERIFY: полёт: мышь вправо 3 с → нос повернул на " + String.format(java.util.Locale.ROOT, "%.0f", Math.toDegrees(Math.atan2(-nose[0], nose[2])))
+                    + "° вправо, прицел " + String.format(java.util.Locale.ROOT, "%.1f", m.offYaw) + "°");
+            if (!(nose[0] < -0.2)) fail++; // вправо = −X корабля
+            // камера: матрица вида, которую ставит orientCamera, переводит нос корабля в −Z, верх корабля в +Y, левый борт в −X (игра смотрит по −Z)
+            double[] vq = Quat.norm(new double[] {0.3, -0.5, 0.2, 0.8});
+            java.nio.FloatBuffer mb = org.lwjgl.BufferUtils.createFloatBuffer(16);
+            Quat.matrix(Quat.conj(Quat.rot(vq, 1, 180)), mb);
+            double[][] dirs = {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}};
+            double[][] want2 = {{0, 0, -1}, {0, 1, 0}, {-1, 0, 0}};
+            double err = 0;
+            for (int i = 0; i < 3; i++) {
+                double[] w = Quat.rotate(vq, dirs[i][0], dirs[i][1], dirs[i][2]);
+                for (int r2 = 0; r2 < 3; r2++) {
+                    double c = mb.get(r2) * w[0] + mb.get(4 + r2) * w[1] + mb.get(8 + r2) * w[2]; // столбцы GL
+                    err = Math.max(err, Math.abs(c - want2[i][r2]));
+                }
+            }
+            System.out.println("VERIFY: матрица камеры корабля: нос→−Z, верх→+Y, борт→−X, погрешность " + String.format(java.util.Locale.ROOT, "%.1e", err));
+            if (err > 1e-5) fail++;
+            double[] box = {3.522, 1.284, 6.613};
+            double t = Ships.rayBox(0, 50, -20, 0, 0, 1, new double[] {0, 50, 0}, Quat.id(), box);
+            System.out.println("VERIFY: луч в коробку корабля: вход на " + String.format(java.util.Locale.ROOT, "%.2f", t) + " (ждём 13.39)");
+            if (Math.abs(t - 13.387) > 0.01 || Ships.rayBox(0, 60, -20, 0, 0, 1, new double[] {0, 50, 0}, Quat.id(), box) >= 0) fail++;
+        } catch (Throwable t) {
+            fail++;
+            System.out.println("VERIFY: корабли — ошибка: " + t);
+            t.printStackTrace(System.out);
+        }
+        return fail;
+    }
+
+    /** Корабль настоящей отрисовкой (Ships.buildGl + setup) в невидимый GL-контекст → game/ship-test.png: вид сзади-сбоку и спереди-сверху. */
+    static void shipShot() {
+        try {
+            int W = 1000, H = 500;
+            new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 24, 0), null).makeCurrent();
+            Ships.Kind k = Ships.kind("corabll");
+            org.lwjgl.opengl.GL11 gl = null;
+            org.lwjgl.opengl.GL11.glClearColor(0.45f, 0.62f, 0.85f, 1f);
+            org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
+            float[][] views = {{150f, -22f}, {-35f, 38f}};
+            for (int v = 0; v < 2; v++) {
+                org.lwjgl.opengl.GL11.glViewport(v * W / 2, 0, W / 2, H);
+                org.lwjgl.opengl.GL11.glMatrixMode(org.lwjgl.opengl.GL11.GL_PROJECTION);
+                org.lwjgl.opengl.GL11.glLoadIdentity();
+                double n = 0.1, tn = Math.tan(Math.toRadians(25)) * n, asp = (W / 2.0) / H;
+                org.lwjgl.opengl.GL11.glFrustum(-tn * asp, tn * asp, -tn, tn, n, 200);
+                org.lwjgl.opengl.GL11.glMatrixMode(org.lwjgl.opengl.GL11.GL_MODELVIEW);
+                org.lwjgl.opengl.GL11.glLoadIdentity();
+                org.lwjgl.opengl.GL11.glPushAttrib(org.lwjgl.opengl.GL11.GL_ALL_ATTRIB_BITS);
+                Ships.setup();
+                org.lwjgl.opengl.GL11.glTranslatef(0, 0, -26f);
+                org.lwjgl.opengl.GL11.glRotatef(views[v][1], 1, 0, 0);
+                org.lwjgl.opengl.GL11.glRotatef(views[v][0], 0, 1, 0);
+                Ships.LIGHT.clear();
+                Ships.LIGHT.put(0.35f).put(0.85f).put(0.4f).put(0f).flip();
+                org.lwjgl.opengl.GL11.glLight(org.lwjgl.opengl.GL11.GL_LIGHT0, org.lwjgl.opengl.GL11.GL_POSITION, Ships.LIGHT);
+                if (k.list < 0 && !Ships.buildGl(k)) throw new IllegalStateException("не собрался display list");
+                org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, k.tex);
+                org.lwjgl.opengl.GL11.glCallList(k.list);
+                org.lwjgl.opengl.GL11.glPopAttrib();
+            }
+            java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            long nonBg = 0;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    int o = ((H - 1 - y) * W + x) * 4;
+                    int rgb = (buf.get(o) & 255) << 16 | (buf.get(o + 1) & 255) << 8 | (buf.get(o + 2) & 255);
+                    img.setRGB(x, y, rgb);
+                    if (Math.abs((rgb >> 16 & 255) - 115) + Math.abs((rgb >> 8 & 255) - 158) + Math.abs((rgb & 255) - 217) > 30) nonBg++;
+                }
+            java.io.File out = new java.io.File(net.minecraft.launchwrapper.Launch.minecraftHome, "ship-test.png");
+            javax.imageio.ImageIO.write(img, "png", out);
+            System.out.println("VERIFY: корабль нарисован настоящей отрисовкой игры → " + out + ", пикселей корабля " + nonBg);
+        } catch (Throwable t) {
+            Throwable c = t;
+            while (c.getCause() != null) c = c.getCause();
+            System.out.println("VERIFY: корабль — картинку не сделать: " + c);
+            c.printStackTrace(System.out);
         }
     }
 }

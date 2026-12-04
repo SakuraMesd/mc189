@@ -12,6 +12,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("gamemode", "/gm"),
     ("tp", "/tp, /y, /bench"),
     ("save", "/save"),
+    ("ship", "/ship — корабли: spawn, remove, list, tp"),
     ("op", "/op, /deop"),
     ("group", "/group — группы и права"),
     ("edit", "редактор мира: //wand, //set, //copy, //paste…"),
