@@ -16,6 +16,25 @@ pub enum Kind {
     Gate,
     /// люк: meta = стена (0 север, 1 юг, 2 запад, 3 восток) | 4 открыт | 8 верхняя половинка
     Trapdoor,
+    /// дверь (класс BlockDoor игры), нижняя половинка: meta = (направление взгляда + 1) & 3 (0 юг, 1 запад, 2 север, 3 восток) | 4 открыта;
+    /// верхняя: 8 | 1 петли справа | 2 запитана
+    Door,
+    /// кнопка (BlockButton): meta = грань 0 вниз, 1 восток, 2 запад, 3 юг, 4 север, 5 вверх | 8 нажата
+    Button,
+    /// нажимная плита, ковёр, свеча и прочий декор с фиксированной формой: meta всегда 0, непрозрачными не бывают
+    Flat,
+    /// факел (BlockTorch игры): meta 5 стоит, 1 восток, 2 запад, 3 юг, 4 север — как кнопка, но «вниз» (потолок) не бывает
+    Torch,
+    /// шесть направлений (стержень, ловец молний, друзы): meta = индекс EnumFacing (0 вниз, 1 вверх, 2 север, 3 юг, 4 запад, 5 восток) = грань клика
+    Dir,
+    /// то же, но лицом к игроку по сторонам света (станок каменщика): meta 2 север, 3 юг, 4 запад, 5 восток
+    DirH,
+    /// фонарь: meta 0 висит (клик по нижней грани), 1 стоит
+    Lantern,
+    /// веер коралла: meta 1 на полу, 2..5 на стене (в какую сторону смотрит)
+    Fan,
+    /// двухэтажное растение: meta 0 нижняя, 8 верхняя (ставится и ломается парой, как дверь)
+    Tall,
 }
 
 #[derive(Clone, Copy)]
@@ -45,9 +64,19 @@ fn table() -> &'static [Option<Def>; 4096] {
                 "fence" | "wall" | "pane" => Kind::Fence,
                 "gate" => Kind::Gate,
                 "trapdoor" => Kind::Trapdoor,
+                "door" => Kind::Door,
+                "button" => Kind::Button,
+                "plate" | "carpet" | "decor" => Kind::Flat,
+                "torch" => Kind::Torch,
+                "dir" => Kind::Dir,
+                "dirh" => Kind::DirH,
+                "lantern" => Kind::Lantern,
+                "fan" => Kind::Fan,
+                "tall" => Kind::Tall,
+                "chain" => Kind::Pillar, // цепь: ось по грани, как у столба (meta 0 y, 1 x, 2 z), но с вырезами
                 _ => Kind::Cube,
             };
-            let solid = p.get(6).map_or(true, |l| *l == "solid");
+            let solid = p.get(6).map_or(true, |l| *l == "solid") && p.get(5).copied() != Some("chain");
             if id < 4096 {
                 t[id] = Some(Def { kind, opaque: solid && matches!(kind, Kind::Cube | Kind::Pillar | Kind::Facing) });
             }
@@ -103,6 +132,8 @@ pub fn horizontal(yaw: f32) -> u16 {
 pub fn toggle_meta(kind: Kind, meta: u16, yaw: f32) -> Option<u16> {
     match kind {
         Kind::Trapdoor => Some(meta ^ 4),
+        // дверь: открывается нижняя половинка (верхняя берёт открытость у неё), у верхней 4 — не «открыта»
+        Kind::Door if meta & 8 == 0 => Some(meta ^ 4),
         Kind::Gate => {
             if meta & 4 != 0 {
                 Some(meta & !4)
@@ -114,6 +145,43 @@ pub fn toggle_meta(kind: Kind, meta: u16, yaw: f32) -> Option<u16> {
         }
         _ => None,
     }
+}
+
+/// Нажатая кнопка: meta с битом 8; сколько тиков держится (20 у камня, 30 у дерева — как BlockButton игры).
+pub fn press_meta(meta: u16) -> Option<u16> {
+    (meta & 8 == 0).then_some(meta | 8)
+}
+
+/// Смещение (dx, dz) по направлению игры: 0 юг (+z), 1 запад (−x), 2 север (−z), 3 восток (+x). «Справа» от взгляда look — step(look + 1), «слева» — step(look + 3).
+pub fn step(dir: u16) -> (i32, i32) {
+    [(0, 1), (-1, 0), (0, -1), (1, 0)][(dir & 3) as usize]
+}
+
+/// Петли справа? Как ItemDoor.placeDoor игры: «левый» сосед — по rotateYCCW, «правый» — по rotateY от направления взгляда.
+/// Аргументы: сколько из двух клеток слева/справа (на уровне двери и выше) — полные блоки; есть ли слева/справа половинка двери.
+pub fn hinge_right(left_solid: u8, right_solid: u8, left_door: bool, right_door: bool) -> bool {
+    (left_door && !right_door) || right_solid > left_solid
+}
+
+/// meta нижней половинки двери по направлению взгляда (0 юг, 1 запад, 2 север, 3 восток).
+pub fn door_lower(look: u16) -> u16 {
+    (look + 1) & 3
+}
+
+/// Поворот на 90° по часовой (вид сверху) meta направленного блока (индекс EnumFacing): север 2 → восток 5 → юг 3 → запад 4; вверх/вниз не меняются.
+pub fn rotate_dir(m: u16) -> u16 {
+    match m {
+        2 => 5,
+        5 => 3,
+        3 => 4,
+        4 => 2,
+        x => x,
+    }
+}
+
+/// meta верхней половинки двери.
+pub fn door_upper(hinge_right: bool) -> u16 {
+    8 | hinge_right as u16
 }
 
 /// meta нового блока: грань, по которой кликнули (0 низ, 1 верх, 2 север, 3 юг, 4 запад, 5 восток),
@@ -128,6 +196,17 @@ pub fn place_meta(kind: Kind, face: u8, hit_y: f32, yaw: f32) -> u16 {
         },
         Kind::Facing => (horizontal(yaw) + 2) & 3, // лицом к игроку
         Kind::Slab => top as u16,
+        Kind::Door => door_lower(horizontal(yaw)),
+        // факел: от грани клика наружу (низ — на пол), как у кнопки
+        Kind::Torch => [5u16, 5, 4, 3, 2, 1][(face as usize).min(5)],
+        Kind::Dir => face.min(5) as u16,
+        // лицом к игроку: смотрит в сторону, противоположную взгляду (взгляд юг 0 → север 2, запад 1 → восток 5, север 2 → юг 3, восток 3 → запад 4)
+        Kind::DirH => [2u16, 5, 3, 4][horizontal(yaw) as usize],
+        Kind::Lantern => (face != 0) as u16,
+        Kind::Fan => if face == 0 { 1 } else { face.min(5) as u16 },
+        Kind::Tall => 0,
+        // кнопка смотрит наружу от грани, по которой кликнули: низ 0 (потолок), север 4, юг 3, запад 2, восток 1, верх 5 (пол)
+        Kind::Button => [0u16, 5, 4, 3, 2, 1][(face as usize).min(5)],
         // калитка смотрит туда же, куда игрок (как onBlockPlaced игры)
         Kind::Gate => horizontal(yaw),
         // люк: грань, по которой кликнули (север 0, юг 1, запад 2, восток 3), верх — если клик выше середины
@@ -192,5 +271,73 @@ mod tests {
         assert_eq!(toggle_meta(Kind::Gate, 2 | 8, 180.0), Some(4 | 2 | 8));
         assert_eq!(toggle_meta(Kind::Gate, 4 | 1, 0.0), Some(1));
         assert_eq!(toggle_meta(Kind::Cube, 0, 0.0), None);
+    }
+
+    #[test]
+    fn doors_buttons_plates() {
+        // дверь: взгляд на юг (0) → meta нижней 1; запад 1 → 2; север 2 → 3; восток 3 → 0
+        assert_eq!(place_meta(Kind::Door, 1, 0.0, 0.0), 1);
+        assert_eq!(place_meta(Kind::Door, 1, 0.0, 90.0), 2);
+        assert_eq!(place_meta(Kind::Door, 1, 0.0, 180.0), 3);
+        assert_eq!(place_meta(Kind::Door, 1, 0.0, -90.0), 0);
+        assert_eq!(toggle_meta(Kind::Door, 2, 0.0), Some(2 | 4));
+        assert_eq!(toggle_meta(Kind::Door, 2 | 4, 0.0), Some(2));
+        assert_eq!(toggle_meta(Kind::Door, 8 | 1, 0.0), None); // верхняя половинка сама не открывается
+        assert_eq!(door_upper(false), 8);
+        assert_eq!(door_upper(true), 9);
+        // петли: справа больше стены — петли справа; рядом дверь слева, справа нет — тоже справа (двойная дверь)
+        assert!(!hinge_right(0, 0, false, false));
+        assert!(hinge_right(1, 2, false, false));
+        assert!(!hinge_right(2, 1, false, false));
+        assert!(hinge_right(0, 0, true, false));
+        assert!(!hinge_right(0, 0, true, true));
+        // шаги: юг +z, запад −x, север −z, восток +x
+        assert_eq!(step(0), (0, 1));
+        assert_eq!(step(3), (1, 0));
+        // кнопка: по грани клика
+        assert_eq!(place_meta(Kind::Button, 0, 0.5, 0.0), 0);
+        assert_eq!(place_meta(Kind::Button, 1, 0.5, 0.0), 5);
+        assert_eq!(place_meta(Kind::Button, 2, 0.5, 0.0), 4);
+        assert_eq!(place_meta(Kind::Button, 3, 0.5, 0.0), 3);
+        assert_eq!(place_meta(Kind::Button, 4, 0.5, 0.0), 2);
+        assert_eq!(place_meta(Kind::Button, 5, 0.5, 0.0), 1);
+        assert_eq!(press_meta(4), Some(12));
+        assert_eq!(press_meta(12), None);
+        // плита и ковёр — всегда 0
+        assert_eq!(place_meta(Kind::Flat, 1, 0.5, 90.0), 0);
+    }
+
+    #[test]
+    fn torches_dirs_tall() {
+        // факел: пол 5, север 4, юг 3, запад 2, восток 1; по нижней грани — на пол
+        assert_eq!(place_meta(Kind::Torch, 1, 0.5, 0.0), 5);
+        assert_eq!(place_meta(Kind::Torch, 2, 0.5, 0.0), 4);
+        assert_eq!(place_meta(Kind::Torch, 3, 0.5, 0.0), 3);
+        assert_eq!(place_meta(Kind::Torch, 4, 0.5, 0.0), 2);
+        assert_eq!(place_meta(Kind::Torch, 5, 0.5, 0.0), 1);
+        assert_eq!(place_meta(Kind::Torch, 0, 0.5, 0.0), 5);
+        // шесть направлений: meta = грань клика
+        for f in 0..6u8 {
+            assert_eq!(place_meta(Kind::Dir, f, 0.5, 0.0), f as u16);
+        }
+        // фонарь: висит только под блоком
+        assert_eq!(place_meta(Kind::Lantern, 0, 0.5, 0.0), 0);
+        assert_eq!(place_meta(Kind::Lantern, 1, 0.5, 0.0), 1);
+        assert_eq!(place_meta(Kind::Lantern, 3, 0.5, 0.0), 1);
+        // веер: на пол или к стене
+        assert_eq!(place_meta(Kind::Fan, 0, 0.5, 0.0), 1);
+        assert_eq!(place_meta(Kind::Fan, 1, 0.5, 0.0), 1);
+        assert_eq!(place_meta(Kind::Fan, 4, 0.5, 0.0), 4);
+        // лицом к игроку: смотрит на юг (0) — блок «север» (2); на запад (90) — «восток» (5)
+        assert_eq!(place_meta(Kind::DirH, 1, 0.0, 0.0), 2);
+        assert_eq!(place_meta(Kind::DirH, 1, 0.0, 90.0), 5);
+        assert_eq!(place_meta(Kind::DirH, 1, 0.0, 180.0), 3);
+        assert_eq!(place_meta(Kind::DirH, 1, 0.0, -90.0), 4);
+        assert_eq!(place_meta(Kind::Tall, 1, 0.5, 0.0), 0);
+        assert_eq!(rotate_dir(2), 5);
+        assert_eq!(rotate_dir(5), 3);
+        assert_eq!(rotate_dir(3), 4);
+        assert_eq!(rotate_dir(4), 2);
+        assert_eq!(rotate_dir(1), 1);
     }
 }

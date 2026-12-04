@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/template_lightning_rod",
+ "textures": {
+  "texture": "block/weathered_lightning_rod"
+ }
+}

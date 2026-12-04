@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/brain_coral_fan"
+  },
+  "facing=up": {
+   "model": "m/brain_coral_fan"
+  },
+  "facing=north": {
+   "model": "m/brain_coral_wall_fan"
+  },
+  "facing=south": {
+   "model": "m/brain_coral_wall_fan",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/brain_coral_wall_fan",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/brain_coral_wall_fan",
+   "y": 90
+  }
+ }
+}

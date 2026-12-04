@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/carpet",
+ "textures": {
+  "wool": "block/moss_block"
+ }
+}

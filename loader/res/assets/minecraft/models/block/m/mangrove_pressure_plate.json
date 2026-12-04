@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/pressure_plate_up",
+ "textures": {
+  "texture": "block/mangrove_planks"
+ }
+}

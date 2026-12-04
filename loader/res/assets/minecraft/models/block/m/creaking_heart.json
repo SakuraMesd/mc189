@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/cube_column",
+ "textures": {
+  "end": "block/creaking_heart_top",
+  "side": "block/creaking_heart"
+ }
+}

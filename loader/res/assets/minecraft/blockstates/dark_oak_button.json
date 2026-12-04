@@ -1,0 +1,66 @@
+{
+ "variants": {
+  "facing=down,powered=false": {
+   "model": "m/dark_oak_button",
+   "x": 180,
+   "y": 180
+  },
+  "facing=down,powered=true": {
+   "model": "m/dark_oak_button_pressed",
+   "x": 180,
+   "y": 180
+  },
+  "facing=up,powered=false": {
+   "model": "m/dark_oak_button"
+  },
+  "facing=up,powered=true": {
+   "model": "m/dark_oak_button_pressed"
+  },
+  "facing=east,powered=false": {
+   "model": "m/dark_oak_button",
+   "x": 90,
+   "y": 90,
+   "uvlock": true
+  },
+  "facing=east,powered=true": {
+   "model": "m/dark_oak_button_pressed",
+   "x": 90,
+   "y": 90,
+   "uvlock": true
+  },
+  "facing=north,powered=false": {
+   "model": "m/dark_oak_button",
+   "x": 90,
+   "uvlock": true
+  },
+  "facing=north,powered=true": {
+   "model": "m/dark_oak_button_pressed",
+   "x": 90,
+   "uvlock": true
+  },
+  "facing=south,powered=false": {
+   "model": "m/dark_oak_button",
+   "x": 90,
+   "y": 180,
+   "uvlock": true
+  },
+  "facing=south,powered=true": {
+   "model": "m/dark_oak_button_pressed",
+   "x": 90,
+   "y": 180,
+   "uvlock": true
+  },
+  "facing=west,powered=false": {
+   "model": "m/dark_oak_button",
+   "x": 90,
+   "y": 270,
+   "uvlock": true
+  },
+  "facing=west,powered=true": {
+   "model": "m/dark_oak_button_pressed",
+   "x": 90,
+   "y": 270,
+   "uvlock": true
+  }
+ }
+}

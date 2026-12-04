@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/template_chorus_flower",
+ "textures": {
+  "texture": "block/chorus_flower_dead"
+ }
+}

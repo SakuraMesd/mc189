@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/dried_ghast_hydration_0"
+  },
+  "facing=up": {
+   "model": "m/dried_ghast_hydration_0"
+  },
+  "facing=north": {
+   "model": "m/dried_ghast_hydration_0"
+  },
+  "facing=south": {
+   "model": "m/dried_ghast_hydration_0",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/dried_ghast_hydration_0",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/dried_ghast_hydration_0",
+   "y": 90
+  }
+ }
+}

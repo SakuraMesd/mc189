@@ -83,6 +83,16 @@ pub fn rotate_state(b: BlockState) -> BlockState {
         (m & 12) | ((m + 1) & 3) // юг → запад → север → восток
     } else if kind == Some(blocks::Kind::Trapdoor) {
         (m & 12) | [3u16, 2, 0, 1][(m & 3) as usize] // север → восток → юг → запад
+    } else if kind == Some(blocks::Kind::Door) {
+        if m & 8 != 0 { m } else { (m & 4) | ((m + 1) & 3) } // нижняя: юг → запад → север → восток; верхняя (петли) не меняется
+    } else if matches!(kind, Some(blocks::Kind::Dir | blocks::Kind::DirH | blocks::Kind::Fan)) {
+        blocks::rotate_dir(m)
+    } else if kind == Some(blocks::Kind::Torch) {
+        // как у кнопки на стене: север 4 → восток 1 → юг 3 → запад 2 → север; стоящий (5) не меняется
+        match m { 4 => 1, 1 => 3, 3 => 2, 2 => 4, x => x }
+    } else if kind == Some(blocks::Kind::Button) {
+        // стены: север 4 → восток 1 → юг 3 → запад 2 → север; пол/потолок и бит «нажата» (8) не меняются
+        (m & 8) | match m & 7 { 4 => 1, 1 => 3, 3 => 2, 2 => 4, x => x }
     } else if id == 17 || id == 162 {
         match m & 12 { 4 => (m & 3) | 8, 8 => (m & 3) | 4, _ => m }
     } else if id == 155 {

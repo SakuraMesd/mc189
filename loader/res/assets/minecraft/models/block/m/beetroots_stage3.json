@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/crop",
+ "textures": {
+  "crop": "block/beetroots_stage3"
+ }
+}

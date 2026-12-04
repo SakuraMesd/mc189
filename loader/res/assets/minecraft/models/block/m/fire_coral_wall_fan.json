@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/coral_wall_fan",
+ "textures": {
+  "fan": "block/fire_coral_fan"
+ }
+}

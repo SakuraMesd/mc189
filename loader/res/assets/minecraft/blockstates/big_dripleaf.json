@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/big_dripleaf"
+  },
+  "facing=up": {
+   "model": "m/big_dripleaf"
+  },
+  "facing=north": {
+   "model": "m/big_dripleaf"
+  },
+  "facing=south": {
+   "model": "m/big_dripleaf",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/big_dripleaf",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/big_dripleaf",
+   "y": 90
+  }
+ }
+}

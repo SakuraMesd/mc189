@@ -1,0 +1,21 @@
+{
+ "variants": {
+  "normal": [
+   {
+    "model": "m/dead_sea_pickle"
+   },
+   {
+    "model": "m/dead_sea_pickle",
+    "y": 90
+   },
+   {
+    "model": "m/dead_sea_pickle",
+    "y": 180
+   },
+   {
+    "model": "m/dead_sea_pickle",
+    "y": 270
+   }
+  ]
+ }
+}

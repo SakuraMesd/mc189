@@ -1,6 +1,6 @@
 """
 Блоки из свежей версии Minecraft в наш 1.8.9: кубы, столбы (брёвна), ступеньки, полублоки, растения-кресты,
-заборы, стены, панели/решётки, калитки, люки.
+заборы, стены, панели/решётки, калитки, люки, двери, кнопки, нажимные плиты, ковры.
 
   python loader/tools/make_modern_blocks.py            # скачает client.jar версии MODERN (в кэш) и пересоберёт
   python loader/tools/make_modern_blocks.py --report   # только показать, что попадёт и что нет
@@ -13,8 +13,10 @@
   - текстуры НЕ кладёт: их достаёт из client.jar сам лаунчер у игрока (textures/block/*) — файлы Mojang мы не раздаём.
 
 Формат строки mc189_blocks.txt: id;имя;название;свет;металл;вид;слой;цвет;материал
-  вид: cube | pillar | facing | slab | stairs | plant | fence | wall | pane | gate | trapdoor   слой: solid | cutout | translucent
+  вид: cube | pillar | facing | slab | stairs | plant | fence | wall | pane | gate | trapdoor | door | button | plate | carpet |
+       torch | dir | dirh | lantern | fan | chain | decor | tall   слой: solid | cutout | translucent
   цвет: оттенок RGB hex для серых текстур (листва, трава) или пусто   материал: rock | wood | metal | leaves | plant | glass | ground | cloth
+  10-е поле (необязательное): рамки по meta «meta:x1,y1,z1,x2,y2,z2|meta:…» в шестнадцатых (форма и коллизия блоков с вырезами).
 """
 import copy
 import hashlib
@@ -57,7 +59,7 @@ oak_slab spruce_slab birch_slab jungle_slab acacia_slab dark_oak_slab red_sandst
 short_grass fern sugar_cane cactus
 """.split())
 for c in "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black".split():
-    EXISTED |= {c + "_wool", c + "_stained_glass", c + "_terracotta"}
+    EXISTED |= {c + "_wool", c + "_stained_glass", c + "_terracotta", c + "_carpet"}  # цветные ковры в 1.8.9 — один блок carpet с meta
 
 # служебные и «живые» блоки — у нас они были бы просто кубами без смысла
 SKIP_PREFIX = ("waxed_", "infested_", "potted_", "test_")
@@ -67,7 +69,12 @@ spawner trial_spawner vault test_instance_block reinforced_deepslate
 """.split())
 
 LIGHT = {"ochre_froglight": 15, "verdant_froglight": 15, "pearlescent_froglight": 15, "shroomlight": 15,
-         "crying_obsidian": 10, "magma_block": 3, "firefly_bush": 2, "open_eyeblossom": 0}
+         "crying_obsidian": 10, "magma_block": 3, "firefly_bush": 2, "open_eyeblossom": 0,
+         "copper_torch": 14, "soul_torch": 10, "end_rod": 14, "lantern": 15, "soul_lantern": 10,
+         "copper_lantern": 15, "exposed_copper_lantern": 12, "weathered_copper_lantern": 8, "oxidized_copper_lantern": 4,
+         "copper_bulb": 15, "exposed_copper_bulb": 12, "weathered_copper_bulb": 8, "oxidized_copper_bulb": 4,
+         "amethyst_cluster": 5, "large_amethyst_bud": 4, "medium_amethyst_bud": 2, "small_amethyst_bud": 1,
+         "cave_vines": 14, "cave_vines_plant": 14, "respawn_anchor": 15}
 
 WOOD = ("planks", "_log", "_wood", "_stem", "hyphae", "bamboo", "mangrove_roots")
 METAL = ("copper", "iron", "gold", "netherite", "raw_", "chain", "heavy_core", "lodestone")
@@ -75,6 +82,42 @@ GROUND = ("mud", "dirt", "moss_block", "pale_moss_block", "clay", "farmland", "s
           "suspicious", "dripstone_block", "sand")
 # серые текстуры, которые игра красит (как BlockColors новых версий); остальные с tintindex уже цветные
 TINT = {"mangrove_leaves": "92C648", "bush": "91BD59", "tall_grass": "91BD59", "large_fern": "91BD59"}
+
+# в 1.8.9 эти блоки уже есть (двухэтажные растения — блок double_plant с meta) — переносить не надо
+EXISTED |= set("large_fern lilac peony rose_bush wall_torch redstone_wall_torch".split())
+# техника, жидкости, порталы и всё, что в 1.8.9 держится на tile entity или сущности — не переносим (видно в --report)
+SKIP |= set("""water lava bubble_column powder_snow moving_piston end_portal end_gateway conduit seagrass tall_seagrass lava_cauldron
+water_cauldron powder_snow_cauldron decorated_pot copper_golem_statue exposed_copper_golem_statue weathered_copper_golem_statue
+oxidized_copper_golem_statue chest shulker_box heavy_core frosted_ice sculk_sensor calibrated_sculk_sensor sculk_shrieker sculk_catalyst crafter bee_nest beehive
+suspicious_sand suspicious_gravel bell barrel lectern campfire soul_campfire blast_furnace smoker observer comparator repeater
+powered_rail glow_item_frame grindstone attached_melon_stem attached_pumpkin_stem big_dripleaf_stem shelf_mushroom nether_portal
+small_dripleaf""".split())
+SKIP_SUFFIX = ("_banner", "_shulker_box", "_head", "_skull", "_chest", "_bed", "_sign", "_hanging_sign", "candle_cake")
+# куски, которые вливаются в соседний блок (настенный факел и настенные веера кораллов — тот же блок с другой meta)
+CONSUMED = {"copper_wall_torch", "soul_wall_torch"}
+for c in "tube brain bubble fire horn".split():
+    CONSUMED |= {c + "_coral_wall_fan", "dead_" + c + "_coral_wall_fan"}
+
+# блоки с состояниями, которые у нас статичные: имя → (вид, нужные значения свойств). Остальные свойства остаются как есть.
+STATIC = {
+    "beetroots": ("plant", {"age": "3"}), "sweet_berry_bush": ("plant", {"age": "3"}), "torchflower_crop": ("plant", {"age": "1"}),
+    "mangrove_propagule": ("plant", {"age": "4", "hanging": "false"}), "cave_vines": ("plant", {"berries": "true"}),
+    "cave_vines_plant": ("plant", {"berries": "true"}), "pale_hanging_moss": ("plant", {"tip": "true"}),
+    "chorus_flower": ("decor", {"age": "5"}), "scaffolding": ("decor", {"bottom": "false"}), "sea_pickle": ("decor", {"pickles": "1"}),
+    "pointed_dripstone": ("decor", {"thickness": "tip", "vertical_direction": "up"}),
+    "sulfur_spike": ("decor", {"thickness": "tip", "vertical_direction": "up"}),
+    "sniffer_egg": ("decor", {"hatch": "0"}), "turtle_egg": ("decor", {"eggs": "1", "hatch": "0"}),
+    "respawn_anchor": ("cube", {"charges": "4"}), "creaking_heart": ("pillar", {"creaking_heart_state": "uprooted"}),
+    "pitcher_crop": ("tall", {"age": "4"}), "pitcher_plant": ("tall", {}),
+    "big_dripleaf": ("dirh", {"tilt": "none"}), "stonecutter": ("dirh", {}), "dried_ghast": ("dirh", {"hydration": "0"}),
+}
+for _n in "copper_bulb exposed_copper_bulb weathered_copper_bulb oxidized_copper_bulb".split():
+    STATIC[_n] = ("cube", {"lit": "true", "powered": "false"})
+for _c in "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black".split():
+    STATIC[_c + "_candle"] = ("decor", {"candles": "1", "lit": "false"})
+STATIC["candle"] = ("decor", {"candles": "1", "lit": "false"})
+OFF = {"powered": "false", "lit": "false", "tilt": "none", "waterlogged": "false"}  # у направленных блоков остальные свойства — в «выключенном» виде
+FACES = ["down", "up", "north", "south", "west", "east"]  # порядок EnumFacing 1.8.9 = meta направленных блоков
 
 # id предметов 1.8.9: 256..431 и пластинки 2256..2267 — блоки туда ставить нельзя (предмет-блок перекроет предмет)
 def free_ids(used):
@@ -427,14 +470,179 @@ def kind_of(name, variants):
         return "gate"
     if keys == {"facing", "half", "open"} and name.endswith("_trapdoor"):
         return "trapdoor"
+    if keys == {"facing", "half", "hinge", "open"} and name.endswith("_door"):
+        return "door"
+    if keys == {"face", "facing", "powered"} and name.endswith("_button"):
+        return "button"
+    if keys == {"powered"} and name.endswith("_pressure_plate"):
+        return "plate"
     return None
 
 
+def one(vs, **want):
+    """Один вариант blockstate по свойствам (остальные свойства — любые)."""
+    got = pick_states(vs, want)
+    return next(iter(got.values())) if got else None
+
+
+def special(jar, path, name, vs):
+    """Блоки, которые переносим особым образом. None — обычный путь; строка — отказ; (вид, варианты в ключах 1.8.9)."""
+    keys = set()
+    for k in vs:
+        keys |= set(props(k))
+    keys.discard("waterlogged")
+    if name in ("copper_torch", "soul_torch"):  # напольный и настенный факел — один блок: meta 5 вверх, 1..4 к стене
+        wall = jar.json(path.replace(name, name.replace("_torch", "_wall_torch")))["variants"]
+        out = {"facing=up": vs[""]}
+        for k, v in wall.items():
+            out["facing=" + props(k)["facing"]] = v
+        return "torch", out
+    if name.endswith("_coral_fan"):  # веер на полу и на стене — один блок (как направленный)
+        wall = jar.json(path.replace("_coral_fan", "_coral_wall_fan"))["variants"]
+        by = {"up": vs[""]}
+        for k, v in wall.items():
+            by[props(k)["facing"]] = v
+        return "fan", dir_states(by, {"down": "up"})
+    if keys == {"hanging"} and name.endswith("lantern"):  # висит (down) или стоит (up)
+        by = {"up": one(vs, hanging="false"), "down": one(vs, hanging="true")}
+        return "lantern", dir_states(by, {f: "up" for f in ("north", "south", "west", "east")})
+    if name in STATIC:
+        kind, want = STATIC[name]
+        sel = pick_states(vs, want)
+        if not sel:
+            return "нет нужного состояния " + str(want)
+        if kind == "tall":
+            if set(sel) != {"half=lower", "half=upper"}:
+                return "двухэтажное: " + ",".join(sel)
+            return "tall", {"upper=false": sel["half=lower"], "upper=true": sel["half=upper"]}
+        if kind == "dirh":
+            by = {k.split("=")[1]: v for k, v in sel.items() if k.startswith("facing=")}
+            return "dirh", dir_states(by, {"up": "north", "down": "north"})
+        if kind in ("plant", "decor", "cube"):
+            return kind, {"": next(iter(sel.values()))}
+        return kind, sel
+    if keys == {"axis"} and name.endswith("chain"):
+        return "chain", {k: v for k, v in vs.items()}
+    if "facing" in keys and not (keys - {"facing"} - set(OFF)):
+        sel = pick_states(vs, {k: OFF[k] for k in keys - {"facing"}})
+        by = {k.split("=")[1]: v for k, v in (sel or {}).items()}
+        if set(by) == set(FACES):
+            return "dir", {"facing=" + f: by[f] for f in FACES}
+    return None
+
+
+def state_keys(kind, key):
+    """Ключ варианта 26.3 → ключи blockstate 1.8.9 (у калитки и двери в 1.8.9 есть ещё «powered», модель от него не зависит;
+    кнопка: face floor/ceiling/wall + facing → facing down/up/сторона, у пола и потолка поворот по сторонам не нужен)."""
+    if kind in ("gate", "door"):
+        return [key + ",powered=false", key + ",powered=true"]
+    if kind == "button":
+        d = dict(kv.split("=") for kv in key.split(","))
+        if d["face"] == "wall":
+            return ["facing=%s,powered=%s" % (d["facing"], d["powered"])]
+        if d["facing"] != "north":
+            return []
+        return ["facing=%s,powered=%s" % ("up" if d["face"] == "floor" else "down", d["powered"])]
+    return [key or "normal"]
+
+
+def door_item(conv, ref):
+    """Предмет-дверь: плоская дверь из двух картинок (низ и верх), как в инвентаре новых версий (item/<имя>.png лаунчер не берёт)."""
+    _, tex, _, _ = conv.chain(ref)
+    def quad(y0, t):
+        return {"from": [4, y0, 7.5], "to": [12, y0 + 8, 8.5],
+                "faces": {"south": {"uv": [0, 0, 16, 16], "texture": t}, "north": {"uv": [16, 0, 0, 16], "texture": t}}}
+    return {"textures": {"particle": tex["top"].replace("minecraft:", ""), "t": tex["top"].replace("minecraft:", ""),
+                         "b": tex["bottom"].replace("minecraft:", "")},
+            "elements": [quad(0, "#b"), quad(8, "#t")], "display": ITEM_FLAT}
+
+
+def props(key):
+    return dict(kv.split("=") for kv in key.split(",") if kv)
+
+
+def first_variant(v):
+    return v[0] if isinstance(v, list) else v
+
+
+def pick_states(variants, want):
+    """Состояния, у которых свойства из want равны нужным; ключ — остальные свойства (без waterlogged).
+    Если ничего не подошло — None."""
+    out = {}
+    for k, v in variants.items():
+        d = props(k)
+        if any(d.get(a) != b for a, b in want.items()):
+            continue
+        rest = ",".join("%s=%s" % (a, d[a]) for a in sorted(d) if a not in want and a != "waterlogged")
+        out.setdefault(rest, v)
+    return out or None
+
+
+def dir_states(by_face, fill):
+    """Шесть направлений 1.8.9 (down, up, north, south, west, east): недостающие берутся у fill."""
+    out = {}
+    for i, f in enumerate(FACES):
+        v = by_face.get(f)
+        if v is None:
+            v = by_face.get(fill.get(f, "")) or next(iter(by_face.values()))
+        out["facing=" + f] = v
+    return out
+
+
+def rot_box(box, x, y):
+    """Рамка (в шестнадцатых) после поворота blockstate: сначала x, потом y (как в игре)."""
+    x1, y1, z1, x2, y2, z2 = box
+    pts = [(a - 8, b - 8, c - 8) for a in (x1, x2) for b in (y1, y2) for c in (z1, z2)]
+    for _ in range((x // 90) % 4):  # модель «вверх» → «на север»: y' = z, z' = −y
+        pts = [(a, c, -b) for a, b, c in pts]
+    for _ in range((y // 90) % 4):  # по часовой сверху: (x, z) → (−z, x)
+        pts = [(-c, b, a) for a, b, c in pts]
+    xs, ys, zs = [p[0] + 8 for p in pts], [p[1] + 8 for p in pts], [p[2] + 8 for p in pts]
+    return [min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)]
+
+
+def model_box(conv, v):
+    """Рамка по элементам модели варианта (поворот элементов не учитывается — только from/to)."""
+    v = first_variant(v)
+    els, _, _ = conv.flat(v["model"])
+    if not els:
+        return None
+    box = [min(e["from"][0] for e in els), min(e["from"][1] for e in els), min(e["from"][2] for e in els),
+           max(e["to"][0] for e in els), max(e["to"][1] for e in els), max(e["to"][2] for e in els)]
+    return rot_box([max(0, b) for b in box[:3]] + [min(16, b) for b in box[3:]], v.get("x", 0), v.get("y", 0))
+
+
+META_OF = {"dir": lambda k: FACES.index(props(k)["facing"]), "dirh": lambda k: FACES.index(props(k)["facing"]),
+           "lantern": lambda k: FACES.index(props(k)["facing"]), "fan": lambda k: FACES.index(props(k)["facing"]),
+           "chain": lambda k: {"y": 0, "x": 1, "z": 2}[props(k)["axis"]], "decor": lambda k: 0}
+
+
+def boxes_field(conv, kind, variants):
+    """10-е поле списка: рамки по meta (для блоков не во весь куб)."""
+    if kind not in META_OF:
+        return ""
+    got = {}
+    for k, v in variants.items():
+        b = model_box(conv, v)
+        if b:
+            for i in range(3):  # плоские модели (веер, кувшинка): выделяемая рамка не тоньше 2/16
+                if b[i + 3] - b[i] < 2:
+                    lo = min(max(0, (b[i] + b[i + 3]) / 2 - 1), 14)
+                    b[i], b[i + 3] = lo, lo + 2
+            got.setdefault(META_OF[kind](k), b)
+    if kind == "fan":  # веер на полу — плоский, на стене — у стены (рамка грубо, как у выделения; коллизии у вееров нет)
+        got = {0: [0, 0, 0, 16, 4, 16], 1: [0, 0, 0, 16, 4, 16], 2: [0, 0, 12, 16, 16, 16], 3: [0, 0, 0, 16, 16, 4],
+               4: [12, 0, 0, 16, 16, 16], 5: [0, 0, 0, 4, 16, 16]}
+    return "|".join("%d:%s" % (m, ",".join(("%.2f" % c).rstrip("0").rstrip(".") for c in b)) for m, b in sorted(got.items()))
+
+
 def material(name, kind, layer):
-    if kind == "plant":
+    if kind in ("plant", "torch", "tall", "fan"):
         return "plant"
-    if kind in ("fence", "gate", "trapdoor") and not any(w in name for w in METAL):
-        return "wood"
+    if kind in ("fence", "gate", "trapdoor", "door", "button", "plate") and not any(w in name for w in METAL):
+        return "rock" if kind in ("button", "plate") and "blackstone" in name else "wood"
+    if kind == "carpet":
+        return "cloth"
     if "leaves" in name:
         return "leaves"
     if "glass" in name or layer == "translucent":
@@ -473,7 +681,7 @@ def main():
     states = sorted(n for n in jar.names if n.startswith("assets/minecraft/blockstates/") and n.endswith(".json"))
     for path in states:
         name = path.rsplit("/", 1)[1][:-5]
-        if name in EXISTED or name in SKIP or name.startswith(SKIP_PREFIX):
+        if name in EXISTED or name in SKIP or name in CONSUMED or name.startswith(SKIP_PREFIX) or name.endswith(SKIP_SUFFIX):
             continue
         if name in old_states:
             skipped[name] = "имя занято в 1.8.9"
@@ -501,15 +709,26 @@ def main():
                 lay0 = conv.chain("item/" + name)[1].get("layer0", "").replace("minecraft:", "") or texs[0]
                 item = {"parent": "builtin/generated", "textures": {"layer0": lay0}, "display": ITEM_FLAT}
             title = ru.get("block.minecraft." + name, name)
-            taken.append((name, mk, layer, "", material(name, mk, layer), title, variants, refs, {"models": models, "item": item}))
+            taken.append((name, mk, layer, "", material(name, mk, layer), title, variants, refs, {"models": models, "item": item}, ""))
             continue
         variants = bs["variants"]
-        kind = kind_of(name, variants)
+        spec = special(jar, path, name, variants)
+        if isinstance(spec, str):
+            skipped[name] = spec
+            continue
+        if spec:
+            kind, variants = spec
+        else:
+            kind = kind_of(name, variants)
         refs = [x["model"] for v in variants.values() for x in (v if isinstance(v, list) else [v])]
         first = refs[0]
         if kind == "cube" and not all(conv.full_cube(r) for r in refs):
             chain = [n for n, _ in conv.chain(first)[0]]
             kind = "plant" if any(c in ("block/cross", "block/tinted_cross", "block/cross_emissive") for c in chain) else None
+            if kind is None and name.endswith("_carpet") and "block/carpet" in chain:
+                kind = "carpet"
+            if kind is None and not spec:
+                kind = "decor"  # без свойств, форма не куб: свеча, мёд, дорожка… — рамка из модели
         if kind in ("pillar", "facing") and not all(conv.full_cube(r) for r in refs):
             kind = None
         if kind is None:
@@ -526,8 +745,11 @@ def main():
             layer = "cutout" if layer == "solid" else layer
         tint = TINT.get(name, "") if any(conv.tinted(r) for r in set(refs)) else ""
         title = ru.get("block.minecraft." + name, name)
-        taken.append((name, kind, layer, tint, material(name, kind, layer), title, variants, refs, None))
+        taken.append((name, kind, layer, tint, material(name, kind, layer), title, variants, refs, None, boxes_field(conv, kind, variants)))
 
+    if "-k" in sys.argv:
+        for t in taken:
+            if t[1] in ("decor","dir","dirh","fan","lantern","chain","torch","tall") or t[1]=="plant": print(t[1], t[0], t[2], t[9] if len(t)>9 else "")
     print("берём %d блоков:" % len(taken))
     from collections import Counter
     print("  ", dict(Counter(t[1] for t in taken)), dict(Counter(t[2] for t in taken)))
@@ -549,7 +771,7 @@ def main():
     plant_display = {"thirdperson": {"rotation": [-90, 0, 0], "translation": [0, 1, -3], "scale": [0.55, 0.55, 0.55]},
                      "firstperson": {"rotation": [0, -135, 25], "translation": [0, 4, 2], "scale": [1.7, 1.7, 1.7]}}
     new_lines = []
-    for name, kind, layer, tint, mat, title, variants, refs, pre in taken:
+    for name, kind, layer, tint, mat, title, variants, refs, pre, bx in taken:
         # blockstate
         out = {}
         if pre:  # multipart: модели уже склеены
@@ -564,19 +786,28 @@ def main():
                         y[k] = x[k]
                 return y
             val = [one(x) for x in v] if isinstance(v, list) else one(v)
-            if kind == "gate":  # у калитки 1.8.9 ещё «powered»: модель от него не зависит
-                out[key + ",powered=false"] = out[key + ",powered=true"] = val
-            else:
-                out[key or "normal"] = val
+            for k2 in state_keys(kind, key):
+                out[k2] = val
         json.dump({"variants": out}, open(os.path.join(st_dir, name + ".json"), "w"), indent=1)
         # предмет
         default = {"cube": "normal", "pillar": "axis=y", "slab": "type=bottom", "stairs": "facing=east,half=bottom,shape=straight", "facing": "facing=south",
                    "plant": "normal", "gate": "facing=south,in_wall=false,open=false,powered=false",
-                   "trapdoor": "facing=north,half=bottom,open=false"}.get(kind)
+                   "trapdoor": "facing=north,half=bottom,open=false", "carpet": "normal", "plate": "powered=false",
+                   "door": "facing=north,half=lower,hinge=left,open=false,powered=false", "button": "facing=north,powered=false",
+                   "torch": "facing=up", "dir": "facing=up", "lantern": "facing=up", "fan": "facing=up", "dirh": "facing=north",
+                   "chain": "axis=y", "decor": "normal", "tall": "upper=false"}.get(kind)
         dv = out[default] if default else None
         dv = dv[0] if isinstance(dv, list) else dv
         if pre:
             item = pre["item"]
+        elif kind == "door":
+            item = door_item(conv, refs[0])
+        elif kind == "button":
+            conv.emit("block/%s_inventory" % name)
+            item = {"parent": "block/m/%s_inventory" % name, "display": {"thirdperson": third, "gui": FENCE_GUI}}
+        elif kind in ("torch", "tall", "fan") or (kind == "dir" and ("amethyst" in name or name.endswith("_bud"))):
+            t = conv.textures(dv["model"][2:] if False else refs[0])[0]  # плоский значок из текстуры блока
+            item = {"parent": "builtin/generated", "textures": {"layer0": t.replace("minecraft:", "")}, "display": plant_display}
         elif kind == "plant":
             _, tex, el, resolve = conv.chain(refs[0])
             t = tex.get("cross") or tex.get("plant") or resolve(el[0]["faces"][next(iter(el[0]["faces"]))]["texture"])
@@ -585,11 +816,11 @@ def main():
             item = {"parent": "block/" + dv["model"], "display": {"thirdperson": third}}
             if kind == "stairs":
                 item["display"]["gui"] = {"rotation": [0, 180, 0]}
-            if kind in ("gate", "trapdoor"):
+            if kind in ("gate", "trapdoor", "plate", "carpet", "dir", "dirh", "lantern", "chain", "decor"):
                 item["display"]["gui"] = FENCE_GUI
         json.dump(item, open(os.path.join(mi_dir, name + ".json"), "w"), indent=1)
         line = ";".join([str(int(have[name].split(";")[0])) if name in have else "", name, title, str(LIGHT.get(name, 0)),
-                         "1" if mat == "metal" else "0", kind, layer, tint, mat])
+                         "1" if mat == "metal" else "0", kind, layer, tint, mat] + ([bx] if bx else []))
         if name in have:
             lines = [line if l.split(";")[1:2] == [name] else l for l in lines]
         else:

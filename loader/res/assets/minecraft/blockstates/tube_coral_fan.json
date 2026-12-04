@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/tube_coral_fan"
+  },
+  "facing=up": {
+   "model": "m/tube_coral_fan"
+  },
+  "facing=north": {
+   "model": "m/tube_coral_wall_fan"
+  },
+  "facing=south": {
+   "model": "m/tube_coral_wall_fan",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/tube_coral_wall_fan",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/tube_coral_wall_fan",
+   "y": 90
+  }
+ }
+}

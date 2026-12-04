@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/cross",
+ "textures": {
+  "cross": "block/cave_vines_plant_lit"
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/template_torch",
+ "textures": {
+  "torch": "block/soul_torch"
+ }
+}

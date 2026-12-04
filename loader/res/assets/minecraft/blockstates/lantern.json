@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/lantern_hanging"
+  },
+  "facing=up": {
+   "model": "m/lantern"
+  },
+  "facing=north": {
+   "model": "m/lantern"
+  },
+  "facing=south": {
+   "model": "m/lantern"
+  },
+  "facing=west": {
+   "model": "m/lantern"
+  },
+  "facing=east": {
+   "model": "m/lantern"
+  }
+ }
+}

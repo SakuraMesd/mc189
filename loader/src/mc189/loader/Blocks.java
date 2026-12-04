@@ -22,7 +22,7 @@ import java.util.Map;
 public final class Blocks {
     static final class Def {
         int id, light, tint = 0xFFFFFF;
-        String name, title, kind = "cube", layer = "solid", mat;
+        String name, title, kind = "cube", layer = "solid", mat, boxes;
         boolean metal;
         Object block;
     }
@@ -53,6 +53,7 @@ public final class Blocks {
                 if (!p[7].isEmpty()) d.tint = Integer.parseInt(p[7], 16);
                 d.mat = p[8];
             }
+            if (p.length >= 10 && !p[9].isEmpty()) d.boxes = p[9];
             defs.add(d);
         }
         r.close();
@@ -83,6 +84,11 @@ public final class Blocks {
         MATS.put("cloth", new Object[] {"n", "l", 0.8f});
     }
 
+    /** виды блоков, которые лежат во вкладке «Декоративные блоки» */
+    static final java.util.Set<String> DECO = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "plant", "model", "fence", "wall", "pane", "gate", "trapdoor", "door", "button", "plate", "carpet",
+            "torch", "dir", "dirh", "lantern", "fan", "chain", "decor", "tall"));
+
     static Class<?> mc(String name) throws Exception {
         return Class.forName(name, true, cl());
     }
@@ -110,6 +116,19 @@ public final class Blocks {
             kinds.put("pane", mc("Mc189Pane"));
             kinds.put("gate", mc("Mc189Gate"));
             kinds.put("trapdoor", mc("Mc189Trapdoor"));
+            kinds.put("door", mc("Mc189Door"));
+            kinds.put("button", mc("Mc189Button"));
+            kinds.put("plate", mc("Mc189Plate"));
+            kinds.put("carpet", mc("Mc189Carpet"));
+            kinds.put("torch", mc("Mc189Torch"));
+            kinds.put("dir", mc("Mc189Dir"));
+            kinds.put("dirh", mc("Mc189DirH"));
+            kinds.put("lantern", mc("Mc189Lantern"));
+            kinds.put("fan", mc("Mc189Fan"));
+            kinds.put("chain", mc("Mc189Chain"));
+            kinds.put("decor", mc("Mc189Decor"));
+            kinds.put("tall", mc("Mc189Tall"));
+            Class<?> partClass = mc("Mc189Part");
             Class<?> cubeClass = kinds.get("cube");
             Method setup = kinds.get("cube").getMethod("setup", boolean.class, int.class, int.class, boolean.class);
             Constructor<?> stairs = mc("Mc189Stairs").getConstructor(state);
@@ -124,15 +143,18 @@ public final class Blocks {
                         b = stairs.newInstance(defState.invoke(base(d, made, mat, material, block, setup, hard, resist, step)));
                     } else {
                         Class<?> k = kinds.containsKey(d.kind) ? kinds.get(d.kind) : kinds.get("cube");
-                        // люк из меди тоже открывается рукой (у железа в игре — нет): материал дерева
-                        if (d.kind.equals("trapdoor")) mat = MATS.get("wood");
+                        // люк и дверь из меди тоже открываются рукой (у железа в игре — нет): материал дерева
+                        if (d.kind.equals("trapdoor") || d.kind.equals("door")) mat = MATS.get("wood");
                         int layer = d.layer.equals("translucent") ? 2 : d.layer.equals("cutout") ? 1 : 0;
-                        if (d.kind.equals("gate")) {
-                            b = k.getConstructor().newInstance(); // у калитки в игре материал всегда дерево
+                        if (d.kind.equals("gate") || d.kind.equals("torch")) {
+                            b = k.getConstructor().newInstance(); // у калитки в игре материал всегда дерево, у факела — свой
+                        } else if (d.kind.equals("button")) {
+                            b = k.getConstructor(boolean.class).newInstance(d.mat.equals("wood")); // деревянная — 30 тиков, каменная — 20
                         } else {
                             b = k.getConstructor(material).newInstance(f(material, (String) mat[0]));
                         }
                         if (cubeClass.isAssignableFrom(k)) setup.invoke(b, layer == 0, layer, d.tint, d.name.contains("glass"));
+                        if (d.boxes != null && partClass.isAssignableFrom(k)) k.getMethod("setBoxes", float[][].class).invoke(b, (Object) boxes(d.boxes));
                         if (d.kind.equals("pane")) k.getField("layer").setInt(b, Math.max(1, layer));
                         if (d.kind.equals("model")) {
                             float[] box = BBModels.box(d.name);
@@ -144,8 +166,7 @@ public final class Blocks {
                         step.invoke(b, f(block, (String) mat[1]));
                     }
                     uname.invoke(b, d.name);
-                    tab.invoke(b, d.kind.equals("plant") || d.kind.equals("model") || d.kind.equals("fence") || d.kind.equals("wall")
-                            || d.kind.equals("pane") || d.kind.equals("gate") || d.kind.equals("trapdoor") ? tabDeco : tabBlock);
+                    tab.invoke(b, DECO.contains(d.kind) ? tabDeco : tabBlock);
                     if (d.light > 0) light.invoke(b, d.light / 15f);
                     reg.invoke(null, d.id, d.name, b);
                     d.block = b;
@@ -158,6 +179,22 @@ public final class Blocks {
             System.err.println("[blocks] не удалось зарегистрировать блоки: " + t);
             t.printStackTrace();
         }
+    }
+
+    /** «meta:x1,y1,z1,x2,y2,z2|…» (шестнадцатые) → рамки по meta в долях блока. */
+    static float[][] boxes(String s) {
+        String[] parts = s.split("[|]");
+        int max = 0;
+        for (String q : parts) max = Math.max(max, Integer.parseInt(q.substring(0, q.indexOf(':'))));
+        float[][] r = new float[max + 1][];
+        for (String q : parts) {
+            int c = q.indexOf(':');
+            String[] v = q.substring(c + 1).split(",");
+            float[] b = new float[6];
+            for (int i = 0; i < 6; i++) b[i] = Float.parseFloat(v[i]) / 16f;
+            r[Integer.parseInt(q.substring(0, c))] = b;
+        }
+        return r;
     }
 
     /** Основа ступенек: блок того же вида (tuff_brick_stairs → tuff_bricks), иначе незарегистрированный блок того же материала. */
@@ -178,8 +215,21 @@ public final class Blocks {
     public static void registerItems() {
         try {
             Class<?> item = Class.forName("zw", false, cl()), block = Class.forName("afh", false, cl());
-            Method regItem = m(item, "c", block);
-            for (Def d : defs) if (d.block != null) regItem.invoke(null, d.block);
+            Method regItem = m(item, "c", block), regItem2 = m(item, "a", block, item), iname = m(item, "c", String.class);
+            Class<?> tabs = Class.forName("yz", true, cl());
+            Method itab = m(item, "a", tabs);
+            Constructor<?> doorItem = Class.forName("zb", false, cl()).getConstructor(block);
+            for (Def d : defs) {
+                if (d.block == null) continue;
+                if (d.kind.equals("door")) { // дверь — не ItemBlock, а ItemDoor: кладёт нижнюю и верхнюю половинки
+                    Object it = doorItem.newInstance(d.block);
+                    iname.invoke(it, d.name);
+                    itab.invoke(it, f(tabs, "c"));
+                    regItem2.invoke(null, d.block, it);
+                } else {
+                    regItem.invoke(null, d.block);
+                }
+            }
         } catch (Throwable t) {
             System.err.println("[blocks] предметы: " + t);
         }
@@ -211,7 +261,10 @@ public final class Blocks {
             Field p = locale.getClass().getDeclaredField("a");
             p.setAccessible(true);
             Map<String, String> props = (Map<String, String>) p.get(locale);
-            for (Def d : defs) props.put("tile." + d.name + ".name", d.title);
+            for (Def d : defs) {
+                props.put("tile." + d.name + ".name", d.title);
+                if (d.kind.equals("door")) props.put("item." + d.name + ".name", d.title); // название двери игра берёт у предмета
+            }
         } catch (Throwable t) {
             System.err.println("[blocks] названия: " + t);
         }

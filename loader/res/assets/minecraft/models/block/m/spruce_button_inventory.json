@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/button_inventory",
+ "textures": {
+  "texture": "block/spruce_planks"
+ }
+}

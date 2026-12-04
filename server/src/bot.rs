@@ -2,6 +2,8 @@
 //! Запуск: mc189-bot [адрес]   (по умолчанию 127.0.0.1:25565)
 
 #[allow(dead_code)]
+mod blocks;
+#[allow(dead_code)]
 #[path = "proto.rs"]
 mod proto;
 
@@ -271,7 +273,77 @@ async fn main() -> Result<()> {
     }
     b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
     change_at(&mut a, &mut sa, at).await?;
-    println!("5б) новые блоки: ступеньки повёрнуты по взгляду, полублок собрался в двойной, калитка и люк открываются");
+    // дверь (id 929, дубовая): клик по верху земли кладёт обе половинки (yaw 90 → смотрит на запад → нижняя meta 2, верхняя 8)
+    let at2 = (3, gy + 2, 3);
+    b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(929)).u8(8).u8(16).u8(8).take()).await?;
+    let low = change_at(&mut a, &mut sa, at).await?;
+    let up = change_at(&mut a, &mut sa, at2).await?;
+    if low != (929 << 4 | 2) || up != (929 << 4 | 8) {
+        bail!("дверь: низ {low}, верх {up}, ждал {} и {}", 929 << 4 | 2, 929 << 4 | 8);
+    }
+    // правый клик по ВЕРХНЕЙ половинке открывает нижнюю (бит 4), повторный по нижней — закрывает
+    b.send(Buf::packet(0x08).position(3, gy + 2, 3).u8(1).bytes(&place(929)).u8(8).u8(8).u8(8).take()).await?;
+    let open = change_at(&mut a, &mut sa, at).await?;
+    b.send(Buf::packet(0x08).position(3, gy + 1, 3).u8(1).bytes(&place(929)).u8(8).u8(8).u8(8).take()).await?;
+    let shut = change_at(&mut a, &mut sa, at).await?;
+    if open != (929 << 4 | 6) || shut != (929 << 4 | 2) {
+        bail!("дверь: открыть {open}, закрыть {shut}, ждал {} и {}", 929 << 4 | 6, 929 << 4 | 2);
+    }
+    // ломаем верхнюю — исчезают обе
+    b.send(Buf::packet(0x07).i8(0).position(3, gy + 2, 3).i8(1).take()).await?;
+    let up = change_at(&mut a, &mut sa, at2).await?;
+    let low = change_at(&mut a, &mut sa, at).await?;
+    if up != 0 || low != 0 {
+        bail!("дверь: после слома верх {up}, низ {low}, ждал воздух и воздух");
+    }
+    // кнопка (905) на полу: meta 5 (смотрит вверх); нажатие ставит бит 8, через ~1,5 с сама отпускается
+    b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(905)).u8(8).u8(16).u8(8).take()).await?;
+    let st = change_at(&mut a, &mut sa, at).await?;
+    b.send(Buf::packet(0x08).position(3, gy + 1, 3).u8(1).bytes(&place(905)).u8(8).u8(8).u8(8).take()).await?;
+    let pressed = change_at(&mut a, &mut sa, at).await?;
+    let released = change_at(&mut a, &mut sa, at).await?;
+    if st != (905 << 4 | 5) || pressed != (905 << 4 | 13) || released != (905 << 4 | 5) {
+        bail!("кнопка: {st} → {pressed} → {released}, ждал 905:5 → 905:13 → 905:5");
+    }
+    b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+    change_at(&mut a, &mut sa, at).await?;
+    // нажимная плита (906) и моховой ковёр (927) — meta 0
+    for id in [906i16, 927] {
+        b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(id)).u8(8).u8(16).u8(8).take()).await?;
+        let st = change_at(&mut a, &mut sa, at).await?;
+        if st != (id as i32) << 4 {
+            bail!("плита/ковёр {id}: {st}, ждал meta 0");
+        }
+        b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+        change_at(&mut a, &mut sa, at).await?;
+    }
+    // факелы, фонарь, стержень, цепь, веер, камнерез, свеча (клик по верху земли, yaw 90 — на запад): ожидаемая meta по виду блока
+    for (name, want) in [("copper_torch", 5u16), ("soul_torch", 5), ("lantern", 1), ("end_rod", 1), ("iron_chain", 0), ("tube_coral_fan", 1),
+                         ("amethyst_cluster", 1), ("stonecutter", 5), ("candle", 0)] {
+        let id = crate::blocks::id_by_name(name).ok_or_else(|| anyhow::anyhow!("нет блока {name}"))? as i16;
+        b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(id)).u8(8).u8(16).u8(8).take()).await?;
+        let st = change_at(&mut a, &mut sa, at).await?;
+        if st != (id as i32) << 4 | want as i32 {
+            bail!("{name}: {} meta {}, ждал meta {want}", st >> 4, st & 15);
+        }
+        b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+        change_at(&mut a, &mut sa, at).await?;
+    }
+    // двухэтажное растение (кувшинница): обе половинки, слом верхней убирает обе
+    let id = crate::blocks::id_by_name("pitcher_plant").unwrap() as i16;
+    b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(id)).u8(8).u8(16).u8(8).take()).await?;
+    let low = change_at(&mut a, &mut sa, at).await?;
+    let up = change_at(&mut a, &mut sa, at2).await?;
+    if low != (id as i32) << 4 || up != (id as i32) << 4 | 8 {
+        bail!("кувшинница: низ {low}, верх {up}, ждал meta 0 и 8");
+    }
+    b.send(Buf::packet(0x07).i8(0).position(3, gy + 2, 3).i8(1).take()).await?;
+    let up = change_at(&mut a, &mut sa, at2).await?;
+    let low = change_at(&mut a, &mut sa, at).await?;
+    if up != 0 || low != 0 {
+        bail!("кувшинница: после слома верх {up}, низ {low}");
+    }
+    println!("5б) новые блоки: ступеньки повёрнуты по взгляду, полублок собрался в двойной, калитка и люк открываются, дверь/кнопка/плита/ковёр, факелы/фонарь/цепь/веер/свеча, двухэтажное растение");
 
     // 6. движение B видно A
     b.send(Buf::packet(0x04).f64(5.5).f64(y).f64(5.5).bool(true).take()).await?;

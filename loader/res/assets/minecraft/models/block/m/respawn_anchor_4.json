@@ -1,0 +1,8 @@
+{
+ "parent": "block/m/cube_bottom_top",
+ "textures": {
+  "bottom": "block/respawn_anchor_bottom",
+  "side": "block/respawn_anchor_side4",
+  "top": "block/respawn_anchor_top"
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/copper_lantern_hanging"
+  },
+  "facing=up": {
+   "model": "m/copper_lantern"
+  },
+  "facing=north": {
+   "model": "m/copper_lantern"
+  },
+  "facing=south": {
+   "model": "m/copper_lantern"
+  },
+  "facing=west": {
+   "model": "m/copper_lantern"
+  },
+  "facing=east": {
+   "model": "m/copper_lantern"
+  }
+ }
+}

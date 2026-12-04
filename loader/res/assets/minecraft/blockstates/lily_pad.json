@@ -1,0 +1,21 @@
+{
+ "variants": {
+  "normal": [
+   {
+    "model": "m/lily_pad"
+   },
+   {
+    "model": "m/lily_pad",
+    "y": 90
+   },
+   {
+    "model": "m/lily_pad",
+    "y": 180
+   },
+   {
+    "model": "m/lily_pad",
+    "y": 270
+   }
+  ]
+ }
+}

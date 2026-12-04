@@ -1,0 +1,10 @@
+{
+ "variants": {
+  "powered=false": {
+   "model": "m/dark_oak_pressure_plate"
+  },
+  "powered=true": {
+   "model": "m/dark_oak_pressure_plate_down"
+  }
+ }
+}

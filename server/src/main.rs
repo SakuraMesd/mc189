@@ -1436,7 +1436,19 @@ impl Conn {
                     if self.gamemode == 2 || self.gamemode == 3 || (!creative && y == MIN_Y) {
                         self.resync_block(x, y, z);
                     } else {
+                        // дверь и двухэтажное растение ломаются целиком: и нижняя, и верхняя половинка
+                        let old = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
+                        let other = match blocks::get(old >> 4) {
+                            Some(d) if matches!(d.kind, blocks::Kind::Door | blocks::Kind::Tall) => Some(if old & 8 != 0 { y - 1 } else { y + 1 }),
+                            _ => None,
+                        };
                         self.set_block(x, y, z, AIR);
+                        if let Some(oy) = other {
+                            let w = self.sh.worlds[self.wid].lock().unwrap().get(x, oy, z);
+                            if w >> 4 == old >> 4 && (w & 8) != (old & 8) {
+                                self.set_block(x, oy, z, AIR);
+                            }
+                        }
                     }
                 }
             }
@@ -1463,6 +1475,36 @@ impl Conn {
                             return Ok(());
                         }
                     }
+                    // дверь: переключаем открытость у нижней половинки, даже если кликнули по верхней
+                    if !sneak && d.kind == blocks::Kind::Door && self.gamemode < 3 {
+                        let ly = if hit & 8 != 0 { y - 1 } else { y };
+                        let low = self.sh.worlds[self.wid].lock().unwrap().get(x, ly, z);
+                        if low >> 4 == hit >> 4 && low & 8 == 0 {
+                            if let Some(m) = blocks::toggle_meta(d.kind, low & 15, yaw0) {
+                                self.set_block(x, ly, z, block(low >> 4, m));
+                            }
+                        }
+                        return Ok(());
+                    }
+                    // кнопка: нажата на 20 тиков (камень) / 30 (дерево), потом сама отпускается
+                    if !sneak && d.kind == blocks::Kind::Button && self.gamemode < 3 {
+                        if let Some(m) = blocks::press_meta(hit & 15) {
+                            let pressed = block(hit >> 4, m);
+                            self.set_block(x, y, z, pressed);
+                            let (sh, wid) = (self.sh.clone(), self.wid);
+                            let ms = if blocks::name(hit >> 4).is_some_and(|n| n.contains("blackstone")) { 1000 } else { 1500 };
+                            tokio::spawn(async move {
+                                tokio::time::sleep(Duration::from_millis(ms)).await;
+                                let now = sh.worlds[wid].lock().unwrap().get(x, y, z);
+                                if now == pressed {
+                                    apply_block(&sh, wid, x, y, z, block(pressed >> 4, (pressed & 15) & !8), None);
+                                }
+                            });
+                        } else {
+                            self.resync_block(x, y, z);
+                        }
+                        return Ok(());
+                    }
                 }
                 let (tx, ty, tz) = match face {
                     0 => (x, y - 1, z),
@@ -1483,6 +1525,55 @@ impl Conn {
                 };
                 let replaceable = matches!(target, 0 | 8 | 9 | 10 | 11 | 31 | 78);
                 let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
+                // дверь: клик по верху блока кладёт обе половинки сразу (как ItemDoor игры); по другим граням не кладётся
+                if own.is_some_and(|d| d.kind == blocks::Kind::Door) {
+                    let (id, _, _) = item.unwrap();
+                    let ok = face == 1 && self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
+                        let w = self.sh.worlds[self.wid].lock().unwrap();
+                        let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
+                        !free(clicked) && free(w.get(tx, ty, tz)) && free(w.get(tx, ty + 1, tz))
+                    };
+                    if !ok {
+                        self.resync_block(tx, ty, tz);
+                        self.resync_block(tx, ty + 1, tz);
+                        self.resync_block(x, y, z);
+                        return Ok(());
+                    }
+                    // петли — как у игры: справа, если справа больше стены или слева уже дверь
+                    let look = blocks::horizontal(yaw);
+                    let hinge = {
+                        let w = self.sh.worlds[self.wid].lock().unwrap();
+                        let (l, r) = (blocks::step(look + 3), blocks::step(look + 1));
+                        let solid = |dx: i32, dz: i32| (0..2).filter(|k| world::opaque(w.get(tx + dx, ty + k, tz + dz) >> 4)).count() as u8;
+                        let door = |dx: i32, dz: i32| (0..2).any(|k| w.get(tx + dx, ty + k, tz + dz) >> 4 == id as u16);
+                        blocks::hinge_right(solid(l.0, l.1), solid(r.0, r.1), door(l.0, l.1), door(r.0, r.1))
+                    };
+                    self.set_block(tx, ty, tz, block(id as u16, blocks::door_lower(look)));
+                    if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
+                        self.set_block(tx, ty + 1, tz, block(id as u16, blocks::door_upper(hinge)));
+                    }
+                    return Ok(());
+                }
+                // двухэтажное растение: обе половинки сразу, клик по любой грани (нужны две свободные клетки)
+                if own.is_some_and(|d| d.kind == blocks::Kind::Tall) {
+                    let (id, _, _) = item.unwrap();
+                    let ok = self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
+                        let w = self.sh.worlds[self.wid].lock().unwrap();
+                        let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
+                        free(w.get(tx, ty, tz)) && free(w.get(tx, ty + 1, tz))
+                    };
+                    if !ok {
+                        self.resync_block(tx, ty, tz);
+                        self.resync_block(tx, ty + 1, tz);
+                        self.resync_block(x, y, z);
+                        return Ok(());
+                    }
+                    self.set_block(tx, ty, tz, block(id as u16, 0));
+                    if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
+                        self.set_block(tx, ty + 1, tz, block(id as u16, 8));
+                    }
+                    return Ok(());
+                }
                 // полублок на такую же половинку — двойной (кликнули по верху нижней или по низу верхней)
                 let joins = own.is_some_and(|d| d.kind == blocks::Kind::Slab)
                     && item.is_some_and(|(id, _, _)| clicked >> 4 == id as u16)

@@ -1,0 +1,30 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/oxidized_lightning_rod",
+   "x": 180
+  },
+  "facing=up": {
+   "model": "m/oxidized_lightning_rod"
+  },
+  "facing=north": {
+   "model": "m/oxidized_lightning_rod",
+   "x": 90
+  },
+  "facing=south": {
+   "model": "m/oxidized_lightning_rod",
+   "x": 90,
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/oxidized_lightning_rod",
+   "x": 90,
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/oxidized_lightning_rod",
+   "x": 90,
+   "y": 90
+  }
+ }
+}

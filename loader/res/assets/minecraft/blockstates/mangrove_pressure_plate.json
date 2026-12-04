@@ -1,0 +1,10 @@
+{
+ "variants": {
+  "powered=false": {
+   "model": "m/mangrove_pressure_plate"
+  },
+  "powered=true": {
+   "model": "m/mangrove_pressure_plate_down"
+  }
+ }
+}

@@ -1,0 +1,10 @@
+{
+ "variants": {
+  "powered=false": {
+   "model": "m/crimson_pressure_plate"
+  },
+  "powered=true": {
+   "model": "m/crimson_pressure_plate_down"
+  }
+ }
+}

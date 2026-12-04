@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/template_chain",
+ "textures": {
+  "texture": "block/exposed_copper_chain"
+ }
+}

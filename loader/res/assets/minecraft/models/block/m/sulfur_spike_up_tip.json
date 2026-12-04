@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/pointed_dripstone",
+ "textures": {
+  "cross": "block/sulfur_spike_up_tip"
+ }
+}

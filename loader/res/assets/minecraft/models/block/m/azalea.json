@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/template_azalea",
+ "textures": {
+  "side": "block/azalea_side",
+  "top": "block/azalea_top"
+ }
+}

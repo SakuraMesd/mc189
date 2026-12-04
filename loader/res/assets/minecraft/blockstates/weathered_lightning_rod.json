@@ -1,0 +1,30 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/weathered_lightning_rod",
+   "x": 180
+  },
+  "facing=up": {
+   "model": "m/weathered_lightning_rod"
+  },
+  "facing=north": {
+   "model": "m/weathered_lightning_rod",
+   "x": 90
+  },
+  "facing=south": {
+   "model": "m/weathered_lightning_rod",
+   "x": 90,
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/weathered_lightning_rod",
+   "x": 90,
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/weathered_lightning_rod",
+   "x": 90,
+   "y": 90
+  }
+ }
+}

@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/template_hanging_lantern",
+ "textures": {
+  "lantern": "block/copper_lantern"
+ }
+}

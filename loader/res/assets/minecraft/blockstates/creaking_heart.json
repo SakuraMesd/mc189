@@ -1,0 +1,16 @@
+{
+ "variants": {
+  "axis=x": {
+   "model": "m/creaking_heart_horizontal",
+   "x": 90,
+   "y": 90
+  },
+  "axis=y": {
+   "model": "m/creaking_heart"
+  },
+  "axis=z": {
+   "model": "m/creaking_heart_horizontal",
+   "x": 90
+  }
+ }
+}

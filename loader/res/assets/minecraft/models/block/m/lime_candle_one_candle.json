@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/template_candle",
+ "textures": {
+  "all": "block/lime_candle",
+  "particle": "block/lime_candle"
+ }
+}

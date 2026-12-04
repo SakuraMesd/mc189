@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/soul_lantern_hanging"
+  },
+  "facing=up": {
+   "model": "m/soul_lantern"
+  },
+  "facing=north": {
+   "model": "m/soul_lantern"
+  },
+  "facing=south": {
+   "model": "m/soul_lantern"
+  },
+  "facing=west": {
+   "model": "m/soul_lantern"
+  },
+  "facing=east": {
+   "model": "m/soul_lantern"
+  }
+ }
+}

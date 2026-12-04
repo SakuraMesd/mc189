@@ -14,7 +14,8 @@ import java.lang.invoke.MethodType;
  */
 public final class Light {
     /** отсвет в тени (звёзды, туманности) и цвет солнца */
-    static final float AMB_R = 0.10f, AMB_G = 0.11f, AMB_B = 0.16f;
+    // 4 дек: было 0.10/0.11/0.16 — теневые грани уходили в чёрное (трава, бедрок); юзер попросил светлее
+    static final float AMB_R = 0.34f, AMB_G = 0.36f, AMB_B = 0.44f;
     static final float SUN_R = 1.00f, SUN_G = 0.95f, SUN_B = 0.86f;
 
     /** направление на солнце от камеры (обновляет Space каждый кадр); грани чанков берут его при сборке */

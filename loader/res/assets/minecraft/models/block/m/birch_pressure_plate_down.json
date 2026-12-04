@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/pressure_plate_down",
+ "textures": {
+  "texture": "block/birch_planks"
+ }
+}

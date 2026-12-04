@@ -1,0 +1,21 @@
+{
+ "variants": {
+  "normal": [
+   {
+    "model": "m/turtle_egg"
+   },
+   {
+    "model": "m/turtle_egg",
+    "y": 90
+   },
+   {
+    "model": "m/turtle_egg",
+    "y": 180
+   },
+   {
+    "model": "m/turtle_egg",
+    "y": 270
+   }
+  ]
+ }
+}

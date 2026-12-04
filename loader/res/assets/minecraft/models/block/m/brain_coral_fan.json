@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/coral_fan",
+ "textures": {
+  "fan": "block/brain_coral_fan"
+ }
+}

@@ -1,0 +1,13 @@
+{
+ "parent": "block/m/dried_ghast",
+ "textures": {
+  "bottom": "block/dried_ghast_hydration_0_bottom",
+  "east": "block/dried_ghast_hydration_0_east",
+  "north": "block/dried_ghast_hydration_0_north",
+  "particle": "block/dried_ghast_hydration_0_north",
+  "south": "block/dried_ghast_hydration_0_south",
+  "tentacles": "block/dried_ghast_hydration_0_tentacles",
+  "top": "block/dried_ghast_hydration_0_top",
+  "west": "block/dried_ghast_hydration_0_west"
+ }
+}

@@ -527,3 +527,126 @@
 902;warped_trapdoor;Искажённый люк;0;0;trapdoor;cutout;;wood
 903;weathered_copper_bars;Состаренные медные прутья;0;1;pane;cutout;;metal
 904;weathered_copper_trapdoor;Состаренный медный люк;0;1;trapdoor;cutout;;metal
+905;acacia_button;Акациевая кнопка;0;0;button;solid;;wood
+906;acacia_pressure_plate;Акациевая нажимная пластина;0;0;plate;solid;;wood
+907;bamboo_button;Бамбуковая кнопка;0;0;button;solid;;wood
+908;bamboo_door;Бамбуковая дверь;0;0;door;cutout;;wood
+909;bamboo_pressure_plate;Бамбуковая нажимная пластина;0;0;plate;solid;;wood
+910;birch_button;Берёзовая кнопка;0;0;button;solid;;wood
+911;birch_pressure_plate;Берёзовая нажимная пластина;0;0;plate;solid;;wood
+912;cherry_button;Вишнёвая кнопка;0;0;button;solid;;wood
+913;cherry_door;Вишнёвая дверь;0;0;door;cutout;;wood
+914;cherry_pressure_plate;Вишнёвая нажимная пластина;0;0;plate;solid;;wood
+915;copper_door;Медная дверь;0;1;door;cutout;;metal
+916;crimson_button;Багровая кнопка;0;0;button;solid;;wood
+917;crimson_door;Багровая дверь;0;0;door;solid;;wood
+918;crimson_pressure_plate;Багровая нажимная пластина;0;0;plate;solid;;wood
+919;dark_oak_button;Кнопка из тёмного дуба;0;0;button;solid;;wood
+920;dark_oak_pressure_plate;Нажимная пластина из тёмного дуба;0;0;plate;solid;;wood
+921;exposed_copper_door;Потемневшая медная дверь;0;1;door;cutout;;metal
+922;jungle_button;Кнопка из джунглевого дерева;0;0;button;solid;;wood
+923;jungle_pressure_plate;Нажимная пластина из джунглевого дерева;0;0;plate;solid;;wood
+924;mangrove_button;Мангровая кнопка;0;0;button;solid;;wood
+925;mangrove_door;Мангровая дверь;0;0;door;solid;;wood
+926;mangrove_pressure_plate;Мангровая нажимная пластина;0;0;plate;solid;;wood
+927;moss_carpet;Моховой ковёр;0;0;carpet;solid;;cloth
+928;oak_button;Дубовая кнопка;0;0;button;solid;;wood
+929;oak_door;Дубовая дверь;0;0;door;cutout;;wood
+930;oak_pressure_plate;Дубовая нажимная пластина;0;0;plate;solid;;wood
+931;oxidized_copper_door;Окисленная медная дверь;0;1;door;cutout;;metal
+932;pale_oak_button;Кнопка из бледного дуба;0;0;button;solid;;wood
+933;pale_oak_door;Дверь из бледного дуба;0;0;door;solid;;wood
+934;pale_oak_pressure_plate;Нажимная пластина из бледного дуба;0;0;plate;solid;;wood
+935;polished_blackstone_button;Кнопка из полированного чернита;0;0;button;solid;;rock
+936;polished_blackstone_pressure_plate;Нажимная пластина из полированного чернита;0;0;plate;solid;;rock
+937;poplar_button;Тополевая кнопка;0;0;button;solid;;wood
+938;poplar_door;Тополевая дверь;0;0;door;cutout;;wood
+939;poplar_pressure_plate;Тополевая нажимная пластина;0;0;plate;solid;;wood
+940;spruce_button;Еловая кнопка;0;0;button;solid;;wood
+941;spruce_pressure_plate;Еловая нажимная пластина;0;0;plate;solid;;wood
+942;warped_button;Искажённая кнопка;0;0;button;solid;;wood
+943;warped_door;Искажённая дверь;0;0;door;solid;;wood
+944;warped_pressure_plate;Искажённая нажимная пластина;0;0;plate;solid;;wood
+945;weathered_copper_door;Состаренная медная дверь;0;1;door;cutout;;metal
+946;amethyst_cluster;Аметистовая друза;5;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2
+947;azalea;Азалия;0;0;decor;cutout;;rock;0:0,0,0,16,16,16
+948;beetroots;Свёкла;0;0;plant;cutout;;plant
+949;big_dripleaf;Большая бросянка;0;0;dirh;cutout;;rock;0:0,0,0,16,15,16|1:0,0,0,16,15,16|2:0,0,0,16,15,16|3:0,0,0,16,15,16|4:0,0,0,16,15,16|5:0,0,0,16,15,16
+950;black_candle;Чёрная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+951;blue_candle;Синяя свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+952;brain_coral_fan;Веерный коралл-мозговик;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+953;brown_candle;Коричневая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+954;bubble_coral_fan;Веерный пузырчатый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+955;candle;Свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+956;cave_vines;Пещерная лоза;14;0;plant;cutout;;plant
+957;cave_vines_plant;Стебель пещерной лозы;14;0;plant;cutout;;plant
+958;chorus_flower;Цветок хоруса;0;0;decor;solid;;rock;0:0,0,0,16,16,16
+959;copper_bulb;Медная лампа;15;1;cube;solid;;metal
+960;copper_chain;Медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
+961;copper_lantern;Медный фонарь;15;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+962;copper_torch;Медный факел;14;0;torch;cutout;;plant
+963;creaking_heart;Скрипцевина;0;0;pillar;solid;;rock
+964;cyan_candle;Бирюзовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+965;dead_brain_coral_fan;Мёртвый веерный коралл-мозговик;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+966;dead_bubble_coral_fan;Мёртвый веерный пузырчатый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+967;dead_fire_coral_fan;Мёртвый веерный огненный коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+968;dead_horn_coral_fan;Мёртвый веерный роговый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+969;dead_tube_coral_fan;Мёртвый веерный трубчатый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+970;dirt_path;Тропинка;0;0;decor;cutout;;ground;0:0,0,0,16,15,16
+971;dried_ghast;Высохший гаст;0;0;dirh;solid;;rock;0:0,0,3,16,10,16|1:0,0,3,16,10,16|2:0,0,3,16,10,16|3:0,0,0,16,10,13|4:3,0,0,16,10,16|5:0,0,0,13,10,16
+972;end_rod;Стержень Энда;14;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
+973;exposed_copper_bulb;Потемневшая медная лампа;12;1;cube;solid;;metal
+974;exposed_copper_chain;Потемневшая медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
+975;exposed_copper_lantern;Потемневший медный фонарь;12;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+976;exposed_lightning_rod;Потемневший громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
+977;fire_coral_fan;Веерный огненный коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+978;flowering_azalea;Цветущая азалия;0;0;decor;cutout;;rock;0:0,0,0,16,16,16
+979;frogspawn;Лягушачья икра;0;0;decor;cutout;;rock;0:0,0,0,16,2,16
+980;gray_candle;Серая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+981;green_candle;Зелёная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+982;honey_block;Блок мёда;0;0;decor;translucent;;glass;0:0,0,0,16,16,16
+983;horn_coral_fan;Веерный роговый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+984;iron_chain;Железная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
+985;lantern;Фонарь;15;0;lantern;cutout;;rock;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+986;large_amethyst_bud;Большой аметистовый бутон;4;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2
+987;light_blue_candle;Голубая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+988;light_gray_candle;Светло-серая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+989;lightning_rod;Громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
+990;lily_pad;Кувшинка;0;0;decor;solid;;rock;0:0,0,0,16,2,16
+991;lime_candle;Лаймовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+992;magenta_candle;Пурпурная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+993;mangrove_propagule;Мангровый отросток;0;0;plant;cutout;;plant
+994;mangrove_roots;Мангровые корни;0;0;decor;cutout;;wood;0:0,0,0,16,16,16
+995;medium_amethyst_bud;Средний аметистовый бутон;2;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2
+996;orange_candle;Оранжевая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+997;oxidized_copper_bulb;Окисленная медная лампа;4;1;cube;solid;;metal
+998;oxidized_copper_chain;Окисленная медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
+999;oxidized_copper_lantern;Окисленный медный фонарь;4;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+1000;oxidized_lightning_rod;Окисленный громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
+1001;pale_hanging_moss;Свисающий бледный мох;0;0;plant;cutout;;plant
+1002;pink_candle;Розовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+1003;pitcher_crop;Росток кувшинницы;0;0;tall;cutout;;plant
+1004;pitcher_plant;Кувшинница;0;0;tall;cutout;;plant
+1005;pointed_dripstone;Капельник;0;0;decor;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2
+1006;purple_candle;Фиолетовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+1007;red_candle;Красная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+1008;respawn_anchor;Якорь возрождения;15;0;cube;solid;;rock
+1009;scaffolding;Подмостки;0;0;decor;cutout;;rock;0:0,0,0,16,16,16
+1010;sea_pickle;Морской огурец;0;0;decor;cutout;;rock;0:6,0,6,10,6,10
+1011;small_amethyst_bud;Малый аметистовый бутон;1;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2
+1012;sniffer_egg;Яйцо нюхача;0;0;decor;cutout;;rock;0:1,0,2,15,16,14
+1013;soul_lantern;Фонарь душ;10;0;lantern;cutout;;rock;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+1014;soul_torch;Факел душ;10;0;torch;cutout;;plant
+1015;spore_blossom;Спороцвет;0;0;decor;cutout;;rock;0:0,14,0,16,16,16
+1016;stonecutter;Камнерез;0;0;dirh;cutout;;rock;0:0,0,0,16,16,16|1:0,0,0,16,16,16|2:0,0,0,16,16,16|3:0,0,0,16,16,16|4:0,0,0,16,16,16|5:0,0,0,16,16,16
+1017;sulfur_spike;Серный шип;0;0;decor;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2
+1018;sweet_berry_bush;Куст сладких ягод;0;0;plant;cutout;;plant
+1019;torchflower_crop;Росток факельника;0;0;plant;cutout;;plant
+1020;tube_coral_fan;Веерный трубчатый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
+1021;turtle_egg;Черепашье яйцо;0;0;decor;cutout;;rock;0:5,0,4,9,7,8
+1022;weathered_copper_bulb;Состаренная медная лампа;8;1;cube;solid;;metal
+1023;weathered_copper_chain;Состаренная медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
+1024;weathered_copper_lantern;Состаренный медный фонарь;8;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+1025;weathered_lightning_rod;Состаренный громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
+1026;white_candle;Белая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+1027;yellow_candle;Жёлтая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9

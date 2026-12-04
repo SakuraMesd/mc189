@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/button",
+ "textures": {
+  "texture": "block/cherry_planks"
+ }
+}

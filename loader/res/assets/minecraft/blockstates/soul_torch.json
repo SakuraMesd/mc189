@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=up": {
+   "model": "m/soul_torch"
+  },
+  "facing=east": {
+   "model": "m/soul_wall_torch"
+  },
+  "facing=north": {
+   "model": "m/soul_wall_torch",
+   "y": 270
+  },
+  "facing=south": {
+   "model": "m/soul_wall_torch",
+   "y": 90
+  },
+  "facing=west": {
+   "model": "m/soul_wall_torch",
+   "y": 180
+  }
+ }
+}
