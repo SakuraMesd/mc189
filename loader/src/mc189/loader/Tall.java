@@ -1,0 +1,440 @@
+package mc189.loader;
+
+import net.minecraft.launchwrapper.Launch;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.*;
+
+/**
+ * Высокий мир (сервер ±100000): клиент держит окно 2048 блоков (128 секций, TallTransformer),
+ * отрисовка по вертикали — кольцо как по горизонтали (TallView).
+ *
+ * Протокол (сообщения MC189|*, числа big-endian):
+ *   S→C Hello; C→S Hi(версия 2)
+ *   S→C Win(wy, высота)            окно заменено целиком (телепорт): столбцы придут заново
+ *   S→C Shift(k, wy); C→S Ack(wy)  окно сдвинуто на k секций, клиент переносит всё у себя
+ *   S→C Col(cx, cz, n, n×(idx u8, 4096×u16 LE))  столбец целиком (остальные секции — пусто)
+ *   S→C Sec(...так же...)                        только перечисленные секции
+ *   S→C Unl(cx, cz)                              выгрузить столбец
+ * Мировой Y = клиентский + wy. Имена 1.8.9 — по таблицам MCP, проверяются в --mc189-verify.
+ */
+public final class Tall {
+    public static final int VERSION = 2;
+    /** низ окна (мировой Y = клиентский + wy) */
+    static volatile int wy;
+    static boolean ready;
+    static long lastShiftUs, shifts;
+    /** растёт на каждом Win: устаревшие столбцы из очереди не применять */
+    static int epoch;
+
+    static Class<?> cMc, cWorld, cWorldClient, cChunkProv, cChunk, cSec, cNibble, cEntity, cLiving, cOtherMP, cPlayerSP,
+            cMulti, cBox, cPos, cTE, cRG, cVF, cRC, cCompiled, cS3F, cC17, cPB, cHandler, cEffects, cCtrl, cPacket, cFacing;
+    static Field fMcInst, fMcWorld, fMcPlayer, fMcRG, fMcEffects, fMcCtrl, fMcView, fWcProv, fProvList, fProvBlank, fWorldEntities,
+            fChStorage, fChEntities, fChTE, fChPrecip, fChHeight, fChHeightMin, fChTerrain, fChLight, fSecY, fSecSky, fNibData,
+            fPosY, fPrevY, fLastY, fServerY, fChunkY, fLivingNewY, fOtherY, fSpReportedY,
+            fTePos, fRgVF, fRgDirty, fRgInfos, fVfY, fVfX, fVfZ, fVfArr, fRcCompiled, fRcTask, fDummy, fS3FChannel, fS3FData;
+    static Method mSecEmpty, mHeight, mSecData, mSecRecount, mBox, mSetBox, mBoxOffset, mPosAdd, mPosX, mPosY, mPosZ, mPosOffset,
+            mRcPos, mRcSetPos, mRcNeedsUpdate, mRcIsNeedsUpdate, mRgMark, mClearFx, mResetBreak, mSend, mProvide, mPreChunk;
+    static Constructor<?> kSec, kMulti, kPos, kC17, kPB;
+    static Method mUnpooledBuffer, mBufWriteInt, mBufReadable, mBufReadBytes;
+    // только у OptiFine (может не быть)
+    static Method mResetClouds, mVboRegion;
+
+    /** Находит все поля/методы. Возвращает список того, чего нет (пустой — всё на месте). */
+    static List<String> resolve(ClassLoader cl) {
+        List<String> miss = new ArrayList<String>();
+        try {
+            cMc = cls(cl, "ave", miss); cWorld = cls(cl, "adm", miss); cWorldClient = cls(cl, "bdb", miss);
+            cChunkProv = cls(cl, "bcz", miss); cChunk = cls(cl, "amy", miss); cSec = cls(cl, "amz", miss);
+            cNibble = cls(cl, "amw", miss); cEntity = cls(cl, "pk", miss); cLiving = cls(cl, "pr", miss);
+            cOtherMP = cls(cl, "bex", miss); cPlayerSP = cls(cl, "bew", miss); cMulti = cls(cl, "ne", miss);
+            cBox = cls(cl, "aug", miss); cPos = cls(cl, "cj", miss); cTE = cls(cl, "akw", miss);
+            cRG = cls(cl, "bfr", miss); cVF = cls(cl, "bga", miss); cRC = cls(cl, "bht", miss);
+            cCompiled = cls(cl, "bhq", miss); cS3F = cls(cl, "gg", miss); cC17 = cls(cl, "im", miss);
+            cPB = cls(cl, "em", miss); cHandler = cls(cl, "bcy", miss); cEffects = cls(cl, "bec", miss);
+            cCtrl = cls(cl, "bda", miss); cPacket = cls(cl, "ff", miss); cFacing = cls(cl, "cq", miss);
+            if (!miss.isEmpty()) return miss;
+
+            fMcInst = fld(cMc, "S", miss); fMcWorld = fld(cMc, "f", miss); fMcPlayer = fld(cMc, "h", miss);
+            fMcRG = fld(cMc, "g", miss); fMcEffects = fld(cMc, "j", miss); fMcCtrl = fld(cMc, "c", miss); fMcView = fld(cMc, "ad", miss);
+            fWcProv = fld(cWorldClient, "b", miss); fProvList = fld(cChunkProv, "d", miss); fProvBlank = fld(cChunkProv, "b", miss);
+            fWorldEntities = fld(cWorld, "f", miss);
+            fChStorage = fld(cChunk, "d", miss); fChEntities = fld(cChunk, "m", miss); fChTE = fld(cChunk, "l", miss);
+            fChPrecip = fld(cChunk, "f", miss); fChHeight = fld(cChunk, "j", miss); fChHeightMin = fld(cChunk, "t", miss);
+            fChTerrain = fld(cChunk, "n", miss); fChLight = fld(cChunk, "o", miss);
+            fSecY = fld(cSec, "a", miss); fSecSky = fld(cSec, "f", miss); fNibData = fld(cNibble, "a", miss);
+            fPosY = fld(cEntity, "t", miss); fPrevY = fld(cEntity, "q", miss); fLastY = fld(cEntity, "Q", miss);
+            fServerY = fld(cEntity, "bX", miss); fChunkY = fld(cEntity, "af", miss);
+            fLivingNewY = fld(cLiving, "be", miss); fOtherY = fld(cOtherMP, "d", miss); fSpReportedY = fld(cPlayerSP, "bL", miss);
+            fTePos = fld(cTE, "c", miss);
+            fRgVF = fld(cRG, "o", miss); fRgDirty = fld(cRG, "ac", miss); fRgInfos = fld(cRG, "m", miss);
+            fVfY = fld(cVF, "c", miss); fVfX = fld(cVF, "d", miss); fVfZ = fld(cVF, "e", miss); fVfArr = fld(cVF, "f", miss);
+            fRcCompiled = fld(cRC, "b", miss); fRcTask = fld(cRC, "i", miss); fDummy = fld(cCompiled, "a", miss);
+            fS3FChannel = fld(cS3F, "a", miss); fS3FData = fld(cS3F, "b", miss);
+
+            mHeight = mth(cChunk, "a", miss); mSecData = mth(cSec, "g", miss); mSecRecount = mth(cSec, "e", miss);
+            mSecEmpty = mth(cSec, "a", miss);
+            mBox = mth(cEntity, "aR", miss); mSetBox = mth(cEntity, "a", miss, cBox);
+            mBoxOffset = mth(cBox, "c", miss, double.class, double.class, double.class);
+            mPosAdd = mth(cPos, "a", miss, int.class, int.class, int.class);
+            mPosX = mth(cPos, "n", miss); mPosY = mth(cPos, "o", miss); mPosZ = mth(cPos, "p", miss);
+            mPosOffset = mth(cPos, "a", miss, cFacing, int.class);
+            mRcPos = mth(cRC, "j", miss); mRcSetPos = mth(cRC, "a", miss, cPos);
+            mRcNeedsUpdate = mth(cRC, "a", miss, boolean.class); mRcIsNeedsUpdate = mth(cRC, "l", miss);
+            mRgMark = mth(cRG, "a", miss, int.class, int.class, int.class, int.class, int.class, int.class);
+            mClearFx = mth(cEffects, "a", miss, cWorld); mResetBreak = mth(cCtrl, "c", miss);
+            mSend = mth(cHandler, "a", miss, cPacket); mProvide = mth(cChunkProv, "d", miss, int.class, int.class);
+            mPreChunk = mth(cWorldClient, "b", miss, int.class, int.class, boolean.class);
+
+            kSec = ctor(cSec, miss, int.class, boolean.class); kMulti = ctor(cMulti, miss, Class.class);
+            kPos = ctor(cPos, miss, int.class, int.class, int.class); kC17 = ctor(cC17, miss, String.class, cPB);
+            Class<?> byteBuf = Class.forName("io.netty.buffer.ByteBuf", false, cl);
+            kPB = ctor(cPB, miss, byteBuf);
+            Class<?> up = Class.forName("io.netty.buffer.Unpooled", true, cl);
+            mUnpooledBuffer = up.getMethod("buffer");
+            mBufWriteInt = byteBuf.getMethod("writeInt", int.class);
+            mBufReadable = byteBuf.getMethod("readableBytes");
+            mBufReadBytes = byteBuf.getMethod("readBytes", byte[].class);
+            mResetClouds = optional(cRG, "resetClouds");
+            mVboRegion = optional(cVF, "updateVboRegion", cRC);
+        } catch (Throwable t) {
+            miss.add("ошибка: " + t);
+        }
+        ready = miss.isEmpty();
+        return miss;
+    }
+
+    static Class<?> cls(ClassLoader cl, String n, List<String> miss) {
+        try {
+            return Class.forName(n, false, cl);
+        } catch (Throwable t) {
+            miss.add("класс " + n);
+            return null;
+        }
+    }
+
+    static Field fld(Class<?> c, String n, List<String> miss) {
+        try {
+            Field f = c.getDeclaredField(n);
+            f.setAccessible(true);
+            return f;
+        } catch (Throwable t) {
+            miss.add("поле " + c.getName() + "." + n);
+            return null;
+        }
+    }
+
+    static Method mth(Class<?> c, String n, List<String> miss, Class<?>... args) {
+        try {
+            Method m;
+            try {
+                m = c.getDeclaredMethod(n, args);
+            } catch (NoSuchMethodException e) {
+                m = c.getMethod(n, args); // объявлен в родителе (BlockPos → Vec3i)
+            }
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable t) {
+            miss.add("метод " + c.getName() + "." + n + Arrays.toString(args));
+            return null;
+        }
+    }
+
+    static Method optional(Class<?> c, String n, Class<?>... args) {
+        try {
+            Method m = c.getDeclaredMethod(n, args);
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static Constructor<?> ctor(Class<?> c, List<String> miss, Class<?>... args) {
+        try {
+            Constructor<?> k = c.getDeclaredConstructor(args);
+            k.setAccessible(true);
+            return k;
+        } catch (Throwable t) {
+            miss.add("конструктор " + c.getName() + Arrays.toString(args));
+            return null;
+        }
+    }
+
+    /** Строка для оверлея F7. */
+    static String status() {
+        if (!ready || shifts == 0 && wy == 0) return null;
+        int infos = -1;
+        try {
+            infos = ((List<?>) fRgInfos.get(fMcRG.get(fMcInst.get(null)))).size();
+        } catch (Throwable ignored) {}
+        return "TALL WY " + wy + "  SHIFTS " + shifts + "  LAST " + lastShiftUs / 1000 + "MS  QUEUE " + queue.size() + "  VISIBLE " + infos;
+    }
+
+    /** При старте игры: найти всё заранее. */
+    static void init() {
+        List<String> miss = resolve(Launch.classLoader);
+        System.out.println(miss.isEmpty() ? "[tall] высокий мир готов (клиент " + TallView.H + " блоков)" : "[tall] высокий мир выключен, нет: " + miss);
+    }
+
+    // ---------- вшито в начало NetHandlerPlayClient.handleCustomPayload (после переключения на главный поток) ----------
+
+    /** true — сообщение наше, игре его не отдавать. */
+    public static boolean onPayload(Object handler, Object packet) {
+        if (!ready || !cS3F.isInstance(packet)) return false; // имена не сошлись — ведём себя как обычная игра
+        try {
+            String ch = (String) fS3FChannel.get(packet);
+            if (ch == null || !ch.startsWith("MC189|")) return false;
+            Object buf = fS3FData.get(packet);
+            byte[] d = new byte[(Integer) mBufReadable.invoke(buf)];
+            mBufReadBytes.invoke(buf, (Object) d);
+            if (ch.equals("MC189|Hello")) {
+                sendHi(handler);
+            } else if (ch.equals("MC189|Win")) {
+                wy = i32(d, 0);
+                epoch++; // столбцы старого окна в очереди больше не нужны
+                TallView.clearRanges();
+                TallView.cull = d.length >= 8 && i32(d, 4) == TallView.H; // отсечение пустого — только в высоком режиме
+            } else if (ch.equals("MC189|Shift")) {
+                shift(i32(d, 0));
+                wy = i32(d, 4);
+                send(handler, "MC189|Ack", wy);
+            } else if (ch.equals("MC189|Col") || ch.equals("MC189|Sec")) {
+                queue.add(new Pending(ch.equals("MC189|Col") ? Pending.COL : Pending.SEC, d, wy >> 4, epoch));
+            } else if (ch.equals("MC189|Bodies")) {
+                Space.onBodies(d);
+            } else if (ch.equals("MC189|Rocks")) {
+                Space.onRocks(d);
+            } else if (ch.equals("MC189|World")) {
+                Space.active = i32(d, 0) == 1;
+                if (!Space.active) Space.clearRocks();
+            } else if (ch.equals("MC189|Unl")) {
+                queue.add(new Pending(Pending.UNL, d, 0, epoch));
+            }
+        } catch (Throwable t) {
+            System.err.println("[tall] ошибка сообщения: " + t);
+            t.printStackTrace();
+        }
+        return true;
+    }
+
+    static int i32(byte[] d, int at) {
+        return (d[at] & 0xFF) << 24 | (d[at + 1] & 0xFF) << 16 | (d[at + 2] & 0xFF) << 8 | (d[at + 3] & 0xFF);
+    }
+
+    /** Hi: версия протокола и дальность по вертикали из лаунчера (0 — как по горизонтали). */
+    static void sendHi(Object handler) throws Exception {
+        Object buf = mUnpooledBuffer.invoke(null);
+        mBufWriteInt.invoke(buf, VERSION);
+        mBufWriteInt.invoke(buf, TallView.VRD);
+        mSend.invoke(handler, kC17.newInstance("MC189|Hi", kPB.newInstance(buf)));
+    }
+
+    static void send(Object handler, String channel, Integer value) throws Exception {
+        Object buf = mUnpooledBuffer.invoke(null);
+        if (value != null) mBufWriteInt.invoke(buf, value);
+        mSend.invoke(handler, kC17.newInstance(channel, kPB.newInstance(buf)));
+    }
+
+    // ---------- сдвиг окна ----------
+
+    /** Всё у клиента опускается на 16·k блоков (k>0 — окно уехало вверх). */
+    static void shift(int k) throws Throwable {
+        long t0 = System.nanoTime();
+        int dy = -16 * k;
+        Object mc = fMcInst.get(null);
+        Object world = fMcWorld.get(mc);
+        if (world == null || k == 0) return;
+
+        // 1. существа (позиции, рамки, цели плавного движения)
+        List<?> entities = new ArrayList<Object>((List<?>) fWorldEntities.get(world));
+        for (Object e : entities) {
+            fPosY.setDouble(e, fPosY.getDouble(e) + dy);
+            fPrevY.setDouble(e, fPrevY.getDouble(e) + dy);
+            fLastY.setDouble(e, fLastY.getDouble(e) + dy);
+            fServerY.setInt(e, fServerY.getInt(e) + dy * 32);
+            Object box = mBox.invoke(e);
+            if (box != null) mSetBox.invoke(e, mBoxOffset.invoke(box, 0.0, (double) dy, 0.0));
+            if (cLiving.isInstance(e)) fLivingNewY.setDouble(e, fLivingNewY.getDouble(e) + dy);
+            if (cOtherMP.isInstance(e)) fOtherY.setDouble(e, fOtherY.getDouble(e) + dy);
+            if (cPlayerSP.isInstance(e)) fSpReportedY.setDouble(e, fSpReportedY.getDouble(e) + dy);
+        }
+
+        TallView.shiftRanges(k);
+        // 2. чанки: секции, списки существ, блоки с содержимым, карты высот
+        Object prov = fWcProv.get(world);
+        List<?> chunks = new ArrayList<Object>((List<?>) fProvList.get(prov));
+        for (Object ch : chunks) {
+            Object[] st = (Object[]) fChStorage.get(ch);
+            Object[] old = st.clone();
+            for (int i = 0; i < st.length; i++) {
+                int from = i + k;
+                Object s = from >= 0 && from < st.length ? old[from] : null;
+                if (s != null) fSecY.setInt(s, i << 4);
+                st[i] = s;
+            }
+            Object[] lists = (Object[]) fChEntities.get(ch);
+            List<Object> inChunk = new ArrayList<Object>();
+            for (int i = 0; i < lists.length; i++) {
+                for (Object e : (Iterable<?>) lists[i]) inChunk.add(e);
+                lists[i] = kMulti.newInstance(cEntity);
+            }
+            for (Object e : inChunk) {
+                int idx = Math.max(0, Math.min(lists.length - 1, (int) Math.floor(fPosY.getDouble(e) / 16.0)));
+                ((Collection<Object>) lists[idx]).add(e);
+                fChunkY.setInt(e, idx);
+            }
+            Map<Object, Object> te = (Map<Object, Object>) fChTE.get(ch);
+            if (!te.isEmpty()) {
+                Map<Object, Object> moved = new LinkedHashMap<Object, Object>();
+                for (Map.Entry<Object, Object> en : te.entrySet()) {
+                    Object np = mPosAdd.invoke(en.getKey(), 0, dy, 0);
+                    fTePos.set(en.getValue(), np);
+                    moved.put(np, en.getValue());
+                }
+                te.clear();
+                te.putAll(moved);
+            }
+            Arrays.fill((int[]) fChPrecip.get(ch), -999);
+            int[] hm = (int[]) fChHeight.get(ch); // сдвинуть, а не пересчитывать (дорого)
+            int min = Integer.MAX_VALUE;
+            for (int i = 0; i < hm.length; i++) {
+                hm[i] = Math.max(0, Math.min(TallView.H, hm[i] + dy));
+                min = Math.min(min, hm[i]);
+            }
+            fChHeightMin.setInt(ch, min);
+        }
+        long t1 = System.nanoTime();
+
+        // 3. частицы и начатое ломание — сбросить
+        mClearFx.invoke(fMcEffects.get(mc), world);
+        Object ctrl = fMcCtrl.get(mc);
+        if (ctrl != null) mResetBreak.invoke(ctrl);
+
+        // 4. куски отрисовки: по кольцу вместе с содержимым, без перестройки
+        Object rg = fMcRG.get(mc);
+        Object vf = rg == null ? null : fRgVF.get(rg);
+        boolean regions = optifineRegions();
+        int[] r = {0, 0, 0};
+        if (vf != null) {
+            r = TallView.shiftRing(vf, k, regions);
+            fRgDirty.setBoolean(rg, true);
+            if (mResetClouds != null) mResetClouds.invoke(rg); // облака OptiFine построены от старой высоты игрока
+        }
+        long t2 = System.nanoTime();
+        lastShiftUs = (t2 - t0) / 1000;
+        shifts++;
+        System.out.println("[tall] сдвиг " + k + " секц.: существ " + entities.size() + ", чанков " + chunks.size()
+                + ", куски: сохранено " + r[0] + ", в перестройку " + r[1] + ", вне мира " + r[2]
+                + (regions ? " (Render Regions: перестройка)" : "")
+                + "; мкс: чанки " + (t1 - t0) / 1000 + ", отрисовка " + (t2 - t1) / 1000 + ", всего " + lastShiftUs);
+    }
+
+    /** OptiFine «Render Regions» хранит геометрию с абсолютной высотой — переставлять нельзя. */
+    static boolean optifineRegions() {
+        try {
+            return (Boolean) Class.forName("Config", true, Launch.classLoader).getMethod("isRenderRegions").invoke(null);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // ---------- столбцы и секции: очередь, ≤1 мс за кадр ----------
+
+    static final class Pending {
+        static final int COL = 0, SEC = 1, UNL = 2;
+        final int type, base, epoch;
+        final byte[] d;
+
+        Pending(int type, byte[] d, int base, int epoch) {
+            this.type = type; this.d = d; this.base = base; this.epoch = epoch;
+        }
+    }
+
+    static final ArrayDeque<Pending> queue = new ArrayDeque<Pending>();
+    static final long BUDGET_NS = 1_000_000L;
+
+    /** Вызывается каждый кадр (Perf.beforeSwap). */
+    static void pump() {
+        if (queue.isEmpty() || !ready) return;
+        long t0 = System.nanoTime();
+        try {
+            Object mc = fMcInst.get(null);
+            Object world = fMcWorld.get(mc);
+            if (world == null) {
+                queue.clear();
+                return;
+            }
+            Object prov = fWcProv.get(world);
+            Object blank = fProvBlank.get(prov);
+            Object rg = fMcRG.get(mc);
+            while (!queue.isEmpty() && System.nanoTime() - t0 < BUDGET_NS) {
+                Pending p = queue.poll();
+                int cx = i32(p.d, 0), cz = i32(p.d, 4);
+                if (p.type == Pending.UNL) {
+                    mPreChunk.invoke(world, cx, cz, false);
+                    TallView.clearRange(cx, cz);
+                    continue;
+                }
+                if (p.epoch != epoch) continue; // окно заменено — сервер пришлёт заново
+                Object ch = mProvide.invoke(prov, cx, cz);
+                if (ch == null || ch == blank) {
+                    if (p.type != Pending.COL) continue; // секции для незагруженного столбца
+                    mPreChunk.invoke(world, cx, cz, true);
+                    ch = mProvide.invoke(prov, cx, cz);
+                    if (ch == null || ch == blank) continue;
+                }
+                Object[] st = (Object[]) fChStorage.get(ch);
+                if (p.type == Pending.COL) Arrays.fill(st, null);
+                int shift = p.base - (wy >> 4); // секции считались от окна на момент прихода
+                int n = p.d[8] & 0xFF, at = 9, lo = Integer.MAX_VALUE, hi = -1;
+                for (int s = 0; s < n; s++, at += 8193) {
+                    int i = (p.d[at] & 0xFF) + shift;
+                    if (i < 0 || i >= st.length) continue;
+                    Object sec = kSec.newInstance(i << 4, true);
+                    char[] data = (char[]) mSecData.invoke(sec);
+                    byte[] d = p.d;
+                    for (int j = 0, a = at + 1; j < 4096; j++, a += 2) data[j] = (char) ((d[a] & 0xFF) | (d[a + 1] & 0xFF) << 8);
+                    Arrays.fill((byte[]) fNibData.get(fSecSky.get(sec)), (byte) 0xFF); // свет неба — полный
+                    mSecRecount.invoke(sec);
+                    st[i] = sec;
+                    lo = Math.min(lo, i);
+                    hi = Math.max(hi, i);
+                }
+                if (p.type == Pending.COL) {
+                    fChTerrain.setBoolean(ch, true);
+                    fChLight.setBoolean(ch, true);
+                    lo = 0;
+                    hi = st.length - 1;
+                }
+                mHeight.invoke(ch);
+                if (hi >= lo) mRgMark.invoke(rg, cx << 4, lo << 4, cz << 4, (cx << 4) + 15, (hi << 4) + 15, (cz << 4) + 15);
+                // диапазон высот с блоками — для отсечения пустого в обходе видимости
+                int blo = Integer.MAX_VALUE, bhi = Integer.MIN_VALUE;
+                for (int i = 0; i < st.length; i++) {
+                    if (st[i] != null && !(Boolean) mSecEmpty.invoke(st[i])) {
+                        blo = Math.min(blo, i);
+                        bhi = i;
+                    }
+                }
+                TallView.setRange(cx, cz, blo, bhi);
+                fRgDirty.setBoolean(rg, true);
+            }
+        } catch (Throwable t) {
+            queue.clear();
+            System.err.println("[tall] ошибка разбора столбцов: " + t);
+            t.printStackTrace();
+        }
+    }
+
+    // ---------- облака: на настоящей высоте 128 ----------
+
+    /** Вшито в WorldProvider.getCloudHeight: высота облаков в координатах окна. */
+    public static float cloudHeight(float h) {
+        return h - wy;
+    }
+
+    private Tall() {}
+}

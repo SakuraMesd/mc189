@@ -1,0 +1,15 @@
+# сборки
+/target/
+/target-staging/
+/server/target-staging/
+/loader/build/
+/dist/
+# собирается build-loader (вшивается в лаунчер)
+/launcher/assets/mc189-loader.jar
+/mods/example/example-mod.jar
+/launcher-jar/build/
+# миры локального сервера
+/world/
+/world_space/
+*.log
+.DS_Store

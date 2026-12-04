@@ -1,0 +1,602 @@
+//! Установка и запуск: Java 8 (Mojang jre-legacy), Minecraft 1.8.9, библиотеки, ресурсы, OptiFine.
+
+use serde_json::Value;
+use std::collections::VecDeque;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+pub type Res<T> = Result<T, String>;
+
+const VERSION: &str = "1.8.9";
+const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const JAVA_ALL: &str =
+    "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
+const MAVEN: &str = "https://repo1.maven.org/maven2/";
+/// ASM 9 — для нашего загрузчика модов (правка байткода).
+const LOADER_LIBS: [(&str, &str); 2] = [
+    ("org/ow2/asm/asm/9.8/asm-9.8.jar", "dc19ecb3f7889b7860697215cae99c0f9b6f6b4b"),
+    ("org/ow2/asm/asm-tree/9.8/asm-tree-9.8.jar", "018419ca5b77a2f81097c741e7872e6ab8d2f40d"),
+];
+/// Наш загрузчик модов (собирается build-loader.ps1), вшит в лаунчер.
+const LOADER_JAR: &[u8] = include_bytes!("../assets/mc189-loader.jar");
+pub const LOADER_MAIN: &str = "mc189.loader.Main";
+
+/// Что видит окно лаунчера.
+#[derive(Default)]
+pub struct Progress {
+    pub status: String,
+    pub done: usize,
+    pub total: usize,
+    pub log: Vec<String>,
+}
+
+pub type Shared = Arc<Mutex<Progress>>;
+
+fn status(p: &Shared, s: impl Into<String>) {
+    let s = s.into();
+    let mut g = p.lock().unwrap();
+    g.log.push(s.clone());
+    g.status = s;
+    g.done = 0;
+    g.total = 0;
+}
+
+pub fn log(p: &Shared, s: impl Into<String>) {
+    p.lock().unwrap().log.push(s.into());
+}
+
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(15)).build()
+}
+
+fn get_json(url: &str) -> Res<Value> {
+    agent().get(url).call().map_err(|e| format!("{url}: {e}"))?.into_json().map_err(|e| e.to_string())
+}
+
+fn sha1_file(path: &Path) -> Option<String> {
+    let data = std::fs::read(path).ok()?;
+    Some(sha1_smol::Sha1::from(&data).digest().to_string())
+}
+
+pub struct Job {
+    pub url: String,
+    pub path: PathBuf,
+    pub sha1: Option<String>,
+    pub size: Option<u64>,
+}
+
+impl Job {
+    fn ok(&self) -> bool {
+        let Ok(m) = std::fs::metadata(&self.path) else { return false };
+        if let Some(sz) = self.size {
+            if m.len() != sz {
+                return false;
+            }
+        }
+        match &self.sha1 {
+            // большие наборы (ресурсы) сверяем по размеру, jar-ы — по sha1
+            Some(h) if self.size.map_or(true, |s| s > 64 * 1024) => sha1_file(&self.path).as_deref() == Some(h),
+            _ => true,
+        }
+    }
+    fn fetch(&self) -> Res<()> {
+        if let Some(d) = self.path.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        let mut last = String::new();
+        for _ in 0..3 {
+            match agent().get(&self.url).call() {
+                Ok(r) => {
+                    let mut buf = Vec::new();
+                    if let Err(e) = r.into_reader().read_to_end(&mut buf) {
+                        last = e.to_string();
+                        continue;
+                    }
+                    if let Some(h) = &self.sha1 {
+                        if &sha1_smol::Sha1::from(&buf).digest().to_string() != h {
+                            last = "sha1 не совпал".into();
+                            continue;
+                        }
+                    }
+                    let tmp = self.path.with_extension("part");
+                    std::fs::write(&tmp, &buf).map_err(|e| e.to_string())?;
+                    std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
+                    return Ok(());
+                }
+                Err(e) => last = e.to_string(),
+            }
+        }
+        Err(format!("{}: {last}", self.url))
+    }
+}
+
+/// Качает список файлов в 16 потоков (уже скачанные пропускает).
+fn download_all(p: &Shared, what: &str, jobs: Vec<Job>) -> Res<()> {
+    let jobs: Vec<Job> = jobs.into_iter().filter(|j| !j.ok()).collect();
+    if jobs.is_empty() {
+        return Ok(());
+    }
+    {
+        let mut g = p.lock().unwrap();
+        g.status = format!("{what}: 0/{}", jobs.len());
+        g.log.push(format!("{what}: скачиваю {} файлов", jobs.len()));
+        g.done = 0;
+        g.total = jobs.len();
+    }
+    let total = jobs.len();
+    let queue = Arc::new(Mutex::new(VecDeque::from(jobs)));
+    let done = Arc::new(AtomicUsize::new(0));
+    let err: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let mut hs = Vec::new();
+    for _ in 0..16 {
+        let (q, d, e, p, what) = (queue.clone(), done.clone(), err.clone(), p.clone(), what.to_string());
+        hs.push(std::thread::spawn(move || loop {
+            let Some(j) = q.lock().unwrap().pop_front() else { break };
+            if let Err(x) = j.fetch() {
+                *e.lock().unwrap() = Some(x);
+                break;
+            }
+            let n = d.fetch_add(1, Ordering::Relaxed) + 1;
+            let mut g = p.lock().unwrap();
+            g.done = n;
+            g.status = format!("{what}: {n}/{total}");
+        }));
+    }
+    for h in hs {
+        let _ = h.join();
+    }
+    let e = err.lock().unwrap().take();
+    match e {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+pub struct Paths {
+    pub root: PathBuf,
+}
+
+impl Paths {
+    pub fn new() -> Self {
+        let base = std::env::var("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("."));
+        Self { root: base.join("MC189") }
+    }
+    pub fn game(&self) -> PathBuf {
+        self.root.join("game")
+    }
+    pub fn libs(&self) -> PathBuf {
+        self.root.join("libraries")
+    }
+    pub fn assets(&self) -> PathBuf {
+        self.root.join("assets")
+    }
+    pub fn version_dir(&self) -> PathBuf {
+        self.root.join("versions").join(VERSION)
+    }
+    pub fn natives(&self) -> PathBuf {
+        self.version_dir().join("natives")
+    }
+    pub fn java_dir(&self, component: &str) -> PathBuf {
+        self.root.join("runtime").join(component)
+    }
+    pub fn loader_jar(&self) -> PathBuf {
+        self.libs().join("mc189").join("mc189-loader.jar")
+    }
+    pub fn optifine_dir(&self) -> PathBuf {
+        self.root.join("optifine")
+    }
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> Res<&'a str> {
+    v[k].as_str().ok_or_else(|| format!("нет поля {k}"))
+}
+
+// ---------- Java 8 ----------
+
+/// Компонент Java у Mojang: 25 → java-runtime-epsilon, 8 → jre-legacy.
+pub fn java_component(major: u32) -> &'static str {
+    if major == 8 { "jre-legacy" } else { "java-runtime-epsilon" }
+}
+
+fn install_java(p: &Shared, paths: &Paths, major: u32) -> Res<PathBuf> {
+    let comp = java_component(major);
+    let jdir = paths.java_dir(comp);
+    let javaw = jdir.join("bin").join("javaw.exe");
+    let marker = jdir.join(".ok");
+    if javaw.exists() && marker.exists() {
+        return Ok(javaw);
+    }
+    let what = format!("Java {major}");
+    status(p, format!("{what}: получаю список файлов"));
+    let all = get_json(JAVA_ALL)?;
+    let murl = all["windows-x64"][comp][0]["manifest"]["url"]
+        .as_str()
+        .ok_or(format!("нет {comp} для windows-x64"))?
+        .to_string();
+    let man = get_json(&murl)?;
+    let files = man["files"].as_object().ok_or("пустой манифест Java")?;
+    let mut jobs = Vec::new();
+    for (rel, f) in files {
+        let dest = jdir.join(rel);
+        match f["type"].as_str() {
+            Some("directory") => {
+                std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
+            }
+            Some("file") => {
+                let raw = &f["downloads"]["raw"];
+                jobs.push(Job {
+                    url: str_of(raw, "url")?.to_string(),
+                    path: dest,
+                    sha1: raw["sha1"].as_str().map(String::from),
+                    size: raw["size"].as_u64(),
+                });
+            }
+            _ => {}
+        }
+    }
+    download_all(p, &what, jobs)?;
+    if !javaw.exists() {
+        return Err("после скачивания нет javaw.exe".into());
+    }
+    std::fs::write(&marker, b"ok").ok();
+    Ok(javaw)
+}
+
+// ---------- Minecraft ----------
+
+fn rules_allow(lib: &Value) -> bool {
+    let Some(rules) = lib["rules"].as_array() else { return true };
+    let mut allow = false;
+    for r in rules {
+        let os_ok = match r["os"]["name"].as_str() {
+            None => true,
+            Some(n) => n == "windows",
+        };
+        if os_ok {
+            allow = r["action"].as_str() == Some("allow");
+        }
+    }
+    allow
+}
+
+pub struct Installed {
+    pub java: PathBuf,
+    pub java_major: u32,
+    pub log_config: Option<(String, PathBuf)>,
+    pub classpath: Vec<PathBuf>,
+    pub client_jar: PathBuf,
+    pub version: Value,
+    pub optifine: Option<PathBuf>,
+}
+
+pub fn install(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
+    let java = install_java(p, paths, java_major)?;
+
+    status(p, "Minecraft 1.8.9: описание версии");
+    let vjson_path = paths.version_dir().join(format!("{VERSION}.json"));
+    let version: Value = match std::fs::read(&vjson_path).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        Some(v) => v,
+        None => {
+            let man = get_json(MANIFEST)?;
+            let url = man["versions"]
+                .as_array()
+                .and_then(|a| a.iter().find(|v| v["id"] == VERSION))
+                .and_then(|v| v["url"].as_str())
+                .ok_or("в манифесте Mojang нет 1.8.9")?
+                .to_string();
+            let v = get_json(&url)?;
+            std::fs::create_dir_all(paths.version_dir()).map_err(|e| e.to_string())?;
+            std::fs::write(&vjson_path, serde_json::to_vec_pretty(&v).unwrap()).map_err(|e| e.to_string())?;
+            v
+        }
+    };
+
+    let client_jar = paths.version_dir().join(format!("{VERSION}.jar"));
+    let cl = &version["downloads"]["client"];
+    let mut jobs = vec![Job {
+        url: str_of(cl, "url")?.to_string(),
+        path: client_jar.clone(),
+        sha1: cl["sha1"].as_str().map(String::from),
+        size: cl["size"].as_u64(),
+    }];
+
+    let mut classpath = Vec::new();
+    let mut natives = Vec::new();
+    for lib in version["libraries"].as_array().ok_or("нет libraries")? {
+        if !rules_allow(lib) {
+            continue;
+        }
+        let dl = &lib["downloads"];
+        if let Some(a) = dl.get("artifact").filter(|a| a.is_object()) {
+            let path = paths.libs().join(str_of(a, "path")?);
+            classpath.push(path.clone());
+            jobs.push(Job {
+                url: str_of(a, "url")?.to_string(),
+                path,
+                sha1: a["sha1"].as_str().map(String::from),
+                size: a["size"].as_u64(),
+            });
+        }
+        if let Some(key) = lib["natives"]["windows"].as_str() {
+            let key = key.replace("${arch}", "64");
+            let a = &dl["classifiers"][&key];
+            if a.is_object() {
+                let path = paths.libs().join(str_of(a, "path")?);
+                natives.push(path.clone());
+                jobs.push(Job {
+                    url: str_of(a, "url")?.to_string(),
+                    path,
+                    sha1: a["sha1"].as_str().map(String::from),
+                    size: a["size"].as_u64(),
+                });
+            }
+        }
+    }
+    for (rel, sha) in LOADER_LIBS {
+        jobs.push(Job { url: format!("{MAVEN}{rel}"), path: paths.libs().join(rel), sha1: Some(sha.into()), size: None });
+    }
+    // Log4Shell: конфиг логов от Mojang, в нём подстановки ${...} в сообщениях выключены
+    let mut log_config = None;
+    let lc = &version["logging"]["client"];
+    if let (Some(arg), Some(f)) = (lc["argument"].as_str(), lc.get("file").filter(|f| f.is_object())) {
+        let path = paths.assets().join("log_configs").join(str_of(f, "id")?);
+        jobs.push(Job {
+            url: str_of(f, "url")?.to_string(),
+            path: path.clone(),
+            sha1: f["sha1"].as_str().map(String::from),
+            size: f["size"].as_u64(),
+        });
+        log_config = Some((arg.to_string(), path));
+    }
+    if log_config.is_none() {
+        return Err("в описании версии нет конфига логов — без него игра уязвима к Log4Shell".into());
+    }
+    download_all(p, "Библиотеки", jobs)?;
+
+    status(p, "Распаковка natives");
+    std::fs::create_dir_all(paths.natives()).map_err(|e| e.to_string())?;
+    for n in &natives {
+        extract_natives(n, &paths.natives())?;
+    }
+
+    // ресурсы (звуки, языки)
+    status(p, "Ресурсы: индекс");
+    let ai = &version["assetIndex"];
+    let id = str_of(ai, "id")?;
+    let idx_path = paths.assets().join("indexes").join(format!("{id}.json"));
+    let ij = Job {
+        url: str_of(ai, "url")?.to_string(),
+        path: idx_path.clone(),
+        sha1: ai["sha1"].as_str().map(String::from),
+        size: None,
+    };
+    if !ij.ok() || !idx_path.exists() {
+        ij.fetch()?;
+    }
+    let index: Value = serde_json::from_slice(&std::fs::read(&idx_path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut jobs = Vec::new();
+    for (_, o) in index["objects"].as_object().ok_or("пустой индекс ресурсов")? {
+        let h = str_of(o, "hash")?;
+        jobs.push(Job {
+            url: format!("https://resources.download.minecraft.net/{}/{h}", &h[..2]),
+            path: paths.assets().join("objects").join(&h[..2]).join(h),
+            sha1: Some(h.to_string()),
+            size: o["size"].as_u64(),
+        });
+    }
+    download_all(p, "Ресурсы", jobs)?;
+
+    // загрузчик модов: пишем вшитую копию, если она изменилась
+    let lj = paths.loader_jar();
+    if std::fs::read(&lj).ok().as_deref() != Some(LOADER_JAR) {
+        std::fs::create_dir_all(lj.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(&lj, LOADER_JAR).map_err(|e| e.to_string())?;
+    }
+
+    let optifine = find_optifine(p, paths, &java, &client_jar);
+    std::fs::create_dir_all(paths.game().join("mods")).ok();
+    status(p, "Готово");
+    Ok(Installed { java, java_major, log_config, classpath, client_jar, version, optifine })
+}
+
+fn extract_natives(jar: &Path, dest: &Path) -> Res<()> {
+    let f = std::fs::File::open(jar).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+        let name = e.name().to_string();
+        if name.starts_with("META-INF") || name.ends_with('/') || name.contains("..") {
+            continue;
+        }
+        let out = dest.join(&name);
+        if out.exists() {
+            continue;
+        }
+        if let Some(d) = out.parent() {
+            std::fs::create_dir_all(d).ok();
+        }
+        let mut buf = Vec::new();
+        e.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        std::fs::write(&out, buf).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+// ---------- OptiFine ----------
+
+/// OptiFine нельзя раздавать самим (лицензия), поэтому берём jar, который игрок
+/// скачал с optifine.net: из папки optifine лаунчера или из «Загрузок».
+fn find_optifine(p: &Shared, paths: &Paths, java: &Path, client_jar: &Path) -> Option<PathBuf> {
+    let dir = paths.optifine_dir();
+    std::fs::create_dir_all(&dir).ok();
+    let ready = dir.join("OptiFine-1.8.9-ready.jar");
+    if ready.exists() {
+        return Some(ready);
+    }
+    let is_of = |p: &Path| {
+        let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_lowercase();
+        n.starts_with("optifine") && n.contains("1.8.9") && n.ends_with(".jar") && !n.contains("ready")
+    };
+    let mut src = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).find(|p| is_of(p));
+    if src.is_none() {
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            src = std::fs::read_dir(Path::new(&home).join("Downloads"))
+                .ok()
+                .and_then(|rd| rd.flatten().map(|e| e.path()).find(|p| is_of(p)));
+            if let Some(s) = &src {
+                let to = dir.join(s.file_name().unwrap());
+                if std::fs::copy(s, &to).is_ok() {
+                    log(p, format!("OptiFine взят из Загрузок: {}", s.display()));
+                    src = Some(to);
+                }
+            }
+        }
+    }
+    let src = match src {
+        Some(s) => s,
+        None => {
+            log(p, "OptiFine не найден — запуск без него. Нажмите «Скачать OptiFine» внизу, скачайте файл и снова «Играть».");
+            return None;
+        }
+    };
+    // Новые сборки OptiFine хранят правки как .xdelta — их надо собрать штатным Patcher-ом.
+    let needs_patch = std::fs::File::open(&src)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .map(|z| z.file_names().any(|n| n.ends_with(".xdelta")))
+        .unwrap_or(false);
+    if needs_patch {
+        status(p, "OptiFine: сборка под 1.8.9");
+        let mut cmd = Command::new(java.with_file_name("java.exe"));
+        no_window(&mut cmd);
+        let st = cmd
+            .arg("-cp")
+            .arg(&src)
+            .arg("optifine.Patcher")
+            .arg(client_jar)
+            .arg(&src)
+            .arg(&ready)
+            .status();
+        if matches!(st, Ok(s) if s.success()) && ready.exists() {
+            return Some(ready);
+        }
+        log(p, "OptiFine Patcher не сработал — пробую jar как есть");
+    }
+    std::fs::copy(&src, &ready).ok()?;
+    Some(ready)
+}
+
+// ---------- запуск ----------
+
+pub fn offline_uuid(name: &str) -> String {
+    let mut d = md5::compute(format!("OfflinePlayer:{name}")).0;
+    d[6] = (d[6] & 0x0f) | 0x30;
+    d[8] = (d[8] & 0x3f) | 0x80;
+    d.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(windows)]
+pub fn no_window(c: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+}
+#[cfg(not(windows))]
+pub fn no_window(_: &mut Command) {}
+
+pub struct LaunchOpts {
+    pub nick: String,
+    pub server: String,
+    pub ram_mb: u32,
+    /// "zgc" или "g1" (только Java 25)
+    pub gc: String,
+    /// запись Java Flight Recorder в game/bench
+    pub jfr: bool,
+    /// дальность по вертикали (0 — как по горизонтали)
+    pub vrd: u32,
+}
+
+pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
+    let (host, port) = match o.server.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.to_string()),
+        _ => (o.server.clone(), "25565".to_string()),
+    };
+    let mut cp: Vec<PathBuf> = vec![paths.loader_jar()];
+    for (rel, _) in LOADER_LIBS {
+        cp.push(paths.libs().join(rel));
+    }
+    if let Some(of) = &inst.optifine {
+        cp.push(of.clone());
+    }
+    cp.extend(inst.classpath.iter().cloned());
+    cp.push(inst.client_jar.clone());
+    let cp = cp.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(";");
+
+    let mut c = Command::new(&inst.java);
+    c.current_dir(paths.game());
+    // вся память сразу: Java не тратит время на расширение кучи во время игры
+    c.arg(format!("-Xmx{}M", o.ram_mb)).arg(format!("-Xms{}M", o.ram_mb)).arg("-XX:+AlwaysPreTouch");
+    if inst.java_major >= 25 {
+        if o.gc == "g1" {
+            // G1: обычно выше средний FPS, но паузы длиннее
+            c.arg("-XX:+UseG1GC").arg("-XX:MaxGCPauseMillis=10");
+        } else {
+            // Generational ZGC: паузы < 1 мс — меньше фризов
+            c.arg("-XX:+UseZGC");
+        }
+        // компактные заголовки объектов (Java 25): меньше памяти и мусора
+        c.arg("-XX:+UseCompactObjectHeaders");
+        if o.jfr {
+            let dir = paths.game().join("bench");
+            std::fs::create_dir_all(&dir).ok();
+            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            c.arg(format!(
+                "-XX:StartFlightRecording=settings=profile,maxsize=300m,dumponexit=true,filename={}",
+                dir.join(format!("rec-{secs}.jfr")).display()
+            ));
+        }
+        // старые LWJGL 2 / Netty / OptiFine лезут во внутренности JDK
+        for m in ["java.base/java.lang", "java.base/java.lang.reflect", "java.base/java.nio", "java.base/sun.nio.ch", "java.base/java.util", "java.base/java.io", "java.base/java.net", "java.base/jdk.internal.misc", "java.desktop/sun.awt"] {
+            c.arg("--add-opens").arg(format!("{m}=ALL-UNNAMED"));
+        }
+        c.arg("--enable-native-access=ALL-UNNAMED").arg("--sun-misc-unsafe-memory-access=allow");
+    } else {
+        c.arg("-XX:+UseG1GC");
+    }
+    if let Some((arg, path)) = &inst.log_config {
+        c.arg(arg.replace("${path}", &path.display().to_string()));
+    }
+    c.arg("-Dlog4j2.formatMsgNoLookups=true").arg("-Dfile.encoding=UTF-8");
+    c.arg(format!("-Dmc189.vrd={}", o.vrd));
+    if inst.java_major >= 25 {
+        c.arg("-Dstdout.encoding=UTF-8").arg("-Dstderr.encoding=UTF-8");
+    }
+    c.arg(format!("-Djava.library.path={}", paths.natives().display())).arg("-cp").arg(cp);
+    c.arg(LOADER_MAIN);
+
+    let uuid = offline_uuid(&o.nick);
+    let tmpl = inst.version["minecraftArguments"].as_str().unwrap_or("");
+    for a in tmpl.split_whitespace() {
+        let v = match a {
+            "${auth_player_name}" => o.nick.clone(),
+            "${version_name}" => format!("{VERSION}-mc189"),
+            "${game_directory}" => paths.game().display().to_string(),
+            "${assets_root}" => paths.assets().display().to_string(),
+            "${assets_index_name}" => inst.version["assetIndex"]["id"].as_str().unwrap_or("1.8").to_string(),
+            "${auth_uuid}" => uuid.clone(),
+            "${auth_access_token}" => "0".into(),
+            "${user_properties}" => "{}".into(),
+            "${user_type}" => "legacy".into(),
+            other => other.to_string(),
+        };
+        c.arg(v);
+    }
+    // сразу на наш сервер
+    c.arg("--server").arg(host).arg("--port").arg(port);
+    if inst.optifine.is_some() {
+        c.arg("--tweakClass").arg("optifine.OptiFineTweaker");
+    }
+    c
+}

@@ -1,0 +1,199 @@
+package mc189.loader;
+
+import net.minecraft.launchwrapper.IClassTransformer;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.*;
+
+import java.nio.charset.Charset;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Вшивает вызовы загрузчика в Minecraft. Работает последним — после OptiFine.
+ * Методы ищем по строкам внутри, а не по обфусцированным именам.
+ *  - Minecraft.startGame (строка "LWJGL Version: ") → Hooks.gameStarted()
+ *  - Minecraft.updateDisplay: перед Display.update() → Perf.beforeSwap()
+ *  - Profiler (строка "Something's taking too long! '"): startSection → Perf.start, endSection → Perf.end
+ *  - все вызовы отрисовки GL11 → GLCount (счётчик)
+ */
+public class HookTransformer implements IClassTransformer {
+    static final String MC_OBF = "ave", MC_DEOBF = "net.minecraft.client.Minecraft";
+    static final String PROFILER_MARK = "Something's taking too long! '";
+    static volatile boolean injectedGameStarted, injectedSwap, injectedProfiler, injectedPayload, injectedClouds;
+    static final String PAYLOAD_MARK = "MC|TrList";
+    private static final byte[] PAYLOAD_BYTES = PAYLOAD_MARK.getBytes(Charset.forName("UTF-8"));
+    /** класс → сколько вызовов отрисовки подменено */
+    static final Map<String, Integer> glSites = new ConcurrentHashMap<String, Integer>();
+
+    private static final byte[] GL11_BYTES = "org/lwjgl/opengl/GL11".getBytes(Charset.forName("UTF-8"));
+    private static final byte[] PROF_BYTES = PROFILER_MARK.getBytes(Charset.forName("UTF-8"));
+
+    @Override
+    public byte[] transform(String name, String transformedName, byte[] bytes) {
+        if (bytes == null) return null;
+        boolean mc = MC_OBF.equals(transformedName) || MC_DEOBF.equals(transformedName);
+        boolean prof = contains(bytes, PROF_BYTES);
+        boolean gl = contains(bytes, GL11_BYTES);
+        // только клиентский NetHandlerPlayClient (у встроенного сервера та же строка)
+        boolean payload = ("bcy".equals(transformedName) || "net.minecraft.client.network.NetHandlerPlayClient".equals(transformedName))
+                && contains(bytes, PAYLOAD_BYTES);
+        boolean clouds = "anm".equals(transformedName);
+        if (!mc && !prof && !gl && !payload && !clouds) return bytes;
+        try {
+            ClassNode cn = new ClassNode();
+            new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
+            boolean changed = false;
+            if (mc) changed |= patchMinecraft(cn);
+            if (prof) changed |= patchProfiler(cn);
+            if (gl) changed |= patchGl(cn, transformedName);
+            if (payload) changed |= patchPayload(cn);
+            if (clouds) changed |= patchClouds(cn);
+            if (!changed) return bytes;
+            ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+            cn.accept(cw);
+            return cw.toByteArray();
+        } catch (Throwable t) {
+            System.err.println("[loader] не удалось пропатчить " + transformedName + ": " + t);
+            return bytes;
+        }
+    }
+
+    private boolean patchMinecraft(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if (hasString(m, "LWJGL Version: ")) { // startGame()
+                for (AbstractInsnNode in : m.instructions.toArray()) {
+                    if (in.getOpcode() == Opcodes.RETURN) {
+                        m.instructions.insertBefore(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Hooks", "gameStarted", "()V", false));
+                        injectedGameStarted = changed = true;
+                    }
+                }
+            }
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in instanceof MethodInsnNode && in.getOpcode() == Opcodes.INVOKESTATIC) {
+                    MethodInsnNode mi = (MethodInsnNode) in;
+                    if (mi.owner.equals("org/lwjgl/opengl/Display") && mi.name.equals("update") && mi.desc.equals("()V")) {
+                        m.instructions.insertBefore(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Perf", "beforeSwap", "()V", false));
+                        injectedSwap = changed = true;
+                    }
+                }
+            }
+        }
+        if (!injectedGameStarted) System.err.println("[loader] не нашёл startGame в " + cn.name);
+        if (!injectedSwap) System.err.println("[loader] не нашёл Display.update в " + cn.name);
+        return changed;
+    }
+
+    private boolean patchProfiler(ClassNode cn) {
+        MethodNode start = null, end = null;
+        for (MethodNode m : cn.methods) {
+            if ((m.access & Opcodes.ACC_STATIC) != 0) continue;
+            if (m.desc.equals("()V") && hasString(m, PROFILER_MARK)) end = m;
+        }
+        if (end == null) return false;
+        for (MethodNode m : cn.methods) {
+            if ((m.access & Opcodes.ACC_STATIC) != 0 || !m.desc.equals("(Ljava/lang/String;)V")) continue;
+            // endStartSection(String) вызывает this.endSection() — его пропускаем
+            boolean callsEnd = false;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in instanceof MethodInsnNode) {
+                    MethodInsnNode mi = (MethodInsnNode) in;
+                    if (mi.owner.equals(cn.name) && mi.name.equals(end.name) && mi.desc.equals("()V")) callsEnd = true;
+                }
+            }
+            if (!callsEnd) start = m;
+        }
+        if (start == null) return false;
+        InsnList s = new InsnList();
+        s.add(new VarInsnNode(Opcodes.ALOAD, 1));
+        s.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Perf", "start", "(Ljava/lang/String;)V", false));
+        start.instructions.insert(s);
+        end.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Perf", "end", "()V", false));
+        injectedProfiler = true;
+        System.out.println("[loader] профайлер " + cn.name + ": " + start.name + "/" + end.name);
+        return true;
+    }
+
+    /** NetHandlerPlayClient.handleCustomPayload: после переключения на главный поток — if (Tall.onPayload(this, p)) return; */
+    private boolean patchPayload(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if ((m.access & Opcodes.ACC_STATIC) != 0 || !hasString(m, PAYLOAD_MARK)) continue;
+            org.objectweb.asm.Type[] args = org.objectweb.asm.Type.getArgumentTypes(m.desc);
+            if (args.length != 1 || !m.desc.endsWith(")V")) continue;
+            AbstractInsnNode first = null;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() == Opcodes.INVOKESTATIC) { first = in; break; }
+            }
+            if (first == null) continue;
+            LabelNode go = new LabelNode();
+            InsnList l = new InsnList();
+            l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Tall", "onPayload", "(Ljava/lang/Object;Ljava/lang/Object;)Z", false));
+            l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            l.add(new InsnNode(Opcodes.RETURN));
+            l.add(go);
+            l.add(new FrameNode(Opcodes.F_NEW, 2, new Object[] {cn.name, args[0].getInternalName()}, 0, new Object[0]));
+            m.instructions.insert(first, l);
+            injectedPayload = true;
+            System.out.println("[loader] сообщения сервера: " + cn.name + "." + m.name + m.desc);
+            return true;
+        }
+        return false;
+    }
+
+    /** WorldProvider.getCloudHeight()F: облака на настоящей высоте. */
+    private boolean patchClouds(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("f") || !m.desc.equals("()F")) continue;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() == Opcodes.FRETURN) {
+                    m.instructions.insertBefore(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Tall", "cloudHeight", "(F)F", false));
+                    injectedClouds = true;
+                }
+            }
+        }
+        return injectedClouds;
+    }
+
+    private boolean patchGl(ClassNode cn, String transformedName) {
+        int n = 0;
+        for (MethodNode m : cn.methods) {
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in instanceof MethodInsnNode && in.getOpcode() == Opcodes.INVOKESTATIC) {
+                    MethodInsnNode mi = (MethodInsnNode) in;
+                    if (mi.owner.equals("org/lwjgl/opengl/GL11") && GLCount.handles(mi.name, mi.desc)) {
+                        mi.owner = "mc189/loader/GLCount";
+                        n++;
+                    }
+                }
+            }
+        }
+        if (n > 0) glSites.put(transformedName, n);
+        return n > 0;
+    }
+
+    static boolean hasString(MethodNode m, String s) {
+        for (AbstractInsnNode in : m.instructions.toArray()) {
+            if (in instanceof LdcInsnNode && s.equals(((LdcInsnNode) in).cst)) return true;
+        }
+        return false;
+    }
+
+    static boolean contains(byte[] hay, byte[] needle) {
+        outer:
+        for (int i = 0, n = hay.length - needle.length; i <= n; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (hay[i + j] != needle[j]) continue outer;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    static Map<String, Integer> sites() { return Collections.unmodifiableMap(new HashMap<String, Integer>(glSites)); }
+}

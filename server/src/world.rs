@@ -1,0 +1,414 @@
+//! Мир кубами 16³: высота MIN_Y..=MAX_Y. Хранятся только изменённые кубы, остальное — генератор.
+//! Клиент 1.8.9 видит окно в 256 блоков (16 кубов), его сдвигает сервер (см. main.rs).
+
+use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
+use std::path::PathBuf;
+
+use crate::proto::Buf;
+
+/// Блок в формате 1.8: id << 4 | meta.
+pub type BlockState = u16;
+
+pub const fn block(id: u16, meta: u16) -> BlockState {
+    (id << 4) | (meta & 0xF)
+}
+
+pub const AIR: BlockState = 0;
+pub const BEDROCK: BlockState = block(7, 0);
+pub const DIRT: BlockState = block(3, 0);
+pub const GRASS: BlockState = block(2, 0);
+pub const STONE: BlockState = block(1, 0);
+
+pub const MIN_Y: i32 = -100000;
+pub const MAX_Y: i32 = 99999;
+
+pub const SPAWN: (f64, f64, f64) = (0.5, 4.0, 0.5);
+/// Космос: точка появления над платформой.
+pub const SPACE_SPAWN: (f64, f64, f64) = (0.5, 65.0, 0.5);
+/// Платформа в космосе под точкой появления (если куб её задевает).
+fn space_platform(c: &mut Vec<BlockState>, x0: i32, y0: i32, z0: i32) {
+    if !(y0..y0 + 16).contains(&SPACE_PLATFORM_Y) {
+        return;
+    }
+    for z in z0..z0 + 16 {
+        for x in x0..x0 + 16 {
+            if (-3..=3).contains(&x) && (-3..=3).contains(&z) {
+                if c.is_empty() {
+                    c.resize(4096, AIR);
+                }
+                c[idx(x, SPACE_PLATFORM_Y, z)] = SPACE_PLATFORM;
+            }
+        }
+    }
+}
+
+/// Платформа в космосе: 7×7 на y = 64.
+const SPACE_PLATFORM_Y: i32 = 64;
+const SPACE_PLATFORM: BlockState = block(155, 0); // кварц
+
+/// Зона замеров: холмы, деревья, стекло, вода — одинаковая у всех, править нельзя.
+pub const BENCH_CX: std::ops::Range<i32> = 600..648; // блоки 9600..10368
+pub const BENCH_CZ: std::ops::Range<i32> = -24..24; // блоки -384..384
+/// Точка замера: над холмами, взгляд на восток вдоль зоны, чуть вниз.
+pub const BENCH_POS: (f64, f64, f64, f32, f32) = (9620.5, 100.0, 0.5, -90.0, 18.0);
+
+pub fn in_bench(x: i32, z: i32) -> bool {
+    BENCH_CX.contains(&(x >> 4)) && BENCH_CZ.contains(&(z >> 4))
+}
+
+fn hash(x: i32, z: i32, seed: u32) -> u32 {
+    let mut h = (x as u32).wrapping_mul(0x27d4_eb2d) ^ (z as u32).wrapping_mul(0x1656_67b1) ^ seed.wrapping_mul(0x9e37_79b9);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^ (h >> 16)
+}
+
+fn value_noise(x: f64, z: f64, cell: f64, seed: u32) -> f64 {
+    let (gx, gz) = ((x / cell).floor(), (z / cell).floor());
+    let (fx, fz) = (x / cell - gx, z / cell - gz);
+    let (sx, sz) = (fx * fx * (3.0 - 2.0 * fx), fz * fz * (3.0 - 2.0 * fz));
+    let v = |dx: i32, dz: i32| hash(gx as i32 + dx, gz as i32 + dz, seed) as f64 / u32::MAX as f64;
+    let a = v(0, 0) + (v(1, 0) - v(0, 0)) * sx;
+    let b = v(0, 1) + (v(1, 1) - v(0, 1)) * sx;
+    a + (b - a) * sz
+}
+
+fn bench_height(x: i32, z: i32) -> i32 {
+    let (x, z) = (x as f64, z as f64);
+    let h = value_noise(x, z, 64.0, 1) * 0.6 + value_noise(x, z, 24.0, 2) * 0.3 + value_noise(x, z, 8.0, 3) * 0.1;
+    (24.0 + h * 66.0) as i32
+}
+
+const WATER_LEVEL: i32 = 44;
+
+/// Столбец 16×256×16 — только для генератора зоны замеров.
+pub struct Chunk {
+    blocks: Vec<BlockState>,
+}
+
+impl Chunk {
+    fn get(&self, x: usize, y: usize, z: usize) -> BlockState {
+        self.blocks[(y << 8) | (z << 4) | x]
+    }
+    fn set(&mut self, x: usize, y: usize, z: usize, b: BlockState) {
+        self.blocks[(y << 8) | (z << 4) | x] = b;
+    }
+
+    fn bench(cx: i32, cz: i32) -> Self {
+        let mut c = Chunk { blocks: vec![AIR; 65536] };
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let (x, z) = (cx * 16 + lx as i32, cz * 16 + lz as i32);
+                let h = bench_height(x, z);
+                c.set(lx, 0, lz, BEDROCK);
+                for y in 1..=h {
+                    let b = if y == h {
+                        if h <= WATER_LEVEL + 1 { block(12, 0) } else { GRASS } // песок у воды
+                    } else if y > h - 4 {
+                        DIRT
+                    } else if hash(x, z, y as u32) % 41 == 0 {
+                        block(16, 0) // уголь
+                    } else {
+                        block(1, 0)
+                    };
+                    c.set(lx, y as usize, lz, b);
+                }
+                for y in (h + 1)..=WATER_LEVEL {
+                    c.set(lx, y as usize, lz, block(9, 0));
+                }
+                if h > WATER_LEVEL + 1 {
+                    let r = hash(x, z, 77) % 1000;
+                    if r < 25 {
+                        c.set(lx, (h + 1) as usize, lz, block(31, 1)); // трава
+                    } else if r < 30 {
+                        c.set(lx, (h + 1) as usize, lz, block(38, 0)); // цветок
+                    } else if r < 32 {
+                        for y in 1..=6 {
+                            c.set(lx, (h + y) as usize, lz, block(20, 0)); // стеклянные столбы
+                        }
+                    }
+                }
+            }
+        }
+        // деревья: корни могут быть в соседних чанках, листва заходит сюда
+        for tx in (cx * 16 - 2)..(cx * 16 + 18) {
+            for tz in (cz * 16 - 2)..(cz * 16 + 18) {
+                if hash(tx, tz, 5) % 61 != 0 {
+                    continue;
+                }
+                let h = bench_height(tx, tz);
+                if h <= WATER_LEVEL + 1 || h > 200 {
+                    continue;
+                }
+                let top = h + 5;
+                let mut put = |x: i32, y: i32, z: i32, b: BlockState, only_air: bool| {
+                    let (lx, lz) = (x - cx * 16, z - cz * 16);
+                    if (0..16).contains(&lx) && (0..16).contains(&lz) && (0..256).contains(&y) {
+                        if !only_air || c.get(lx as usize, y as usize, lz as usize) == AIR {
+                            c.set(lx as usize, y as usize, lz as usize, b);
+                        }
+                    }
+                };
+                for y in (top - 2)..=(top + 1) {
+                    let r: i32 = if y >= top { 1 } else { 2 };
+                    for dx in -r..=r {
+                        for dz in -r..=r {
+                            if r == 2 && dx.abs() == 2 && dz.abs() == 2 {
+                                continue;
+                            }
+                            put(tx + dx, y, tz + dz, block(18, 0), true);
+                        }
+                    }
+                }
+                for y in (h + 1)..=top {
+                    put(tx, y, tz, block(17, 0), false);
+                }
+            }
+        }
+        c
+    }
+
+}
+
+type Cube = Vec<BlockState>; // 4096, индекс (y << 8) | (z << 4) | x
+
+fn idx(x: i32, y: i32, z: i32) -> usize {
+    (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize
+}
+
+/// Генератор куба. None — куб пустой (воздух). col — кэш столбца зоны замеров.
+fn gen_cube(space: bool, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
+    if space {
+        return crate::space::gen(cx, cy, cz, &space_platform);
+    }
+    let y0 = cy * 16;
+    if y0 > MAX_Y || y0 + 15 < MIN_Y {
+        return None;
+    }
+    let bench = BENCH_CX.contains(&cx) && BENCH_CZ.contains(&cz);
+    if y0 >= if bench { 256 } else { 16 } {
+        return None;
+    }
+    let mut c = vec![AIR; 4096];
+    if bench && y0 >= 0 {
+        let col = col.get_or_insert_with(|| Chunk::bench(cx, cz));
+        for ly in 0..16 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    let b = col.get(x, (y0 + ly) as usize, z);
+                    c[(ly as usize) << 8 | z << 4 | x] = if b == BEDROCK { STONE } else { b };
+                }
+            }
+        }
+    } else {
+        for ly in 0..16 {
+            let y = y0 + ly;
+            let b = match y {
+                y if y == MIN_Y => BEDROCK,
+                y if y < 0 => STONE,
+                0..=2 => DIRT,
+                3 => GRASS,
+                _ => AIR,
+            };
+            if b != AIR {
+                c[(ly as usize) << 8..((ly as usize) + 1) << 8].fill(b);
+            }
+        }
+    }
+    Some(c)
+}
+
+/// Тело пакета «выгрузить чанк» (Chunk Data без секций).
+pub fn unload_packet(cx: i32, cz: i32) -> Vec<u8> {
+    let mut p = Buf::packet(0x21);
+    p.i32(cx).i32(cz).bool(true).u16(0).varint(256).bytes(&[0u8; 256]);
+    p.0
+}
+
+/// Полный непрозрачный блок (через него не видно соседей).
+pub fn opaque(id: u16) -> bool {
+    matches!(
+        id,
+        1 | 2 | 3 | 4 | 5 | 7 | 12 | 80 | 13 | 14 | 15 | 16 | 17 | 19 | 21 | 22 | 24 | 25 | 35 | 41 | 42 | 43 | 45 | 47 | 48 | 49 | 56 | 57
+            | 58 | 61 | 62 | 73 | 74 | 82 | 84 | 86 | 87 | 88 | 91 | 97 | 98 | 99 | 100 | 103 | 110 | 112 | 121 | 125 | 129 | 133
+            | 137 | 152 | 153 | 155 | 159 | 162 | 168 | 169 | 170 | 172 | 173 | 174 | 179 | 181
+            | 200..=216
+    )
+}
+
+pub struct World {
+    cubes: HashMap<(i32, i32, i32), Cube>, // только изменённые
+    dirty: HashSet<(i32, i32, i32)>,
+    /// мир космоса: пустота вместо земли
+    pub space: bool,
+    dir: PathBuf,
+}
+
+impl World {
+    /// Куб менялся игроками (не как у генератора).
+    pub fn is_modified(&self, cx: i32, cy: i32, cz: i32) -> bool {
+        self.cubes.contains_key(&(cx, cy, cz))
+    }
+
+    pub fn new(dir: PathBuf, space: bool) -> Self {
+        std::fs::create_dir_all(&dir).ok();
+        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), dir, space };
+        w.load_all();
+        w
+    }
+
+    /// Читает изменённые кубы c.X.Y.Z.bin; старые столбцы c.X.Z.bin (до кубов) режет на кубы 0..15.
+    fn load_all(&mut self) {
+        let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
+        let mut old = Vec::new();
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let Some(mid) = name.strip_prefix("c.").and_then(|n| n.strip_suffix(".bin")) else { continue };
+            let nums: Vec<i32> = mid.split('.').filter_map(|v| v.parse().ok()).collect();
+            let Ok(z) = std::fs::read(e.path()) else { continue };
+            let mut raw = Vec::new();
+            if ZlibDecoder::new(&z[..]).read_to_end(&mut raw).is_err() {
+                continue;
+            }
+            let data: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            match (nums.len(), data.len()) {
+                (3, 4096) => {
+                    self.cubes.insert((nums[0], nums[1], nums[2]), data);
+                }
+                (2, 65536) => {
+                    for cy in 0..16 {
+                        let k = (nums[0], cy, nums[1]);
+                        self.cubes.insert(k, data[cy as usize * 4096..(cy as usize + 1) * 4096].to_vec());
+                        self.dirty.insert(k);
+                    }
+                    old.push(e.path());
+                }
+                _ => {}
+            }
+        }
+        if !old.is_empty() {
+            self.save();
+            for p in old {
+                let _ = std::fs::remove_file(p);
+            }
+            println!("мир: старые столбцы переведены в кубы");
+        }
+        println!("мир: изменённых кубов {}", self.cubes.len());
+    }
+
+    /// Куб целиком из непрозрачных полных блоков (без генерации, если можно).
+    pub fn is_full(&self, cx: i32, cy: i32, cz: i32) -> bool {
+        let y0 = cy * 16;
+        if y0 > MAX_Y || y0 + 15 < MIN_Y {
+            return false; // вне мира — воздух
+        }
+        match self.cubes.get(&(cx, cy, cz)) {
+            Some(c) => c.iter().all(|&b| opaque(b >> 4)),
+            None => if self.space { crate::space::full(cx, cy, cz) } else { y0 + 15 < 0 }, // недра планет / камень земли
+        }
+    }
+
+    /// Сплошной куб, у которого все 6 соседей сплошные: его не видно ни с какой стороны.
+    pub fn enclosed(&self, cx: i32, cy: i32, cz: i32) -> bool {
+        self.is_full(cx, cy, cz)
+            && self.is_full(cx, cy + 1, cz)
+            && self.is_full(cx, cy - 1, cz)
+            && self.is_full(cx + 1, cy, cz)
+            && self.is_full(cx - 1, cy, cz)
+            && self.is_full(cx, cy, cz + 1)
+            && self.is_full(cx, cy, cz - 1)
+    }
+
+    /// Куб (изменённый или из генератора); None — пустой. col — кэш столбца генератора.
+    pub fn cube(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
+        self.cube_or_gen(cx, cy, cz, col)
+    }
+
+    fn cube_or_gen(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
+        match self.cubes.get(&(cx, cy, cz)) {
+            Some(c) => Some(c.clone()),
+            None => gen_cube(self.space, cx, cy, cz, col),
+        }
+    }
+
+    /// Тело Chunk Data (0x21) для столбца: секции 0..15 = кубы base_cy..base_cy+15.
+    pub fn column_packet(&self, cx: i32, cz: i32, base_cy: i32) -> Vec<u8> {
+        let mut col = None;
+        let mut secs: Vec<(usize, Cube)> = Vec::new();
+        for s in 0..16 {
+            if let Some(c) = self.cube_or_gen(cx, base_cy + s as i32, cz, &mut col) {
+                if c.iter().any(|&b| b != AIR) {
+                    secs.push((s, c));
+                }
+            }
+        }
+        if secs.is_empty() {
+            // Chunk Data без секций клиент 1.8 понимает как «выгрузить чанк» → дыры и медленное падение.
+            // Пустой столбец шлём с одной пустой секцией — чанк остаётся загруженным.
+            secs.push((0, vec![AIR; 4096]));
+        }
+        let mask: u16 = secs.iter().fold(0, |m, (s, _)| m | 1 << s);
+        let n = secs.len();
+        let mut data = Vec::with_capacity(n * 12288 + 256);
+        for (_, c) in &secs {
+            for &b in c {
+                data.extend_from_slice(&b.to_le_bytes());
+            }
+        }
+        data.extend(std::iter::repeat(0x00).take(n * 2048)); // свет блоков
+        data.extend(std::iter::repeat(0xFF).take(n * 2048)); // свет неба (пока полный)
+        data.extend(std::iter::repeat(1u8).take(256)); // биом
+        let mut p = Buf::packet(0x21);
+        p.i32(cx).i32(cz).bool(true).u16(mask).varint(data.len() as i32).bytes(&data);
+        p.0
+    }
+
+    pub fn get(&self, x: i32, y: i32, z: i32) -> BlockState {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return AIR;
+        }
+        let k = (x >> 4, y >> 4, z >> 4);
+        match self.cubes.get(&k) {
+            Some(c) => c[idx(x, y, z)],
+            None => gen_cube(self.space, k.0, k.1, k.2, &mut None).map_or(AIR, |c| c[idx(x, y, z)]),
+        }
+    }
+
+    pub fn set(&mut self, x: i32, y: i32, z: i32, b: BlockState) -> bool {
+        if !(MIN_Y..=MAX_Y).contains(&y) {
+            return false;
+        }
+        let k = (x >> 4, y >> 4, z >> 4);
+        if !self.cubes.contains_key(&k) {
+            let c = gen_cube(self.space, k.0, k.1, k.2, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
+            self.cubes.insert(k, c);
+        }
+        self.cubes.get_mut(&k).unwrap()[idx(x, y, z)] = b;
+        self.dirty.insert(k);
+        true
+    }
+
+    /// Пишет изменённые кубы на диск. Возвращает их число.
+    pub fn save(&mut self) -> usize {
+        let dirty: Vec<_> = self.dirty.drain().collect();
+        for &(cx, cy, cz) in &dirty {
+            let Some(c) = self.cubes.get(&(cx, cy, cz)) else { continue };
+            let mut raw = Vec::with_capacity(8192);
+            for b in c {
+                raw.extend_from_slice(&b.to_le_bytes());
+            }
+            let mut e = ZlibEncoder::new(Vec::new(), Compression::default());
+            e.write_all(&raw).unwrap();
+            let path = self.dir.join(format!("c.{cx}.{cy}.{cz}.bin"));
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, e.finish().unwrap()).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+        dirty.len()
+    }
+}

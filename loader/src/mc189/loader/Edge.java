@@ -1,0 +1,67 @@
+package mc189.loader;
+
+import net.minecraft.launchwrapper.Launch;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GLContext;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+
+/**
+ * Плавный край мира вместо резкого обрыва чанков: после игрового тумана (EntityRenderer.setupFog)
+ * ставим свой — круговой (на NVIDIA), линейный от половины дальности до самого края.
+ * Квадратная граница прорисовки уходит в цвет неба целиком, по бокам экрана тоже.
+ * Вода, лава, слепота (у них туман ближе) и выключенный в настройках туман не трогаются.
+ */
+public final class Edge {
+    /** доли дальности: начало и конец растворения */
+    static final float START = 0.5f, END = 0.97f;
+
+    static Method setStart, setEnd, setMode;
+    static Field fGameSettings, fRenderDistance;
+    static boolean ready, failed;
+    static Boolean radial;
+    /** дальность края в блоках (последний кадр) и включён ли туман — для двойников астероидов (Space) */
+    static volatile float lastR;
+    static volatile boolean lastFog;
+
+    /** Вшито в конец EntityRenderer.setupFog(startCoords, partialTicks). */
+    public static void fog(int startCoords) {
+        if (startCoords != 0 || failed) return; // 0 — мир; -1 — небо
+        try {
+            if (!ready) {
+                ClassLoader cl = Launch.classLoader;
+                Class<?> gl = Class.forName("bfl", false, cl);
+                setStart = gl.getDeclaredMethod("b", float.class);
+                setEnd = gl.getDeclaredMethod("c", float.class);
+                setMode = gl.getDeclaredMethod("d", int.class);
+                fGameSettings = Class.forName("ave", false, cl).getDeclaredField("t");
+                fRenderDistance = Class.forName("avh", false, cl).getDeclaredField("c");
+                for (java.lang.reflect.AccessibleObject a : new java.lang.reflect.AccessibleObject[] {setStart, setEnd, setMode, fGameSettings, fRenderDistance})
+                    a.setAccessible(true);
+                radial = GLContext.getCapabilities().GL_NV_fog_distance;
+                ready = true;
+            }
+            Object gs = fGameSettings.get(Tall.fMcInst.get(null));
+            int rd = fRenderDistance.getInt(gs);
+            if (TallView.VRD > 0) rd = Math.min(rd, TallView.VRD); // край — по меньшей из дальностей
+            float r = rd * 16f;
+            lastR = r;
+            lastFog = GL11.glIsEnabled(GL11.GL_FOG);
+            if (!lastFog) return; // туман выключен в настройках — не включаем
+            if (Space.active) GL11.glFog(GL11.GL_FOG_COLOR, Space.fogColor()); // в космосе — растворение в тьму
+            if (GL11.glGetFloat(GL11.GL_FOG_END) < r * 0.4f) return; // вода, лава, слепота — свой туман
+            setMode.invoke(null, GL11.GL_LINEAR);
+            setStart.invoke(null, r * START);
+            // в космосе туман тянется до двойников астероидов (Space.fogEnd): у блоков и двойников он один,
+            // и загрузка настоящих блоков поверх двойника незаметна
+            setEnd.invoke(null, Space.active ? Space.fogEnd(r) : r * END);
+            if (radial) GL11.glFogi(0x855A, 0x855B); // NV_fog_distance: EYE_RADIAL — по расстоянию, а не по глубине
+        } catch (Throwable t) {
+            failed = true;
+            System.err.println("[edge] туман края выключен: " + t);
+        }
+    }
+
+    private Edge() {}
+}

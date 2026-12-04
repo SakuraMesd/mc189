@@ -1,0 +1,8 @@
+{
+  "id": "example",
+  "name": "Пример мода",
+  "version": "0.1.0",
+  "entry": "example.ExampleMod",
+  "transformers": [],
+  "tweakers": []
+}

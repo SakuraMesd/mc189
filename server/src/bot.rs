@@ -1,0 +1,577 @@
+//! Тест-бот: проверяет список серверов, вход, чанки, чат, стройку и видимость второго игрока.
+//! Запуск: mc189-bot [адрес]   (по умолчанию 127.0.0.1:25565)
+
+#[allow(dead_code)]
+#[path = "proto.rs"]
+mod proto;
+
+use anyhow::{bail, Result};
+use proto::*;
+use std::time::Duration;
+use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+
+struct Bot {
+    rd: BufReader<tokio::net::tcp::OwnedReadHalf>,
+    wr: tokio::net::tcp::OwnedWriteHalf,
+    comp: Option<usize>,
+}
+
+impl Bot {
+    async fn connect(addr: &str, next: i32) -> Result<Bot> {
+        let s = TcpStream::connect(addr).await?;
+        let (rd, wr) = s.into_split();
+        let mut b = Bot { rd: BufReader::new(rd), wr, comp: None };
+        let (host, port) = addr.rsplit_once(':').unwrap();
+        b.send(Buf::packet(0).varint(PROTOCOL).string(host).u16(port.parse()?).varint(next).take()).await?;
+        Ok(b)
+    }
+    async fn send(&mut self, body: Vec<u8>) -> Result<()> {
+        self.wr.write_all(&frame(&body, self.comp)).await?;
+        Ok(())
+    }
+    async fn recv(&mut self) -> Result<Vec<u8>> {
+        Ok(tokio::time::timeout(Duration::from_secs(10), read_packet(&mut self.rd, self.comp.is_some())).await??)
+    }
+    async fn login(addr: &str, name: &str) -> Result<Bot> {
+        let mut b = Bot::connect(addr, 2).await?;
+        b.send(Buf::packet(0).string(name).take()).await?;
+        loop {
+            let p = b.recv().await?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x03 => b.comp = Some(r.varint()? as usize),
+                0x02 => {
+                    let uuid = r.string(36)?;
+                    println!("  вход: {name} uuid={uuid}");
+                    return Ok(b);
+                }
+                0x00 => bail!("кик при входе: {}", r.string(32767)?),
+                x => bail!("неожиданный пакет при входе {x:#x}"),
+            }
+        }
+    }
+    /// Читает пакеты, пока не встретит нужный id; возвращает тело после id.
+    async fn wait_for(&mut self, want: i32, stats: &mut Stats) -> Result<Vec<u8>> {
+        loop {
+            let p = self.recv().await?;
+            let mut r = Reader::new(&p);
+            let id = r.varint()?;
+            stats.count(id);
+            if id == want {
+                return Ok(r.rest().to_vec());
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Stats {
+    chunks: usize,
+    spawns: usize,
+    chats: Vec<String>,
+}
+impl Stats {
+    fn count(&mut self, id: i32) {
+        match id {
+            0x21 => self.chunks += 1,
+            0x0C => self.spawns += 1,
+            _ => {}
+        }
+    }
+}
+
+/// Убрать следы шага 11 в живом мире: блок на (0,100,0) — убрать, камень на (0,-20,0) — вернуть.
+async fn cleanup(addr: &str) -> Result<()> {
+    let mut t = Bot::login(addr, "BotFix").await?;
+    let mut st = Stats::default();
+    let pl = t.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    t.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    t.send(Buf::packet(0x01).string("/y 40").take()).await?;
+    let pl = t.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x, cy, z) = (r.f64()?, r.f64()?, r.f64()?);
+    let wy = (40.0 - cy) as i32;
+    t.send(Buf::packet(0x06).f64(x).f64(cy).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    let mut slot = Buf::default();
+    slot.i16(1).u8(1).i16(0).u8(0);
+    t.send(Buf::packet(0x07).i8(0).position(0, 100 - wy, 0).i8(1).take()).await?;
+    t.send(Buf::packet(0x08).position(0, -21 - wy, 0).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    println!("уборка: (0,100,0) → воздух, (0,-20,0) → камень");
+    Ok(())
+}
+
+/// Ждёт сообщение сервера с нужным каналом, возвращает данные.
+async fn wait_payload(b: &mut Bot, st: &mut Stats, want: &str) -> Result<Vec<u8>> {
+    loop {
+        let body = b.wait_for(0x3F, st).await?;
+        let mut r = Reader::new(&body);
+        if r.string(64)? == want {
+            return Ok(r.rest().to_vec());
+        }
+    }
+}
+
+/// Считает пакеты столбцов (0x21 с секциями), пока не наберёт 289 (видимость 8).
+async fn count_chunks(a: &mut Bot) -> Result<(usize, u32)> {
+    let (mut n, mut secs) = (0usize, 0u32);
+    while n < 289 {
+        let p = a.recv().await?;
+        let mut r = Reader::new(&p);
+        if r.varint()? == 0x21 {
+            let (_cx, _cz, _gu, mask) = (r.i32()?, r.i32()?, r.bool()?, r.u16()?);
+            n += 1;
+            secs += mask.count_ones();
+        }
+    }
+    Ok((n, secs))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:25565".into());
+    if std::env::args().nth(2).as_deref() == Some("--cleanup") {
+        return cleanup(&addr).await;
+    }
+
+    // 1. список серверов
+    let mut s = Bot::connect(&addr, 1).await?;
+    s.send(Buf::packet(0).take()).await?;
+    let p = s.recv().await?;
+    let mut r = Reader::new(&p);
+    r.varint()?;
+    println!("1) статус: {}", r.string(32767)?);
+    s.send(Buf::packet(1).i64(12345).take()).await?;
+    let p = s.recv().await?;
+    let mut r = Reader::new(&p);
+    r.varint()?;
+    assert_eq!(r.i64()?, 12345);
+    println!("   пинг ок");
+
+    // 2. вход первого бота
+    println!("2) вход BotA");
+    let mut a = Bot::login(&addr, "BotA").await?;
+    let mut sa = Stats::default();
+    let pl = a.wait_for(0x08, &mut sa).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    println!("   позиция {x} {y} {z}, чанков до позиции: {}", sa.chunks);
+    if sa.chunks < 289 {
+        bail!("пришло мало чанков");
+    }
+    a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+
+    // 3. второй бот — оба должны увидеть друг друга
+    println!("3) вход BotB");
+    let mut b = Bot::login(&addr, "BotB").await?;
+    let mut sb = Stats::default();
+    let pl = b.wait_for(0x08, &mut sb).await?;
+    let mut r = Reader::new(&pl);
+    let (bx0, by0, bz0) = (r.f64()?, r.f64()?, r.f64()?);
+    b.send(Buf::packet(0x06).f64(bx0).f64(by0).f64(bz0).f32(0.0).f32(0.0).bool(true).take()).await?;
+    a.wait_for(0x0C, &mut sa).await?;
+    println!("   BotA увидел BotB (spawn player)");
+    if sb.spawns < 1 {
+        bail!("BotB не получил spawn player для BotA");
+    }
+    println!("   BotB увидел BotA");
+
+    // 4. чат
+    b.send(Buf::packet(0x01).string("привет от B").take()).await?;
+    loop {
+        let body = a.wait_for(0x02, &mut sa).await?;
+        let mut r = Reader::new(&body);
+        let s = r.string(32767)?;
+        if s.contains("привет от B") {
+            println!("4) чат дошёл: {s}");
+            sa.chats.push(s);
+            break;
+        }
+    }
+
+    // 5. стройка: B ставит камень на (3,4,3), A получает Block Change
+    let mut slot = Buf::default();
+    slot.i16(1).u8(1).i16(0).u8(0);
+    let gy = y as i32 - 1; // клиентский Y травы
+    b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
+    let body = a.wait_for(0x23, &mut sa).await?;
+    let mut r = Reader::new(&body);
+    let pos = r.position()?;
+    let st = r.varint()?;
+    println!("5) поставлен блок {pos:?} = {} ", st >> 4);
+    if pos != (3, gy + 1, 3) || st >> 4 != 1 {
+        bail!("не тот блок");
+    }
+    // ломаем (креатив: status 0)
+    b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+    let body = a.wait_for(0x23, &mut sa).await?;
+    let mut r = Reader::new(&body);
+    let _ = r.position()?;
+    if r.varint()? != 0 {
+        bail!("блок не сломан");
+    }
+    println!("   сломан");
+
+    // 6. движение B видно A
+    b.send(Buf::packet(0x04).f64(5.5).f64(y).f64(5.5).bool(true).take()).await?;
+    let body = a.wait_for(0x18, &mut sa).await?;
+    let mut r = Reader::new(&body);
+    r.varint()?;
+    println!("6) телепорт B у A: x={}", r.i32()? as f64 / 32.0);
+
+    // 7. выход B
+    drop(b);
+    a.wait_for(0x13, &mut sa).await?;
+    println!("7) BotB вышел — сущность удалена у A");
+
+    // 8. /bench: телепорт в зону замеров, тяжёлые чанки, стройка запрещена
+    a.send(Buf::packet(0x01).string("/bench").take()).await?;
+    let body = a.wait_for(0x08, &mut sa).await?;
+    let mut r = Reader::new(&body);
+    let (bx, by, bz) = (r.f64()?, r.f64()?, r.f64()?);
+    println!("8) /bench → {bx} {by} {bz}");
+    a.send(Buf::packet(0x06).f64(bx).f64(by).f64(bz).f32(-90.0).f32(18.0).bool(false).take()).await?;
+    let (mut n, mut bytes, mut sections) = (0usize, 0usize, 0u32);
+    while n < 289 {
+        let p = a.recv().await?;
+        let mut r = Reader::new(&p);
+        if r.varint()? == 0x21 {
+            let (_cx, _cz, _gu, mask) = (r.i32()?, r.i32()?, r.bool()?, r.u16()?);
+            if mask != 0 {
+                n += 1;
+                bytes += p.len();
+                sections += mask.count_ones();
+            }
+        }
+    }
+    println!("   чанков сцены {n}, секций в среднем {:.1}, {:.0} КБ сырых данных", sections as f64 / n as f64, bytes as f64 / 1024.0);
+    let mut slot = Buf::default();
+    slot.i16(1).u8(1).i16(0).u8(0);
+    a.send(Buf::packet(0x08).position(9620, 200, 0).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
+    loop {
+        let body = a.wait_for(0x02, &mut sa).await?;
+        let mut r = Reader::new(&body);
+        let s = r.string(32767)?;
+        if s.contains("строить нельзя") {
+            println!("   стройка в зоне запрещена: ок");
+            break;
+        }
+    }
+
+    // 9. высота: /y, сдвиг окна при полёте, стройка на 99000
+    for h in [99000, -99000, 1000] {
+        a.send(Buf::packet(0x01).string(&format!("/y {h}")).take()).await?;
+        let body = a.wait_for(0x08, &mut sa).await?;
+        let mut r = Reader::new(&body);
+        let (x, cy, z) = (r.f64()?, r.f64()?, r.f64()?);
+        a.send(Buf::packet(0x06).f64(x).f64(cy).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+        let (n, secs) = count_chunks(&mut a).await?;
+        println!("9) /y {h} → клиентский Y {cy}, столбцов {n}, секций в среднем {:.1}", secs as f64 / n as f64);
+        if secs < n as u32 {
+            bail!("есть столбцы без секций — клиент 1.8 их выгрузит");
+        }
+        if !(48.0..=208.0).contains(&cy) || n < 289 {
+            bail!("окно не там");
+        }
+        if h == 99000 {
+            let mut slot = Buf::default();
+            slot.i16(1).u8(1).i16(0).u8(0);
+            let py = cy as i32 - 3;
+            a.send(Buf::packet(0x08).position(0, py, 0).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
+            let body = a.wait_for(0x23, &mut sa).await?;
+            let mut r = Reader::new(&body);
+            let pos = r.position()?;
+            let st = r.varint()?;
+            println!("   блок на высоте {}: клиентский {:?} = {}", 99000 - 3 + 1, pos, st >> 4);
+            if pos.1 != py + 1 || st >> 4 != 1 {
+                bail!("стройка на высоте не работает");
+            }
+        }
+        if h == 1000 {
+            // летим вверх к краю окна → сервер сам сдвигает окно
+            a.send(Buf::packet(0x06).f64(x).f64(215.0).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+            let body = a.wait_for(0x08, &mut sa).await?;
+            let mut r = Reader::new(&body);
+            let (_, ny, _, _, _, flags) = (r.f64()?, r.f64()?, r.f64()?, r.f32()?, r.f32()?, r.i8()?);
+            let world = 215.0 - cy + 1000.0;
+            println!("   сдвиг окна: был Y {cy} → 215, новый клиентский Y {ny} (мировой {world}), флаги {flags:#x}");
+            if flags != 0x1D || !(100.0..=160.0).contains(&ny) {
+                bail!("сдвиг окна неверный");
+            }
+            a.send(Buf::packet(0x06).f64(x).f64(ny).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+            let (n, _) = count_chunks(&mut a).await?;
+            println!("   столбцы пересланы: {n}");
+        }
+    }
+    // 10. клиент со сдвигом окна: приветствие, бесшовный сдвиг, новые секции, подтверждение
+    println!("10) вход BotC (клиент со сдвигом окна)");
+    let mut c = Bot::login(&addr, "BotC").await?;
+    let mut sc = Stats::default();
+    let hello = wait_payload(&mut c, &mut sc, "MC189|Hello").await?;
+    let _ = hello;
+    c.send(Buf::packet(0x17).string("MC189|Hi").take()).await?;
+    let pl = c.wait_for(0x08, &mut sc).await?; // позиция при входе уходит раньше ответа на приветствие
+    let mut r = Reader::new(&pl);
+    let (x, cy, z) = (r.f64()?, r.f64()?, r.f64()?);
+    c.send(Buf::packet(0x06).f64(x).f64(cy).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    let win = wait_payload(&mut c, &mut sc, "MC189|Win").await?;
+    println!("   приветствие: окно {}", i32::from_be_bytes(win[0..4].try_into()?));
+    c.send(Buf::packet(0x01).string("/y 1000").take()).await?;
+    let w0 = i32::from_be_bytes(wait_payload(&mut c, &mut sc, "MC189|Win").await?[0..4].try_into()?);
+    let pl = c.wait_for(0x08, &mut sc).await?;
+    let mut r = Reader::new(&pl);
+    let (x, cy, z) = (r.f64()?, r.f64()?, r.f64()?);
+    c.send(Buf::packet(0x06).f64(x).f64(cy).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    count_chunks(&mut c).await?;
+    println!("   /y 1000: окно {w0}, клиентский Y {cy}");
+    // летим вверх до клиентского 180 (порог 172) → сервер шлёт MC189|Shift без телепорта
+    c.send(Buf::packet(0x06).f64(x).f64(180.0).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    let (mut k, mut nw, mut secs, mut cols, mut tp) = (0, 0, 0u32, 0usize, false);
+    loop {
+        let p = c.recv().await?;
+        let mut r = Reader::new(&p);
+        match r.varint()? {
+            0x08 => tp = true,
+            0x3F => {
+                let ch = r.string(64)?;
+                let d = r.rest();
+                if ch == "MC189|Shift" {
+                    k = i32::from_be_bytes(d[0..4].try_into()?);
+                    nw = i32::from_be_bytes(d[4..8].try_into()?);
+                } else if ch == "MC189|Sec" {
+                    let mask = u16::from_be_bytes(d[8..10].try_into()?);
+                    let n = mask.count_ones();
+                    if d.len() != 10 + n as usize * 8192 {
+                        bail!("размер MC189|Sec не сходится");
+                    }
+                    let lo = if k > 0 { 16 - k } else { 0 };
+                    let hi = if k > 0 { 16 } else { -k };
+                    for i in 0..16 {
+                        if mask & (1 << i) != 0 && !(lo..hi).contains(&i) {
+                            bail!("секция {i} вне освободившихся {lo}..{hi}");
+                        }
+                    }
+                    secs += n;
+                    cols += 1;
+                    if cols == 289 {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let world = 1000.0 - cy + 180.0;
+    let ny = world - nw as f64;
+    println!("   сдвиг на {k} секц.: окно {w0} → {nw}, столбцов {cols}, непустых секций {secs}, телепорт: {tp}");
+    if tp || k == 0 || nw != w0 + 16 * k {
+        bail!("сдвиг не бесшовный");
+    }
+    c.send(Buf::packet(0x17).string("MC189|Ack").i32(nw).take()).await?;
+    // после подтверждения клиент шлёт координаты уже в новом окне
+    c.send(Buf::packet(0x06).f64(x).f64(ny).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    let mut slot = Buf::default();
+    slot.i16(1).u8(1).i16(0).u8(0);
+    let py = ny as i32 - 3;
+    c.send(Buf::packet(0x08).position(x as i32, py, z as i32).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
+    let body = c.wait_for(0x23, &mut sc).await?;
+    let mut r = Reader::new(&body);
+    let pos = r.position()?;
+    println!("   после сдвига: клиентский Y {ny} (мировой {world}), блок поставлен в клиентский {:?} → мировой Y {}", pos, pos.1 + nw);
+    if pos.1 != py + 1 {
+        bail!("координаты после сдвига перепутаны");
+    }
+    // ещё раз вверх — сдвиг повторяется (нет зависания в ожидании подтверждения)
+    c.send(Buf::packet(0x06).f64(x).f64(ny + 50.0).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    let d = wait_payload(&mut c, &mut sc, "MC189|Shift").await?;
+    println!("   второй сдвиг: {} секц.", i32::from_be_bytes(d[0..4].try_into()?));
+    let nw2 = i32::from_be_bytes(d[4..8].try_into()?);
+    c.send(Buf::packet(0x17).string("MC189|Ack").i32(nw2).take()).await?;
+    // у земли вниз: новые секции снизу — с камнем
+    c.send(Buf::packet(0x01).string("/y 60").take()).await?;
+    let _ = wait_payload(&mut c, &mut sc, "MC189|Win").await?;
+    let pl = c.wait_for(0x08, &mut sc).await?;
+    let mut r = Reader::new(&pl);
+    let (x, cy, z) = (r.f64()?, r.f64()?, r.f64()?);
+    c.send(Buf::packet(0x06).f64(x).f64(cy).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    count_chunks(&mut c).await?;
+    c.send(Buf::packet(0x06).f64(x).f64(cy - 45.0).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    let d = wait_payload(&mut c, &mut sc, "MC189|Shift").await?;
+    let k = i32::from_be_bytes(d[0..4].try_into()?);
+    let (mut n, mut secs, mut stone) = (0, 0u32, 0usize);
+    while n < 289 {
+        let d = wait_payload(&mut c, &mut sc, "MC189|Sec").await?;
+        let mask = u16::from_be_bytes(d[8..10].try_into()?);
+        secs += mask.count_ones();
+        stone += d[10..].chunks_exact(2).filter(|b| u16::from_le_bytes([b[0], b[1]]) == 1 << 4).count();
+        n += 1;
+    }
+    println!("   сдвиг вниз у земли: {k} секц., непустых секций {secs}, блоков камня {stone}");
+    if k >= 0 || secs == 0 || stone == 0 {
+        bail!("новые секции снизу не пришли");
+    }
+
+    // 11. клиент высокого мира (Hi v2): окно 2048, свои столбцы, слои по вертикали, редкий сдвиг
+    println!("11) вход BotT (высокий мир, дальность 4)");
+    let mut t = Bot::login(&addr, "BotT").await?;
+    let mut st = Stats::default();
+    t.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x7F).take()).await?;
+    wait_payload(&mut t, &mut st, "MC189|Hello").await?;
+    let pl = t.wait_for(0x08, &mut st).await?; // позиция обычного входа
+    let mut r = Reader::new(&pl);
+    let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+    t.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+    t.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(0).take()).await?; // вертикаль = горизонталь
+    let win = wait_payload(&mut t, &mut st, "MC189|Win").await?;
+    let wy = i32::from_be_bytes(win[0..4].try_into()?);
+    let h = i32::from_be_bytes(win[4..8].try_into()?);
+    let pl = t.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x, cy, z) = (r.f64()?, r.f64()?, r.f64()?);
+    t.send(Buf::packet(0x06).f64(x).f64(cy).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    println!("   окно {wy}, высота {h}, клиентский Y {cy} (мировой {})", cy + wy as f64);
+    if h != 2048 || !(900.0..1150.0).contains(&cy) {
+        bail!("окно высокого клиента неверное");
+    }
+    // столбцы: 9×9 при дальности 4
+    let mut cols = std::collections::HashMap::new();
+    while cols.len() < 81 {
+        let body = t.wait_for(0x3F, &mut st).await?;
+        let mut r = Reader::new(&body);
+        let ch = r.string(64)?;
+        let d = r.rest();
+        if ch == "MC189|Col" {
+            let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+            let mut idx = Vec::new();
+            let mut at = 9;
+            for _ in 0..d[8] {
+                idx.push(d[at] as i32 + (wy >> 4));
+                at += 8193;
+            }
+            cols.insert((cx, cz), idx);
+        }
+    }
+    let spawn = &cols[&(0, 0)];
+    println!("   столбцов {}, в столбце спавна кубы {:?} (закрытый камень ниже не прислан)", cols.len(), spawn);
+    if !spawn.contains(&-1) || !spawn.contains(&0) || spawn.contains(&-4) {
+        bail!("в столбце спавна ожидались кубы -1 и 0, а закрытый камень (-4) — нет");
+    }
+    // стройка на высоте 100 — приходит секцией
+    let mut slot = Buf::default();
+    slot.i16(1).u8(1).i16(0).u8(0);
+    t.send(Buf::packet(0x08).position(0, 99 - wy, 0).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
+    let d = wait_payload(&mut t, &mut st, "MC189|Sec").await?;
+    println!("   стройка на y=100: секция куба {} столбца ({}, {})", d[9] as i32 + (wy >> 4), i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+    if d[9] as i32 + (wy >> 4) != 6 {
+        bail!("ожидался куб 6");
+    }
+    // вскрываем закрытый камень на y=-20 (куб -2): приходят он и сплошные соседи
+    t.send(Buf::packet(0x07).i8(0).position(0, -20 - wy, 0).i8(1).take()).await?;
+    let mut got = Vec::new();
+    while got.len() < 5 {
+        let d = wait_payload(&mut t, &mut st, "MC189|Sec").await?;
+        let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+        let mut ys = Vec::new();
+        let mut at = 9;
+        for _ in 0..d[8] {
+            ys.push(d[at] as i32 + (wy >> 4));
+            at += 8193;
+        }
+        got.push(((cx, cz), ys));
+    }
+    println!("   вскрыт куб -2: {:?}", got);
+    if !got.iter().any(|(c, ys)| *c == (0, 0) && ys.contains(&-2) && ys.contains(&-3) && ys.contains(&-1)) {
+        bail!("не пришли соседи вскрытого куба");
+    }
+    // подъём до y=60: в дальность входят кубы 5..7 — куб 6 (с блоком) приходит слоем
+    t.send(Buf::packet(0x06).f64(x).f64((60 - wy) as f64).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    let d = wait_payload(&mut t, &mut st, "MC189|Sec").await?;
+    println!("   подъём: слой с кубом {} столбца ({}, {})", d[9] as i32 + (wy >> 4), i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+    // редкий сдвиг окна: выше клиентского 1536
+    let up = 1600.0;
+    t.send(Buf::packet(0x06).f64(x).f64(up).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    let d = wait_payload(&mut t, &mut st, "MC189|Shift").await?;
+    let (k, nw) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+    let world = up + wy as f64;
+    println!("   сдвиг окна: {k} секц., окно {wy} → {nw}, мировой Y {world}, клиентский теперь {}", world - nw as f64);
+    if nw != wy + 16 * k || !(900.0..1150.0).contains(&(world - nw as f64)) {
+        bail!("сдвиг окна высокого клиента неверный");
+    }
+    t.send(Buf::packet(0x17).string("MC189|Ack").i32(nw).take()).await?;
+    // уборка: вернуть мир как был (блок на y=100 убрать, камень на y=-20 вернуть)
+    t.send(Buf::packet(0x01).string("/y 40").take()).await?;
+    wait_payload(&mut t, &mut st, "MC189|Win").await?;
+    let pl = t.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x, cy, z) = (r.f64()?, r.f64()?, r.f64()?);
+    let wy2 = (40.0 - cy) as i32;
+    t.send(Buf::packet(0x06).f64(x).f64(cy).f64(z).f32(0.0).f32(0.0).bool(false).take()).await?;
+    t.send(Buf::packet(0x07).i8(0).position(0, 100 - wy2, 0).i8(1).take()).await?;
+    t.send(Buf::packet(0x08).position(0, -21 - wy2, 0).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    println!("   уборка: мир возвращён");
+
+    // 13. мир космоса: /space — мир 1, платформа, время стоит; /earth — обратно
+    t.send(Buf::packet(0x01).string("/space").take()).await?;
+    let d = wait_payload(&mut t, &mut st, "MC189|World").await?;
+    let world = i32::from_be_bytes(d[0..4].try_into()?);
+    let bd = wait_payload(&mut t, &mut st, "MC189|Bodies").await?;
+    let nb = u16::from_be_bytes(bd[0..2].try_into()?);
+    println!("   тел (солнце + планеты): {nb}");
+    if nb != 11 {
+        bail!("ожидалось 11 тел");
+    }
+    let tm = t.wait_for(0x03, &mut st).await?;
+    let mut r = Reader::new(&tm);
+    let (_age, tod) = (r.i64()?, r.i64()?);
+    let win = wait_payload(&mut t, &mut st, "MC189|Win").await?;
+    let swy = i32::from_be_bytes(win[0..4].try_into()?);
+    let pl = t.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (sx, scy, sz) = (r.f64()?, r.f64()?, r.f64()?);
+    t.send(Buf::packet(0x06).f64(sx).f64(scy).f64(sz).f32(0.0).f32(0.0).bool(false).take()).await?;
+    let mut platform = false;
+    loop {
+        let d = wait_payload(&mut t, &mut st, "MC189|Col").await?;
+        let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+        if (cx, cz) == (0, 0) {
+            let mut at = 9;
+            for _ in 0..d[8] {
+                if d[at] as i32 + (swy >> 4) == 4 {
+                    platform = true;
+                }
+                at += 8193;
+            }
+            break;
+        }
+    }
+    let rk = wait_payload(&mut t, &mut st, "MC189|Rocks").await?;
+    let nr = u16::from_be_bytes(rk[24..26].try_into()?) as usize;
+    println!("   двойников глыб вокруг: {nr}");
+    if rk.len() != 26 + nr * 25 {
+        bail!("MC189|Rocks: неверная длина {}", rk.len());
+    }
+    println!("13) /space: мир {world}, время суток {tod} (стоит), мировой Y {}, платформа на y=64: {platform}", scy + swy as f64);
+    if world != 1 || tod >= 0 || !platform {
+        bail!("мир космоса неверный");
+    }
+    t.send(Buf::packet(0x01).string("/earth").take()).await?;
+    let d = wait_payload(&mut t, &mut st, "MC189|World").await?;
+    println!("   /earth: мир {}", i32::from_be_bytes(d[0..4].try_into()?));
+
+    // 12. дальность по вертикали из лаунчера: Hi(2, 1)
+    let mut v = Bot::login(&addr, "BotV").await?;
+    let mut sv = Stats::default();
+    v.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x7F).take()).await?;
+    wait_payload(&mut v, &mut sv, "MC189|Hello").await?;
+    v.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(1).take()).await?;
+    wait_payload(&mut v, &mut sv, "MC189|Win").await?;
+    println!("12) BotV: вертикаль 1 принята (см. журнал сервера)");
+    drop(v);
+
+    println!("ВСЁ ОК");
+    Ok(())
+}

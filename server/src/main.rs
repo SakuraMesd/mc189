@@ -1,0 +1,1396 @@
+//! Сервер Minecraft 1.8.9 (протокол 47) на Rust. Ванильная логика пишется своя.
+//!
+//! Переменные окружения:
+//!   MC189_ADDR  — адрес, по умолчанию 0.0.0.0:25565
+//!   MC189_WORLD — папка мира, по умолчанию ./world
+//!   MC189_MOTD  — описание в списке серверов
+
+mod proto;
+mod space;
+mod world;
+
+use anyhow::{bail, Context, Result};
+use proto::*;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicI32, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use world::*;
+
+const THRESHOLD: usize = 256;
+const VIEW: i32 = 8;
+const MAX_PLAYERS: usize = 100;
+
+enum Out {
+    Pkt(Arc<Vec<u8>>),
+    Close,
+}
+
+struct Player {
+    name: String,
+    uuid: [u8; 16],
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f32,
+    pitch: f32,
+    gamemode: u8,
+    sneaking: bool,
+    /// низ окна клиента: мировой Y = клиентский Y + wy
+    wy: i32,
+    /// клиент высокого мира (окно TALL_H, секции нашими пакетами)
+    tall: bool,
+    /// мир: 0 — земля, 1 — космос
+    wid: usize,
+    /// высота окна клиента в блоках (256 у обычного)
+    ch: i32,
+    tx: UnboundedSender<Out>,
+}
+
+const EARTH: usize = 0;
+const SPACE: usize = 1;
+
+/// Высота окна у клиента высокого мира (128 секций).
+const TALL_H: i32 = 2048;
+
+/// Окно высотой h вокруг высоты y (кратно 16, внутри мира).
+fn window_for_h(y: f64, h: i32) -> i32 {
+    let base = ((y.floor() as i32 - h / 2) >> 4) << 4;
+    base.clamp(MIN_Y, MAX_Y + 1 - h)
+}
+
+/// Окно 256 блоков вокруг высоты y (кратно 16, внутри мира).
+fn window_for(y: f64) -> i32 {
+    let base = ((y.floor() as i32 - 128) >> 4) << 4;
+    base.clamp(MIN_Y, MAX_Y + 1 - 256)
+}
+
+struct Shared {
+    /// 0 — земля, 1 — космос
+    worlds: Vec<Mutex<World>>,
+    players: Mutex<HashMap<i32, Player>>,
+    next_eid: AtomicI32,
+    ticks: AtomicI64,
+    motd: String,
+}
+
+fn framed(body: &[u8]) -> Arc<Vec<u8>> {
+    Arc::new(frame(body, Some(THRESHOLD)))
+}
+
+fn send(tx: &UnboundedSender<Out>, body: Vec<u8>) {
+    let _ = tx.send(Out::Pkt(framed(&body)));
+}
+
+impl Shared {
+    fn broadcast(&self, body: Vec<u8>, except: Option<i32>) {
+        let f = framed(&body);
+        for (id, p) in self.players.lock().unwrap().iter() {
+            if Some(*id) != except {
+                let _ = p.tx.send(Out::Pkt(f.clone()));
+            }
+        }
+    }
+    /// Рассылка с пакетом под каждого получателя (у каждого своё окно по высоте).
+    /// Рассылка только игрокам этого мира.
+    fn broadcast_world(&self, wid: usize, body: Vec<u8>, except: Option<i32>) {
+        let f = framed(&body);
+        for (id, p) in self.players.lock().unwrap().iter() {
+            if Some(*id) != except && p.wid == wid {
+                let _ = p.tx.send(Out::Pkt(f.clone()));
+            }
+        }
+    }
+
+    fn broadcast_with(&self, except: Option<i32>, f: impl Fn(&Player) -> Option<Vec<u8>>) {
+        for (id, p) in self.players.lock().unwrap().iter() {
+            if Some(*id) != except {
+                if let Some(b) = f(p) {
+                    send(&p.tx, b);
+                }
+            }
+        }
+    }
+
+    fn broadcast_chat(&self, text: &str) {
+        println!("[чат] {text}");
+        self.broadcast(chat_packet(&chat_json(text), 0), None);
+    }
+}
+
+// ---------- пакеты сервер → клиент ----------
+
+fn chat_packet(json: &str, pos: i8) -> Vec<u8> {
+    Buf::packet(0x02).string(json).i8(pos).take()
+}
+
+fn block_change(x: i32, y: i32, z: i32, b: BlockState) -> Vec<u8> {
+    Buf::packet(0x23).position(x, y, z).varint(b as i32).take()
+}
+
+fn player_list_add(p: &Player) -> Vec<u8> {
+    Buf::packet(0x38)
+        .varint(0)
+        .varint(1)
+        .uuid(&p.uuid)
+        .string(&p.name)
+        .varint(0)
+        .varint(p.gamemode as i32)
+        .varint(0)
+        .bool(false)
+        .take()
+}
+
+fn player_list_gamemode(p: &Player) -> Vec<u8> {
+    Buf::packet(0x38).varint(1).varint(1).uuid(&p.uuid).varint(p.gamemode as i32).take()
+}
+
+fn player_list_remove(uuid: &[u8; 16]) -> Vec<u8> {
+    Buf::packet(0x38).varint(4).varint(1).uuid(uuid).take()
+}
+
+fn spawn_player(eid: i32, p: &Player, wy: i32) -> Vec<u8> {
+    let mut b = Buf::packet(0x0C);
+    b.varint(eid)
+        .uuid(&p.uuid)
+        .i32(fixed(p.x))
+        .i32(fixed(p.y - wy as f64))
+        .i32(fixed(p.z))
+        .i8(angle(p.yaw))
+        .i8(angle(p.pitch))
+        .i16(0);
+    // метаданные: 0 — флаги, 6 — здоровье; 0x7F — конец
+    b.u8(0).u8(if p.sneaking { 0x02 } else { 0 });
+    b.u8((3 << 5) | 6).f32(20.0);
+    b.u8(0x7F);
+    b.take()
+}
+
+fn teleport(eid: i32, p: &Player, wy: i32) -> Vec<u8> {
+    Buf::packet(0x18)
+        .varint(eid)
+        .i32(fixed(p.x))
+        .i32(fixed(p.y - wy as f64))
+        .i32(fixed(p.z))
+        .i8(angle(p.yaw))
+        .i8(angle(p.pitch))
+        .bool(true)
+        .take()
+}
+
+fn head_look(eid: i32, yaw: f32) -> Vec<u8> {
+    Buf::packet(0x19).varint(eid).i8(angle(yaw)).take()
+}
+
+fn sneak_meta(eid: i32, sneaking: bool) -> Vec<u8> {
+    Buf::packet(0x1C).varint(eid).u8(0).u8(if sneaking { 0x02 } else { 0 }).u8(0x7F).take()
+}
+
+fn abilities(gamemode: u8) -> Vec<u8> {
+    let flags = match gamemode {
+        1 => 0x01 | 0x04 | 0x08,
+        3 => 0x01 | 0x02 | 0x04,
+        _ => 0,
+    };
+    Buf::packet(0x39).i8(flags).f32(0.05).f32(0.1).take()
+}
+
+fn position_look(x: f64, y: f64, z: f64, yaw: f32, pitch: f32) -> Vec<u8> {
+    Buf::packet(0x08).f64(x).f64(y).f64(z).f32(yaw).f32(pitch).i8(0).take()
+}
+
+fn disconnect_play(text: &str) -> Vec<u8> {
+    Buf::packet(0x40).string(&chat_json(text)).take()
+}
+
+// ---------- запуск ----------
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    if std::env::args().any(|a| a == "--rocks") {
+        // для превью: самое густое место поля на оси X и глыбы вокруг (x y z r seed метеорит)
+        let t = std::time::Instant::now();
+        let best = (-60..=60).map(|i| (i as f64 * 3000.0, space::rocks_near(i as f64 * 3000.0, 0.0, 0.0, ROCKS_RADIUS, 4000).len()))
+            .max_by_key(|e| e.1).unwrap();
+        let rs = space::rocks_near(best.0, 0.0, 0.0, ROCKS_RADIUS, 4000);
+        eprintln!("в среднем {:?} на точку", t.elapsed() / 122);
+        println!("at {} 0 0 {}", best.0, rs.len());
+        for r in rs {
+            println!("{} {} {} {} {} {}", r.0, r.1, r.2, r.3, r.4 as i64, r.5 as u8);
+        }
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--space-info") {
+        space::info();
+        return Ok(());
+    }
+    let addr = std::env::var("MC189_ADDR").unwrap_or_else(|_| "0.0.0.0:25565".into());
+    let dir = std::env::var("MC189_WORLD").unwrap_or_else(|_| "world".into());
+    let motd = std::env::var("MC189_MOTD").unwrap_or_else(|_| "§bСервер 1.8.9 на Rust".into());
+    let sh = Arc::new(Shared {
+        worlds: vec![
+            Mutex::new(World::new(dir.clone().into(), false)),
+            Mutex::new(World::new(format!("{dir}_space").into(), true)),
+        ],
+        players: Mutex::new(HashMap::new()),
+        next_eid: AtomicI32::new(1),
+        ticks: AtomicI64::new(6000),
+        motd,
+    });
+    let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
+    println!("mc189-server: слушаю {addr}, мир в {dir}");
+
+    // время суток + автосохранение
+    {
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            let mut t = tokio::time::interval(Duration::from_secs(1));
+            let mut n = 0u64;
+            loop {
+                t.tick().await;
+                let ticks = sh.ticks.fetch_add(20, Ordering::Relaxed) + 20;
+                // в космосе время стоит (отрицательное — без смены суток), на земле идёт
+                let earth = Buf::packet(0x03).i64(ticks).i64(ticks % 24000).take();
+                let space = Buf::packet(0x03).i64(ticks).i64(-6000).take();
+                sh.broadcast_with(None, |p| Some(if p.wid == SPACE { space.clone() } else { earth.clone() }));
+                n += 1;
+                if n % 30 == 0 {
+                    let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
+                    if c > 0 {
+                        println!("сохранено чанков: {c}");
+                    }
+                }
+            }
+        });
+    }
+    {
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            let _ = tokio::signal::ctrl_c().await;
+            let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
+            println!("остановка: сохранено чанков {c}");
+            std::process::exit(0);
+        });
+    }
+
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            if let Err(e) = handle(stream, sh).await {
+                let msg = e.to_string();
+                if !msg.contains("early eof") {
+                    println!("{peer}: {msg}");
+                }
+            }
+        });
+    }
+}
+
+async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
+    stream.set_nodelay(true)?;
+    let (rd, mut wr) = stream.into_split();
+    let mut rd = BufReader::new(rd);
+
+    let hs = read_packet(&mut rd, false).await?;
+    let mut r = Reader::new(&hs);
+    if r.varint()? != 0 {
+        bail!("ожидалось рукопожатие");
+    }
+    let proto = r.varint()?;
+    let _host = r.string(255)?;
+    let _port = r.u16()?;
+    let next = r.varint()?;
+
+    if next == 1 {
+        // список серверов
+        let _req = read_packet(&mut rd, false).await?;
+        let online = sh.players.lock().unwrap().len();
+        let json = serde_json::json!({
+            "version": { "name": VERSION_NAME, "protocol": PROTOCOL },
+            "players": { "max": MAX_PLAYERS, "online": online, "sample": [] },
+            "description": { "text": sh.motd },
+        });
+        wr.write_all(&frame(&Buf::packet(0x00).string(&json.to_string()).take(), None)).await?;
+        let ping = read_packet(&mut rd, false).await?;
+        let mut r = Reader::new(&ping);
+        if r.varint()? == 1 {
+            let v = r.i64()?;
+            wr.write_all(&frame(&Buf::packet(0x01).i64(v).take(), None)).await?;
+        }
+        return Ok(());
+    }
+    if next != 2 {
+        bail!("неизвестное состояние {next}");
+    }
+
+    // вход
+    let ls = read_packet(&mut rd, false).await?;
+    let mut r = Reader::new(&ls);
+    if r.varint()? != 0 {
+        bail!("ожидался Login Start");
+    }
+    let name = r.string(16)?;
+    let kick = |text: &str| frame(&Buf::packet(0x00).string(&chat_json(text)).take(), None);
+    if proto != PROTOCOL {
+        wr.write_all(&kick("Нужна версия Minecraft 1.8.9")).await?;
+        return Ok(());
+    }
+    if name.is_empty() || name.len() > 16 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        wr.write_all(&kick("Ник: 1–16 символов, латиница, цифры и _")).await?;
+        return Ok(());
+    }
+    let refuse = {
+        let ps = sh.players.lock().unwrap();
+        if ps.values().any(|p| p.name.eq_ignore_ascii_case(&name)) {
+            Some("Игрок с таким ником уже на сервере")
+        } else if ps.len() >= MAX_PLAYERS {
+            Some("Сервер заполнен")
+        } else {
+            None
+        }
+    };
+    if let Some(why) = refuse {
+        wr.write_all(&kick(why)).await?;
+        return Ok(());
+    }
+    let uuid = offline_uuid(&name);
+    wr.write_all(&frame(&Buf::packet(0x03).varint(THRESHOLD as i32).take(), None)).await?;
+    wr.write_all(&frame(&Buf::packet(0x02).string(&uuid_str(&uuid)).string(&name).take(), Some(THRESHOLD)))
+        .await?;
+
+    // писатель: всё, что уходит игроку, идёт через канал
+    let (tx, mut rx) = unbounded_channel::<Out>();
+    let writer = tokio::spawn(async move {
+        while let Some(o) = rx.recv().await {
+            match o {
+                Out::Pkt(b) => {
+                    if wr.write_all(&b).await.is_err() {
+                        break;
+                    }
+                }
+                Out::Close => break,
+            }
+        }
+        let _ = wr.shutdown().await;
+    });
+
+    let eid = sh.next_eid.fetch_add(1, Ordering::Relaxed);
+    let mut conn = Conn {
+        sh: sh.clone(),
+        eid,
+        tx: tx.clone(),
+        view: HashSet::new(),
+        center: (i32::MAX, 0),
+        hotbar: [None; 9],
+        held: 0,
+        gamemode: 1,
+        wy: 0,
+        pending_y: None,
+        rocks_at: None,
+        rocks_stale: std::cell::Cell::new(false),
+        client_wy: 0,
+        seamless: false,
+        tall: false,
+        wid: EARTH,
+        ch: 256,
+        vd: VIEW,
+        vrd: 0,
+        sent_lo: 0,
+        sent_hi: -1,
+        bar_at: std::time::Instant::now(),
+        bar_y: i32::MIN,
+    };
+    let res = conn.play(&mut rd, name.clone(), uuid).await;
+    conn.leave(&name, &uuid);
+    let _ = tx.send(Out::Close);
+    let _ = writer.await;
+    res
+}
+
+struct Conn {
+    sh: Arc<Shared>,
+    eid: i32,
+    tx: UnboundedSender<Out>,
+    view: HashSet<(i32, i32)>,
+    center: (i32, i32),
+    hotbar: [Option<(i16, u8, i16)>; 9],
+    held: usize,
+    gamemode: u8,
+    /// низ окна высоты у клиента
+    wy: i32,
+    /// после сдвига окна: ждём подтверждения позиции (клиентский Y), до него Y из пакетов не верим
+    pending_y: Option<f64>,
+    /// где последний раз слали клиенту двойники глыб (космос)
+    rocks_at: Option<(f64, f64, f64)>,
+    /// в космосе впервые изменён куб — двойники пересчитать (раскопанная глыба больше не двойник)
+    rocks_stale: std::cell::Cell<bool>,
+    /// окно, в котором клиент СЕЙЧАС шлёт координаты (до подтверждения сдвига — старое)
+    client_wy: i32,
+    /// клиент со встроенным бесшовным сдвигом (ответил на MC189|Hello)
+    seamless: bool,
+    /// клиент высокого мира (Hi версии 2): окно TALL_H, кольцо отрисовки
+    tall: bool,
+    /// мир: 0 — земля, 1 — космос
+    wid: usize,
+    /// высота окна клиента в блоках
+    ch: i32,
+    /// дальность прорисовки клиента (из настроек, 2..32) — по горизонтали
+    vd: i32,
+    /// дальность по вертикали из лаунчера клиента (0 — как по горизонтали)
+    vrd: i32,
+    /// какие слои окна (номера секций клиента) уже отправлены во все столбцы
+    sent_lo: i32,
+    sent_hi: i32,
+    bar_at: std::time::Instant,
+    bar_y: i32,
+}
+
+impl Conn {
+    fn send(&self, body: Vec<u8>) {
+        send(&self.tx, body);
+    }
+
+    fn msg(&self, text: &str) {
+        self.send(chat_packet(&chat_json(text), 0));
+    }
+
+    /// Досылает чанки вокруг игрока и выгружает дальние.
+    /// force — переслать и уже загруженные столбцы (окно по высоте сдвинулось).
+    fn update_view(&mut self, x: f64, z: f64, force: bool) {
+        let c = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
+        if c == self.center && !force {
+            return;
+        }
+        self.center = c;
+        let mut need: Vec<(i32, i32)> = Vec::new();
+        let vd = self.vd;
+        for dx in -vd..=vd {
+            for dz in -vd..=vd {
+                need.push((c.0 + dx, c.1 + dz));
+            }
+        }
+        let needset: HashSet<_> = need.iter().copied().collect();
+        let gone: Vec<_> = self.view.iter().filter(|k| !needset.contains(k)).copied().collect();
+        for k in gone {
+            self.view.remove(&k);
+            if self.tall {
+                self.send(Buf::packet(0x3F).string("MC189|Unl").i32(k.0).i32(k.1).take());
+            } else {
+                self.send(unload_packet(k.0, k.1));
+            }
+        }
+        need.retain(|k| force || !self.view.contains(k));
+        need.sort_by_key(|k| (k.0 - c.0).pow(2) + (k.1 - c.1).pow(2));
+        let tall = self.tall;
+        let layers: Vec<i32> = (self.sent_lo..=self.sent_hi).collect();
+        let bodies: Vec<Vec<Vec<u8>>> = {
+            let w = self.sh.worlds[self.wid].lock().unwrap();
+            let base = self.wy >> 4;
+            need.iter()
+                .map(|&(cx, cz)| if tall { tall_msgs(&w, "MC189|Col", cx, cz, base, &layers) } else { vec![w.column_packet(cx, cz, base)] })
+                .collect()
+        };
+        for (k, bs) in need.into_iter().zip(bodies) {
+            self.view.insert(k);
+            for b in bs {
+                self.send(b);
+            }
+        }
+    }
+
+    async fn play(&mut self, rd: &mut BufReader<tokio::net::tcp::OwnedReadHalf>, name: String, uuid: [u8; 16]) -> Result<()> {
+        let (sx, sy, sz) = SPAWN;
+        let me = Player {
+            name: name.clone(),
+            uuid,
+            x: sx,
+            y: sy,
+            z: sz,
+            yaw: 0.0,
+            pitch: 0.0,
+            gamemode: self.gamemode,
+            sneaking: false,
+            wy: window_for(sy),
+            tall: false,
+            wid: EARTH,
+            ch: 256,
+            tx: self.tx.clone(),
+        };
+        self.wy = me.wy;
+        self.client_wy = me.wy;
+
+        // Join Game
+        self.send(
+            Buf::packet(0x01)
+                .i32(self.eid)
+                .u8(self.gamemode)
+                .i8(0)
+                .u8(1)
+                .u8(MAX_PLAYERS as u8)
+                .string("flat")
+                .bool(false)
+                .take(),
+        );
+        let mut brand = Buf::default();
+        brand.string("mc189-rust");
+        self.send(Buf::packet(0x3F).string("MC|Brand").bytes(&brand.0).take());
+        self.send(Buf::packet(0x3F).string("MC189|Hello").take());
+        self.send(Buf::packet(0x05).position(sx as i32, sy as i32 - self.wy, sz as i32).take());
+        self.send(abilities(self.gamemode));
+        let t = self.sh.ticks.load(Ordering::Relaxed);
+        self.send(Buf::packet(0x03).i64(t).i64(t % 24000).take());
+        self.update_view(sx, sz, false);
+
+        // другие игроки ↔ я
+        {
+            let mut ps = self.sh.players.lock().unwrap();
+            self.send(player_list_add(&me));
+            for (id, p) in ps.iter() {
+                self.send(player_list_add(p));
+                send(&p.tx, player_list_add(&me));
+                if p.wid == me.wid {
+                    self.send(spawn_player(*id, p, self.wy));
+                    send(&p.tx, spawn_player(self.eid, &me, p.wy));
+                }
+            }
+            ps.insert(self.eid, me);
+        }
+        self.send(position_look(sx, sy - self.wy as f64, sz, 0.0, 0.0));
+        self.pending_y = Some(sy - self.wy as f64);
+        self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
+        self.msg("§7Команды: /help");
+
+        // keep-alive
+        {
+            let tx = self.tx.clone();
+            tokio::spawn(async move {
+                let mut t = tokio::time::interval(Duration::from_secs(10));
+                let mut id = 1;
+                loop {
+                    t.tick().await;
+                    if tx.send(Out::Pkt(framed(&Buf::packet(0x00).varint(id).take()))).is_err() {
+                        break;
+                    }
+                    id += 1;
+                }
+            });
+        }
+
+        loop {
+            let body = tokio::time::timeout(Duration::from_secs(30), read_packet(rd, true))
+                .await
+                .context("тайм-аут")??;
+            let mut r = Reader::new(&body);
+            let id = r.varint()?;
+            self.on_packet(id, &mut r)?;
+        }
+    }
+
+    fn leave(&self, name: &str, uuid: &[u8; 16]) {
+        let removed = self.sh.players.lock().unwrap().remove(&self.eid).is_some();
+        if removed {
+            self.sh.broadcast(player_list_remove(uuid), None);
+            self.sh.broadcast(Buf::packet(0x13).varint(1).varint(self.eid).take(), None);
+            self.sh.broadcast_chat(&format!("§e{name} вышел"));
+        }
+    }
+
+    /// Позиция/взгляд в МИРОВЫХ координатах: сохранить, разослать, сдвинуть окно при подходе к краю.
+    fn moved(&mut self, pos: Option<(f64, f64, f64)>, look: Option<(f32, f32)>) {
+        let (x, y, z, yaw) = {
+            let mut ps = self.sh.players.lock().unwrap();
+            let Some(p) = ps.get_mut(&self.eid) else { return };
+            if let Some((x, y, z)) = pos {
+                if x.is_finite() && y.is_finite() && z.is_finite() {
+                    p.x = x;
+                    p.y = y;
+                    p.z = z;
+                }
+            }
+            if let Some((yaw, pitch)) = look {
+                p.yaw = yaw;
+                p.pitch = pitch;
+            }
+            (p.x, p.y, p.z, p.yaw)
+        };
+        if self.tall && self.wid == SPACE {
+            let far = self.rocks_at.map_or(true, |(a, b, c)| (a - x).powi(2) + (b - y).powi(2) + (c - z).powi(2) > ROCKS_RESEND * ROCKS_RESEND);
+            if far || self.rocks_stale.replace(false) {
+                self.rocks_at = Some((x, y, z));
+                let m = rocks_msg(&self.sh.worlds[SPACE].lock().unwrap(), x, y, z);
+                self.send(m);
+            }
+        }
+        if y < (MIN_Y - 64) as f64 {
+            let (sx, sy, sz) = SPAWN;
+            return self.teleport_world(sx, sy, sz, yaw, 0.0);
+        }
+        let me = self.eid;
+        {
+            let ps = self.sh.players.lock().unwrap();
+            let p = &ps[&me];
+            for (id, v) in ps.iter() {
+                if *id != me && v.wid == p.wid {
+                    send(&v.tx, teleport(me, p, v.wy));
+                }
+            }
+        }
+        if look.is_some() {
+            self.sh.broadcast_world(self.wid, head_look(self.eid, yaw), Some(self.eid));
+        }
+        if pos.is_some() {
+            // клиентский Y у края окна → сдвигаем окно
+            let cy = y - self.wy as f64;
+            let settled = self.pending_y.is_none() && self.client_wy == self.wy;
+            if self.tall {
+                // окно 2048: сдвиг редкий — когда до края меньше 512 блоков
+                if settled && (cy < 512.0 || cy > (self.ch - 512) as f64) {
+                    let nw = window_for_h(y, self.ch);
+                    let k = (nw - self.wy) / 16;
+                    if k != 0 && k.abs() < self.ch / 16 {
+                        self.tall_shift(nw, y);
+                    } else if k != 0 {
+                        let yaw = self.sh.players.lock().unwrap().get(&self.eid).map(|p| p.yaw).unwrap_or(0.0);
+                        return self.teleport_world_ex(x, y, z, yaw, 0.0, true);
+                    }
+                }
+                self.update_view(x, z, false);
+                self.tall_extend(y - self.wy as f64);
+                self.height_bar(y, false);
+                return;
+            }
+            if self.seamless {
+                // держим игрока в середине окна (≥100 блоков видно вверх и вниз), шаг — целые секции
+                if settled && (cy < 100.0 || cy > 172.0) {
+                    let nw = window_for(y);
+                    let k = (nw - self.wy) / 16;
+                    if k != 0 && k.abs() < 16 {
+                        self.seamless_shift(nw, y);
+                    } else if k != 0 {
+                        self.shift_window(nw, y);
+                    }
+                }
+            } else if settled && (cy < 48.0 || cy > 208.0) {
+                let nw = window_for(y);
+                if nw != self.wy {
+                    self.shift_window(nw, y);
+                }
+            }
+            self.update_view(x, z, false);
+            self.height_bar(y, false);
+        }
+    }
+
+    /// Сдвиг окна: игрок остаётся на месте в мире, клиент получает новый Y и перерисованные столбцы.
+    fn shift_window(&mut self, nw: i32, y: f64) {
+        self.wy = nw;
+        if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
+            p.wy = nw;
+        }
+        let cy = y - nw as f64;
+        // X, Z и поворот — относительные (0), Y — абсолютный в новом окне
+        self.send(Buf::packet(0x08).f64(0.0).f64(cy).f64(0.0).f32(0.0).f32(0.0).i8(0x1D).take());
+        self.pending_y = Some(cy);
+        if self.seamless {
+            self.send(Buf::packet(0x3F).string("MC189|Win").i32(nw).take());
+        }
+        let (x, z) = {
+            let ps = self.sh.players.lock().unwrap();
+            let p = &ps[&self.eid];
+            (p.x, p.z)
+        };
+        self.update_view(x, z, true);
+        let me = self.eid;
+        let others: Vec<Vec<u8>> = {
+            let ps = self.sh.players.lock().unwrap();
+            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, nw)).collect()
+        };
+        for b in others {
+            self.send(b);
+        }
+        self.height_bar(y, true);
+    }
+
+    /// Бесшовный сдвиг: клиент сам переносит у себя всё на k секций, сервер досылает только новые секции.
+    fn seamless_shift(&mut self, nw: i32, y: f64) {
+        let k = (nw - self.wy) / 16;
+        self.wy = nw;
+        if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
+            p.wy = nw;
+        }
+        self.send(Buf::packet(0x3F).string("MC189|Shift").i32(k).i32(nw).take());
+        // освободившиеся секции окна: сверху при k>0, снизу при k<0
+        let idx: Vec<usize> = if k > 0 { (16 - k as usize..16).collect() } else { (0..(-k) as usize).collect() };
+        let mut cols: Vec<(i32, i32)> = self.view.iter().copied().collect();
+        cols.sort_by_key(|c| (c.0 - self.center.0).pow(2) + (c.1 - self.center.1).pow(2));
+        let bodies: Vec<Vec<u8>> = {
+            let w = self.sh.worlds[self.wid].lock().unwrap();
+            cols.iter().map(|&(cx, cz)| sections_packet(&w, cx, cz, nw >> 4, &idx)).collect()
+        };
+        for b in bodies {
+            self.send(b);
+        }
+        let me = self.eid;
+        let others: Vec<Vec<u8>> = {
+            let ps = self.sh.players.lock().unwrap();
+            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, nw)).collect()
+        };
+        for b in others {
+            self.send(b);
+        }
+        self.height_bar(y, true);
+    }
+
+    /// Высокий клиент: сдвиг окна на k секций — клиент переносит всё у себя (кольцо отрисовки сохраняется).
+    fn tall_shift(&mut self, nw: i32, y: f64) {
+        let k = (nw - self.wy) / 16;
+        self.wy = nw;
+        if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
+            p.wy = nw;
+        }
+        self.send(Buf::packet(0x3F).string("MC189|Shift").i32(k).i32(nw).take());
+        let top = self.ch / 16 - 1;
+        self.sent_lo = (self.sent_lo - k).max(0);
+        self.sent_hi = (self.sent_hi - k).min(top);
+        let me = self.eid;
+        let others: Vec<Vec<u8>> = {
+            let ps = self.sh.players.lock().unwrap();
+            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, nw)).collect()
+        };
+        for b in others {
+            self.send(b);
+        }
+        self.tall_extend(y - nw as f64);
+        self.height_bar(y, true);
+    }
+
+    /// Высокий клиент: досылка слоёв, вошедших в вертикальную дальность (во все столбцы).
+    /// Вертикальная дальность в секциях.
+    fn vvd(&self) -> i32 {
+        if self.vrd > 0 { self.vd.min(self.vrd) } else { self.vd }
+    }
+
+    fn tall_extend(&mut self, cy: f64) {
+        if !self.tall {
+            return;
+        }
+        let vvd = self.vvd();
+        let top = self.ch / 16 - 1;
+        let cs = (cy.floor() as i32) >> 4;
+        let lo = (cs - vvd).max(0);
+        let hi = (cs + vvd).min(top);
+        let mut layers = Vec::new();
+        if self.sent_hi < self.sent_lo {
+            layers.extend(lo..=hi);
+            self.sent_lo = lo;
+            self.sent_hi = hi;
+        } else {
+            if lo < self.sent_lo {
+                layers.extend(lo..self.sent_lo);
+                self.sent_lo = lo;
+            }
+            if hi > self.sent_hi {
+                layers.extend(self.sent_hi + 1..=hi);
+                self.sent_hi = hi;
+            }
+        }
+        if layers.is_empty() {
+            return;
+        }
+        let base = self.wy >> 4;
+        let mut cols: Vec<(i32, i32)> = self.view.iter().copied().collect();
+        cols.sort_by_key(|c| (c.0 - self.center.0).pow(2) + (c.1 - self.center.1).pow(2));
+        let bodies: Vec<Vec<u8>> = {
+            let w = self.sh.worlds[self.wid].lock().unwrap();
+            cols.iter().flat_map(|&(cx, cz)| tall_msgs(&w, "MC189|Sec", cx, cz, base, &layers)).collect()
+        };
+        for b in bodies {
+            self.send(b);
+        }
+    }
+
+    /// Перенос в мировые координаты (команды).
+    fn teleport_world(&mut self, x: f64, y: f64, z: f64, yaw: f32, pitch: f32) {
+        self.teleport_world_ex(x, y, z, yaw, pitch, false)
+    }
+
+    /// force — пересобрать окно, даже если его низ не изменился (вход в высокий режим).
+    fn teleport_world_ex(&mut self, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, force: bool) {
+        let nw = window_for_h(y, self.ch);
+        let moved_window = nw != self.wy || force;
+        self.wy = nw;
+        if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
+            p.wy = nw;
+        }
+        let cy = y - nw as f64;
+        if self.seamless {
+            self.send(Buf::packet(0x3F).string("MC189|Win").i32(nw).i32(self.ch).take());
+        }
+        self.send(position_look(x, cy, z, yaw, pitch));
+        self.pending_y = Some(cy);
+        if moved_window {
+            if self.tall {
+                let cs = (cy.floor() as i32) >> 4;
+                let vvd = self.vvd();
+                self.sent_lo = (cs - vvd).max(0);
+                self.sent_hi = (cs + vvd).min(self.ch / 16 - 1);
+            }
+            self.center = (i32::MAX, 0);
+            self.update_view(x, z, true);
+            let me = self.eid;
+            let others: Vec<Vec<u8>> = {
+                let ps = self.sh.players.lock().unwrap();
+                ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, nw)).collect()
+            };
+            for b in others {
+                self.send(b);
+            }
+        }
+        self.moved(Some((x, y, z)), Some((yaw, pitch)));
+        self.height_bar(y, true);
+    }
+
+    /// Настоящая высота над хотбаром (F3 у клиента показывает Y внутри окна).
+    fn height_bar(&mut self, y: f64, force: bool) {
+        let yi = y.floor() as i32;
+        if force || (yi != self.bar_y && self.bar_at.elapsed() >= Duration::from_millis(300)) {
+            self.bar_y = yi;
+            self.bar_at = std::time::Instant::now();
+            self.send(chat_packet(&chat_json(&format!("§bВысота: {yi}")), 2));
+        }
+    }
+
+    /// Y из пакета клиента → мировой Y. None — не верить (ждём подтверждения сдвига окна).
+    fn client_y(&mut self, cy: f64, is_poslook: bool) -> Option<f64> {
+        if let Some(want) = self.pending_y {
+            if is_poslook && (cy - want).abs() < 0.01 {
+                self.pending_y = None;
+                self.client_wy = self.wy;
+            } else {
+                return None;
+            }
+        }
+        Some(cy + self.client_wy as f64)
+    }
+
+    /// Клиент высокого мира: окно TALL_H, все столбцы заново нашими пакетами.
+    fn enter_tall(&mut self) {
+        self.tall = true;
+        self.ch = TALL_H;
+        let (yaw, pitch) = {
+            let mut ps = self.sh.players.lock().unwrap();
+            match ps.get_mut(&self.eid) {
+                Some(p) => {
+                    p.tall = true;
+                    p.ch = TALL_H;
+                    (p.yaw, p.pitch)
+                }
+                None => (0.0, 0.0),
+            }
+        };
+        let (x, y, z) = self.cur_pos();
+        self.send(Buf::packet(0x3F).string("MC189|World").i32(self.wid as i32).take());
+        if self.wid == SPACE {
+            self.send(bodies_msg());
+        }
+        println!("клиент высокого мира: eid {}, дальность {}, по вертикали {}", self.eid, self.vd, self.vvd());
+        self.teleport_world_ex(x, y, z, yaw, pitch, true);
+    }
+
+    /// Переход в другой мир: у всех исчезнуть, столбцы выгрузить, появиться в точке нового мира.
+    fn switch_world(&mut self, nw: usize) {
+        if nw == self.wid {
+            return self.msg("§7Ты уже здесь");
+        }
+        let me = self.eid;
+        let old: Vec<i32> = {
+            let ps = self.sh.players.lock().unwrap();
+            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, _)| *id).collect()
+        };
+        self.sh.broadcast_world(self.wid, Buf::packet(0x13).varint(1).varint(me).take(), Some(me));
+        if !old.is_empty() {
+            let mut b = Buf::packet(0x13);
+            b.varint(old.len() as i32);
+            for id in &old {
+                b.varint(*id);
+            }
+            self.send(b.take());
+        }
+        let cols: Vec<(i32, i32)> = self.view.drain().collect();
+        for k in cols {
+            if self.tall {
+                self.send(Buf::packet(0x3F).string("MC189|Unl").i32(k.0).i32(k.1).take());
+            } else {
+                self.send(unload_packet(k.0, k.1));
+            }
+        }
+        self.center = (i32::MAX, 0);
+        self.sent_lo = 0;
+        self.sent_hi = -1;
+        self.wid = nw;
+        self.rocks_at = None;
+        if let Some(p) = self.sh.players.lock().unwrap().get_mut(&me) {
+            p.wid = nw;
+        }
+        if self.tall {
+            self.send(Buf::packet(0x3F).string("MC189|World").i32(nw as i32).take());
+            if nw == SPACE {
+                self.send(bodies_msg());
+            }
+        }
+        let t = self.sh.ticks.load(Ordering::Relaxed);
+        self.send(Buf::packet(0x03).i64(t).i64(if nw == SPACE { -6000 } else { t % 24000 }).take());
+        let (x, y, z) = if nw == SPACE { SPACE_SPAWN } else { SPAWN };
+        self.teleport_world_ex(x, y, z, 0.0, 0.0, true);
+        // игроки нового мира ↔ я
+        {
+            let ps = self.sh.players.lock().unwrap();
+            if let Some(mep) = ps.get(&me) {
+                for (id, p) in ps.iter() {
+                    if *id != me && p.wid == nw {
+                        self.send(spawn_player(*id, p, self.wy));
+                        send(&p.tx, spawn_player(me, mep, p.wy));
+                    }
+                }
+            }
+        }
+        self.msg(if nw == SPACE { "§bКосмос. Назад — /earth" } else { "§aЗемля. В космос — /space" });
+    }
+
+    fn cur_pos(&self) -> (f64, f64, f64) {
+        let ps = self.sh.players.lock().unwrap();
+        ps.get(&self.eid).map(|p| (p.x, p.y, p.z)).unwrap_or(SPAWN)
+    }
+
+    fn set_block(&self, x: i32, y: i32, z: i32, b: BlockState) {
+        if self.wid == SPACE && space::is_wall(x, y, z) {
+            self.resync_block(x, y, z);
+            self.msg("§cСтену на краю карты сломать нельзя");
+            return;
+        }
+        if self.wid == EARTH && in_bench(x, z) {
+            self.resync_block(x, y, z);
+            self.msg("§cВ зоне замеров строить нельзя");
+            return;
+        }
+        let old = {
+            let mut w = self.sh.worlds[self.wid].lock().unwrap();
+            let old = w.get(x, y, z);
+            let fresh = !w.is_modified(x >> 4, y >> 4, z >> 4);
+            if !w.set(x, y, z, b) {
+                return;
+            }
+            if fresh && self.wid == SPACE {
+                self.rocks_stale.set(true);
+            }
+            old
+        };
+        let wid = self.wid;
+        self.sh.broadcast_with(None, |v| {
+            let cy = y - v.wy;
+            (v.wid == wid && !v.tall && (0..v.ch).contains(&cy)).then(|| block_change(x, cy, z, b))
+        });
+        // высокому клиенту — секция целиком и соседние сплошные (их могли не слать как закрытые)
+        let groups = {
+            let w = self.sh.worlds[self.wid].lock().unwrap();
+            changed_cubes(&w, x >> 4, y >> 4, z >> 4)
+        };
+        for ((cx, cz), cubes) in groups {
+            self.sh.broadcast_with(None, |v| if v.tall && v.wid == wid { cubes_msg(cx, cz, v.wy >> 4, v.ch >> 4, &cubes) } else { None });
+        }
+        if b == AIR && old != AIR {
+            // частицы и звук разрушения для остальных
+            let data = ((old >> 4) as i32) | (((old & 15) as i32) << 12);
+            self.sh.broadcast_with(Some(self.eid), |v| {
+                let cy = y - v.wy;
+                (v.wid == wid && (0..v.ch).contains(&cy)).then(|| Buf::packet(0x28).i32(2001).position(x, cy, z).i32(data).bool(false).take())
+            });
+        }
+    }
+
+    fn resync_block(&self, x: i32, y: i32, z: i32) {
+        if self.tall {
+            let cube = self.sh.worlds[self.wid].lock().unwrap().cube(x >> 4, y >> 4, z >> 4, &mut None);
+            let cubes = vec![(y >> 4, cube.unwrap_or_else(|| vec![AIR; 4096]))];
+            if let Some(m) = cubes_msg(x >> 4, z >> 4, self.wy >> 4, self.ch >> 4, &cubes) {
+                self.send(m);
+            }
+            return;
+        }
+        let b = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
+        if (0..256).contains(&(y - self.wy)) {
+            self.send(block_change(x, y - self.wy, z, b));
+        }
+    }
+
+    fn set_gamemode(&mut self, gm: u8) {
+        self.gamemode = gm;
+        self.send(Buf::packet(0x2B).u8(3).f32(gm as f32).take());
+        self.send(abilities(gm));
+        let pkt = {
+            let mut ps = self.sh.players.lock().unwrap();
+            let Some(p) = ps.get_mut(&self.eid) else { return };
+            p.gamemode = gm;
+            player_list_gamemode(p)
+        };
+        self.sh.broadcast(pkt, None);
+    }
+
+    fn command(&mut self, line: &str) {
+        let args: Vec<&str> = line.split_whitespace().collect();
+        match args.first().copied().unwrap_or("") {
+            "help" => self.msg("§7/space, /earth, /gm <0|1|2|3>, /spawn, /y <высота>, /bench, /tp <ник>, /list, /save"),
+            "space" => self.switch_world(SPACE),
+            "earth" => self.switch_world(EARTH),
+            "y" => match args.get(1).and_then(|s| s.parse::<i32>().ok()) {
+                Some(h) if (MIN_Y..=MAX_Y).contains(&h) => {
+                    let (x, _, z) = self.cur_pos();
+                    if self.gamemode != 1 && self.gamemode != 3 {
+                        self.set_gamemode(1);
+                    }
+                    self.send(Buf::packet(0x39).i8(0x01 | 0x02 | 0x04 | 0x08).f32(0.05).f32(0.1).take());
+                    self.teleport_world(x, h as f64, z, 0.0, 0.0);
+                }
+                _ => self.msg(&format!("§c/y <высота от {MIN_Y} до {MAX_Y}>")),
+            },
+            "bench" => {
+                if self.wid != EARTH {
+                    self.switch_world(EARTH);
+                }
+                let (x, y, z, yaw, pitch) = BENCH_POS;
+                self.set_gamemode(1);
+                // креатив + сразу в полёте, чтобы висеть в точке замера
+                self.send(Buf::packet(0x39).i8(0x01 | 0x02 | 0x04 | 0x08).f32(0.05).f32(0.1).take());
+                self.teleport_world(x, y, z, yaw, pitch);
+                self.msg("§bТочка замера. Дождись прогрузки (5–10 с), не трогай мышь и клавиши.");
+                self.msg("§bF6 — замер 30 с, F7 — показать/скрыть счётчик. Отчёт: папка игры → bench.");
+            }
+            "gm" | "gamemode" => match args.get(1).and_then(|s| s.parse::<u8>().ok()) {
+                Some(g @ 0..=3) => {
+                    self.set_gamemode(g);
+                    self.msg(&format!("§aРежим игры: {g}"));
+                }
+                _ => self.msg("§c/gm <0|1|2|3>"),
+            },
+            "spawn" => {
+                let (x, y, z) = if self.wid == SPACE { SPACE_SPAWN } else { SPAWN };
+                self.teleport_world(x, y, z, 0.0, 0.0);
+            }
+            "list" => {
+                let names: Vec<String> = self.sh.players.lock().unwrap().values().map(|p| p.name.clone()).collect();
+                self.msg(&format!("§7Онлайн ({}): {}", names.len(), names.join(", ")));
+            }
+            "tp" => {
+                let Some(target) = args.get(1) else { return self.msg("§c/tp <ник>") };
+                let pos = self
+                    .sh
+                    .players
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .find(|p| p.name.eq_ignore_ascii_case(target))
+                    .map(|p| (p.x, p.y, p.z, p.wid));
+                match pos {
+                    Some(p) => {
+                        if p.3 != self.wid {
+                            self.switch_world(p.3);
+                        }
+                        self.teleport_world(p.0, p.1, p.2, 0.0, 0.0)
+                    }
+                    None => self.msg("§cНет такого игрока"),
+                }
+            }
+            "save" => {
+                let c: usize = self.sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
+                self.msg(&format!("§aСохранено кубов: {c}"));
+            }
+            _ => self.msg("§cНеизвестная команда. /help"),
+        }
+    }
+
+    fn on_packet(&mut self, id: i32, r: &mut Reader) -> Result<()> {
+        match id {
+            0x00 => {} // keep-alive ответ
+            0x01 => {
+                let text = r.string(100)?;
+                if let Some(cmd) = text.strip_prefix('/') {
+                    self.command(cmd);
+                } else {
+                    let name = self.sh.players.lock().unwrap().get(&self.eid).map(|p| p.name.clone()).unwrap_or_default();
+                    // '§' — цвета, "${" — защита старых клиентов от Log4Shell
+                    let clean: String = text.chars().filter(|c| *c != '§').collect::<String>().replace("${", "$ {");
+                    self.sh.broadcast_chat(&format!("<{name}> {clean}"));
+                }
+            }
+            0x03 => {}
+            0x04 => {
+                let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                let wy = self.client_y(y, false).unwrap_or(self.cur_pos().1);
+                self.moved(Some((x, wy, z)), None);
+            }
+            0x05 => {
+                let (yaw, pitch) = (r.f32()?, r.f32()?);
+                self.moved(None, Some((yaw, pitch)));
+            }
+            0x06 => {
+                let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                let (yaw, pitch) = (r.f32()?, r.f32()?);
+                let wy = self.client_y(y, true).unwrap_or(self.cur_pos().1);
+                self.moved(Some((x, wy, z)), Some((yaw, pitch)));
+            }
+            0x07 => {
+                let status = r.i8()?;
+                let (x, y, z) = r.position()?;
+                let y = y + self.client_wy;
+                let creative = self.gamemode == 1;
+                if (status == 0 && creative) || (status == 2 && !creative) {
+                    if self.gamemode == 2 || self.gamemode == 3 || (!creative && y == MIN_Y) {
+                        self.resync_block(x, y, z);
+                    } else {
+                        self.set_block(x, y, z, AIR);
+                    }
+                }
+            }
+            0x08 => {
+                let (x, y, z) = r.position()?;
+                let y = y + self.client_wy;
+                let face = r.u8()?;
+                let item = r.slot()?;
+                if face == 255 {
+                    return Ok(());
+                }
+                let (tx, ty, tz) = match face {
+                    0 => (x, y - 1, z),
+                    1 => (x, y + 1, z),
+                    2 => (x, y, z - 1),
+                    3 => (x, y, z + 1),
+                    4 => (x - 1, y, z),
+                    _ => (x + 1, y, z),
+                };
+                let placeable = matches!(item, Some((id, _, _)) if (1..256).contains(&id));
+                let target = self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4;
+                let replaceable = matches!(target, 0 | 8 | 9 | 10 | 11 | 31 | 78);
+                if placeable && replaceable && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty) {
+                    let (id, _, dmg) = item.unwrap();
+                    self.set_block(tx, ty, tz, block(id as u16, (dmg & 15) as u16));
+                } else {
+                    self.resync_block(tx, ty, tz);
+                    self.resync_block(x, y, z);
+                }
+            }
+            0x09 => {
+                let s = r.i16()?;
+                if (0..9).contains(&s) {
+                    self.held = s as usize;
+                }
+            }
+            0x0A => {
+                self.sh.broadcast_world(self.wid, Buf::packet(0x0B).varint(self.eid).u8(0).take(), Some(self.eid));
+            }
+            0x0B => {
+                let _eid = r.varint()?;
+                let action = r.varint()?;
+                if action == 0 || action == 1 {
+                    let s = action == 0;
+                    if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
+                        p.sneaking = s;
+                    }
+                    self.sh.broadcast_world(self.wid, sneak_meta(self.eid, s), Some(self.eid));
+                }
+            }
+            0x10 => {
+                let slot = r.i16()?;
+                let item = r.slot()?;
+                if (36..45).contains(&slot) {
+                    self.hotbar[(slot - 36) as usize] = item;
+                }
+            }
+            0x15 => {
+                let _lang = r.string(16)?;
+                let vd = (r.i8()? as i32).clamp(2, 32);
+                if vd != self.vd {
+                    self.vd = vd;
+                    self.center = (i32::MAX, 0);
+                    let (x, y, z) = self.cur_pos();
+                    self.update_view(x, z, false);
+                    self.tall_extend(y - self.wy as f64);
+                    println!("дальность клиента eid {}: {vd}", self.eid);
+                }
+            }
+            0x17 => {
+                let ch = r.string(20)?;
+                match ch.as_str() {
+                    "MC189|Hi" => {
+                        let ver = if r.remaining() >= 4 { r.i32()? } else { 1 };
+                        self.vrd = if r.remaining() >= 4 { r.i32()?.clamp(0, 32) } else { 0 };
+                        self.seamless = true;
+                        if ver >= 2 {
+                            self.enter_tall();
+                        } else {
+                            self.send(Buf::packet(0x3F).string("MC189|Win").i32(self.wy).take());
+                            println!("клиент со сдвигом окна: eid {}", self.eid);
+                        }
+                    }
+                    "MC189|Ack" => {
+                        let w = r.i32()?;
+                        if self.pending_y.is_none() {
+                            self.client_wy = w;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {} // остальное пока игнорируем
+        }
+        Ok(())
+    }
+}
+
+/// MC189|Bodies: солнце и планеты для вида издалека — n (u16), затем
+/// вид u8, x/y/z/радиус i32, цвет A, цвет B (RGB i32), полосы u8.
+fn bodies_msg() -> Vec<u8> {
+    let bs = space::bodies();
+    let mut p = Buf::packet(0x3F);
+    p.string("MC189|Bodies").u16(bs.len() as u16);
+    for b in bs {
+        p.u8(b.kind).i32(b.x).i32(b.y).i32(b.z).i32(b.r).i32(b.rgb_a as i32).i32(b.rgb_b as i32).u8(b.banded as u8);
+    }
+    p.take()
+}
+
+/// Двойники глыб: в каком радиусе и через сколько блоков полёта обновлять список.
+const ROCKS_RADIUS: f64 = 1500.0;
+const ROCKS_RESEND: f64 = 400.0;
+
+/// MC189|Rocks: астероиды и метеориты вокруг (клиент рисует их за дальностью прорисовки) — центр x/y/z f64, n (u16),
+/// затем x/y/z/радиус f32, seed i64, метеорит u8. Форма глыбы у клиента — по той же формуле, что у генератора.
+/// Глыбы, которые игроки уже меняли, не шлём: их двойник проступил бы в раскопе.
+fn rocks_msg(w: &world::World, x: f64, y: f64, z: f64) -> Vec<u8> {
+    let rs: Vec<_> = space::rocks_near(x, y, z, ROCKS_RADIUS, 4000)
+        .into_iter()
+        .filter(|r| {
+            let e = r.3 as f64 * 1.25 + 1.0;
+            let c = |v: f32, d: f64| ((v as f64 + d).floor() as i32) >> 4;
+            for cx in c(r.0, -e)..=c(r.0, e) {
+                for cy in c(r.1, -e)..=c(r.1, e) {
+                    for cz in c(r.2, -e)..=c(r.2, e) {
+                        if w.is_modified(cx, cy, cz) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        })
+        .collect();
+    let mut p = Buf::packet(0x3F);
+    p.string("MC189|Rocks").f64(x).f64(y).f64(z).u16(rs.len() as u16);
+    for (rx, ry, rz, r, seed, meteor) in rs {
+        p.i32(rx.to_bits() as i32).i32(ry.to_bits() as i32).i32(rz.to_bits() as i32).i32(r.to_bits() as i32).i64(seed as i64).u8(meteor as u8);
+    }
+    p.take()
+}
+
+/// Сообщения высокого клиента: канал, cx, cz, n, n × (номер секции клиента u8, 4096 × u16 LE).
+fn tall_entry_msg(ch: &str, cx: i32, cz: i32, entries: &[(u8, &[u16])]) -> Vec<u8> {
+    let mut p = Buf::packet(0x3F);
+    p.string(ch).i32(cx).i32(cz).u8(entries.len() as u8);
+    for (i, c) in entries {
+        p.u8(*i);
+        for b in c.iter() {
+            p.bytes(&b.to_le_bytes());
+        }
+    }
+    p.take()
+}
+
+/// Секции столбца по списку слоёв (номера секций клиента): непустые и не закрытые со всех сторон.
+/// first = "MC189|Col" — столбец целиком (шлётся даже пустым), иначе "MC189|Sec" (пустой не шлётся).
+fn tall_msgs(w: &World, first: &str, cx: i32, cz: i32, base: i32, layers: &[i32]) -> Vec<Vec<u8>> {
+    let mut entries: Vec<(u8, Vec<u16>)> = Vec::new();
+    let mut col = None;
+    for &i in layers {
+        let cy = base + i;
+        if w.enclosed(cx, cy, cz) {
+            continue; // сплошная секция в сплошном окружении — её не видно, не шлём
+        }
+        if let Some(c) = w.cube(cx, cy, cz, &mut col) {
+            if c.iter().any(|&b| b != AIR) {
+                entries.push((i as u8, c));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if entries.is_empty() {
+        if first == "MC189|Col" {
+            out.push(tall_entry_msg(first, cx, cz, &[]));
+        }
+        return out;
+    }
+    // ≤ 64 секций в сообщении: у пакета игры предел 1 МБ
+    for (n, part) in entries.chunks(64).enumerate() {
+        let refs: Vec<(u8, &[u16])> = part.iter().map(|(i, c)| (*i, c.as_slice())).collect();
+        out.push(tall_entry_msg(if n == 0 { first } else { "MC189|Sec" }, cx, cz, &refs));
+    }
+    out
+}
+
+/// Изменённый куб и соседние сплошные (их могли не прислать как закрытые), по столбцам.
+fn changed_cubes(w: &World, cx: i32, cy: i32, cz: i32) -> Vec<((i32, i32), Vec<(i32, Vec<u16>)>)> {
+    let mut out: Vec<((i32, i32), Vec<(i32, Vec<u16>)>)> = Vec::new();
+    let mut add = |x: i32, y: i32, z: i32, always: bool| {
+        if !always && !w.is_full(x, y, z) {
+            return;
+        }
+        let c = w.cube(x, y, z, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
+        match out.iter_mut().find(|(k, _)| *k == (x, z)) {
+            Some((_, v)) => v.push((y, c)),
+            None => out.push(((x, z), vec![(y, c)])),
+        }
+    };
+    add(cx, cy, cz, true);
+    for (dx, dy, dz) in [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+        add(cx + dx, cy + dy, cz + dz, false);
+    }
+    out
+}
+
+/// MC189|Sec с заданными кубами (мировой номер куба по высоте) в окне получателя.
+fn cubes_msg(cx: i32, cz: i32, base: i32, sections: i32, cubes: &[(i32, Vec<u16>)]) -> Option<Vec<u8>> {
+    let entries: Vec<(u8, &[u16])> = cubes
+        .iter()
+        .filter(|(y, _)| (0..sections).contains(&(y - base)))
+        .map(|(y, c)| ((y - base) as u8, c.as_slice()))
+        .collect();
+    (!entries.is_empty()).then(|| tall_entry_msg("MC189|Sec", cx, cz, &entries))
+}
+
+/// MC189|Sec: столбец (cx, cz), маска секций окна, данные (4096 × u16 LE) только непустых.
+fn sections_packet(w: &World, cx: i32, cz: i32, base_cy: i32, idx: &[usize]) -> Vec<u8> {
+    let mut mask: u16 = 0;
+    let mut data = Vec::new();
+    let mut col = None;
+    for &i in idx {
+        if let Some(c) = w.cube(cx, base_cy + i as i32, cz, &mut col) {
+            if c.iter().any(|&b| b != AIR) {
+                mask |= 1 << i;
+                for b in c {
+                    data.extend_from_slice(&b.to_le_bytes());
+                }
+            }
+        }
+    }
+    let mut p = Buf::packet(0x3F);
+    p.string("MC189|Sec").i32(cx).i32(cz).u16(mask).bytes(&data);
+    p.take()
+}
+
+#[allow(dead_code)]
+fn kick(tx: &UnboundedSender<Out>, text: &str) {
+    send(tx, disconnect_play(text));
+    let _ = tx.send(Out::Close);
+}
