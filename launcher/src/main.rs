@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod install;
+mod skin;
 
 use eframe::egui;
 use install::{LaunchOpts, Paths, Progress, Shared};
@@ -135,7 +136,7 @@ fn main() {
     }
 
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([480.0, 520.0]).with_resizable(false).with_title("Minecraft 1.8.9"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([480.0, 600.0]).with_resizable(false).with_title("Minecraft 1.8.9"),
         ..Default::default()
     };
     let _ = eframe::run_native("mc189-launcher", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))));
@@ -146,6 +147,11 @@ struct App {
     prog: Shared,
     busy: Arc<Mutex<bool>>,
     error: Option<String>,
+    /// выбранные скин и плащ («64×64») и сообщение о последнем выборе
+    skin: Option<String>,
+    cape: Option<String>,
+    slim: bool,
+    skin_msg: Option<(bool, String)>,
 }
 
 impl App {
@@ -158,7 +164,45 @@ impl App {
             cc.egui_ctx.set_fonts(fonts);
         }
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        Self { cfg: load_config(), prog: Arc::new(Mutex::new(Progress::default())), busy: Arc::new(Mutex::new(false)), error: None }
+        let g = Paths::new().game();
+        Self {
+            cfg: load_config(),
+            prog: Arc::new(Mutex::new(Progress::default())),
+            busy: Arc::new(Mutex::new(false)),
+            error: None,
+            skin: skin::current(&g, false),
+            cape: skin::current(&g, true),
+            slim: skin::is_slim(&g),
+            skin_msg: None,
+        }
+    }
+
+    /// Строка «Скин»/«Плащ»: выбрать файл, убрать.
+    fn skin_row(&mut self, ui: &mut egui::Ui, cape: bool, busy: bool) {
+        let g = Paths::new().game();
+        ui.horizontal(|ui| {
+            let cur = if cape { &self.cape } else { &self.skin };
+            ui.label(match cur {
+                Some(s) => egui::RichText::new(format!("свой, {s}")).color(egui::Color32::LIGHT_GREEN),
+                None => egui::RichText::new(if cape { "нет" } else { "обычный (Стив)" }).weak(),
+            });
+            if ui.add_enabled(!busy, egui::Button::new("Выбрать PNG…")).clicked() {
+                if let Some(f) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_title(if cape { "Плащ (PNG 64×32)" } else { "Скин (PNG 64×64)" }).pick_file() {
+                    match skin::set(&g, &f, cape) {
+                        Ok(s) => {
+                            if cape { self.cape = Some(s) } else { self.skin = Some(s) }
+                            self.skin_msg = Some((true, "Готово — увидишь в игре после входа на сервер".into()));
+                        }
+                        Err(e) => self.skin_msg = Some((false, e)),
+                    }
+                }
+            }
+            let has = if cape { self.cape.is_some() } else { self.skin.is_some() };
+            if has && ui.add_enabled(!busy, egui::Button::new("Убрать")).clicked() {
+                skin::clear(&g, cape);
+                if cape { self.cape = None } else { self.skin = None }
+            }
+        });
     }
 
     fn play(&mut self, ctx: &egui::Context) {
@@ -220,6 +264,24 @@ impl eframe::App for App {
                 ui.label("Сервер");
                 ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.cfg.server).desired_width(260.0));
                 ui.end_row();
+                ui.label("Скин");
+                self.skin_row(ui, false, busy);
+                ui.end_row();
+                if self.skin.is_some() {
+                    ui.label("");
+                    if ui.add_enabled(!busy, egui::Checkbox::new(&mut self.slim, "тонкие руки (как у Алекс)")).changed() {
+                        skin::set_slim(&Paths::new().game(), self.slim);
+                    }
+                    ui.end_row();
+                }
+                ui.label("Плащ");
+                self.skin_row(ui, true, busy);
+                ui.end_row();
+                if let Some((ok, m)) = &self.skin_msg {
+                    ui.label("");
+                    ui.label(egui::RichText::new(m).small().color(if *ok { egui::Color32::LIGHT_GREEN } else { egui::Color32::LIGHT_RED }));
+                    ui.end_row();
+                }
                 ui.label("Память");
                 ui.add_enabled(!busy, egui::Slider::new(&mut self.cfg.ram_mb, 1024..=8192).step_by(512.0).suffix(" МБ"));
                 ui.end_row();

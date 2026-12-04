@@ -179,6 +179,14 @@ public final class Main {
         row(form, g, 4, "Сборщик", flow(zgc, g1));
         row(form, g, 5, "Профиль", jfr);
         row(form, g, 6, "Вертикаль", vrd);
+        File gameDir = new Install.Paths().game();
+        JLabel skinMsg = new JLabel(" ");
+        skinMsg.setFont(skinMsg.getFont().deriveFont(11f));
+        JCheckBox slim = new JCheckBox("тонкие руки (как у Алекс)");
+        row(form, g, 7, "Скин", Skin.row(frame, gameDir, false, skinMsg, slim));
+        row(form, g, 8, "", slim);
+        row(form, g, 9, "Плащ", Skin.row(frame, gameDir, true, skinMsg, null));
+        row(form, g, 10, "", skinMsg);
 
         JPanel mid = new JPanel(new BorderLayout(0, 8));
         mid.add(form, BorderLayout.NORTH);

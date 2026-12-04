@@ -117,7 +117,8 @@ final class Verify {
             fail++;
             System.out.println("VERIFY: TallView НЕ собрался: " + t);
         }
-        if (!miss.isEmpty() || !HookTransformer.injectedPayload || !HookTransformer.injectedClouds) fail++;
+        System.out.println("VERIFY: скины из лаунчера (методов NetworkPlayerInfo): " + HookTransformer.injectedSkins + " из 3");
+        if (!miss.isEmpty() || !HookTransformer.injectedPayload || !HookTransformer.injectedClouds || HookTransformer.injectedSkins != 3) fail++;
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;

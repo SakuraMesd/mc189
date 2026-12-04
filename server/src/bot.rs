@@ -583,6 +583,22 @@ async fn main() -> Result<()> {
     v.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(1).take()).await?;
     wait_payload(&mut v, &mut sv, "MC189|Win").await?;
     println!("12) BotV: вертикаль 1 принята (см. журнал сервера)");
+
+    // 15. скин из лаунчера: BotV шлёт MC189|Skin → сервер рассылает всем, в т.ч. BotT (ник + те же байты)
+    let png: &[u8] = &[0x89, b'P', b'N', b'G', 1, 2, 3];
+    let mut skin = Buf::default();
+    skin.u8(1).u16(png.len() as u16).bytes(png).u16(0);
+    v.send(Buf::packet(0x17).string("MC189|Skin").bytes(&skin.0).take()).await?;
+    let mut want = Buf::default();
+    want.string("BotV").bytes(&skin.0);
+    loop {
+        let d = wait_payload(&mut t, &mut st, "MC189|Skin").await?;
+        if d == want.0 {
+            break;
+        }
+    }
+    v.send(Buf::packet(0x17).string("MC189|Skin").bytes(&[9, 9]).take()).await?; // мусор — сервер молча пропускает
+    println!("15) скин BotV дошёл до BotT");
     drop(v);
 
     println!("ВСЁ ОК");

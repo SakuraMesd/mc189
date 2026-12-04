@@ -24,6 +24,7 @@ public class HookTransformer implements IClassTransformer {
     static final String MC_OBF = "ave", MC_DEOBF = "net.minecraft.client.Minecraft";
     static final String PROFILER_MARK = "Something's taking too long! '";
     static volatile boolean injectedGameStarted, injectedSwap, injectedProfiler, injectedPayload, injectedClouds;
+    static volatile int injectedSkins;
     static final String PAYLOAD_MARK = "MC|TrList";
     private static final byte[] PAYLOAD_BYTES = PAYLOAD_MARK.getBytes(Charset.forName("UTF-8"));
     /** класс → сколько вызовов отрисовки подменено */
@@ -42,7 +43,8 @@ public class HookTransformer implements IClassTransformer {
         boolean payload = ("bcy".equals(transformedName) || "net.minecraft.client.network.NetHandlerPlayClient".equals(transformedName))
                 && contains(bytes, PAYLOAD_BYTES);
         boolean clouds = "anm".equals(transformedName);
-        if (!mc && !prof && !gl && !payload && !clouds) return bytes;
+        boolean skins = "bdc".equals(transformedName);
+        if (!mc && !prof && !gl && !payload && !clouds && !skins) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -52,6 +54,7 @@ public class HookTransformer implements IClassTransformer {
             if (gl) changed |= patchGl(cn, transformedName);
             if (payload) changed |= patchPayload(cn);
             if (clouds) changed |= patchClouds(cn);
+            if (skins) changed |= patchSkins(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -144,6 +147,31 @@ public class HookTransformer implements IClassTransformer {
             return true;
         }
         return false;
+    }
+
+    /** NetworkPlayerInfo: getLocationSkin g(), getLocationCape h(), getSkinType f() — перед return: Skins.x(this, значение). */
+    private boolean patchSkins(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            String hook = m.name.equals("g") && m.desc.equals("()Ljy;") ? "skin"
+                    : m.name.equals("h") && m.desc.equals("()Ljy;") ? "cape"
+                    : m.name.equals("f") && m.desc.equals("()Ljava/lang/String;") ? "model" : null;
+            if (hook == null) continue;
+            String ret = org.objectweb.asm.Type.getReturnType(m.desc).getInternalName();
+            boolean here = false;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() != Opcodes.ARETURN) continue;
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new InsnNode(Opcodes.SWAP));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Skins", hook, "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false));
+                l.add(new TypeInsnNode(Opcodes.CHECKCAST, ret));
+                m.instructions.insertBefore(in, l);
+                changed = here = true;
+            }
+            if (here) injectedSkins++;
+        }
+        return changed;
     }
 
     /** WorldProvider.getCloudHeight()F: облака на настоящей высоте. */

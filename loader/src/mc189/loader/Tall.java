@@ -192,6 +192,10 @@ public final class Tall {
             mBufReadBytes.invoke(buf, (Object) d);
             if (ch.equals("MC189|Hello")) {
                 sendHi(handler);
+                byte[] skin = Skins.mine();
+                if (skin != null) sendBytes(handler, "MC189|Skin", skin);
+            } else if (ch.equals("MC189|Skin")) {
+                Skins.onSkin(d);
             } else if (ch.equals("MC189|Win")) {
                 wy = i32(d, 0);
                 epoch++; // столбцы старого окна в очереди больше не нужны
@@ -230,6 +234,12 @@ public final class Tall {
         mBufWriteInt.invoke(buf, VERSION);
         mBufWriteInt.invoke(buf, TallView.VRD);
         mSend.invoke(handler, kC17.newInstance("MC189|Hi", kPB.newInstance(buf)));
+    }
+
+    static void sendBytes(Object handler, String channel, byte[] data) throws Exception {
+        Object buf = mUnpooledBuffer.invoke(null);
+        buf.getClass().getMethod("writeBytes", byte[].class).invoke(buf, (Object) data);
+        mSend.invoke(handler, kC17.newInstance(channel, kPB.newInstance(buf)));
     }
 
     static void send(Object handler, String channel, Integer value) throws Exception {

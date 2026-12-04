@@ -48,6 +48,8 @@ struct Player {
     wid: usize,
     /// высота окна клиента в блоках (256 у обычного)
     ch: i32,
+    /// скин и плащ из лаунчера: готовое сообщение MC189|Skin для рассылки
+    skin: Option<Vec<u8>>,
     tx: UnboundedSender<Out>,
 }
 
@@ -596,6 +598,7 @@ impl Conn {
             tall: false,
             wid: EARTH,
             ch: 256,
+            skin: None,
             tx: self.tx.clone(),
         };
         self.wy = me.wy;
@@ -630,6 +633,9 @@ impl Conn {
             for (id, p) in ps.iter() {
                 self.send(player_list_add(p));
                 send(&p.tx, player_list_add(&me));
+                if let Some(s) = &p.skin {
+                    self.send(s.clone());
+                }
                 if p.wid == me.wid {
                     self.send(spawn_player(*id, p, self.wy));
                     send(&p.tx, spawn_player(self.eid, &me, p.wy));
@@ -667,6 +673,23 @@ impl Conn {
             let id = r.varint()?;
             self.on_packet(id, &mut r)?;
         }
+    }
+
+    /// MC189|Skin от клиента: модель (u8: 0 — обычная, 1 — тонкие руки), скин PNG (u16 длина + байты),
+    /// плащ PNG (u16 + байты, 0 — нет). Всем (и ему самому) уходит MC189|Skin: ник (строка) + то же самое.
+    fn on_skin(&mut self, d: &[u8]) {
+        if !skin_ok(d) {
+            println!("eid {}: плохой скин ({} байт) — пропускаю", self.eid, d.len());
+            return;
+        }
+        let body = {
+            let mut ps = self.sh.players.lock().unwrap();
+            let Some(p) = ps.get_mut(&self.eid) else { return };
+            let body = Buf::packet(0x3F).string("MC189|Skin").string(&p.name).bytes(d).take();
+            p.skin = Some(body.clone());
+            body
+        };
+        self.sh.broadcast(body, None);
     }
 
     fn leave(&self, name: &str, uuid: &[u8; 16]) {
@@ -1307,6 +1330,7 @@ impl Conn {
                             println!("клиент со сдвигом окна: eid {}", self.eid);
                         }
                     }
+                    "MC189|Skin" => self.on_skin(r.rest()),
                     "MC189|Ack" => {
                         let w = r.i32()?;
                         if self.pending_y.is_none() {
@@ -1320,6 +1344,21 @@ impl Conn {
         }
         Ok(())
     }
+}
+
+/// Проверка MC189|Skin: поля на месте, картинки — PNG.
+fn skin_ok(d: &[u8]) -> bool {
+    const PNG: &[u8] = &[0x89, 0x50, 0x4E, 0x47];
+    let mut r = Reader::new(d);
+    let ok = (|| -> Result<bool> {
+        let model = r.u8()?;
+        let n = r.u16()? as usize;
+        let skin = r.bytes(n)?;
+        let n = r.u16()? as usize;
+        let cape = r.bytes(n)?;
+        Ok(model <= 1 && (skin.is_empty() || skin.starts_with(PNG)) && (cape.is_empty() || cape.starts_with(PNG)) && r.remaining() == 0)
+    })();
+    d.len() <= 32000 && ok.unwrap_or(false)
 }
 
 /// MC189|Bodies: солнце и планеты для вида издалека — n (u16), затем
