@@ -6,7 +6,9 @@
 //!   MC189_MOTD  — описание в списке серверов
 
 mod blocks;
+mod edit;
 mod modules;
+mod perms;
 mod proto;
 mod space;
 mod world;
@@ -51,6 +53,8 @@ struct Player {
     ch: i32,
     /// скин и плащ из лаунчера: готовое сообщение MC189|Skin для рассылки
     skin: Option<Vec<u8>>,
+    /// дальность прорисовки клиента (для рассылки правок редактора)
+    vd: i32,
     tx: UnboundedSender<Out>,
 }
 
@@ -79,6 +83,7 @@ struct Shared {
     next_eid: AtomicI32,
     ticks: AtomicI64,
     motd: String,
+    perms: Mutex<perms::Perms>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -116,6 +121,13 @@ impl Shared {
                     send(&p.tx, b);
                 }
             }
+        }
+    }
+
+    /// Сообщение одному игроку по нику (если онлайн).
+    fn tell(&self, name: &str, text: &str) {
+        if let Some(p) = self.players.lock().unwrap().values().find(|p| p.name.eq_ignore_ascii_case(name)) {
+            send(&p.tx, chat_packet(&chat_json(text), 0));
         }
     }
 
@@ -245,6 +257,7 @@ async fn main() -> Result<()> {
         next_eid: AtomicI32::new(1),
         ticks: AtomicI64::new(6000),
         motd,
+        perms: Mutex::new(perms::Perms::load()),
     });
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
     println!("mc189-server: слушаю {addr}, мир в {dir}");
@@ -318,12 +331,42 @@ fn stop(sh: &Shared) -> ! {
     std::process::exit(0);
 }
 
+fn strip_colors(s: &str) -> String {
+    let mut out = String::new();
+    let mut skip = false;
+    for c in s.chars() {
+        if skip {
+            skip = false;
+        } else if c == '§' {
+            skip = true;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn console(sh: &Arc<Shared>, line: &str) {
     let args: Vec<&str> = line.split_whitespace().collect();
     match args.first().copied().unwrap_or("") {
         "" => {}
         "stop" | "end" | "exit" => stop(sh),
-        "help" | "?" => println!("stop, list, say <текст>, save, module list|reload [id]|load <файл>|unload <id>"),
+        "help" | "?" => println!("stop, list, say <текст>, save, op|deop <ник>, ops, group …, module list|reload [id]|load <файл>|unload <id>"),
+        "op" | "deop" => match args.get(1) {
+            Some(n) => {
+                let on = args[0] == "op";
+                let changed = sh.perms.lock().unwrap().op(n, on);
+                println!("{n}: {}{}", if on { "оператор" } else { "не оператор" }, if changed { "" } else { " (уже)" });
+                sh.tell(n, if on { "§aТы теперь оператор" } else { "§eТы больше не оператор" });
+            }
+            None => println!("op <ник>"),
+        },
+        "ops" => println!("операторы: {}", sh.perms.lock().unwrap().ops().join(", ")),
+        "group" | "perm" => {
+            for l in sh.perms.lock().unwrap().command(&args[1..]) {
+                println!("{}", strip_colors(&l));
+            }
+        }
         "list" => {
             let names: Vec<String> = sh.players.lock().unwrap().values().map(|p| p.name.clone()).collect();
             println!("онлайн ({}): {}", names.len(), names.join(", "));
@@ -369,6 +412,84 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
         });
     }
     Some(old)
+}
+
+/// Много блоков сразу (редактор мира): записать, разослать затронутые кубы/столбцы тем, кто их видит.
+/// Возвращает прежние значения по порядку (только изменённые) — для отмены.
+fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>) -> Vec<(i32, i32, i32, BlockState)> {
+    let mut old = Vec::new();
+    let mut now: HashMap<(i32, i32, i32), BlockState> = HashMap::new();
+    {
+        let w = sh.worlds[wid].lock().unwrap();
+        let mut rd = edit::Reader::new(&w);
+        for (x, y, z, b) in changes {
+            if !(MIN_Y..=MAX_Y).contains(&y) || (wid == SPACE && space::is_wall(x, y, z)) {
+                continue;
+            }
+            let o = match now.get(&(x, y, z)) {
+                Some(&v) => v,
+                None => rd.get(x, y, z),
+            };
+            if o == b {
+                continue;
+            }
+            old.push((x, y, z, o));
+            now.insert((x, y, z), b);
+        }
+    }
+    if now.is_empty() {
+        return old;
+    }
+    let mut touched: HashSet<(i32, i32, i32)> = HashSet::new();
+    {
+        let mut w = sh.worlds[wid].lock().unwrap();
+        for (&(x, y, z), &b) in &now {
+            w.set(x, y, z, b);
+            touched.insert((x >> 4, y >> 4, z >> 4));
+        }
+    }
+    // кубы для высоких клиентов: изменённые + сплошные соседи (их могли не слать как закрытые)
+    let mut cols: HashMap<(i32, i32), Vec<(i32, Vec<u16>)>> = HashMap::new();
+    {
+        let w = sh.worlds[wid].lock().unwrap();
+        let mut all: HashSet<(i32, i32, i32)> = touched.clone();
+        for &(cx, cy, cz) in &touched {
+            for (dx, dy, dz) in [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
+                let k = (cx + dx, cy + dy, cz + dz);
+                if !touched.contains(&k) && w.is_full(k.0, k.1, k.2) {
+                    all.insert(k);
+                }
+            }
+        }
+        for (cx, cy, cz) in all {
+            let c = w.cube(cx, cy, cz, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
+            cols.entry((cx, cz)).or_default().push((cy, c));
+        }
+    }
+    let viewers: Vec<(UnboundedSender<Out>, bool, i32, i32, i32, i32, i32)> = sh
+        .players
+        .lock()
+        .unwrap()
+        .values()
+        .filter(|p| p.wid == wid)
+        .map(|p| (p.tx.clone(), p.tall, p.wy, p.ch, (p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4, p.vd))
+        .collect();
+    for (tx, tall, wy, ch, pcx, pcz, vd) in viewers {
+        for (&(cx, cz), cubes) in &cols {
+            if (cx - pcx).abs() > vd || (cz - pcz).abs() > vd {
+                continue;
+            }
+            if tall {
+                if let Some(m) = cubes_msg(cx, cz, wy >> 4, ch >> 4, cubes) {
+                    send(&tx, m);
+                }
+            } else {
+                let body = sh.worlds[wid].lock().unwrap().column_packet(cx, cz, wy >> 4);
+                send(&tx, body);
+            }
+        }
+    }
+    old
 }
 
 async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
@@ -484,6 +605,8 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         sent_hi: -1,
         bar_at: std::time::Instant::now(),
         bar_y: i32::MIN,
+        edit: edit::Session::default(),
+        name: name.clone(),
     };
     let res = conn.play(&mut rd, name.clone(), uuid).await;
     conn.leave(&name, &uuid);
@@ -528,6 +651,9 @@ struct Conn {
     sent_hi: i32,
     bar_at: std::time::Instant,
     bar_y: i32,
+    /// редактор мира: выделение, буфер, отмена
+    edit: edit::Session,
+    name: String,
 }
 
 impl Conn {
@@ -600,6 +726,7 @@ impl Conn {
             wid: EARTH,
             ch: 256,
             skin: None,
+            vd: self.vd,
             tx: self.tx.clone(),
         };
         self.wy = me.wy;
@@ -1124,11 +1251,67 @@ impl Conn {
         self.sh.broadcast(pkt, None);
     }
 
+    fn can(&self, perm: &str) -> bool {
+        self.sh.perms.lock().unwrap().has(&self.name, perm)
+    }
+
     fn command(&mut self, line: &str) {
         let args: Vec<&str> = line.split_whitespace().collect();
-        match args.first().copied().unwrap_or("") {
+        let first = args.first().copied().unwrap_or("");
+        // «//set …» → команда редактора "set"
+        if let Some(ed) = first.strip_prefix('/') {
+            let perm = if ed == "schem" || ed == "schematic" { "edit.schem" } else { "edit" };
+            if !self.can(perm) {
+                return self.msg("§cНет прав (нужно: edit). Права выдаёт оператор: /group, /op");
+            }
+            if !self.edit_command(ed, &args[1..]) {
+                self.msg("§cНет такой команды редактора. //help");
+            }
+            return;
+        }
+        let need = match first {
+            "space" | "earth" => Some("world"),
+            "gm" | "gamemode" => Some("gamemode"),
+            "y" | "bench" | "tp" => Some("tp"),
+            "save" => Some("save"),
+            "op" | "deop" | "ops" => Some("op"),
+            "group" | "perm" => Some("group"),
+            _ => None,
+        };
+        if let Some(p) = need {
+            if !self.can(p) {
+                return self.msg(&format!("§cНет прав (нужно: {p})"));
+            }
+        }
+        match first {
+            "op" | "deop" => match args.get(1) {
+                Some(n) => {
+                    let on = first == "op";
+                    self.sh.perms.lock().unwrap().op(n, on);
+                    self.msg(&format!("§a{n}: {}", if on { "теперь оператор" } else { "больше не оператор" }));
+                    self.sh.tell(n, if on { "§aТы теперь оператор" } else { "§eТы больше не оператор" });
+                }
+                None => self.msg("§c/op <ник>"),
+            },
+            "ops" => {
+                let o = self.sh.perms.lock().unwrap().ops().join(", ");
+                self.msg(&format!("§7Операторы: {o}"));
+            }
+            "group" | "perm" => {
+                let out = self.sh.perms.lock().unwrap().command(&args[1..]);
+                for l in out {
+                    self.msg(&l);
+                }
+            }
             "help" => {
-                self.msg("§7/space, /earth, /gm <0|1|2|3>, /spawn, /y <высота>, /bench, /tp <ник>, /list, /save");
+                let mut cmds = vec!["/spawn", "/list"];
+                for (p, c) in [("world", "/space, /earth"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"),
+                    ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
+                    if self.can(p) {
+                        cmds.push(c);
+                    }
+                }
+                self.msg(&format!("§7{}", cmds.join(", ")));
                 for (c, h) in modules::help() {
                     self.msg(&format!("§7/{c} — {h}"));
                 }
@@ -1242,6 +1425,12 @@ impl Conn {
                 let status = r.i8()?;
                 let (x, y, z) = r.position()?;
                 let y = y + self.client_wy;
+                // топорик редактора: ЛКМ — точка 1, блок не ломаем
+                if status == 0 && self.hotbar[self.held].is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
+                    self.wand_click(true, x, y, z);
+                    self.resync_block(x, y, z);
+                    return Ok(());
+                }
                 let creative = self.gamemode == 1;
                 if (status == 0 && creative) || (status == 2 && !creative) {
                     if self.gamemode == 2 || self.gamemode == 3 || (!creative && y == MIN_Y) {
@@ -1257,6 +1446,11 @@ impl Conn {
                 let face = r.u8()?;
                 let item = r.slot()?;
                 if face == 255 {
+                    return Ok(());
+                }
+                if item.is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
+                    self.wand_click(false, x, y, z);
+                    self.resync_block(x, y, z);
                     return Ok(());
                 }
                 let (tx, ty, tz) = match face {
@@ -1329,6 +1523,9 @@ impl Conn {
                 let vd = (r.i8()? as i32).clamp(2, 32);
                 if vd != self.vd {
                     self.vd = vd;
+                    if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
+                        p.vd = vd;
+                    }
                     self.center = (i32::MAX, 0);
                     let (x, y, z) = self.cur_pos();
                     self.update_view(x, z, false);

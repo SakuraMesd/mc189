@@ -47,6 +47,31 @@ fn table() -> &'static [Option<Def>; 4096] {
     })
 }
 
+/// id → имя и имя → id (для команд: //set tuff_bricks)
+fn names() -> &'static (Vec<(u16, String)>, std::collections::HashMap<String, u16>) {
+    static N: OnceLock<(Vec<(u16, String)>, std::collections::HashMap<String, u16>)> = OnceLock::new();
+    N.get_or_init(|| {
+        let mut v = Vec::new();
+        let mut m = std::collections::HashMap::new();
+        for line in LIST.lines() {
+            let p: Vec<&str> = line.trim().split(';').collect();
+            if let (Some(id), Some(n)) = (p.first().and_then(|s| s.parse::<u16>().ok()), p.get(1)) {
+                v.push((id, n.to_string()));
+                m.insert(n.to_string(), id);
+            }
+        }
+        (v, m)
+    })
+}
+
+pub fn id_by_name(n: &str) -> Option<u16> {
+    names().1.get(n).copied()
+}
+
+pub fn name(id: u16) -> Option<String> {
+    names().0.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone())
+}
+
 pub fn get(id: u16) -> Option<Def> {
     table().get(id as usize).copied().flatten()
 }

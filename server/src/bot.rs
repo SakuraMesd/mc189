@@ -637,6 +637,68 @@ async fn main() -> Result<()> {
     println!("15) скин BotV дошёл до BotT");
     drop(v);
 
+    // 16. права и редактор мира. Боты BotA…BotV и BotE должны быть операторами (perms.json или «op» в консоли),
+    //     BotN — нет. Всё, что ставит BotE, он сам отменяет (//undo), схему удаляет.
+    async fn chat_until(b: &mut Bot, st: &mut Stats, want: &str) -> Result<String> {
+        loop {
+            let c = b.wait_for(0x02, st).await?;
+            let t = String::from_utf8_lossy(&c).to_string();
+            if t.contains(want) {
+                return Ok(t);
+            }
+        }
+    }
+    let mut n = Bot::login(&addr, "BotN").await?;
+    let mut sn = Stats::default();
+    n.wait_for(0x08, &mut sn).await?;
+    n.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    chat_until(&mut n, &mut sn, "Нет прав").await?;
+    n.send(Buf::packet(0x01).string("//set stone").take()).await?;
+    chat_until(&mut n, &mut sn, "Нет прав").await?;
+    drop(n);
+    let mut e = Bot::login(&addr, "BotE").await?;
+    let mut se = Stats::default();
+    let pl = e.wait_for(0x08, &mut se).await?;
+    let mut r = Reader::new(&pl);
+    let (ex, ey, ez) = (r.f64()?, r.f64()?, r.f64()?);
+    e.send(Buf::packet(0x06).f64(ex).f64(ey).f64(ez).f32(0.0).f32(0.0).bool(true).take()).await?;
+    let mut wand = Buf::default();
+    wand.i16(271).u8(1).i16(0).u8(0);
+    e.send(Buf::packet(0x10).i16(36).bytes(&wand.0).take()).await?;
+    let (cx, cy, cz) = (ex as i32 + 20, ey as i32 + 30, ez as i32 + 20);
+    e.send(Buf::packet(0x07).i8(0).position(cx, cy, cz).i8(1).take()).await?;
+    chat_until(&mut e, &mut se, "Точка 1").await?;
+    e.send(Buf::packet(0x08).position(cx + 2, cy + 2, cz + 2).u8(1).bytes(&wand.0).u8(8).u8(8).u8(8).take()).await?;
+    chat_until(&mut e, &mut se, "27 блоков").await?;
+    for (cmd, want) in [
+        ("//set stone", "set: изменено блоков 27"),
+        ("//copy", "Скопировано 3×3×3 (27"),
+        ("//rotate 90", "повёрнут"),
+        ("//schem save bottest", "Сохранено"),
+        ("//schem load bottest", "Загружено"),
+        ("//schem delete bottest", "Удалено"),
+        ("//undo", "undo: блоков 27"),
+        ("//count stone", "stone: 0"),
+    ] {
+        e.send(Buf::packet(0x01).string(cmd).take()).await?;
+        chat_until(&mut e, &mut se, want).await?;
+    }
+    println!("16) права: не оператору нельзя; редактор: топорик, //set, //copy, //rotate, схема, //undo — ок");
+    // 17. (MC189_BOT_PASTE=<схема>) вставить схему у ног BotE, замерить время и откатить
+    if let Ok(name) = std::env::var("MC189_BOT_PASTE") {
+        let t0 = std::time::Instant::now();
+        e.send(Buf::packet(0x01).string(&format!("//schem load {name}")).take()).await?;
+        println!("17) {}", chat_until(&mut e, &mut se, "Загружено").await?);
+        e.send(Buf::packet(0x01).string("//paste -a").take()).await?;
+        let m = chat_until(&mut e, &mut se, "paste:").await?;
+        println!("    {m} за {:.1} с", t0.elapsed().as_secs_f64());
+        let t1 = std::time::Instant::now();
+        e.send(Buf::packet(0x01).string("//undo").take()).await?;
+        let m = chat_until(&mut e, &mut se, "undo:").await?;
+        println!("    {m} за {:.1} с", t1.elapsed().as_secs_f64());
+    }
+    drop(e);
+
     println!("ВСЁ ОК");
     Ok(())
 }
