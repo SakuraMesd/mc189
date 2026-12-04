@@ -1,0 +1,103 @@
+{
+ "textures": {
+  "particle": "block/mud_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/mud_bricks"
+    },
+    "up": {
+     "cullface": "up",
+     "texture": "block/mud_bricks"
+    },
+    "north": {
+     "texture": "block/mud_bricks"
+    },
+    "south": {
+     "texture": "block/mud_bricks"
+    },
+    "west": {
+     "texture": "block/mud_bricks"
+    },
+    "east": {
+     "texture": "block/mud_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/mud_bricks"
+    },
+    "up": {
+     "texture": "block/mud_bricks"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/mud_bricks"
+    },
+    "north": {
+     "texture": "block/mud_bricks"
+    },
+    "south": {
+     "texture": "block/mud_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    5,
+    0,
+    8
+   ],
+   "to": [
+    11,
+    14,
+    16
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/mud_bricks"
+    },
+    "up": {
+     "texture": "block/mud_bricks"
+    },
+    "south": {
+     "cullface": "south",
+     "texture": "block/mud_bricks"
+    },
+    "east": {
+     "texture": "block/mud_bricks"
+    },
+    "west": {
+     "texture": "block/mud_bricks"
+    }
+   }
+  }
+ ]
+}

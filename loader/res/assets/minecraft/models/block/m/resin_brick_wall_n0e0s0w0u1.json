@@ -1,0 +1,41 @@
+{
+ "textures": {
+  "particle": "block/resin_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/resin_bricks"
+    },
+    "up": {
+     "cullface": "up",
+     "texture": "block/resin_bricks"
+    },
+    "north": {
+     "texture": "block/resin_bricks"
+    },
+    "south": {
+     "texture": "block/resin_bricks"
+    },
+    "west": {
+     "texture": "block/resin_bricks"
+    },
+    "east": {
+     "texture": "block/resin_bricks"
+    }
+   }
+  }
+ ]
+}

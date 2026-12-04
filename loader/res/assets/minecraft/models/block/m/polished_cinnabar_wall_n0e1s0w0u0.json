@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/polished_cinnabar"
+ },
+ "elements": [
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_cinnabar"
+    },
+    "up": {
+     "texture": "block/polished_cinnabar"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/polished_cinnabar"
+    },
+    "north": {
+     "texture": "block/polished_cinnabar"
+    },
+    "south": {
+     "texture": "block/polished_cinnabar"
+    }
+   }
+  }
+ ]
+}

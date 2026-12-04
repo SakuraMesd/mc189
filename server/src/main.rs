@@ -1453,6 +1453,17 @@ impl Conn {
                     self.resync_block(x, y, z);
                     return Ok(());
                 }
+                // правый клик по калитке или люку открывает/закрывает (с Shift — как обычно, ставим блок рядом)
+                let (sneak, yaw0) = self.sh.players.lock().unwrap().get(&self.eid).map_or((false, 0.0), |p| (p.sneaking, p.yaw));
+                let hit = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
+                if let Some(d) = blocks::get(hit >> 4) {
+                    if !sneak && matches!(d.kind, blocks::Kind::Gate | blocks::Kind::Trapdoor) && self.gamemode < 3 {
+                        if let Some(m) = blocks::toggle_meta(d.kind, hit & 15, yaw0) {
+                            self.set_block(x, y, z, block(hit >> 4, m));
+                            return Ok(());
+                        }
+                    }
+                }
                 let (tx, ty, tz) = match face {
                     0 => (x, y - 1, z),
                     1 => (x, y + 1, z),

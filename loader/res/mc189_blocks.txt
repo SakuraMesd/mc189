@@ -308,8 +308,8 @@
 683;poplar_log;Тополевое бревно;0;0;pillar;solid;;wood
 684;poplar_planks;Тополевые доски;0;0;cube;solid;;wood
 685;poplar_sapling;Саженец тополя;0;0;plant;cutout;;plant
-686;poplar_slab;Тополевая плита;0;0;slab;solid;;rock
-687;poplar_stairs;Тополевые ступеньки;0;0;stairs;solid;;rock
+686;poplar_slab;Тополевая плита;0;0;slab;solid;;wood
+687;poplar_stairs;Тополевые ступеньки;0;0;stairs;solid;;wood
 688;poplar_wood;Тополевая древесина;0;0;pillar;solid;;wood
 689;potent_sulfur;Активная сера;0;0;cube;solid;;rock
 690;prismarine_brick_slab;Плита из призмаринового кирпича;0;0;slab;solid;;rock
@@ -459,3 +459,71 @@
 834;mc189_space_workbench;Космический верстак;0;0;model;cutout;;metal
 835;mc189_snack_machine;Автомат с едой;0;0;model;cutout;;metal
 836;mc189_drink_machine;Автомат с напитками;0;0;model;cutout;;metal
+837;acacia_trapdoor;Акациевый люк;0;0;trapdoor;cutout;;wood
+838;andesite_wall;Андезитовая ограда;0;0;wall;solid;;rock
+839;bamboo_fence;Бамбуковый забор;0;0;fence;cutout;;wood
+840;bamboo_fence_gate;Бамбуковые ворота;0;0;gate;cutout;;wood
+841;bamboo_trapdoor;Бамбуковый люк;0;0;trapdoor;cutout;;wood
+842;birch_trapdoor;Берёзовый люк;0;0;trapdoor;solid;;wood
+843;blackstone_wall;Чернитная ограда;0;0;wall;solid;;rock
+844;brick_wall;Кирпичная ограда;0;0;wall;solid;;rock
+845;cherry_fence;Вишнёвый забор;0;0;fence;solid;;wood
+846;cherry_fence_gate;Вишнёвые ворота;0;0;gate;solid;;wood
+847;cherry_trapdoor;Вишнёвый люк;0;0;trapdoor;cutout;;wood
+848;cinnabar_brick_wall;Ограда из киноварного кирпича;0;0;wall;solid;;rock
+849;cinnabar_wall;Киноварная ограда;0;0;wall;solid;;rock
+850;cobbled_deepslate_wall;Ограда из колотого глубинного сланца;0;0;wall;solid;;rock
+851;copper_bars;Медные прутья;0;1;pane;cutout;;metal
+852;copper_trapdoor;Медный люк;0;1;trapdoor;cutout;;metal
+853;crimson_fence;Багровый забор;0;0;fence;solid;;wood
+854;crimson_fence_gate;Багровые ворота;0;0;gate;solid;;wood
+855;crimson_trapdoor;Багровый люк;0;0;trapdoor;cutout;;wood
+856;dark_oak_trapdoor;Люк из тёмного дуба;0;0;trapdoor;solid;;wood
+857;deepslate_brick_wall;Ограда из глубинносланцевого кирпича;0;0;wall;solid;;rock
+858;deepslate_tile_wall;Ограда из глубинносланцевого плитняка;0;0;wall;solid;;rock
+859;diorite_wall;Диоритовая ограда;0;0;wall;solid;;rock
+860;end_stone_brick_wall;Ограда из эндернякового кирпича;0;0;wall;solid;;rock
+861;exposed_copper_bars;Потемневшие медные прутья;0;1;pane;cutout;;metal
+862;exposed_copper_trapdoor;Потемневший медный люк;0;1;trapdoor;cutout;;metal
+863;granite_wall;Гранитная ограда;0;0;wall;solid;;rock
+864;jungle_trapdoor;Люк из джунглевого дерева;0;0;trapdoor;cutout;;wood
+865;light_gray_stained_glass_pane;Светло-серая стеклянная панель;0;0;pane;translucent;;glass
+866;mangrove_fence;Мангровый забор;0;0;fence;solid;;wood
+867;mangrove_fence_gate;Мангровые ворота;0;0;gate;solid;;wood
+868;mangrove_trapdoor;Мангровый люк;0;0;trapdoor;cutout;;wood
+869;mossy_stone_brick_wall;Ограда из замшелого каменного кирпича;0;0;wall;solid;;rock
+870;mud_brick_wall;Саманная ограда;0;0;wall;solid;;ground
+871;nether_brick_wall;Ограда из незерского кирпича;0;0;wall;solid;;rock
+872;oak_fence;Дубовый забор;0;0;fence;solid;;wood
+873;oak_fence_gate;Дубовые ворота;0;0;gate;solid;;wood
+874;oak_trapdoor;Дубовый люк;0;0;trapdoor;cutout;;wood
+875;oxidized_copper_bars;Окисленные медные прутья;0;1;pane;cutout;;metal
+876;oxidized_copper_trapdoor;Окисленный медный люк;0;1;trapdoor;cutout;;metal
+877;pale_oak_fence;Забор из бледного дуба;0;0;fence;solid;;wood
+878;pale_oak_fence_gate;Ворота из бледного дуба;0;0;gate;solid;;wood
+879;pale_oak_trapdoor;Люк из бледного дуба;0;0;trapdoor;solid;;wood
+880;polished_blackstone_brick_wall;Ограда из полированно-чернитного кирпича;0;0;wall;solid;;rock
+881;polished_blackstone_wall;Ограда из полированного чернита;0;0;wall;solid;;rock
+882;polished_cinnabar_wall;Ограда из полированной киновари;0;0;wall;solid;;rock
+883;polished_deepslate_wall;Ограда из полированного глубинного сланца;0;0;wall;solid;;rock
+884;polished_sulfur_wall;Ограда из полированной серы;0;0;wall;solid;;rock
+885;polished_tuff_wall;Ограда из полированного туфа;0;0;wall;solid;;rock
+886;poplar_fence;Тополевый забор;0;0;fence;solid;;wood
+887;poplar_fence_gate;Тополевые ворота;0;0;gate;solid;;wood
+888;poplar_trapdoor;Тополевый люк;0;0;trapdoor;cutout;;wood
+889;prismarine_wall;Призмариновая ограда;0;0;wall;solid;;rock
+890;red_nether_brick_wall;Ограда из красного незерского кирпича;0;0;wall;solid;;rock
+891;red_sandstone_wall;Ограда из красного песчаника;0;0;wall;solid;;ground
+892;resin_brick_wall;Ограда из смоляного кирпича;0;0;wall;solid;;rock
+893;sandstone_wall;Песчаниковая ограда;0;0;wall;solid;;ground
+894;spruce_trapdoor;Еловый люк;0;0;trapdoor;solid;;wood
+895;stone_brick_wall;Ограда из каменного кирпича;0;0;wall;solid;;rock
+896;sulfur_brick_wall;Ограда из серного кирпича;0;0;wall;solid;;rock
+897;sulfur_wall;Серная ограда;0;0;wall;solid;;rock
+898;tuff_brick_wall;Ограда из туфового кирпича;0;0;wall;solid;;rock
+899;tuff_wall;Туфовая ограда;0;0;wall;solid;;rock
+900;warped_fence;Искажённый забор;0;0;fence;solid;;wood
+901;warped_fence_gate;Искажённые ворота;0;0;gate;solid;;wood
+902;warped_trapdoor;Искажённый люк;0;0;trapdoor;cutout;;wood
+903;weathered_copper_bars;Состаренные медные прутья;0;1;pane;cutout;;metal
+904;weathered_copper_trapdoor;Состаренный медный люк;0;1;trapdoor;cutout;;metal

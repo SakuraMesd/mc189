@@ -1,0 +1,147 @@
+{
+ "textures": {
+  "particle": "block/sulfur"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      4,
+      4,
+      12,
+      12
+     ],
+     "cullface": "down",
+     "texture": "block/sulfur"
+    },
+    "up": {
+     "uv": [
+      4,
+      4,
+      12,
+      12
+     ],
+     "texture": "block/sulfur"
+    },
+    "north": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/sulfur"
+    },
+    "south": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/sulfur"
+    },
+    "west": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/sulfur"
+    },
+    "east": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/sulfur"
+    }
+   }
+  },
+  {
+   "from": [
+    5,
+    0,
+    0
+   ],
+   "to": [
+    11,
+    13,
+    16
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      5,
+      0,
+      11,
+      16
+     ],
+     "cullface": "down",
+     "texture": "block/sulfur"
+    },
+    "up": {
+     "uv": [
+      5,
+      0,
+      11,
+      16
+     ],
+     "texture": "block/sulfur"
+    },
+    "north": {
+     "uv": [
+      5,
+      3,
+      11,
+      16
+     ],
+     "cullface": "north",
+     "texture": "block/sulfur"
+    },
+    "south": {
+     "uv": [
+      5,
+      3,
+      11,
+      16
+     ],
+     "cullface": "south",
+     "texture": "block/sulfur"
+    },
+    "west": {
+     "uv": [
+      0,
+      3,
+      16,
+      16
+     ],
+     "texture": "block/sulfur"
+    },
+    "east": {
+     "uv": [
+      0,
+      3,
+      16,
+      16
+     ],
+     "texture": "block/sulfur"
+    }
+   }
+  }
+ ]
+}

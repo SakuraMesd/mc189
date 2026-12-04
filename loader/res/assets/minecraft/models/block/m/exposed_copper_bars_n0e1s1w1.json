@@ -1,0 +1,468 @@
+{
+ "textures": {
+  "particle": "block/exposed_copper_bars"
+ },
+ "elements": [
+  {
+   "from": [
+    7,
+    0.001,
+    7
+   ],
+   "to": [
+    9,
+    0.001,
+    9
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      7,
+      7,
+      9,
+      9
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      7,
+      9,
+      9
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    7,
+    15.999,
+    7
+   ],
+   "to": [
+    9,
+    15.999,
+    9
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      7,
+      7,
+      9,
+      9
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      7,
+      9,
+      9
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    8,
+    0,
+    8
+   ],
+   "to": [
+    16,
+    16,
+    8
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      16,
+      0,
+      8,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "south": {
+     "uv": [
+      8,
+      0,
+      16,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    9,
+    0,
+    7
+   ],
+   "to": [
+    16,
+    16,
+    9
+   ],
+   "faces": {
+    "east": {
+     "uv": [
+      7,
+      0,
+      9,
+      16
+     ],
+     "cullface": "east",
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    9,
+    0.001,
+    7
+   ],
+   "to": [
+    16,
+    0.001,
+    9
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      9,
+      0,
+      7,
+      7
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      0,
+      9,
+      7
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    9,
+    15.999,
+    7
+   ],
+   "to": [
+    16,
+    15.999,
+    9
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      9,
+      0,
+      7,
+      7
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      0,
+      9,
+      7
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    8,
+    0,
+    8
+   ],
+   "to": [
+    8,
+    16,
+    16
+   ],
+   "faces": {
+    "west": {
+     "uv": [
+      8,
+      0,
+      0,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      8,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    7,
+    0,
+    9
+   ],
+   "to": [
+    9,
+    16,
+    16
+   ],
+   "faces": {
+    "south": {
+     "uv": [
+      7,
+      0,
+      9,
+      16
+     ],
+     "cullface": "south",
+     "texture": "block/exposed_copper_bars"
+    },
+    "down": {
+     "uv": [
+      9,
+      9,
+      7,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      9,
+      9,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    7,
+    0.001,
+    9
+   ],
+   "to": [
+    9,
+    0.001,
+    16
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      9,
+      9,
+      7,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      9,
+      9,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    7,
+    15.999,
+    9
+   ],
+   "to": [
+    9,
+    15.999,
+    16
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      9,
+      9,
+      7,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      9,
+      9,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    8
+   ],
+   "to": [
+    8,
+    16,
+    8
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      8,
+      0,
+      0,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      8,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    7
+   ],
+   "to": [
+    7,
+    16,
+    9
+   ],
+   "faces": {
+    "west": {
+     "uv": [
+      7,
+      0,
+      9,
+      16
+     ],
+     "cullface": "west",
+     "texture": "block/exposed_copper_bars"
+    },
+    "down": {
+     "uv": [
+      9,
+      9,
+      7,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      9,
+      9,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0.001,
+    7
+   ],
+   "to": [
+    7,
+    0.001,
+    9
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      9,
+      9,
+      7,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      9,
+      9,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    15.999,
+    7
+   ],
+   "to": [
+    7,
+    15.999,
+    9
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      9,
+      9,
+      7,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    },
+    "up": {
+     "uv": [
+      7,
+      9,
+      9,
+      16
+     ],
+     "texture": "block/exposed_copper_bars"
+    }
+   }
+  }
+ ],
+ "ambientocclusion": false
+}

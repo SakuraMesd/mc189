@@ -1,0 +1,131 @@
+{
+ "textures": {
+  "particle": "block/red_nether_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    5,
+    0,
+    0
+   ],
+   "to": [
+    11,
+    14,
+    8
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/red_nether_bricks"
+    },
+    "up": {
+     "texture": "block/red_nether_bricks"
+    },
+    "north": {
+     "cullface": "north",
+     "texture": "block/red_nether_bricks"
+    },
+    "west": {
+     "texture": "block/red_nether_bricks"
+    },
+    "east": {
+     "texture": "block/red_nether_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/red_nether_bricks"
+    },
+    "up": {
+     "texture": "block/red_nether_bricks"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/red_nether_bricks"
+    },
+    "north": {
+     "texture": "block/red_nether_bricks"
+    },
+    "south": {
+     "texture": "block/red_nether_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    5,
+    0,
+    8
+   ],
+   "to": [
+    11,
+    14,
+    16
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/red_nether_bricks"
+    },
+    "up": {
+     "texture": "block/red_nether_bricks"
+    },
+    "south": {
+     "cullface": "south",
+     "texture": "block/red_nether_bricks"
+    },
+    "east": {
+     "texture": "block/red_nether_bricks"
+    },
+    "west": {
+     "texture": "block/red_nether_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/red_nether_bricks"
+    },
+    "up": {
+     "texture": "block/red_nether_bricks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/red_nether_bricks"
+    },
+    "south": {
+     "texture": "block/red_nether_bricks"
+    },
+    "north": {
+     "texture": "block/red_nether_bricks"
+    }
+   }
+  }
+ ]
+}

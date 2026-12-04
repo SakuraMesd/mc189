@@ -1,0 +1,69 @@
+{
+ "textures": {
+  "particle": "block/prismarine"
+ },
+ "elements": [
+  {
+   "from": [
+    5,
+    0,
+    0
+   ],
+   "to": [
+    11,
+    14,
+    8
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/prismarine"
+    },
+    "up": {
+     "texture": "block/prismarine"
+    },
+    "north": {
+     "cullface": "north",
+     "texture": "block/prismarine"
+    },
+    "west": {
+     "texture": "block/prismarine"
+    },
+    "east": {
+     "texture": "block/prismarine"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/prismarine"
+    },
+    "up": {
+     "texture": "block/prismarine"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/prismarine"
+    },
+    "south": {
+     "texture": "block/prismarine"
+    },
+    "north": {
+     "texture": "block/prismarine"
+    }
+   }
+  }
+ ]
+}

@@ -79,6 +79,10 @@ pub fn rotate_state(b: BlockState) -> BlockState {
         match m { 1 => 2, 2 => 1, x => x }
     } else if kind == Some(blocks::Kind::Facing) {
         (m + 1) & 3
+    } else if kind == Some(blocks::Kind::Gate) {
+        (m & 12) | ((m + 1) & 3) // юг → запад → север → восток
+    } else if kind == Some(blocks::Kind::Trapdoor) {
+        (m & 12) | [3u16, 2, 0, 1][(m & 3) as usize] // север → восток → юг → запад
     } else if id == 17 || id == 162 {
         match m & 12 { 4 => (m & 3) | 8, 8 => (m & 3) | 4, _ => m }
     } else if id == 155 {

@@ -1,0 +1,69 @@
+{
+ "textures": {
+  "particle": "block/deepslate_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/deepslate_bricks"
+    },
+    "up": {
+     "texture": "block/deepslate_bricks"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/deepslate_bricks"
+    },
+    "north": {
+     "texture": "block/deepslate_bricks"
+    },
+    "south": {
+     "texture": "block/deepslate_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    5,
+    0,
+    8
+   ],
+   "to": [
+    11,
+    14,
+    16
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/deepslate_bricks"
+    },
+    "up": {
+     "texture": "block/deepslate_bricks"
+    },
+    "south": {
+     "cullface": "south",
+     "texture": "block/deepslate_bricks"
+    },
+    "east": {
+     "texture": "block/deepslate_bricks"
+    },
+    "west": {
+     "texture": "block/deepslate_bricks"
+    }
+   }
+  }
+ ]
+}

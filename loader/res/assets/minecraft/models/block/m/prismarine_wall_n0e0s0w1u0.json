@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/prismarine"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/prismarine"
+    },
+    "up": {
+     "texture": "block/prismarine"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/prismarine"
+    },
+    "south": {
+     "texture": "block/prismarine"
+    },
+    "north": {
+     "texture": "block/prismarine"
+    }
+   }
+  }
+ ]
+}

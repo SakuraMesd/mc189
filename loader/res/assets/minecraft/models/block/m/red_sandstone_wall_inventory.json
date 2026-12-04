@@ -1,0 +1,147 @@
+{
+ "textures": {
+  "particle": "block/red_sandstone"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      4,
+      4,
+      12,
+      12
+     ],
+     "cullface": "down",
+     "texture": "block/red_sandstone"
+    },
+    "up": {
+     "uv": [
+      4,
+      4,
+      12,
+      12
+     ],
+     "texture": "block/red_sandstone"
+    },
+    "north": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/red_sandstone"
+    },
+    "south": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/red_sandstone"
+    },
+    "west": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/red_sandstone"
+    },
+    "east": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/red_sandstone"
+    }
+   }
+  },
+  {
+   "from": [
+    5,
+    0,
+    0
+   ],
+   "to": [
+    11,
+    13,
+    16
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      5,
+      0,
+      11,
+      16
+     ],
+     "cullface": "down",
+     "texture": "block/red_sandstone"
+    },
+    "up": {
+     "uv": [
+      5,
+      0,
+      11,
+      16
+     ],
+     "texture": "block/red_sandstone"
+    },
+    "north": {
+     "uv": [
+      5,
+      3,
+      11,
+      16
+     ],
+     "cullface": "north",
+     "texture": "block/red_sandstone"
+    },
+    "south": {
+     "uv": [
+      5,
+      3,
+      11,
+      16
+     ],
+     "cullface": "south",
+     "texture": "block/red_sandstone"
+    },
+    "west": {
+     "uv": [
+      0,
+      3,
+      16,
+      16
+     ],
+     "texture": "block/red_sandstone"
+    },
+    "east": {
+     "uv": [
+      0,
+      3,
+      16,
+      16
+     ],
+     "texture": "block/red_sandstone"
+    }
+   }
+  }
+ ]
+}

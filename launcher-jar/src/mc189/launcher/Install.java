@@ -339,9 +339,28 @@ public final class Install {
             MODERN_URL = "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar",
             MODERN_SHA1 = "e877b6a07acd633fb3bb475002175cec036e7b87";
 
+    /** Карта «текстура 1.8.9 = текстура 26.3» (launcher/assets/retexture.txt, кладётся в jar сборкой). */
+    static String retexture() throws IOException {
+        InputStream in = Install.class.getResourceAsStream("/retexture.txt");
+        if (in == null) return "";
+        try {
+            return new String(readAll(in), "UTF-8");
+        } finally {
+            in.close();
+        }
+    }
+
+    /** FNV-1a от карты — тот же, что в Rust-лаунчере: смена карты → .done не совпадёт → текстуры распакуются заново. */
+    static String retextureHash(String map) throws IOException {
+        int h = 0x811c9dc5;
+        for (byte b : map.getBytes("UTF-8")) h = (h ^ (b & 0xff)) * 0x01000193;
+        return String.format("%08x", h);
+    }
+
     static File installModern(Progress p, Paths paths) throws IOException {
         File dir = new File(new File(paths.root, "modern"), MODERN), mark = new File(dir, ".done");
-        if (mark.isFile() && MODERN_SHA1.equals(new String(read(mark), "UTF-8"))) return dir;
+        String map = retexture(), want = MODERN_SHA1 + "+" + retextureHash(map);
+        if (mark.isFile() && want.equals(new String(read(mark), "UTF-8"))) return dir;
         File jar = new File(new File(paths.root, "modern"), MODERN + "-client.jar");
         List<Job> one = new ArrayList<Job>();
         one.add(new Job(MODERN_URL, jar, MODERN_SHA1, -1));
@@ -362,9 +381,26 @@ public final class Install {
         } finally {
             z.close();
         }
-        write(mark, MODERN_SHA1.getBytes("UTF-8"));
+        // Старые имена (1.8.9) → новые картинки: игра берёт textures/blocks/<старое>.png из classpath раньше client.jar.
+        File blocks = new File(dir, "assets/minecraft/textures/blocks"), nw = new File(dir, "assets/minecraft/textures/block");
+        int r = 0;
+        for (String line : map.split("\n")) {
+            line = line.trim();
+            int eq = line.indexOf('=');
+            if (line.isEmpty() || line.startsWith("#") || eq < 0) continue;
+            String o = line.substring(0, eq), nn = line.substring(eq + 1);
+            if (o.contains("/") || o.contains("\\") || o.contains("..") || nn.contains("/") || nn.contains("\\") || nn.contains("..")) continue;
+            File src = new File(nw, nn + ".png");
+            if (!src.isFile()) continue;
+            write(new File(blocks, o + ".png"), read(src));
+            File meta = new File(nw, nn + ".png.mcmeta");
+            // .mcmeta — только с анимацией: у старой текстуры других разделов не было
+            if (meta.isFile() && new String(read(meta), "UTF-8").contains("\"animation\"")) write(new File(blocks, o + ".png.mcmeta"), read(meta));
+            r++;
+        }
+        write(mark, want.getBytes("UTF-8"));
         jar.delete();
-        p.log("Блоки " + MODERN + ": " + n + " текстур");
+        p.log("Блоки " + MODERN + ": " + n + " текстур, " + r + " заменяют старые");
         return dir;
     }
 

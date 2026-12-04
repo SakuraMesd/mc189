@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/bricks"
+    },
+    "up": {
+     "texture": "block/bricks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/bricks"
+    },
+    "south": {
+     "texture": "block/bricks"
+    },
+    "north": {
+     "texture": "block/bricks"
+    }
+   }
+  }
+ ]
+}

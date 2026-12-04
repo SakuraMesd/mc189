@@ -1,0 +1,69 @@
+{
+ "textures": {
+  "particle": "block/tuff_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    5,
+    0,
+    8
+   ],
+   "to": [
+    11,
+    14,
+    16
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/tuff_bricks"
+    },
+    "up": {
+     "texture": "block/tuff_bricks"
+    },
+    "south": {
+     "cullface": "south",
+     "texture": "block/tuff_bricks"
+    },
+    "east": {
+     "texture": "block/tuff_bricks"
+    },
+    "west": {
+     "texture": "block/tuff_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/tuff_bricks"
+    },
+    "up": {
+     "texture": "block/tuff_bricks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/tuff_bricks"
+    },
+    "south": {
+     "texture": "block/tuff_bricks"
+    },
+    "north": {
+     "texture": "block/tuff_bricks"
+    }
+   }
+  }
+ ]
+}

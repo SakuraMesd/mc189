@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/template_fence_gate",
+ "textures": {
+  "texture": "block/mangrove_planks"
+ }
+}

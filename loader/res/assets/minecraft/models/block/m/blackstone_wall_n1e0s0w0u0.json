@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/blackstone"
+ },
+ "elements": [
+  {
+   "from": [
+    5,
+    0,
+    0
+   ],
+   "to": [
+    11,
+    14,
+    8
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/blackstone"
+    },
+    "up": {
+     "texture": "block/blackstone"
+    },
+    "north": {
+     "cullface": "north",
+     "texture": "block/blackstone"
+    },
+    "west": {
+     "texture": "block/blackstone"
+    },
+    "east": {
+     "texture": "block/blackstone"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,6 @@
+{
+ "parent": "block/m/template_orientable_trapdoor_bottom",
+ "textures": {
+  "texture": "block/poplar_trapdoor"
+ }
+}

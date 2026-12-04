@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/deepslate_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/deepslate_bricks"
+    },
+    "up": {
+     "texture": "block/deepslate_bricks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/deepslate_bricks"
+    },
+    "south": {
+     "texture": "block/deepslate_bricks"
+    },
+    "north": {
+     "texture": "block/deepslate_bricks"
+    }
+   }
+  }
+ ]
+}

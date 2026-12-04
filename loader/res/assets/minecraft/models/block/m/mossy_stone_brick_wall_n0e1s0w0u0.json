@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/mossy_stone_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/mossy_stone_bricks"
+    },
+    "up": {
+     "texture": "block/mossy_stone_bricks"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/mossy_stone_bricks"
+    },
+    "north": {
+     "texture": "block/mossy_stone_bricks"
+    },
+    "south": {
+     "texture": "block/mossy_stone_bricks"
+    }
+   }
+  }
+ ]
+}

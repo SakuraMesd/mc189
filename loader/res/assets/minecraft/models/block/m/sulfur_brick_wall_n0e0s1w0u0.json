@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/sulfur_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    5,
+    0,
+    8
+   ],
+   "to": [
+    11,
+    14,
+    16
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/sulfur_bricks"
+    },
+    "up": {
+     "texture": "block/sulfur_bricks"
+    },
+    "south": {
+     "cullface": "south",
+     "texture": "block/sulfur_bricks"
+    },
+    "east": {
+     "texture": "block/sulfur_bricks"
+    },
+    "west": {
+     "texture": "block/sulfur_bricks"
+    }
+   }
+  }
+ ]
+}

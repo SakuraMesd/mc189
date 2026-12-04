@@ -1,0 +1,147 @@
+{
+ "textures": {
+  "particle": "block/polished_blackstone_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      4,
+      4,
+      12,
+      12
+     ],
+     "cullface": "down",
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "up": {
+     "uv": [
+      4,
+      4,
+      12,
+      12
+     ],
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "north": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "south": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "west": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "east": {
+     "uv": [
+      4,
+      0,
+      12,
+      16
+     ],
+     "texture": "block/polished_blackstone_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    5,
+    0,
+    0
+   ],
+   "to": [
+    11,
+    13,
+    16
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      5,
+      0,
+      11,
+      16
+     ],
+     "cullface": "down",
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "up": {
+     "uv": [
+      5,
+      0,
+      11,
+      16
+     ],
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "north": {
+     "uv": [
+      5,
+      3,
+      11,
+      16
+     ],
+     "cullface": "north",
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "south": {
+     "uv": [
+      5,
+      3,
+      11,
+      16
+     ],
+     "cullface": "south",
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "west": {
+     "uv": [
+      0,
+      3,
+      16,
+      16
+     ],
+     "texture": "block/polished_blackstone_bricks"
+    },
+    "east": {
+     "uv": [
+      0,
+      3,
+      16,
+      16
+     ],
+     "texture": "block/polished_blackstone_bricks"
+    }
+   }
+  }
+ ]
+}

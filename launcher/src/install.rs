@@ -283,12 +283,25 @@ pub struct Installed {
     pub modern: Option<PathBuf>,
 }
 
+/// Карта «текстура 1.8.9 = текстура 26.3» (loader/tools/make_retexture_map.py): старые ванильные блоки получают новые текстуры.
+const RETEXTURE: &str = include_str!("../assets/retexture.txt");
+
+/// FNV-1a от карты: попадает в .done, чтобы при смене карты уже установленные текстуры распаковались заново.
+fn retexture_hash() -> String {
+    let mut h: u32 = 0x811c9dc5;
+    for b in RETEXTURE.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x01000193);
+    }
+    format!("{h:08x}")
+}
+
 /// Текстуры блоков новой версии: один раз скачать её client.jar, достать textures/block/*, jar удалить.
 fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
     let (ver, url, sha1) = MODERN;
     let dir = paths.root.join("modern").join(ver);
     let mark = dir.join(".done");
-    if std::fs::read_to_string(&mark).ok().as_deref() == Some(sha1) {
+    let want = format!("{sha1}+{}", retexture_hash());
+    if std::fs::read_to_string(&mark).ok().as_deref() == Some(want.as_str()) {
         return Ok(dir);
     }
     let jar = paths.root.join("modern").join(format!("{ver}-client.jar"));
@@ -310,9 +323,28 @@ fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
         std::fs::write(&out, b).map_err(|e| e.to_string())?;
         n += 1;
     }
-    std::fs::write(&mark, sha1).map_err(|e| e.to_string())?;
+    // Старые имена (1.8.9) → новые картинки: игра берёт textures/blocks/<старое>.png из classpath раньше client.jar.
+    let (blocks, new) = (dir.join("assets/minecraft/textures/blocks"), dir.join("assets/minecraft/textures/block"));
+    std::fs::create_dir_all(&blocks).map_err(|e| e.to_string())?;
+    let mut r = 0;
+    for line in RETEXTURE.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let Some((old, newn)) = line.split_once('=') else { continue };
+        if old.contains(['/', '\\']) || newn.contains(['/', '\\']) || old.contains("..") || newn.contains("..") {
+            continue;
+        }
+        if std::fs::copy(new.join(format!("{newn}.png")), blocks.join(format!("{old}.png"))).is_err() {
+            continue;
+        }
+        let meta = new.join(format!("{newn}.png.mcmeta"));
+        // .mcmeta — только с анимацией (у старой текстуры других разделов не было, чужие разделы игре не нужны)
+        if std::fs::read_to_string(&meta).map_or(false, |t| t.contains("\"animation\"")) {
+            let _ = std::fs::copy(&meta, blocks.join(format!("{old}.png.mcmeta")));
+        }
+        r += 1;
+    }
+    std::fs::write(&mark, want).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&jar);
-    p.lock().unwrap().log.push(format!("Блоки {ver}: {n} текстур"));
+    p.lock().unwrap().log.push(format!("Блоки {ver}: {n} текстур, {r} заменяют старые"));
     Ok(dir)
 }
 

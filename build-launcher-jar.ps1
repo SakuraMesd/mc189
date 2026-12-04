@@ -13,6 +13,7 @@ Push-Location "$out\classes"
 jar xf $gson com
 Pop-Location
 Copy-Item "$root\launcher\assets\mc189-loader.jar" "$out\classes\mc189-loader.jar"
+Copy-Item "$root\launcher\assets\retexture.txt" "$out\classes\retexture.txt"
 jar --create --file "$root\dist\MC189-Launcher.jar" --main-class mc189.launcher.Main -C "$out\classes" .
 if ($LASTEXITCODE) { throw 'jar launcher-jar' }
 Write-Host "Лаунчер-jar: $root\dist\MC189-Launcher.jar"

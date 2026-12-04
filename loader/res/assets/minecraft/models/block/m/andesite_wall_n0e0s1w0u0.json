@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/andesite"
+ },
+ "elements": [
+  {
+   "from": [
+    5,
+    0,
+    8
+   ],
+   "to": [
+    11,
+    14,
+    16
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/andesite"
+    },
+    "up": {
+     "texture": "block/andesite"
+    },
+    "south": {
+     "cullface": "south",
+     "texture": "block/andesite"
+    },
+    "east": {
+     "texture": "block/andesite"
+    },
+    "west": {
+     "texture": "block/andesite"
+    }
+   }
+  }
+ ]
+}

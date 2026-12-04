@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/polished_deepslate"
+ },
+ "elements": [
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_deepslate"
+    },
+    "up": {
+     "texture": "block/polished_deepslate"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/polished_deepslate"
+    },
+    "north": {
+     "texture": "block/polished_deepslate"
+    },
+    "south": {
+     "texture": "block/polished_deepslate"
+    }
+   }
+  }
+ ]
+}

@@ -249,7 +249,29 @@ async fn main() -> Result<()> {
     }
     b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
     change_at(&mut a, &mut sa, at).await?;
-    println!("5б) новые блоки: ступеньки повёрнуты по взгляду, полублок собрался в двойной");
+    // калитка (id 873) смотрит как игрок (yaw 90 → запад, meta 1); правый клик открывает (бит 4) и закрывает
+    b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(873)).u8(8).u8(16).u8(8).take()).await?;
+    let st = change_at(&mut a, &mut sa, at).await?;
+    b.send(Buf::packet(0x08).position(3, gy + 1, 3).u8(1).bytes(&place(873)).u8(8).u8(8).u8(8).take()).await?;
+    let open = change_at(&mut a, &mut sa, at).await?;
+    b.send(Buf::packet(0x08).position(3, gy + 1, 3).u8(1).bytes(&place(873)).u8(8).u8(8).u8(8).take()).await?;
+    let shut = change_at(&mut a, &mut sa, at).await?;
+    if st != (873 << 4 | 1) || open != (873 << 4 | 5) || shut != (873 << 4 | 1) {
+        bail!("калитка: {st} → {open} → {shut}, ждал 873:1 → 873:5 → 873:1");
+    }
+    b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+    change_at(&mut a, &mut sa, at).await?;
+    // люк (id 874): с верхней грани — север/низ (meta 0), правый клик открывает (4)
+    b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(874)).u8(8).u8(16).u8(8).take()).await?;
+    let st = change_at(&mut a, &mut sa, at).await?;
+    b.send(Buf::packet(0x08).position(3, gy + 1, 3).u8(1).bytes(&place(874)).u8(8).u8(8).u8(8).take()).await?;
+    let open = change_at(&mut a, &mut sa, at).await?;
+    if st != (874 << 4) || open != (874 << 4 | 4) {
+        bail!("люк: {st} → {open}, ждал 874:0 → 874:4");
+    }
+    b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+    change_at(&mut a, &mut sa, at).await?;
+    println!("5б) новые блоки: ступеньки повёрнуты по взгляду, полублок собрался в двойной, калитка и люк открываются");
 
     // 6. движение B видно A
     b.send(Buf::packet(0x04).f64(5.5).f64(y).f64(5.5).bool(true).take()).await?;

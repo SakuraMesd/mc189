@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/end_stone_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/end_stone_bricks"
+    },
+    "up": {
+     "texture": "block/end_stone_bricks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/end_stone_bricks"
+    },
+    "south": {
+     "texture": "block/end_stone_bricks"
+    },
+    "north": {
+     "texture": "block/end_stone_bricks"
+    }
+   }
+  }
+ ]
+}

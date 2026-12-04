@@ -1,0 +1,134 @@
+{
+ "textures": {
+  "particle": "block/polished_deepslate"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_deepslate"
+    },
+    "up": {
+     "cullface": "up",
+     "texture": "block/polished_deepslate"
+    },
+    "north": {
+     "texture": "block/polished_deepslate"
+    },
+    "south": {
+     "texture": "block/polished_deepslate"
+    },
+    "west": {
+     "texture": "block/polished_deepslate"
+    },
+    "east": {
+     "texture": "block/polished_deepslate"
+    }
+   }
+  },
+  {
+   "from": [
+    5,
+    0,
+    0
+   ],
+   "to": [
+    11,
+    14,
+    8
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_deepslate"
+    },
+    "up": {
+     "texture": "block/polished_deepslate"
+    },
+    "north": {
+     "cullface": "north",
+     "texture": "block/polished_deepslate"
+    },
+    "west": {
+     "texture": "block/polished_deepslate"
+    },
+    "east": {
+     "texture": "block/polished_deepslate"
+    }
+   }
+  },
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_deepslate"
+    },
+    "up": {
+     "texture": "block/polished_deepslate"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/polished_deepslate"
+    },
+    "north": {
+     "texture": "block/polished_deepslate"
+    },
+    "south": {
+     "texture": "block/polished_deepslate"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_deepslate"
+    },
+    "up": {
+     "texture": "block/polished_deepslate"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/polished_deepslate"
+    },
+    "south": {
+     "texture": "block/polished_deepslate"
+    },
+    "north": {
+     "texture": "block/polished_deepslate"
+    }
+   }
+  }
+ ]
+}

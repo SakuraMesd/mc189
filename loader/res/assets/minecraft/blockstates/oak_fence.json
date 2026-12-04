@@ -1,0 +1,52 @@
+{
+ "variants": {
+  "east=false,north=false,south=false,west=false": {
+   "model": "m/oak_fence_n0e0s0w0"
+  },
+  "east=false,north=false,south=false,west=true": {
+   "model": "m/oak_fence_n0e0s0w1"
+  },
+  "east=false,north=false,south=true,west=false": {
+   "model": "m/oak_fence_n0e0s1w0"
+  },
+  "east=false,north=false,south=true,west=true": {
+   "model": "m/oak_fence_n0e0s1w1"
+  },
+  "east=true,north=false,south=false,west=false": {
+   "model": "m/oak_fence_n0e1s0w0"
+  },
+  "east=true,north=false,south=false,west=true": {
+   "model": "m/oak_fence_n0e1s0w1"
+  },
+  "east=true,north=false,south=true,west=false": {
+   "model": "m/oak_fence_n0e1s1w0"
+  },
+  "east=true,north=false,south=true,west=true": {
+   "model": "m/oak_fence_n0e1s1w1"
+  },
+  "east=false,north=true,south=false,west=false": {
+   "model": "m/oak_fence_n1e0s0w0"
+  },
+  "east=false,north=true,south=false,west=true": {
+   "model": "m/oak_fence_n1e0s0w1"
+  },
+  "east=false,north=true,south=true,west=false": {
+   "model": "m/oak_fence_n1e0s1w0"
+  },
+  "east=false,north=true,south=true,west=true": {
+   "model": "m/oak_fence_n1e0s1w1"
+  },
+  "east=true,north=true,south=false,west=false": {
+   "model": "m/oak_fence_n1e1s0w0"
+  },
+  "east=true,north=true,south=false,west=true": {
+   "model": "m/oak_fence_n1e1s0w1"
+  },
+  "east=true,north=true,south=true,west=false": {
+   "model": "m/oak_fence_n1e1s1w0"
+  },
+  "east=true,north=true,south=true,west=true": {
+   "model": "m/oak_fence_n1e1s1w1"
+  }
+ }
+}

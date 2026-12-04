@@ -105,6 +105,12 @@ public final class Blocks {
             kinds.put("slab", mc("Mc189Slab"));
             kinds.put("plant", mc("Mc189Plant"));
             kinds.put("model", mc("Mc189Model"));
+            kinds.put("fence", mc("Mc189Fence"));
+            kinds.put("wall", mc("Mc189Wall"));
+            kinds.put("pane", mc("Mc189Pane"));
+            kinds.put("gate", mc("Mc189Gate"));
+            kinds.put("trapdoor", mc("Mc189Trapdoor"));
+            Class<?> cubeClass = kinds.get("cube");
             Method setup = kinds.get("cube").getMethod("setup", boolean.class, int.class, int.class, boolean.class);
             Constructor<?> stairs = mc("Mc189Stairs").getConstructor(state);
             Map<String, Object> made = new java.util.HashMap<String, Object>();
@@ -118,10 +124,16 @@ public final class Blocks {
                         b = stairs.newInstance(defState.invoke(base(d, made, mat, material, block, setup, hard, resist, step)));
                     } else {
                         Class<?> k = kinds.containsKey(d.kind) ? kinds.get(d.kind) : kinds.get("cube");
-                        Constructor<?> c = k.getConstructor(material);
-                        b = c.newInstance(f(material, (String) mat[0]));
+                        // люк из меди тоже открывается рукой (у железа в игре — нет): материал дерева
+                        if (d.kind.equals("trapdoor")) mat = MATS.get("wood");
                         int layer = d.layer.equals("translucent") ? 2 : d.layer.equals("cutout") ? 1 : 0;
-                        setup.invoke(b, layer == 0, layer, d.tint, d.name.contains("glass"));
+                        if (d.kind.equals("gate")) {
+                            b = k.getConstructor().newInstance(); // у калитки в игре материал всегда дерево
+                        } else {
+                            b = k.getConstructor(material).newInstance(f(material, (String) mat[0]));
+                        }
+                        if (cubeClass.isAssignableFrom(k)) setup.invoke(b, layer == 0, layer, d.tint, d.name.contains("glass"));
+                        if (d.kind.equals("pane")) k.getField("layer").setInt(b, Math.max(1, layer));
                         if (d.kind.equals("model")) {
                             float[] box = BBModels.box(d.name);
                             if (box != null) k.getMethod("setBox", float[].class).invoke(b, (Object) box);
@@ -132,7 +144,8 @@ public final class Blocks {
                         step.invoke(b, f(block, (String) mat[1]));
                     }
                     uname.invoke(b, d.name);
-                    tab.invoke(b, d.kind.equals("plant") || d.kind.equals("model") ? tabDeco : tabBlock);
+                    tab.invoke(b, d.kind.equals("plant") || d.kind.equals("model") || d.kind.equals("fence") || d.kind.equals("wall")
+                            || d.kind.equals("pane") || d.kind.equals("gate") || d.kind.equals("trapdoor") ? tabDeco : tabBlock);
                     if (d.light > 0) light.invoke(b, d.light / 15f);
                     reg.invoke(null, d.id, d.name, b);
                     d.block = b;

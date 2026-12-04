@@ -1,0 +1,353 @@
+{
+ "textures": {
+  "particle": "block/crimson_planks"
+ },
+ "elements": [
+  {
+   "from": [
+    6,
+    0,
+    6
+   ],
+   "to": [
+    10,
+    16,
+    10
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      6,
+      6,
+      10,
+      10
+     ],
+     "cullface": "down",
+     "texture": "block/crimson_planks"
+    },
+    "up": {
+     "uv": [
+      6,
+      6,
+      10,
+      10
+     ],
+     "cullface": "up",
+     "texture": "block/crimson_planks"
+    },
+    "north": {
+     "uv": [
+      6,
+      0,
+      10,
+      16
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "south": {
+     "uv": [
+      6,
+      0,
+      10,
+      16
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "west": {
+     "uv": [
+      6,
+      0,
+      10,
+      16
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "east": {
+     "uv": [
+      6,
+      0,
+      10,
+      16
+     ],
+     "texture": "block/crimson_planks"
+    }
+   }
+  },
+  {
+   "from": [
+    7,
+    12,
+    0
+   ],
+   "to": [
+    9,
+    15,
+    9
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      7,
+      0,
+      9,
+      9
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "up": {
+     "uv": [
+      7,
+      0,
+      9,
+      9
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "north": {
+     "uv": [
+      7,
+      1,
+      9,
+      4
+     ],
+     "cullface": "north",
+     "texture": "block/crimson_planks"
+    },
+    "west": {
+     "uv": [
+      0,
+      1,
+      9,
+      4
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "east": {
+     "uv": [
+      0,
+      1,
+      9,
+      4
+     ],
+     "texture": "block/crimson_planks"
+    }
+   }
+  },
+  {
+   "from": [
+    7,
+    6,
+    0
+   ],
+   "to": [
+    9,
+    9,
+    9
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      7,
+      0,
+      9,
+      9
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "up": {
+     "uv": [
+      7,
+      0,
+      9,
+      9
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "north": {
+     "uv": [
+      7,
+      7,
+      9,
+      10
+     ],
+     "cullface": "north",
+     "texture": "block/crimson_planks"
+    },
+    "west": {
+     "uv": [
+      0,
+      7,
+      9,
+      10
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "east": {
+     "uv": [
+      0,
+      7,
+      9,
+      10
+     ],
+     "texture": "block/crimson_planks"
+    }
+   }
+  },
+  {
+   "from": [
+    7,
+    12,
+    7
+   ],
+   "to": [
+    9,
+    15,
+    16
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      7,
+      0,
+      9,
+      9
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "up": {
+     "texture": "block/crimson_planks"
+    },
+    "south": {
+     "cullface": "south",
+     "texture": "block/crimson_planks"
+    },
+    "east": {
+     "texture": "block/crimson_planks"
+    },
+    "west": {
+     "uv": [
+      0,
+      1,
+      9,
+      4
+     ],
+     "texture": "block/crimson_planks"
+    }
+   }
+  },
+  {
+   "from": [
+    7,
+    6,
+    7
+   ],
+   "to": [
+    9,
+    9,
+    16
+   ],
+   "faces": {
+    "down": {
+     "uv": [
+      7,
+      0,
+      9,
+      9
+     ],
+     "texture": "block/crimson_planks"
+    },
+    "up": {
+     "texture": "block/crimson_planks"
+    },
+    "south": {
+     "cullface": "south",
+     "texture": "block/crimson_planks"
+    },
+    "east": {
+     "texture": "block/crimson_planks"
+    },
+    "west": {
+     "uv": [
+      0,
+      7,
+      9,
+      10
+     ],
+     "texture": "block/crimson_planks"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    12,
+    7
+   ],
+   "to": [
+    9,
+    15,
+    9
+   ],
+   "faces": {
+    "down": {
+     "texture": "block/crimson_planks"
+    },
+    "up": {
+     "texture": "block/crimson_planks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/crimson_planks"
+    },
+    "south": {
+     "texture": "block/crimson_planks"
+    },
+    "north": {
+     "uv": [
+      0,
+      1,
+      9,
+      4
+     ],
+     "texture": "block/crimson_planks"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    6,
+    7
+   ],
+   "to": [
+    9,
+    9,
+    9
+   ],
+   "faces": {
+    "down": {
+     "texture": "block/crimson_planks"
+    },
+    "up": {
+     "texture": "block/crimson_planks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/crimson_planks"
+    },
+    "south": {
+     "texture": "block/crimson_planks"
+    },
+    "north": {
+     "uv": [
+      0,
+      7,
+      9,
+      10
+     ],
+     "texture": "block/crimson_planks"
+    }
+   }
+  }
+ ]
+}

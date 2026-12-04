@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/granite"
+ },
+ "elements": [
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/granite"
+    },
+    "up": {
+     "texture": "block/granite"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/granite"
+    },
+    "north": {
+     "texture": "block/granite"
+    },
+    "south": {
+     "texture": "block/granite"
+    }
+   }
+  }
+ ]
+}

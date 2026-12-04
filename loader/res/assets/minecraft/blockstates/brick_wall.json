@@ -1,0 +1,100 @@
+{
+ "variants": {
+  "east=false,north=false,south=false,up=false,west=false": {
+   "model": "m/brick_wall_n0e0s0w0u0"
+  },
+  "east=false,north=false,south=false,up=true,west=false": {
+   "model": "m/brick_wall_n0e0s0w0u1"
+  },
+  "east=false,north=false,south=false,up=false,west=true": {
+   "model": "m/brick_wall_n0e0s0w1u0"
+  },
+  "east=false,north=false,south=false,up=true,west=true": {
+   "model": "m/brick_wall_n0e0s0w1u1"
+  },
+  "east=false,north=false,south=true,up=false,west=false": {
+   "model": "m/brick_wall_n0e0s1w0u0"
+  },
+  "east=false,north=false,south=true,up=true,west=false": {
+   "model": "m/brick_wall_n0e0s1w0u1"
+  },
+  "east=false,north=false,south=true,up=false,west=true": {
+   "model": "m/brick_wall_n0e0s1w1u0"
+  },
+  "east=false,north=false,south=true,up=true,west=true": {
+   "model": "m/brick_wall_n0e0s1w1u1"
+  },
+  "east=true,north=false,south=false,up=false,west=false": {
+   "model": "m/brick_wall_n0e1s0w0u0"
+  },
+  "east=true,north=false,south=false,up=true,west=false": {
+   "model": "m/brick_wall_n0e1s0w0u1"
+  },
+  "east=true,north=false,south=false,up=false,west=true": {
+   "model": "m/brick_wall_n0e1s0w1u0"
+  },
+  "east=true,north=false,south=false,up=true,west=true": {
+   "model": "m/brick_wall_n0e1s0w1u1"
+  },
+  "east=true,north=false,south=true,up=false,west=false": {
+   "model": "m/brick_wall_n0e1s1w0u0"
+  },
+  "east=true,north=false,south=true,up=true,west=false": {
+   "model": "m/brick_wall_n0e1s1w0u1"
+  },
+  "east=true,north=false,south=true,up=false,west=true": {
+   "model": "m/brick_wall_n0e1s1w1u0"
+  },
+  "east=true,north=false,south=true,up=true,west=true": {
+   "model": "m/brick_wall_n0e1s1w1u1"
+  },
+  "east=false,north=true,south=false,up=false,west=false": {
+   "model": "m/brick_wall_n1e0s0w0u0"
+  },
+  "east=false,north=true,south=false,up=true,west=false": {
+   "model": "m/brick_wall_n1e0s0w0u1"
+  },
+  "east=false,north=true,south=false,up=false,west=true": {
+   "model": "m/brick_wall_n1e0s0w1u0"
+  },
+  "east=false,north=true,south=false,up=true,west=true": {
+   "model": "m/brick_wall_n1e0s0w1u1"
+  },
+  "east=false,north=true,south=true,up=false,west=false": {
+   "model": "m/brick_wall_n1e0s1w0u0"
+  },
+  "east=false,north=true,south=true,up=true,west=false": {
+   "model": "m/brick_wall_n1e0s1w0u1"
+  },
+  "east=false,north=true,south=true,up=false,west=true": {
+   "model": "m/brick_wall_n1e0s1w1u0"
+  },
+  "east=false,north=true,south=true,up=true,west=true": {
+   "model": "m/brick_wall_n1e0s1w1u1"
+  },
+  "east=true,north=true,south=false,up=false,west=false": {
+   "model": "m/brick_wall_n1e1s0w0u0"
+  },
+  "east=true,north=true,south=false,up=true,west=false": {
+   "model": "m/brick_wall_n1e1s0w0u1"
+  },
+  "east=true,north=true,south=false,up=false,west=true": {
+   "model": "m/brick_wall_n1e1s0w1u0"
+  },
+  "east=true,north=true,south=false,up=true,west=true": {
+   "model": "m/brick_wall_n1e1s0w1u1"
+  },
+  "east=true,north=true,south=true,up=false,west=false": {
+   "model": "m/brick_wall_n1e1s1w0u0"
+  },
+  "east=true,north=true,south=true,up=true,west=false": {
+   "model": "m/brick_wall_n1e1s1w0u1"
+  },
+  "east=true,north=true,south=true,up=false,west=true": {
+   "model": "m/brick_wall_n1e1s1w1u0"
+  },
+  "east=true,north=true,south=true,up=true,west=true": {
+   "model": "m/brick_wall_n1e1s1w1u1"
+  }
+ }
+}

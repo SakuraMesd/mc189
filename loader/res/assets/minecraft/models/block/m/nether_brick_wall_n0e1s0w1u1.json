@@ -1,0 +1,103 @@
+{
+ "textures": {
+  "particle": "block/nether_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/nether_bricks"
+    },
+    "up": {
+     "cullface": "up",
+     "texture": "block/nether_bricks"
+    },
+    "north": {
+     "texture": "block/nether_bricks"
+    },
+    "south": {
+     "texture": "block/nether_bricks"
+    },
+    "west": {
+     "texture": "block/nether_bricks"
+    },
+    "east": {
+     "texture": "block/nether_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/nether_bricks"
+    },
+    "up": {
+     "texture": "block/nether_bricks"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/nether_bricks"
+    },
+    "north": {
+     "texture": "block/nether_bricks"
+    },
+    "south": {
+     "texture": "block/nether_bricks"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/nether_bricks"
+    },
+    "up": {
+     "texture": "block/nether_bricks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/nether_bricks"
+    },
+    "south": {
+     "texture": "block/nether_bricks"
+    },
+    "north": {
+     "texture": "block/nether_bricks"
+    }
+   }
+  }
+ ]
+}

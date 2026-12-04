@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/mud_bricks"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/mud_bricks"
+    },
+    "up": {
+     "texture": "block/mud_bricks"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/mud_bricks"
+    },
+    "south": {
+     "texture": "block/mud_bricks"
+    },
+    "north": {
+     "texture": "block/mud_bricks"
+    }
+   }
+  }
+ ]
+}

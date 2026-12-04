@@ -1,0 +1,7 @@
+{
+ "parent": "block/m/template_custom_fence_gate_wall_open",
+ "textures": {
+  "particle": "block/bamboo_fence_gate_particle",
+  "texture": "block/bamboo_fence_gate"
+ }
+}

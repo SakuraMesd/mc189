@@ -1,0 +1,41 @@
+{
+ "textures": {
+  "particle": "block/diorite"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/diorite"
+    },
+    "up": {
+     "cullface": "up",
+     "texture": "block/diorite"
+    },
+    "north": {
+     "texture": "block/diorite"
+    },
+    "south": {
+     "texture": "block/diorite"
+    },
+    "west": {
+     "texture": "block/diorite"
+    },
+    "east": {
+     "texture": "block/diorite"
+    }
+   }
+  }
+ ]
+}

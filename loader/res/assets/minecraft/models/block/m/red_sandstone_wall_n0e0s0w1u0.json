@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/red_sandstone"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/red_sandstone"
+    },
+    "up": {
+     "texture": "block/red_sandstone"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/red_sandstone"
+    },
+    "south": {
+     "texture": "block/red_sandstone"
+    },
+    "north": {
+     "texture": "block/red_sandstone"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,134 @@
+{
+ "textures": {
+  "particle": "block/polished_blackstone"
+ },
+ "elements": [
+  {
+   "from": [
+    4,
+    0,
+    4
+   ],
+   "to": [
+    12,
+    16,
+    12
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_blackstone"
+    },
+    "up": {
+     "cullface": "up",
+     "texture": "block/polished_blackstone"
+    },
+    "north": {
+     "texture": "block/polished_blackstone"
+    },
+    "south": {
+     "texture": "block/polished_blackstone"
+    },
+    "west": {
+     "texture": "block/polished_blackstone"
+    },
+    "east": {
+     "texture": "block/polished_blackstone"
+    }
+   }
+  },
+  {
+   "from": [
+    5,
+    0,
+    0
+   ],
+   "to": [
+    11,
+    14,
+    8
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_blackstone"
+    },
+    "up": {
+     "texture": "block/polished_blackstone"
+    },
+    "north": {
+     "cullface": "north",
+     "texture": "block/polished_blackstone"
+    },
+    "west": {
+     "texture": "block/polished_blackstone"
+    },
+    "east": {
+     "texture": "block/polished_blackstone"
+    }
+   }
+  },
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_blackstone"
+    },
+    "up": {
+     "texture": "block/polished_blackstone"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/polished_blackstone"
+    },
+    "north": {
+     "texture": "block/polished_blackstone"
+    },
+    "south": {
+     "texture": "block/polished_blackstone"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    5
+   ],
+   "to": [
+    8,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_blackstone"
+    },
+    "up": {
+     "texture": "block/polished_blackstone"
+    },
+    "west": {
+     "cullface": "west",
+     "texture": "block/polished_blackstone"
+    },
+    "south": {
+     "texture": "block/polished_blackstone"
+    },
+    "north": {
+     "texture": "block/polished_blackstone"
+    }
+   }
+  }
+ ]
+}

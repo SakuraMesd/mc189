@@ -1,0 +1,38 @@
+{
+ "textures": {
+  "particle": "block/polished_tuff"
+ },
+ "elements": [
+  {
+   "from": [
+    8,
+    0,
+    5
+   ],
+   "to": [
+    16,
+    14,
+    11
+   ],
+   "faces": {
+    "down": {
+     "cullface": "down",
+     "texture": "block/polished_tuff"
+    },
+    "up": {
+     "texture": "block/polished_tuff"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "block/polished_tuff"
+    },
+    "north": {
+     "texture": "block/polished_tuff"
+    },
+    "south": {
+     "texture": "block/polished_tuff"
+    }
+   }
+  }
+ ]
+}
