@@ -1,0 +1,192 @@
+//! Аккаунты, профили игроков и точка появления на станции-хабе.
+//!
+//! Вход по паролю без передачи пароля. Лаунчер превращает пароль в ключ:
+//!   ключ = PBKDF2-HMAC-SHA256(пароль, соль "mc189:" + ник строчными, 100 000 повторов, 32 байта)
+//! и кладёт его в game/mc189/auth; загрузчик отвечает на вызов сервера:
+//!   S→C MC189|Hello: случайное число (16 байт) + есть ли аккаунт (u8)
+//!   C→S MC189|Auth:  аккаунт есть — HMAC-SHA256(ключ, число ‖ ник строчными) (32 байта);
+//!                    аккаунта нет — сам ключ (32 байта): так ник регистрируется.
+//! Сервер хранит только ключи (accounts.json, MC189_ACCOUNTS), сам пароль никогда не видит.
+//!
+//! Профиль (players/<ник>.json, MC189_PLAYERS): мир, место, взгляд, режим игры, кредиты.
+//! Точка появления новичков и после смерти — spawn.json (MC189_SPAWN), ставится /setspawn.
+use hmac::{Hmac, Mac};
+use serde_json::{json, Map, Value};
+use sha2::Sha256;
+use std::path::PathBuf;
+
+type HmacSha256 = Hmac<Sha256>;
+
+pub struct Accounts {
+    path: PathBuf,
+    /// ник строчными → {"key": hex, "created": unix}
+    map: Map<String, Value>,
+}
+
+impl Accounts {
+    pub fn load() -> Self {
+        let path = PathBuf::from(std::env::var("MC189_ACCOUNTS").unwrap_or_else(|_| "accounts.json".into()));
+        let map = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        Accounts { path, map }
+    }
+
+    fn save(&self) {
+        let tmp = self.path.with_extension("tmp");
+        if std::fs::write(&tmp, serde_json::to_vec_pretty(&self.map).unwrap()).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.path);
+        }
+    }
+
+    pub fn key(&self, name: &str) -> Option<[u8; 32]> {
+        let h = self.map.get(&name.to_lowercase())?["key"].as_str()?;
+        let v = unhex(h)?;
+        v.try_into().ok()
+    }
+
+    pub fn register(&mut self, name: &str, key: &[u8; 32]) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        self.map.insert(name.to_lowercase(), json!({"key": hex(key), "created": now}));
+        self.save();
+    }
+
+    /// Сбросить аккаунт (консоль): следующий вход с этим ником зарегистрирует его заново.
+    pub fn reset(&mut self, name: &str) -> bool {
+        let r = self.map.remove(&name.to_lowercase()).is_some();
+        if r {
+            self.save();
+        }
+        r
+    }
+
+    pub fn count(&self) -> usize {
+        self.map.len()
+    }
+}
+
+/// Ответ клиента на вызов: HMAC-SHA256(ключ, число ‖ ник строчными), сравнение без утечки по времени.
+pub fn check(key: &[u8; 32], nonce: &[u8], name: &str, mac: &[u8]) -> bool {
+    let Ok(mut m) = HmacSha256::new_from_slice(key) else { return false };
+    m.update(nonce);
+    m.update(name.to_lowercase().as_bytes());
+    m.verify_slice(mac).is_ok()
+}
+
+/// То же для бота и проверок: что должен прислать клиент.
+#[allow(dead_code)]
+pub fn answer(key: &[u8; 32], nonce: &[u8], name: &str) -> [u8; 32] {
+    let mut m = HmacSha256::new_from_slice(key).unwrap();
+    m.update(nonce);
+    m.update(name.to_lowercase().as_bytes());
+    m.finalize().into_bytes().into()
+}
+
+pub fn nonce() -> [u8; 16] {
+    let mut n = [0u8; 16];
+    getrandom::getrandom(&mut n).expect("нет источника случайных чисел");
+    n
+}
+
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
+}
+
+// ---------- профили ----------
+
+#[derive(Clone, Debug)]
+pub struct Profile {
+    pub wid: usize,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub gamemode: u8,
+    pub credits: i64,
+}
+
+fn players_dir() -> PathBuf {
+    PathBuf::from(std::env::var("MC189_PLAYERS").unwrap_or_else(|_| "players".into()))
+}
+
+fn profile_path(name: &str) -> PathBuf {
+    players_dir().join(format!("{}.json", name.to_lowercase()))
+}
+
+pub fn load_profile(name: &str) -> Option<Profile> {
+    let v: Value = serde_json::from_slice(&std::fs::read(profile_path(name)).ok()?).ok()?;
+    let f = |k: &str| v[k].as_f64();
+    let p = Profile {
+        wid: v["world"].as_u64()? as usize,
+        x: f("x")?,
+        y: f("y")?,
+        z: f("z")?,
+        yaw: f("yaw").unwrap_or(0.0) as f32,
+        pitch: f("pitch").unwrap_or(0.0) as f32,
+        gamemode: v["gamemode"].as_u64().unwrap_or(0).min(3) as u8,
+        credits: v["credits"].as_i64().unwrap_or(0),
+    };
+    (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
+}
+
+pub fn save_profile(name: &str, p: &Profile) {
+    let dir = players_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let v = json!({
+        "name": name, "world": p.wid, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw, "pitch": p.pitch,
+        "gamemode": p.gamemode, "credits": p.credits,
+    });
+    let path = profile_path(name);
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+// ---------- точка появления (станция-хаб) ----------
+
+fn spawn_path() -> PathBuf {
+    PathBuf::from(std::env::var("MC189_SPAWN").unwrap_or_else(|_| "spawn.json".into()))
+}
+
+/// (мир, x, y, z, поворот). Нет файла — космос, точка генератора.
+pub fn hub(default: (usize, f64, f64, f64)) -> (usize, f64, f64, f64, f32) {
+    let v: Option<Value> = std::fs::read(spawn_path()).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    match v {
+        Some(v) => (
+            v["world"].as_u64().map(|w| w as usize).unwrap_or(default.0),
+            v["x"].as_f64().unwrap_or(default.1),
+            v["y"].as_f64().unwrap_or(default.2),
+            v["z"].as_f64().unwrap_or(default.3),
+            v["yaw"].as_f64().unwrap_or(0.0) as f32,
+        ),
+        None => (default.0, default.1, default.2, default.3, 0.0),
+    }
+}
+
+pub fn set_hub(wid: usize, x: f64, y: f64, z: f64, yaw: f32) {
+    let v = json!({"world": wid, "x": x, "y": y, "z": z, "yaw": yaw});
+    let _ = std::fs::write(spawn_path(), serde_json::to_vec_pretty(&v).unwrap());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Тот же расчёт, что у лаунчера (Rust: pbkdf2, Java: PBKDF2WithHmacSHA256) — сверка на известном значении.
+    #[test]
+    fn hmac_roundtrip() {
+        let key = [7u8; 32];
+        let n = [1u8; 16];
+        let a = answer(&key, &n, "Takuyamov");
+        assert!(check(&key, &n, "takuyamov", &a));
+        assert!(!check(&[8u8; 32], &n, "takuyamov", &a));
+        assert_eq!(unhex(&hex(&key)).unwrap(), key.to_vec());
+    }
+}

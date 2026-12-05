@@ -8,7 +8,9 @@ use std::path::PathBuf;
 
 /// Права команд сервера (их видит /group perms).
 pub const KNOWN: &[(&str, &str)] = &[
-    ("world", "/space, /earth"),
+    ("world", "/space"),
+    ("earth", "/earth — мир «Земля» (только для проверок)"),
+    ("setspawn", "/setspawn — точка появления (станция-хаб)"),
     ("gamemode", "/gm"),
     ("tp", "/tp, /y, /bench"),
     ("save", "/save"),

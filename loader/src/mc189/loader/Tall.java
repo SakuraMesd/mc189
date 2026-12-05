@@ -191,6 +191,7 @@ public final class Tall {
             byte[] d = new byte[(Integer) mBufReadable.invoke(buf)];
             mBufReadBytes.invoke(buf, (Object) d);
             if (ch.equals("MC189|Hello")) {
+                sendBytes(handler, "MC189|Auth", Auth.answer(d)); // пароль — до всего остального
                 sendHi(handler);
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 byte[] skin = Skins.mine();

@@ -5,6 +5,7 @@
 //!   MC189_WORLD — папка мира, по умолчанию ./world
 //!   MC189_MOTD  — описание в списке серверов
 
+mod accounts;
 mod blocks;
 mod edit;
 mod modules;
@@ -54,6 +55,8 @@ struct Player {
     ch: i32,
     /// скин и плащ из лаунчера: готовое сообщение MC189|Skin для рассылки
     skin: Option<Vec<u8>>,
+    /// кредиты (валюта)
+    credits: i64,
     /// какие части скина показывать (настройки клиента: плащ, куртка, рукава, штанины, шляпа) — метаданные 10
     parts: u8,
     /// дальность прорисовки клиента (для рассылки правок редактора)
@@ -88,6 +91,7 @@ struct Shared {
     motd: String,
     perms: Mutex<perms::Perms>,
     ships: Mutex<ships::Ships>,
+    accounts: Mutex<accounts::Accounts>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -98,7 +102,30 @@ fn send(tx: &UnboundedSender<Out>, body: Vec<u8>) {
     let _ = tx.send(Out::Pkt(framed(&body)));
 }
 
+/// Ники тест-бота (mc189-bot): у них нет профиля — всегда появляются на земле, как раньше, и не сохраняются.
+fn is_test_bot(name: &str) -> bool {
+    matches!(name, "BotA" | "BotB" | "BotC" | "BotE" | "BotFix" | "BotN" | "BotT" | "BotV" | "BotW")
+}
+
+/// Профиль из того, что знает сервер об игроке (мировые координаты).
+fn profile_of(p: &Player) -> accounts::Profile {
+    accounts::Profile { wid: p.wid, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, gamemode: p.gamemode, credits: p.credits }
+}
+
+/// Станция-хаб: точка появления новичков, после смерти и при падении из мира.
+fn hub() -> (usize, f64, f64, f64, f32) {
+    accounts::hub((SPACE, SPACE_SPAWN.0, SPACE_SPAWN.1, SPACE_SPAWN.2))
+}
+
 impl Shared {
+    fn save_profiles(&self) {
+        let ps: Vec<(String, accounts::Profile)> =
+            self.players.lock().unwrap().values().filter(|p| !is_test_bot(&p.name)).map(|p| (p.name.clone(), profile_of(p))).collect();
+        for (n, p) in ps {
+            accounts::save_profile(&n, &p);
+        }
+    }
+
     fn broadcast(&self, body: Vec<u8>, except: Option<i32>) {
         let f = framed(&body);
         for (id, p) in self.players.lock().unwrap().iter() {
@@ -269,6 +296,7 @@ async fn main() -> Result<()> {
         motd,
         perms: Mutex::new(perms::Perms::load()),
         ships: Mutex::new(ships::Ships::load(vec![dir.clone().into(), format!("{dir}_space").into()])),
+        accounts: Mutex::new(accounts::Accounts::load()),
     });
     ships::spawn_ticker(sh.clone());
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
@@ -292,6 +320,7 @@ async fn main() -> Result<()> {
                 sh.broadcast_with(None, |p| Some(if p.wid == SPACE { space.clone() } else { earth.clone() }));
                 n += 1;
                 if n % 30 == 0 {
+                    sh.save_profiles();
                     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
                     if c > 0 {
                         println!("сохранено чанков: {c}");
@@ -337,6 +366,7 @@ async fn main() -> Result<()> {
 
 /// Сохранить миры, выключить модули, выйти.
 fn stop(sh: &Shared) -> ! {
+    sh.save_profiles();
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
     sh.ships.lock().unwrap().save_all();
     println!("остановка: сохранено чанков {c}");
@@ -364,7 +394,15 @@ fn console(sh: &Arc<Shared>, line: &str) {
     match args.first().copied().unwrap_or("") {
         "" => {}
         "stop" | "end" | "exit" => stop(sh),
-        "help" | "?" => println!("stop, list, say <текст>, save, op|deop <ник>, ops, group …, module list|reload [id]|load <файл>|unload <id>"),
+        "help" | "?" => println!("stop, list, say <текст>, save, op|deop <ник>, ops, group …, account reset <ник>, accounts, module list|reload [id]|load <файл>|unload <id>"),
+        "accounts" => println!("аккаунтов: {}", sh.accounts.lock().unwrap().count()),
+        "account" => match (args.get(1).copied(), args.get(2)) {
+            (Some("reset"), Some(n)) => {
+                let ok = sh.accounts.lock().unwrap().reset(n);
+                println!("{n}: {}", if ok { "аккаунт сброшен — следующий вход задаст новый пароль" } else { "такого аккаунта нет" });
+            }
+            _ => println!("account reset <ник>"),
+        },
         "op" | "deop" => match args.get(1) {
             Some(n) => {
                 let on = args[0] == "op";
@@ -616,8 +654,6 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         vrd: 0,
         sent_lo: 0,
         sent_hi: -1,
-        bar_at: std::time::Instant::now(),
-        bar_y: i32::MIN,
         edit: edit::Session::default(),
         name: name.clone(),
         ship: None,
@@ -663,8 +699,6 @@ struct Conn {
     /// какие слои окна (номера секций клиента) уже отправлены во все столбцы
     sent_lo: i32,
     sent_hi: i32,
-    bar_at: std::time::Instant,
-    bar_y: i32,
     /// редактор мира: выделение, буфер, отмена
     edit: edit::Session,
     name: String,
@@ -726,21 +760,36 @@ impl Conn {
     }
 
     async fn play(&mut self, rd: &mut BufReader<tokio::net::tcp::OwnedReadHalf>, name: String, uuid: [u8; 16]) -> Result<()> {
-        let (sx, sy, sz) = SPAWN;
+        // где появиться: сохранённое место или станция-хаб (новичок)
+        let test = is_test_bot(&name);
+        let prof = if test { None } else { accounts::load_profile(&name).filter(|p| p.wid < self.sh.worlds.len()) };
+        let (wid, sx, sy, sz, yaw0, pitch0) = match &prof {
+            Some(p) => (p.wid, p.x, p.y, p.z, p.yaw, p.pitch),
+            None if test => (EARTH, SPAWN.0, SPAWN.1, SPAWN.2, 0.0, 0.0),
+            None => {
+                let (w, x, y, z, yaw) = hub();
+                (w, x, y, z, yaw, 0.0)
+            }
+        };
+        if let Some(p) = &prof {
+            self.gamemode = p.gamemode;
+        }
+        self.wid = wid;
         let me = Player {
             name: name.clone(),
             uuid,
             x: sx,
             y: sy,
             z: sz,
-            yaw: 0.0,
-            pitch: 0.0,
+            yaw: yaw0,
+            pitch: pitch0,
             gamemode: self.gamemode,
             sneaking: false,
             wy: window_for(sy),
             tall: false,
-            wid: EARTH,
+            wid,
             ch: 256,
+            credits: prof.as_ref().map_or(0, |p| p.credits),
             skin: None,
             parts: 0x7F,
             vd: self.vd,
@@ -764,11 +813,18 @@ impl Conn {
         let mut brand = Buf::default();
         brand.string("mc189-rust");
         self.send(Buf::packet(0x3F).string("MC|Brand").bytes(&brand.0).take());
-        self.send(Buf::packet(0x3F).string("MC189|Hello").take());
+        // вход по паролю (accounts.rs): вызов → ответ загрузчика; до него игрок не в мире
+        let nonce = accounts::nonce();
+        let registered = self.sh.accounts.lock().unwrap().key(&name).is_some();
+        self.send(Buf::packet(0x3F).string("MC189|Hello").bytes(&nonce).u8(registered as u8).take());
+        let early = match self.auth(rd, &name, &nonce).await? {
+            Some(e) => e,
+            None => return Ok(()), // выкинут
+        };
         self.send(Buf::packet(0x05).position(sx as i32, sy as i32 - self.wy, sz as i32).take());
         self.send(abilities(self.gamemode));
         let t = self.sh.ticks.load(Ordering::Relaxed);
-        self.send(Buf::packet(0x03).i64(t).i64(t % 24000).take());
+        self.send(Buf::packet(0x03).i64(t).i64(if wid == SPACE { -6000 } else { t % 24000 }).take());
         self.update_view(sx, sz, false);
 
         // другие игроки ↔ я
@@ -788,13 +844,19 @@ impl Conn {
             }
             ps.insert(self.eid, me);
         }
-        self.send(position_look(sx, sy - self.wy as f64, sz, 0.0, 0.0));
+        self.send(position_look(sx, sy - self.wy as f64, sz, yaw0, pitch0));
         self.send(parts_meta(self.eid, 0x7F));
         self.pending_y = Some(sy - self.wy as f64);
         self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
         self.msg("§7Команды: /help");
         modules::join(self.eid);
         self.ship_sync(None);
+        // что клиент успел прислать, пока шла проверка пароля (MC189|Hi, скин, настройки)
+        for body in early {
+            let mut r = Reader::new(&body);
+            let id = r.varint()?;
+            self.on_packet(id, &mut r)?;
+        }
 
         // keep-alive
         {
@@ -823,6 +885,53 @@ impl Conn {
         }
     }
 
+    /// Ждёт MC189|Auth (до 15 с). Some(пакеты, пришедшие раньше) — вход разрешён; None — игрок выкинут.
+    async fn auth(&mut self, rd: &mut BufReader<tokio::net::tcp::OwnedReadHalf>, name: &str, nonce: &[u8; 16]) -> Result<Option<Vec<Vec<u8>>>> {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+        let mut early = Vec::new();
+        let ans = loop {
+            let body = match tokio::time::timeout_at(deadline, read_packet(rd, true)).await {
+                Ok(b) => b?,
+                Err(_) => {
+                    self.kick("§cВход только через лаунчер MC189 — обнови его и укажи пароль");
+                    return Ok(None);
+                }
+            };
+            let mut r = Reader::new(&body);
+            if r.varint()? == 0x17 && r.string(20)? == "MC189|Auth" {
+                break r.rest().to_vec();
+            }
+            if early.len() < 64 {
+                early.push(body);
+            }
+        };
+        if ans.len() != 32 {
+            self.kick("§cУкажи пароль в лаунчере");
+            return Ok(None);
+        }
+        let mut acc = self.sh.accounts.lock().unwrap();
+        match acc.key(name) {
+            Some(key) => {
+                if !accounts::check(&key, nonce, name, &ans) {
+                    drop(acc);
+                    println!("{name}: неверный пароль");
+                    self.kick("§cНеверный пароль");
+                    return Ok(None);
+                }
+            }
+            None => {
+                let key: [u8; 32] = ans.try_into().unwrap();
+                acc.register(name, &key);
+                println!("{name}: новый аккаунт");
+            }
+        }
+        Ok(Some(early))
+    }
+
+    fn kick(&self, text: &str) {
+        kick(&self.tx, text);
+    }
+
     /// MC189|Skin от клиента: модель (u8: 0 — обычная, 1 — тонкие руки), скин PNG (u16 длина + байты),
     /// плащ PNG (u16 + байты, 0 — нет). Всем (и ему самому) уходит MC189|Skin: ник (строка) + то же самое.
     fn on_skin(&mut self, d: &[u8]) {
@@ -843,7 +952,11 @@ impl Conn {
     fn leave(&self, name: &str, uuid: &[u8; 16]) {
         self.sh.ship_release(self.eid, "", false);
         self.sh.ships.lock().unwrap().pending_tp.remove(&self.eid);
-        let removed = self.sh.players.lock().unwrap().remove(&self.eid).is_some();
+        let gone = self.sh.players.lock().unwrap().remove(&self.eid);
+        if let Some(p) = gone.as_ref().filter(|p| !is_test_bot(&p.name)) {
+            accounts::save_profile(&p.name, &profile_of(p));
+        }
+        let removed = gone.is_some();
         if removed {
             modules::quit(self.eid);
             self.sh.broadcast(player_list_remove(uuid), None);
@@ -879,8 +992,7 @@ impl Conn {
             }
         }
         if y < (MIN_Y - 64) as f64 {
-            let (sx, sy, sz) = SPAWN;
-            return self.teleport_world(sx, sy, sz, yaw, 0.0);
+            return self.go_hub();
         }
         let me = self.eid;
         {
@@ -1107,15 +1219,8 @@ impl Conn {
         self.height_bar(y, true);
     }
 
-    /// Настоящая высота над хотбаром (F3 у клиента показывает Y внутри окна).
-    fn height_bar(&mut self, y: f64, force: bool) {
-        let yi = y.floor() as i32;
-        if force || (yi != self.bar_y && self.bar_at.elapsed() >= Duration::from_millis(300)) {
-            self.bar_y = yi;
-            self.bar_at = std::time::Instant::now();
-            self.send(chat_packet(&chat_json(&format!("§bВысота: {yi}")), 2));
-        }
-    }
+    /// Надпись высоты над хотбаром убрана по просьбе юзера (5 дек); вызовы оставлены — вернуть легко.
+    fn height_bar(&mut self, _y: f64, _force: bool) {}
 
     /// Y из пакета клиента → мировой Y. None — не верить (ждём подтверждения сдвига окна).
     fn client_y(&mut self, cy: f64, is_poslook: bool) -> Option<f64> {
@@ -1152,6 +1257,15 @@ impl Conn {
         }
         println!("клиент высокого мира: eid {}, дальность {}, по вертикали {}", self.eid, self.vd, self.vvd());
         self.teleport_world_ex(x, y, z, yaw, pitch, true);
+    }
+
+    /// На станцию-хаб (другой мир — переходом).
+    fn go_hub(&mut self) {
+        let (w, x, y, z, yaw) = hub();
+        if w != self.wid && w < self.sh.worlds.len() {
+            self.switch_world(w);
+        }
+        self.teleport_world(x, y, z, yaw, 0.0);
     }
 
     /// Переход в другой мир: у всех исчезнуть, столбцы выгрузить, появиться в точке нового мира.
@@ -1199,8 +1313,9 @@ impl Conn {
         }
         let t = self.sh.ticks.load(Ordering::Relaxed);
         self.send(Buf::packet(0x03).i64(t).i64(if nw == SPACE { -6000 } else { t % 24000 }).take());
-        let (x, y, z) = if nw == SPACE { SPACE_SPAWN } else { SPAWN };
-        self.teleport_world_ex(x, y, z, 0.0, 0.0, true);
+        let h = hub();
+        let (x, y, z) = if nw == h.0 { (h.1, h.2, h.3) } else if nw == SPACE { SPACE_SPAWN } else { SPAWN };
+        self.teleport_world_ex(x, y, z, if nw == h.0 { h.4 } else { 0.0 }, 0.0, true);
         // игроки нового мира ↔ я
         {
             let ps = self.sh.players.lock().unwrap();
@@ -1296,7 +1411,9 @@ impl Conn {
             return;
         }
         let need = match first {
-            "space" | "earth" => Some("world"),
+            "space" => Some("world"),
+            "earth" => Some("earth"),
+            "setspawn" => Some("setspawn"),
             "gm" | "gamemode" => Some("gamemode"),
             "y" | "bench" | "tp" => Some("tp"),
             "save" => Some("save"),
@@ -1336,7 +1453,7 @@ impl Conn {
             }
             "help" => {
                 let mut cmds = vec!["/spawn", "/list"];
-                for (p, c) in [("world", "/space, /earth"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|list|tp"),
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|list|tp"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -1379,9 +1496,12 @@ impl Conn {
                 }
                 _ => self.msg("§c/gm <0|1|2|3>"),
             },
-            "spawn" => {
-                let (x, y, z) = if self.wid == SPACE { SPACE_SPAWN } else { SPAWN };
-                self.teleport_world(x, y, z, 0.0, 0.0);
+            "spawn" => self.go_hub(),
+            "setspawn" => {
+                let (x, y, z) = self.cur_pos();
+                let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
+                accounts::set_hub(self.wid, x, y, z, yaw);
+                self.msg(&format!("§aТочка появления (станция-хаб): {} {x:.1} {y:.1} {z:.1}", if self.wid == SPACE { "космос" } else { "земля" }));
             }
             "list" => {
                 let names: Vec<String> = self.sh.players.lock().unwrap().values().map(|p| p.name.clone()).collect();
@@ -1865,7 +1985,6 @@ fn sections_packet(w: &World, cx: i32, cz: i32, base_cy: i32, idx: &[usize]) -> 
     p.take()
 }
 
-#[allow(dead_code)]
 fn kick(tx: &UnboundedSender<Out>, text: &str) {
     send(tx, disconnect_play(text));
     let _ = tx.send(Out::Close);

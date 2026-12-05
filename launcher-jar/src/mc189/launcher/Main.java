@@ -30,6 +30,9 @@ public final class Main {
         String gc = "zgc";
         boolean jfr;
         int vrd;
+        /** ключ аккаунта (из пароля, см. Auth) и ник, для которого он посчитан */
+        String key = "";
+        String key_nick = "";
     }
 
     static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -51,6 +54,8 @@ public final class Main {
         if (c.java == null) c.java = Install.OS == Install.Os.MAC ? 8 : 25;
         if (c.gc == null) c.gc = "zgc";
         if (c.nick == null) c.nick = "";
+        if (c.key == null) c.key = "";
+        if (c.key_nick == null) c.key_nick = "";
         return c;
     }
 
@@ -125,6 +130,7 @@ public final class Main {
     final Install.Progress prog = new Install.Progress();
     JFrame frame;
     JTextField nick, server;
+    JPasswordField pass;
     JSpinner ram;
     JRadioButton j25, j8, zgc, g1;
     JCheckBox jfr;
@@ -162,6 +168,7 @@ public final class Main {
         g.anchor = GridBagConstraints.WEST;
         nick = new JTextField(cfg.nick, 18);
         server = new JTextField(cfg.server, 18);
+        pass = new JPasswordField(18);
         ram = new JSpinner(new SpinnerNumberModel(Math.max(1024, Math.min(16384, cfg.ram_mb)), 1024, 16384, 512));
         j25 = new JRadioButton("25 (быстрее)", cfg.java != 8);
         j8 = new JRadioButton("8 (запасная" + (Install.OS == Install.Os.MAC ? ", лучше для Mac)" : ")"), cfg.java == 8);
@@ -174,20 +181,21 @@ public final class Main {
         for (int v : VRD) vrd.addItem(v == 0 ? "как по горизонтали" : v + " чанков");
         for (int i = 0; i < VRD.length; i++) if (VRD[i] == cfg.vrd) vrd.setSelectedIndex(i);
         row(form, g, 0, "Ник", nick);
-        row(form, g, 1, "Сервер", server);
-        row(form, g, 2, "Память, МБ", ram);
-        row(form, g, 3, "Java", flow(j25, j8));
-        row(form, g, 4, "Сборщик", flow(zgc, g1));
-        row(form, g, 5, "Профиль", jfr);
-        row(form, g, 6, "Вертикаль", vrd);
+        row(form, g, 1, "Пароль", pass);
+        row(form, g, 2, "Сервер", server);
+        row(form, g, 3, "Память, МБ", ram);
+        row(form, g, 4, "Java", flow(j25, j8));
+        row(form, g, 5, "Сборщик", flow(zgc, g1));
+        row(form, g, 6, "Профиль", jfr);
+        row(form, g, 7, "Вертикаль", vrd);
         File gameDir = new Install.Paths().game();
         JLabel skinMsg = new JLabel(" ");
         skinMsg.setFont(skinMsg.getFont().deriveFont(11f));
         JCheckBox slim = new JCheckBox("тонкие руки (как у Алекс)");
-        row(form, g, 7, "Скин", Skin.row(frame, gameDir, false, skinMsg, slim));
-        row(form, g, 8, "", slim);
-        row(form, g, 9, "Плащ", Skin.row(frame, gameDir, true, skinMsg, null));
-        row(form, g, 10, "", skinMsg);
+        row(form, g, 8, "Скин", Skin.row(frame, gameDir, false, skinMsg, slim));
+        row(form, g, 9, "", slim);
+        row(form, g, 10, "Плащ", Skin.row(frame, gameDir, true, skinMsg, null));
+        row(form, g, 11, "", skinMsg);
 
         JPanel mid = new JPanel(new BorderLayout(0, 8));
         mid.add(form, BorderLayout.NORTH);
@@ -230,11 +238,13 @@ public final class Main {
         };
         j25.addActionListener(upd);
         j8.addActionListener(upd);
-        nick.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+        javax.swing.event.DocumentListener docs = new javax.swing.event.DocumentListener() {
             public void insertUpdate(javax.swing.event.DocumentEvent e) { refresh(); }
             public void removeUpdate(javax.swing.event.DocumentEvent e) { refresh(); }
             public void changedUpdate(javax.swing.event.DocumentEvent e) { refresh(); }
-        });
+        };
+        nick.getDocument().addDocumentListener(docs);
+        pass.getDocument().addDocumentListener(docs);
         play.addActionListener(new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent e) { play(); }
         });
@@ -300,16 +310,27 @@ public final class Main {
         }
     }
 
+    boolean hasKey() {
+        return !cfg.key.isEmpty() && cfg.key_nick.equalsIgnoreCase(nick.getText().trim());
+    }
+
     void refresh() {
-        boolean ok = validNick(nick.getText().trim());
+        boolean nickOk = validNick(nick.getText().trim());
+        int pl = pass.getPassword().length;
+        boolean passOk = pl == 0 ? hasKey() : pl >= Auth.MIN_LEN;
+        boolean ok = nickOk && passOk;
+        pass.setToolTipText(hasKey() ? "Пароль сохранён — вводить не нужно" : "Введи пароль (новый ник — придумай, первый вход его запомнит)");
         boolean j = j25.isSelected();
         zgc.setEnabled(!busy && j);
         g1.setEnabled(!busy && j);
         jfr.setEnabled(!busy && j);
-        for (JComponent c : new JComponent[] {nick, server, ram, j25, j8, vrd}) c.setEnabled(!busy);
+        for (JComponent c : new JComponent[] {nick, pass, server, ram, j25, j8, vrd}) c.setEnabled(!busy);
         play.setEnabled(!busy && ok);
         play.setText(busy ? "Подготовка…" : "ИГРАТЬ");
-        hint.setText(ok ? " " : "Ник: 3–16 символов, латиница, цифры, _");
+        hint.setText(!nickOk ? "Ник: 3–16 символов, латиница, цифры, _"
+                : !passOk ? "Пароль: не короче " + Auth.MIN_LEN + " символов (первый вход с новым ником его запомнит)"
+                : hasKey() && pl == 0 ? "Пароль сохранён" : " ");
+        hint.setForeground(ok ? new Color(60, 140, 60) : new Color(200, 60, 60));
     }
 
     void showProgress() {
@@ -332,6 +353,19 @@ public final class Main {
         cfg.gc = g1.isSelected() ? "g1" : "zgc";
         cfg.jfr = jfr.isSelected();
         cfg.vrd = VRD[vrd.getSelectedIndex()];
+        char[] pw = pass.getPassword();
+        if (pw.length > 0) {
+            try {
+                cfg.key = Auth.key(cfg.nick, pw);
+                cfg.key_nick = cfg.nick;
+            } catch (Exception e) {
+                prog.status("Ошибка пароля: " + e);
+                return;
+            }
+            java.util.Arrays.fill(pw, '\0');
+            pass.setText("");
+        }
+        Auth.write(new Install.Paths().game(), cfg.nick, cfg.key);
         saveConfig(cfg);
         busy = true;
         refresh();

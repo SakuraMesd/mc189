@@ -3,6 +3,7 @@
 //! с `--verify` ещё и прогнать все классы игры через загрузчик модов (окно игры не открывается).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod auth;
 mod install;
 mod skin;
 
@@ -29,6 +30,11 @@ struct Config {
     /// дальность прорисовки по вертикали в чанках (0 — как по горизонтали)
     #[serde(default = "default_vrd")]
     vrd: u32,
+    /// ключ аккаунта (из пароля, см. auth.rs) и ник, для которого он посчитан
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    key_nick: String,
 }
 
 fn default_vrd() -> u32 {
@@ -48,7 +54,7 @@ const DEFAULT_SERVER: &str = "2.152.87.39:25590";
 
 impl Default for Config {
     fn default() -> Self {
-        Self { nick: String::new(), server: DEFAULT_SERVER.into(), ram_mb: 2048, java: 25, gc: default_gc(), jfr: false, vrd: default_vrd() }
+        Self { nick: String::new(), server: DEFAULT_SERVER.into(), ram_mb: 2048, java: 25, gc: default_gc(), jfr: false, vrd: default_vrd(), key: String::new(), key_nick: String::new() }
     }
 }
 
@@ -152,6 +158,8 @@ struct App {
     cape: Option<String>,
     slim: bool,
     skin_msg: Option<(bool, String)>,
+    /// пароль, введённый сейчас (не сохраняется — сохраняется только ключ)
+    pass: String,
 }
 
 impl App {
@@ -174,6 +182,7 @@ impl App {
             cape: skin::current(&g, true),
             slim: skin::is_slim(&g),
             skin_msg: None,
+            pass: String::new(),
         }
     }
 
@@ -205,7 +214,18 @@ impl App {
         });
     }
 
+    /// Ключ для текущего ника уже есть (пароль вводить не обязательно).
+    fn has_key(&self) -> bool {
+        !self.cfg.key.is_empty() && self.cfg.key_nick.eq_ignore_ascii_case(&self.cfg.nick)
+    }
+
     fn play(&mut self, ctx: &egui::Context) {
+        if !self.pass.is_empty() {
+            self.cfg.key = auth::key(&self.cfg.nick, &self.pass);
+            self.cfg.key_nick = self.cfg.nick.clone();
+            self.pass.clear();
+        }
+        auth::write(&Paths::new().game(), &self.cfg.nick, &self.cfg.key);
         save_config(&self.cfg);
         *self.busy.lock().unwrap() = true;
         self.error = None;
@@ -260,6 +280,10 @@ impl eframe::App for App {
             egui::Grid::new("f").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
                 ui.label("Ник");
                 ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.cfg.nick).desired_width(260.0).char_limit(16));
+                ui.end_row();
+                ui.label("Пароль");
+                let hint = if self.has_key() { "сохранён — вводить не нужно" } else { "введи пароль (новый ник — придумай)" };
+                ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.pass).password(true).desired_width(260.0).hint_text(hint));
                 ui.end_row();
                 ui.label("Сервер");
                 ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.cfg.server).desired_width(260.0));
@@ -320,7 +344,8 @@ impl eframe::App for App {
                 }
             });
             ui.add_space(12.0);
-            let ok = valid_nick(&self.cfg.nick);
+            let pass_ok = if self.pass.is_empty() { self.has_key() } else { self.pass.chars().count() >= auth::MIN_LEN };
+            let ok = valid_nick(&self.cfg.nick) && pass_ok;
             ui.vertical_centered(|ui| {
                 let btn = egui::Button::new(egui::RichText::new(if busy { "Подготовка…" } else { "ИГРАТЬ" }).size(22.0).strong())
                     .min_size(egui::vec2(220.0, 48.0))
@@ -328,8 +353,11 @@ impl eframe::App for App {
                 if ui.add_enabled(!busy && ok, btn).clicked() {
                     self.play(ctx);
                 }
-                if !ok {
+                if !valid_nick(&self.cfg.nick) {
                     ui.label(egui::RichText::new("Ник: 3–16 символов, латиница, цифры, _").color(egui::Color32::LIGHT_RED).small());
+                } else if !pass_ok {
+                    ui.label(egui::RichText::new(format!("Пароль: не короче {} символов. Первый вход с новым ником его запомнит", auth::MIN_LEN))
+                        .color(egui::Color32::LIGHT_RED).small());
                 }
             });
             ui.add_space(8.0);

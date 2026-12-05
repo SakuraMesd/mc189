@@ -16,3 +16,5 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 sha1_smol = "1"
 md5 = "0.7"
 rfd = "0.15"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"

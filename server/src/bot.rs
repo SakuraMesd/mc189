@@ -6,6 +6,9 @@ mod blocks;
 #[allow(dead_code)]
 #[path = "proto.rs"]
 mod proto;
+#[allow(dead_code)]
+#[path = "accounts.rs"]
+mod accounts;
 
 use anyhow::{bail, Context, Result};
 use proto::*;
@@ -17,6 +20,12 @@ struct Bot {
     rd: BufReader<tokio::net::tcp::OwnedReadHalf>,
     wr: tokio::net::tcp::OwnedWriteHalf,
     comp: Option<usize>,
+}
+
+/// Ключ аккаунта бота (вместо пароля из лаунчера): sha256 от ника и соли.
+fn bot_key(name: &str, pass: &str) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(format!("mc189-bot:{}:{pass}", name.to_lowercase()).as_bytes()).into()
 }
 
 impl Bot {
@@ -35,7 +44,26 @@ impl Bot {
     async fn recv(&mut self) -> Result<Vec<u8>> {
         Ok(tokio::time::timeout(Duration::from_secs(10), read_packet(&mut self.rd, self.comp.is_some())).await??)
     }
+    /// Вход + пароль (ответ на MC189|Hello). Пакеты до приветствия (Join Game, бренд) пропускаются.
     async fn login(addr: &str, name: &str) -> Result<Bot> {
+        let mut b = Bot::login_raw(addr, name).await?;
+        b.auth(name, "test").await?;
+        Ok(b)
+    }
+
+    async fn auth(&mut self, name: &str, pass: &str) -> Result<bool> {
+        let mut st = Stats::default();
+        let h = wait_payload(self, &mut st, "MC189|Hello").await?;
+        if h.len() < 17 {
+            bail!("MC189|Hello без вызова");
+        }
+        let key = bot_key(name, pass);
+        let ans = if h[16] == 1 { accounts::answer(&key, &h[..16], name) } else { key };
+        self.send(Buf::packet(0x17).string("MC189|Auth").bytes(&ans).take()).await?;
+        Ok(h[16] == 1)
+    }
+
+    async fn login_raw(addr: &str, name: &str) -> Result<Bot> {
         let mut b = Bot::connect(addr, 2).await?;
         b.send(Buf::packet(0).string(name).take()).await?;
         loop {
@@ -468,8 +496,6 @@ async fn main() -> Result<()> {
     println!("10) вход BotC (клиент со сдвигом окна)");
     let mut c = Bot::login(&addr, "BotC").await?;
     let mut sc = Stats::default();
-    let hello = wait_payload(&mut c, &mut sc, "MC189|Hello").await?;
-    let _ = hello;
     c.send(Buf::packet(0x17).string("MC189|Hi").take()).await?;
     let pl = c.wait_for(0x08, &mut sc).await?; // позиция при входе уходит раньше ответа на приветствие
     let mut r = Reader::new(&pl);
@@ -577,7 +603,6 @@ async fn main() -> Result<()> {
     let mut t = Bot::login(&addr, "BotT").await?;
     let mut st = Stats::default();
     t.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x7F).take()).await?;
-    wait_payload(&mut t, &mut st, "MC189|Hello").await?;
     let pl = t.wait_for(0x08, &mut st).await?; // позиция обычного входа
     let mut r = Reader::new(&pl);
     let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
@@ -741,7 +766,6 @@ async fn main() -> Result<()> {
     let mut v = Bot::login(&addr, "BotV").await?;
     let mut sv = Stats::default();
     v.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x7F).take()).await?;
-    wait_payload(&mut v, &mut sv, "MC189|Hello").await?;
     v.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(1).take()).await?;
     wait_payload(&mut v, &mut sv, "MC189|Win").await?;
     println!("12) BotV: вертикаль 1 принята (см. журнал сервера)");
@@ -962,6 +986,51 @@ async fn main() -> Result<()> {
     println!("18) корабли: spawn, BOARD/START, POSE→SHOW, отказ → CORRECT, EXIT/END, remove → HIDE — ок");
     drop(w);
     drop(e);
+
+    // 19. аккаунты: неверный пароль → выкинут; на своём сервере — профиль (место) сохраняется между входами
+    {
+        let mut x = Bot::login_raw(&addr, "BotV").await?;
+        if !x.auth("BotV", "wrong").await? {
+            bail!("аккаунт BotV не зарегистрирован после входа");
+        }
+        let kicked = loop {
+            let p = match x.recv().await {
+                Ok(p) => p,
+                Err(_) => break String::new(),
+            };
+            let mut r = Reader::new(&p);
+            if r.varint()? == 0x40 {
+                break r.string(32767)?;
+            }
+        };
+        if !kicked.contains("Неверный пароль") {
+            bail!("с неверным паролем пустили (ответ: {kicked:?})");
+        }
+        println!("19) неверный пароль → выкинут: {kicked}");
+        if addr.starts_with("127.0.0.1") {
+            let mut p = Bot::login(&addr, "BotProf").await?;
+            let mut sp = Stats::default();
+            let pl = p.wait_for(0x08, &mut sp).await?;
+            let mut r = Reader::new(&pl);
+            let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+            p.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?; // подтвердить
+            for i in 1..=6 {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                p.send(Buf::packet(0x04).f64(x0 + i as f64 * 0.5).f64(y0).f64(z0).bool(true).take()).await?;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            drop(p);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut p = Bot::login(&addr, "BotProf").await?;
+            let pl = p.wait_for(0x08, &mut sp).await?;
+            let mut r = Reader::new(&pl);
+            let x1 = r.f64()?;
+            if (x1 - (x0 + 3.0)).abs() > 0.01 {
+                bail!("профиль не сохранил место: было x {x0:.2} → ушёл на {:.2}, а при входе x {x1:.2}", x0 + 3.0);
+            }
+            println!("19) профиль: вышел на x {:.2} — при новом входе там же", x1);
+        }
+    }
 
     println!("ВСЁ ОК");
     Ok(())

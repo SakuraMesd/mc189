@@ -27,6 +27,7 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Тест-бот `mc189-bot <адрес>` (`MC189_BOT_MODULES=1` — проверить модуль hello). На боевом — только если тест сам убирает за собой.
   Боту нужны права: локально — perms.json с ops [bota, botb, botc, bott, botv, bote, botfix]; на боевом — перед тестом
   `tools/console.sh "op BotA" …`, после — `deop` и `mc189-bot <адрес> --cleanup`. Не трогать операторов юзера.
+  С 5 дек вход по паролю (accounts.json на сервере): боты регистрируются сами своим ключом; аккаунты юзера не трогать.
 - Клиент Minecraft самому не запускать: юзер играет сам. Проверка клиента без окна:
   `Launcher189.exe --prepare-only --verify` или `java -jar dist/MC189-Launcher.jar --prepare-only --verify`.
 - Небо/двойники можно рендерить без игры (LWJGL Pbuffer) — см. README «Мир космоса».
