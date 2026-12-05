@@ -46,6 +46,8 @@ final class UiModel {
 
     static final class Detail {
         String title = "", subtitle = "", text = "";
+        /** заголовок блока слотов (необязательное поле "slots_title"; навыки — «Бонусы») */
+        String slotsTitle = "Слоты";
         final List<Row> rows = new ArrayList<Row>();
         final List<Bar> bars = new ArrayList<Bar>();
         final List<Slot> slots = new ArrayList<Slot>();
@@ -173,6 +175,7 @@ final class UiModel {
                 bar.color = Ui.parseColor(s(t, "color", null), 0x4C6EF5);
                 d.bars.add(bar);
             }
+            d.slotsTitle = s(dt, "slots_title", "Слоты");
             for (JsonElement e : arr(dt, "slots")) {
                 JsonObject t = obj(e);
                 if (t == null) continue;

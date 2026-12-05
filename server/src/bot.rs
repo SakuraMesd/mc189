@@ -183,6 +183,16 @@ async fn cleanup(addr: &str) -> Result<()> {
     t.send(Buf::packet(0x01).string("/point remove botw_nav").take()).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
     println!("уборка: точка навигации botw_nav убрана (если была)");
+    // шаг 23: трава у точки появления бота (−2, 3, 2) — вернуть, если сломана (и снова считать естественной); навыки BotS
+    t.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    let mut grass = Buf::default();
+    grass.i16(2).u8(1).i16(0).u8(0);
+    t.send(Buf::packet(0x08).position(-2, 2 - wy, 2).u8(1).bytes(&grass.0).u8(8).u8(16).u8(8).take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    t.send(Buf::packet(0x01).string("/skills unplace -2 3 2").take()).await?;
+    t.send(Buf::packet(0x01).string("/skills reset BotS").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    println!("уборка: трава (−2,3,2) на месте, навыки BotS сброшены");
     Ok(())
 }
 
@@ -1270,8 +1280,11 @@ async fn main() -> Result<()> {
             let (_, d) = ship_ops(&mut w, &mut sw, &[7]).await.context("STATUS")?;
             let mut r = Reader::new(&d);
             let (hull, shield) = (r.f32()?, r.f32()?);
-            if stats[0] != 30.0 || stats[1] != 50.0 || stats[3] != 400.0 || stats[4] != 100.0 || stats[5] != 5.0 || hull != 400.0 || shield != 100.0 {
-                bail!("STATS {stats:?} / STATUS {hull} {shield} — ждали 30/50, корпус 400, щит 100, варп 5 с");
+            // навыки (docs/SKILLS.md §3): пилотирование +0.25 %/ур. к скорости и форсажу, навигация −0.2 %/ур. к зарядке
+            let near = |v: f32, base: f32, lo: f32, hi: f32| v >= base * lo - 0.001 && v <= base * hi + 0.001;
+            if !near(stats[0], 30.0, 1.0, 1.245) || !near(stats[1], 50.0, 1.0, 1.245) || stats[3] != 400.0 || stats[4] != 100.0
+                || !near(stats[5], 5.0, 0.804, 1.0) || hull != 400.0 || shield != 100.0 {
+                bail!("STATS {stats:?} / STATUS {hull} {shield} — ждали 30/50 (+навык), корпус 400, щит 100, варп 5 с (−навык)");
             }
             println!("   посадка: START, STATS {stats:?}, STATUS корпус {hull} щит {shield}");
             let pose = pose_pkt(start.pos, start.q);
@@ -1325,7 +1338,7 @@ async fn main() -> Result<()> {
             let (_, ncos) = jump_check(start.pos, jp, nose(jq));
             println!("   WARP к planet0 → WARP_CHARGE {secs} с → WARP_JUMP через {:.1} с в ({:.0} {:.0} {:.0}): прыжок {len:.1} блоков, cos к planet0 {cos:.5}",
                 t0.elapsed().as_secs_f64(), jp[0], jp[1], jp[2]);
-            if secs != 5.0 || !ok_len(len) || cos < 0.9999 || ncos < 0.9999 || t0.elapsed() < Duration::from_millis(4800) {
+            if !(4.0..=5.0).contains(&secs) || !ok_len(len) || cos < 0.9999 || ncos < 0.9999 || t0.elapsed().as_secs_f32() < secs - 0.2 {
                 bail!("варп: зарядка {secs} с, прыжок {len:.1} (ждали ≈5000), cos к цели {cos}, нос {ncos}");
             }
             w.send(Buf::packet(0x01).string("/ship hurt 2000").take()).await?;
@@ -1536,6 +1549,214 @@ async fn main() -> Result<()> {
         }
         r22?;
         println!("22) окна v1: ангар (OPEN, SELECT, «Вызвать», «Убрать в ангар», /ship), /nav → навигатор, CLOSED — ок");
+    }
+
+    // 23. навыки (docs/SKILLS.md §8, BotS — оператор): в выживании сломать естественный блок (трава рядом с ногами) →
+    //     action bar «+… · Шахтёрство»; поставить и сломать камень → опыта нет; /skills addxp BotS mining 200000 →
+    //     заголовок «Уровень 56» и спешка (0x1D id 3); /skills set BotS endurance 25 → 0x20 maxHealth 22;
+    //     OPEN "skills" → окно с 13 навыками, SELECT, вкладка; уборка: блок вернуть (и снять отметку «поставлен»),
+    //     поставленный камень убрать, /skills reset BotS.
+    {
+        /// Пакеты до первого, для которого f вернул true (за ms миллисекунд); false — не дождались.
+        async fn until(b: &mut Bot, ms: u64, mut f: impl FnMut(i32, &[u8]) -> bool) -> Result<bool> {
+            let t0 = tokio::time::Instant::now();
+            loop {
+                let left = Duration::from_millis(ms).saturating_sub(t0.elapsed());
+                if left.is_zero() {
+                    return Ok(false);
+                }
+                match tokio::time::timeout(left, b.recv()).await {
+                    Err(_) => return Ok(false),
+                    Ok(p) => {
+                        let p = p?;
+                        let mut r = Reader::new(&p);
+                        let id = r.varint()?;
+                        if f(id, r.rest()) {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+        }
+        /// Строка над хотбаром (0x02, позиция 2) с текстом want.
+        fn bar_has(id: i32, d: &[u8], want: &str) -> bool {
+            let mut r = Reader::new(d);
+            id == 0x02 && r.string(32767).is_ok_and(|t| t.contains(want)) && r.i8().is_ok_and(|p| p == 2)
+        }
+        fn ui_json(id: i32, d: &[u8]) -> Option<serde_json::Value> {
+            let mut r = Reader::new(d);
+            if id != 0x3F || r.string(64).ok()? != "MC189|Ui" || r.u8().ok()? != 1 {
+                return None;
+            }
+            serde_json::from_str(&r.string(30000).ok()?).ok()
+        }
+        fn uic(op: u8, parts: &[&str]) -> Vec<u8> {
+            let mut b = Buf::packet(0x17);
+            b.string("MC189|UiC").u8(op);
+            for p in parts {
+                b.string(p);
+            }
+            b.take()
+        }
+        fn item_pkt(id: i16) -> Vec<u8> {
+            let mut s = Buf::default();
+            s.i16(id).u8(1).i16(0).u8(0);
+            s.0
+        }
+        let mut s = Bot::login(&addr, "BotS").await?;
+        let mut ss = Stats::default();
+        let pl = s.wait_for(0x08, &mut ss).await?;
+        let mut r = Reader::new(&pl);
+        let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+        s.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+        let gy = y0 as i32 - 1; // клиентский Y земли
+        let (fx, fz) = (x0.floor() as i32, z0.floor() as i32);
+        let nat = (fx - 2, gy, fz + 2); // естественный блок земли
+        let stone = (fx - 2, gy + 1, fz - 2); // сюда бот ставит камень
+        let broke = std::cell::Cell::new(false);
+        let placed = std::cell::Cell::new(false);
+        let r23 = async {
+            s.send(Buf::packet(0x01).string("/skills reset BotS").take()).await?;
+            chat_until(&mut s, &mut ss, "навыки сброшены").await?;
+            s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            s.send(Buf::packet(0x07).i8(0).position(nat.0, nat.1, nat.2).i8(1).take()).await?;
+            s.send(Buf::packet(0x07).i8(2).position(nat.0, nat.1, nat.2).i8(1).take()).await?;
+            broke.set(true);
+            let mut bar = String::new();
+            let got = until(&mut s, 3000, |id, d| {
+                let ok = bar_has(id, d, "Шахтёрство");
+                if ok {
+                    bar = Reader::new(d).string(32767).unwrap_or_default();
+                }
+                ok
+            })
+            .await?;
+            if !got {
+                bail!("сломал естественный блок {nat:?} в выживании — нет строки опыта «Шахтёрство»");
+            }
+            println!("23) естественный блок сломан → action bar {bar}");
+            // поставленный игроком камень: опыта нет
+            tokio::time::sleep(Duration::from_millis(600)).await; // строка опыта — не чаще 0.5 с
+            s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+            s.send(Buf::packet(0x10).i16(36).bytes(&item_pkt(1)).take()).await?;
+            s.send(Buf::packet(0x08).position(stone.0, stone.1 - 1, stone.2).u8(1).bytes(&item_pkt(1)).u8(8).u8(16).u8(8).take()).await?;
+            placed.set(true);
+            s.send(Buf::packet(0x10).i16(36).i16(-1).take()).await?;
+            s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            s.send(Buf::packet(0x07).i8(0).position(stone.0, stone.1, stone.2).i8(1).take()).await?;
+            s.send(Buf::packet(0x07).i8(2).position(stone.0, stone.1, stone.2).i8(1).take()).await?;
+            let mut dropped = false;
+            let xp = until(&mut s, 1500, |id, d| {
+                dropped |= id == 0x0E;
+                bar_has(id, d, "Шахтёрство")
+            })
+            .await?;
+            if xp {
+                bail!("за поставленный игроком камень дали опыт");
+            }
+            if !dropped {
+                bail!("поставленный камень не сломался (булыжник не выпал)");
+            }
+            placed.set(false);
+            println!("   поставленный и сломанный камень — опыта нет");
+            s.send(Buf::packet(0x01).string("/skills addxp BotS mining 200000").take()).await?;
+            let (mut title, mut haste) = (String::new(), false);
+            until(&mut s, 3000, |id, d| {
+                let mut r = Reader::new(d);
+                match id {
+                    0x45 if r.varint().ok() == Some(0) => title = r.string(32767).unwrap_or_default(),
+                    0x1D => haste |= r.varint().is_ok() && r.i8().ok() == Some(3) && r.i8().ok() == Some(0),
+                    _ => {}
+                }
+                !title.is_empty() && haste
+            })
+            .await?;
+            if !title.contains("Уровень 56") || !haste {
+                bail!("addxp mining 200000: заголовок {title:?}, спешка I {haste} — ждали «Уровень 56» и 0x1D id 3");
+            }
+            println!("   /skills addxp BotS mining 200000 → заголовок {title}, спешка I (0x1D id 3)");
+            s.send(Buf::packet(0x01).string("/skills set BotS endurance 25").take()).await?;
+            let mut hp = 0.0;
+            until(&mut s, 3000, |id, d| {
+                let mut r = Reader::new(d);
+                if id == 0x20 && r.varint().is_ok() && r.i32().ok() == Some(1) && r.string(64).ok().as_deref() == Some("generic.maxHealth") {
+                    hp = r.f64().unwrap_or(0.0);
+                }
+                hp > 0.0
+            })
+            .await?;
+            if hp != 22.0 {
+                bail!("/skills set BotS endurance 25: maxHealth {hp}, ждали 22");
+            }
+            println!("   /skills set BotS endurance 25 → 0x20 generic.maxHealth {hp}");
+            s.send(uic(1, &["skills"])).await?;
+            let mut v = serde_json::Value::Null;
+            until(&mut s, 3000, |id, d| {
+                if let Some(j) = ui_json(id, d).filter(|j| j["id"] == "skills") {
+                    v = j;
+                }
+                !v.is_null()
+            })
+            .await?;
+            let items = v["items"].as_array().map_or(0, |a| a.len());
+            let mining = v["items"].as_array().and_then(|a| a.iter().find(|i| i["key"] == "mining")).cloned().unwrap_or_default();
+            if v["title"] != "НАВЫКИ" || items != 13 || mining["right"] != "56" {
+                bail!("окно навыков не то ({items} навыков, шахтёрство {}): {v}", mining["right"]);
+            }
+            println!("   OPEN skills → «{}», {}, навыков {items}, шахтёрство: {}", v["title"].as_str().unwrap_or(""), v["subtitle"].as_str().unwrap_or(""), mining["sub"]);
+            s.send(uic(2, &["skills", "mining"])).await?;
+            let mut v = serde_json::Value::Null;
+            until(&mut s, 3000, |id, d| {
+                if let Some(j) = ui_json(id, d).filter(|j| j["selected"] == "mining") {
+                    v = j;
+                }
+                !v.is_null()
+            })
+            .await?;
+            if v["detail"]["title"] != "Шахтёрство" || !v["detail"]["slots"].as_array().is_some_and(|a| a.iter().any(|s| s["label"] == "Спешка")) {
+                bail!("подробности шахтёрства не те: {}", v["detail"]);
+            }
+            let slots = v["detail"]["slots"].clone();
+            s.send(uic(3, &["skills", "tab:pilot", "mining"])).await?;
+            let mut v = serde_json::Value::Null;
+            until(&mut s, 3000, |id, d| {
+                if let Some(j) = ui_json(id, d).filter(|j| j["id"] == "skills") {
+                    v = j;
+                }
+                !v.is_null()
+            })
+            .await?;
+            if v["items"].as_array().map_or(0, |a| a.len()) != 3 || v["selected"] != "piloting" {
+                bail!("вкладка «Пилотирование»: {v}");
+            }
+            println!("   SELECT mining → бонусы {slots}; вкладка pilot → 3 навыка");
+            s.send(uic(4, &["skills"])).await?;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        // уборка: камень (если остался), естественный блок — на место (и снова «естественный»), навыки — сброс
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if placed.get() {
+            s.send(Buf::packet(0x07).i8(0).position(stone.0, stone.1, stone.2).i8(1).take()).await?;
+        }
+        // выпавшее (земля, булыжник) — подобрать, чтобы не лежало 5 минут
+        for (px, pz) in [(stone.0, stone.2), (nat.0, nat.2)] {
+            s.send(Buf::packet(0x04).f64(px as f64 + 0.5).f64(y0).f64(pz as f64 + 0.5).bool(true).take()).await?;
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        if broke.get() {
+            s.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+            s.send(Buf::packet(0x08).position(nat.0, nat.1 - 1, nat.2).u8(1).bytes(&item_pkt(2)).u8(8).u8(16).u8(8).take()).await?;
+            s.send(Buf::packet(0x01).string("/skills unplace ~-2 ~-1 ~2").take()).await?;
+            chat_until(&mut s, &mut ss, "естественн").await?;
+        }
+        s.send(Buf::packet(0x01).string("/skills reset BotS").take()).await?;
+        chat_until(&mut s, &mut ss, "навыки сброшены").await?;
+        r23?;
+        println!("23) навыки: опыт за естественный блок, без опыта за поставленный, уровень/спешка, здоровье 22, окно — ок; уборка сделана");
     }
 
     println!("ВСЁ ОК");

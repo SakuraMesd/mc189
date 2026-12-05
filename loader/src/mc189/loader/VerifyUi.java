@@ -37,6 +37,33 @@ final class VerifyUi {
                 + "\"hint\":\"Стрелки — выбор · Enter — вызвать · H / Esc — закрыть\"}";
     }
 
+    /** Окно навыков как его шлёт сервер (docs/SKILLS.md §5) — для проверки и картинки. */
+    static String skillsJson() {
+        String[][] sk = {{"melee", "Ближний бой", "Скоро", "1", "true"}, {"endurance", "Выносливость", "Уровень 27 · 40 %", "27", "false"},
+                {"plasma", "Плазменное оружие", "Скоро", "1", "true"}, {"piloting", "Пилотирование", "Уровень 41 · 12 %", "41", "false"},
+                {"ship_weapons", "Корабельное оружие", "Скоро", "1", "true"}, {"navigation", "Навигация", "Уровень 33 · 77 %", "33", "false"},
+                {"mining", "Шахтёрство", "Уровень 52 · 63 %", "52", "false"}, {"gathering", "Сбор растений", "Уровень 18 · 5 %", "18", "false"},
+                {"hunting", "Охота", "Скоро", "1", "true"}, {"engineering", "Инженерия", "Скоро", "1", "true"},
+                {"gunsmith", "Оружейник", "Скоро", "1", "true"}, {"cooking", "Кулинария", "Скоро", "1", "true"}, {"chemistry", "Химия", "Скоро", "1", "true"}};
+        StringBuilder it = new StringBuilder();
+        for (String[] k : sk)
+            it.append(it.length() > 0 ? "," : "").append("{\"key\":\"").append(k[0]).append("\",\"icon\":\"").append(k[0]).append("\",\"title\":\"").append(k[1])
+                    .append("\",\"sub\":\"").append(k[2]).append("\",\"right\":\"").append(k[3]).append("\",\"dim\":").append(k[4]).append("}");
+        return "{\"id\":\"skills\",\"type\":\"list\",\"title\":\"Навыки\",\"subtitle\":\"Общий уровень 187 · опыт 1 284 330\","
+                + "\"tabs\":[{\"id\":\"all\",\"label\":\"Все\",\"active\":true},{\"id\":\"combat\",\"label\":\"Боевые\"},{\"id\":\"pilot\",\"label\":\"Пилотирование\"},"
+                + "{\"id\":\"gather\",\"label\":\"Добыча\"},{\"id\":\"craft\",\"label\":\"Ремёсла\"}],"
+                + "\"items\":[" + it + "],\"selected\":\"mining\","
+                + "\"detail\":{\"title\":\"Шахтёрство\",\"subtitle\":\"Добыча\","
+                + "\"rows\":[[\"Уровень\",\"52\"],[\"Опыт\",\"113 405\"],[\"До следующего\",\"4 377\"],[\"Откуда опыт\",\"ломать руду и камень\"]],"
+                + "\"bars\":[{\"label\":\"До уровня 53\",\"value\":7510,\"max\":11887,\"color\":\"#4C6EF5\"}],"
+                + "\"slots_title\":\"Бонусы\","
+                + "\"slots\":[{\"label\":\"Двойная добыча\",\"value\":\"26 %\",\"dim\":false},{\"label\":\"Спешка I\",\"value\":\"с 40 ур.\",\"dim\":false},"
+                + "{\"label\":\"Спешка II\",\"value\":\"на 80 ур.\",\"dim\":true},{\"label\":\"Мастер\",\"value\":\"на 99 ур.\",\"dim\":true}],"
+                + "\"text\":\"Руды дают больше опыта, чем камень. За блоки, поставленные игроками, опыта нет.\"},"
+                + "\"buttons\":[{\"id\":\"close\",\"label\":\"Закрыть\",\"style\":\"normal\",\"enabled\":true}],"
+                + "\"hint\":\"Стрелки — выбор · Tab — ветка · K / Esc — закрыть\"}";
+    }
+
     /** Пакет MC189|UiC → «ОП арг арг» (пустая строка — ""). */
     static String show(byte[] b) {
         String[] ops = {"?", "OPEN", "SELECT", "BUTTON", "CLOSED"};
@@ -201,6 +228,24 @@ final class VerifyUi {
             boolean okOpen = Arrays.equals(op, new byte[] {1, 6, 'h', 'a', 'n', 'g', 'a', 'r'});
             System.out.println("VERIFY: ui OPEN «hangar»: " + op.length + " байт" + (okOpen ? " — верно" : " — НЕВЕРНО"));
             if (!okOpen) fail++;
+            // навыки: окно из JSON, K закрывает, значки веток распознаются
+            sent.clear();
+            Screens.reqId = "skills";
+            Screens.reqNs = System.nanoTime();
+            Screens.onPayload(srv(Screens.S_SHOW, skillsJson()));
+            ServerWindow ks = Screens.current instanceof ServerWindow ? (ServerWindow) Screens.current : null;
+            boolean kOpen = ks != null && ks.id().equals("skills") && ks.m.items.size() == 13 && "mining".equals(ks.selKey);
+            if (ks != null) {
+                ks.size(1280, 720);
+                ks.key('k', 37);
+            }
+            boolean kClosed = Screens.current == null && all(sent).equals("CLOSED skills");
+            boolean icons = Ui.iconByName("mining") == Ui.ICON_PICK && Ui.iconByName("gathering") == Ui.ICON_LEAF
+                    && Ui.iconByName("melee") == Ui.ICON_SWORD && Ui.iconByName("engineering") == Ui.ICON_HAMMER;
+            boolean okSk = kOpen && kClosed && icons;
+            System.out.println("VERIFY: ui навыки: окно из JSON (13 навыков, выбран mining) " + kOpen + ", K закрывает " + kClosed + ", значки веток " + icons
+                    + (okSk ? " — верно" : " — НЕВЕРНО"));
+            if (!okSk) fail++;
 
             // 5. навигатор: 12 точек, вкладки, сортировка, маршрут; пилоту — варп и автопилот закрывают окно
             sent.clear();
@@ -367,6 +412,11 @@ final class VerifyUi {
             int sc = sw.sc;
             frame(W, H, sw, (hb[0] + 10) * sc, (hb[1] + 6) * sc, 3);
             int[] a = save(W, H, "ui-hangar-test.png");
+            ServerWindow kw = new ServerWindow(UiModel.parse(skillsJson()));
+            kw.size(W, H);
+            kw.layout();
+            frame(W, H, kw, (kw.lx + 40) * kw.sc, (kw.ly + 3 + 3 * (ListWindow.RH + ListWindow.RG) + 8) * kw.sc, 3);
+            save(W, H, "ui-skills-test.png");
             // навигатор: пилот с приводом, выбрана «Зелёная», по ней маршрут; мышь над строкой «Станция»
             Space.active = true;
             Nav.reset();

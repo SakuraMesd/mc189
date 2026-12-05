@@ -190,6 +190,17 @@ pub fn stats_for(kind: usize, mods: &[Option<String>]) -> Stats {
     s
 }
 
+/// Характеристики корабля для пилота с навыками (skills.rs): пилотирование — скорость, форсаж, поворот;
+/// навигация — зарядка и перезарядка варпа.
+pub fn pilot_stats(mut s: Stats, piloting: u32, navigation: u32) -> Stats {
+    s.speed *= crate::skills::speed_mult(piloting);
+    s.boost *= crate::skills::speed_mult(piloting);
+    s.turn_mul *= crate::skills::turn_mult(piloting);
+    s.warp_charge *= crate::skills::warp_charge_mult(navigation);
+    s.warp_cooldown *= crate::skills::warp_cooldown_mult(navigation);
+    s
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
     /// стоит в мире — виден, на него садятся
@@ -800,6 +811,13 @@ pub fn ship_perm(args: &[&str]) -> Option<&'static str> {
 }
 
 impl Shared {
+    /// eid всех, кто сейчас пилотирует корабль.
+    pub fn pilot_eids(&self) -> std::collections::HashSet<i32> {
+        self.ships.lock().unwrap().list.iter().filter_map(|s| s.pilot).collect()
+    }
+}
+
+impl Shared {
     /// Пилот eid выходит из корабля (если летел): END ему, остальным — SHOW без пилота, сохранить.
     /// teleport — поставить его рядом с кораблём (при ближайшем пакете от него, Conn::ship_tick).
     pub fn ship_release(&self, eid: i32, why: &str, teleport: bool) {
@@ -994,7 +1012,7 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
 }
 
 enum Pose {
-    Ok { wid: usize, show: Vec<u8>, feet: (f64, f64, f64) },
+    Ok { wid: usize, show: Vec<u8>, feet: (f64, f64, f64), moved: f64 },
     Bad(Vec<u8>),
     Ignore,
     Kick,
@@ -1039,11 +1057,12 @@ impl Conn {
         if self.ship.is_none() {
             return;
         }
+        let nav = self.skill_level("navigation");
         let (still, tp, warp) = {
             let mut st = self.sh.ships.lock().unwrap();
             let still = st.list.iter().any(|s| s.pilot == Some(self.eid));
             let tp = st.pending_tp.remove(&self.eid);
-            let warp = if still { self.warp_due(&mut st) } else { Warp::Wait };
+            let warp = if still { self.warp_due(&mut st, nav) } else { Warp::Wait };
             (still, tp, warp)
         };
         if !still {
@@ -1062,15 +1081,16 @@ impl Conn {
                 // игрок — на место пилота, окно и столбцы — заново
                 self.teleport_world_ex(feet.0, feet.1, feet.2, yaw, pitch, true);
                 self.msg("§bВарп-прыжок");
+                self.sh.add_xp(self.eid, "navigation", 40); // навигация: 40 опыта за прыжок
             }
         }
     }
 
     /// Зарядка варпа моего корабля закончилась? Тогда перенос корабля к цели (под замком кораблей).
-    fn warp_due(&self, st: &mut Ships) -> Warp {
+    fn warp_due(&self, st: &mut Ships, nav: u32) -> Warp {
         let Some(i) = st.list.iter().position(|s| s.pilot == Some(self.eid)) else { return Warp::Wait };
         let Some(t0) = st.list[i].warp_charge else { return Warp::Wait };
-        let sts = st.list[i].stats();
+        let sts = pilot_stats(st.list[i].stats(), 1, nav); // навигация: зарядка и перезарядка короче
         if t0.elapsed().as_secs_f64() < sts.warp_charge {
             return Warp::Wait;
         }
@@ -1336,6 +1356,7 @@ impl Conn {
     /// WARP от клиента: начать зарядку мини-варпа (к цели или по носу; если уже заряжается — отменить).
     fn ship_warp(&mut self) {
         let Some(id) = self.ship else { return self.send(warp_cancel_msg("Ты не в корабле")) };
+        let charge_mult = crate::skills::warp_charge_mult(self.skill_level("navigation"));
         let res: Result<f64, String> = {
             let mut st = self.sh.ships.lock().unwrap();
             match st.get_mut(id).filter(|s| s.pilot == Some(self.eid)) {
@@ -1356,7 +1377,7 @@ impl Conn {
                         Err(format!("Перезарядка, ещё {:.0} с", s.warp_left().ceil()))
                     } else {
                         s.warp_charge = Some(Instant::now());
-                        Ok(sts.warp_charge)
+                        Ok(sts.warp_charge * charge_mult) // навигация: зарядка быстрее
                     }
                 }
             }
@@ -1376,6 +1397,7 @@ impl Conn {
         let gm = self.gamemode;
         let op = self.is_op();
         let me = self.name.to_lowercase();
+        let (pil, nav) = (self.skill_level("piloting"), self.skill_level("navigation"));
         let res: Result<(Vec<u8>, Vec<u8>, Vec<u8>), &str> = {
             let mut st = self.sh.ships.lock().unwrap();
             let wid = self.wid;
@@ -1392,7 +1414,7 @@ impl Conn {
                     s.strikes = 0;
                     s.last_pose = Instant::now();
                     s.warp_charge = None;
-                    Ok((pose_msg(3, Some(s.id), s), stats_msg(&s.stats()), status_msg(s)))
+                    Ok((pose_msg(3, Some(s.id), s), stats_msg(&pilot_stats(s.stats(), pil, nav)), status_msg(s)))
                 }
             }
         };
@@ -1417,6 +1439,8 @@ impl Conn {
     fn ship_pose(&mut self, p: [f64; 3], q: [f64; 4]) {
         let Some(id) = self.ship else { return };
         let eid = self.eid;
+        // форсаж с бонусом пилотирования — так же, как в STATS у клиента
+        let boost_mult = crate::skills::speed_mult(self.skill_level("piloting"));
         let verdict = {
             let mut st = self.sh.ships.lock().unwrap();
             match st.list.iter_mut().find(|s| s.id == id && s.pilot == Some(eid)) {
@@ -1427,7 +1451,7 @@ impl Conn {
                         Pose::Ignore // чаще 40 Гц — отбрасываем (иначе поток поз обходит лимит скорости)
                     } else {
                         let dt = (el.as_secs_f64() * 20.0).clamp(1.0, 40.0);
-                        let boost = s.stats().boost; // форсаж — из двигателя (Stats), не из таблицы видов
+                        let boost = s.stats().boost * boost_mult; // форсаж — из двигателя (Stats) и навыка, не из таблицы видов
                         let nq = normalize(q);
                         let qlen = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
                         let dist = ((p[0] - s.pos[0]).powi(2) + (p[1] - s.pos[1]).powi(2) + (p[2] - s.pos[2]).powi(2)).sqrt();
@@ -1442,7 +1466,7 @@ impl Conn {
                             s.q = nq.unwrap();
                             s.last_pose = Instant::now();
                             let sw = seat_world(s);
-                            Pose::Ok { wid: s.wid, show: show_msg(s), feet: (sw[0], sw[1] - EYE, sw[2]) }
+                            Pose::Ok { wid: s.wid, show: show_msg(s), feet: (sw[0], sw[1] - EYE, sw[2]), moved: dist }
                         } else {
                             s.strikes += 1;
                             if s.strikes > MAX_STRIKES {
@@ -1462,8 +1486,10 @@ impl Conn {
                 self.sh.ship_release(eid, "§cСлишком много неверных поз — автовыход", true);
                 self.ship_tick();
             }
-            Pose::Ok { wid, show, feet } => {
+            Pose::Ok { wid, show, feet, moved } => {
                 self.sh.broadcast_world(wid, show, Some(eid));
+                let _ = moved;
+                self.sh.pilot_moved(eid, [feet.0, feet.1, feet.2]); // пилотирование: смещение раз в секунду
                 // игрок сидит на месте пилота: другие видят его там, окно по высоте сдвигается как при ходьбе
                 self.moved(Some(feet), None);
             }

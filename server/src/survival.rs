@@ -1,6 +1,6 @@
 //! Выживание (этап 1б по docs/ROADMAP.txt): инвентарь на сервере, предметы на земле (выпадение, подбор, выброс Q),
 //! здоровье (урон от падения, восстановление без голода), смерть и возрождение на станции-хабе.
-//! Голода нет: полоска еды всегда полная (ТЗ).
+//! Голода нет: полоска еды всегда полная (ТЗ). Максимум здоровья — 20 + бонус выносливости (skills.rs, до 28).
 use crate::drops::{self, Drop};
 use crate::inventory::{self, Inv, Item, HOTBAR};
 use crate::proto::Buf;
@@ -333,6 +333,8 @@ impl Conn {
             self.die(why);
         } else {
             self.mirror_inv(false);
+            // выносливость: пережитый урон — 4 опыта за единицу (предел 200 в минуту — skills.rs)
+            self.sh.add_xp(self.eid, "endurance", (amount * 4.0).round() as u64);
         }
     }
 
@@ -359,7 +361,7 @@ impl Conn {
             return;
         }
         self.dead = false;
-        self.health = MAX_HEALTH;
+        self.health = self.max_health();
         // новый игрок у клиента (тот же мир — чанки остаются)
         self.send(Buf::packet(0x07).i32(0).u8(1).u8(self.gamemode).string("flat").take());
         self.send(crate::abilities(self.gamemode));
@@ -388,17 +390,30 @@ impl Conn {
         }
         let parts = self.sh.players.lock().unwrap().get(&me).map_or(0x7F, |p| p.parts);
         self.send(crate::parts_meta(me, parts));
+        // новый игрок у клиента — бонусы навыков заново (максимум здоровья до 0x06, спешка)
+        self.sh.skill_effects(me);
         self.send_health();
         self.inv_changed();
     }
 
     /// Каждый пакет: восстановление здоровья (голода нет — просто со временем).
     pub fn regen(&mut self) {
-        if self.dead || self.health >= MAX_HEALTH || self.regen_at.elapsed() < REGEN_EVERY {
+        if self.dead {
+            return;
+        }
+        let max = self.max_health();
+        if self.health > max {
+            // выносливость понизили (сброс навыков) — здоровье до нового максимума
+            self.health = max;
+            self.send_health();
+            self.mirror_inv(false);
+            return;
+        }
+        if self.health >= max || self.regen_at.elapsed() < REGEN_EVERY {
             return;
         }
         self.regen_at = Instant::now();
-        self.health = (self.health + 1.0).min(MAX_HEALTH);
+        self.health = (self.health + 1.0).min(max);
         self.send_health();
         self.mirror_inv(false);
     }

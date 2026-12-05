@@ -16,6 +16,7 @@ mod perms;
 mod proto;
 mod shipmods;
 mod ships;
+mod skills;
 mod space;
 mod survival;
 mod ui;
@@ -71,6 +72,8 @@ struct Player {
     parts: u8,
     /// дальность прорисовки клиента (для рассылки правок редактора)
     vd: i32,
+    /// навыки: опыт, посещённые точки, счётчики (skills.rs)
+    skills: skills::Data,
     tx: UnboundedSender<Out>,
 }
 
@@ -104,6 +107,8 @@ struct Shared {
     accounts: Mutex<accounts::Accounts>,
     /// предметы на земле: eid → предмет (survival.rs)
     drops: Mutex<HashMap<i32, drops::Drop>>,
+    /// позиции поставленных игроками блоков (за них нет опыта навыков) — skills.rs
+    placed: Mutex<skills::Placed>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -112,6 +117,13 @@ fn framed(body: &[u8]) -> Arc<Vec<u8>> {
 
 fn send(tx: &UnboundedSender<Out>, body: Vec<u8>) {
     let _ = tx.send(Out::Pkt(framed(&body)));
+}
+
+/// Ломается сразу (прочность 0): клиент в выживании шлёт только «начал копать».
+fn instant_break(b: BlockState) -> bool {
+    let id = b >> 4;
+    matches!(id, 6 | 31 | 32 | 37..=40 | 50 | 51 | 55 | 59 | 75 | 76 | 83 | 93 | 94 | 104 | 105 | 115 | 131 | 132 | 140..=142 | 149 | 150 | 175)
+        || blocks::get(id).is_some_and(|d| matches!(d.kind, blocks::Kind::Plant | blocks::Kind::Tall | blocks::Kind::Torch))
 }
 
 /// Ники тест-бота (mc189-bot): у них нет профиля — всегда появляются на земле, как раньше, и не сохраняются.
@@ -132,6 +144,8 @@ fn profile_of(p: &Player) -> accounts::Profile {
         credits: p.credits,
         health: p.health,
         inv: p.inv.clone(),
+        skills: p.skills.xp.clone(),
+        visited: p.skills.visited.clone(),
     }
 }
 
@@ -321,9 +335,11 @@ async fn main() -> Result<()> {
         ships: Mutex::new(ships::Ships::load(vec![dir.clone().into(), format!("{dir}_space").into()])),
         accounts: Mutex::new(accounts::Accounts::load()),
         drops: Mutex::new(HashMap::new()),
+        placed: Mutex::new(skills::Placed::load(vec![dir.clone().into(), format!("{dir}_space").into()])),
     });
     ships::spawn_ticker(sh.clone());
     ui::spawn_ticker(sh.clone()); // окна интерфейса: обновление открытого ангара раз в секунду
+    skills::spawn_ticker(sh.clone()); // навыки: строки опыта, посещение точек навигации
     let _ = navpoints::points(); // navpoints.json: прочитать или создать из меток v2
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
     println!("mc189-server: слушаю {addr}, мир в {dir}");
@@ -349,6 +365,7 @@ async fn main() -> Result<()> {
                 if n % 30 == 0 {
                     sh.save_profiles();
                     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
+                    skills::Placed::save_shared(&sh.placed);
                     if c > 0 {
                         println!("сохранено чанков: {c}");
                     }
@@ -396,6 +413,7 @@ fn stop(sh: &Shared) -> ! {
     sh.save_profiles();
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
     sh.ships.lock().unwrap().save_all();
+    skills::Placed::save_shared(&sh.placed);
     println!("остановка: сохранено чанков {c}");
     modules::shutdown();
     std::process::exit(0);
@@ -521,9 +539,15 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
     let mut touched: HashSet<(i32, i32, i32)> = HashSet::new();
     {
         let mut w = sh.worlds[wid].lock().unwrap();
+        let mut pl = sh.placed.lock().unwrap();
         for (&(x, y, z), &b) in &now {
             w.set(x, y, z, b);
             touched.insert((x >> 4, y >> 4, z >> 4));
+            // правки редактора (только операторы) не запоминаются — иначе //set на миллионы блоков раздул бы
+            // placed.bin; очищенные клетки — забыть
+            if b == AIR {
+                pl.forget(wid, x, y, z);
+            }
         }
     }
     // кубы для высоких клиентов: изменённые + сплошные соседи (их могли не слать как закрытые)
@@ -671,6 +695,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         air_top: None,
         regen_at: std::time::Instant::now(),
         placed: std::cell::Cell::new(0),
+        dig: None,
         held: 0,
         gamemode: 1,
         wy: 0,
@@ -712,6 +737,8 @@ struct Conn {
     regen_at: std::time::Instant,
     /// сколько блоков поставлено из руки (place_counted)
     placed: std::cell::Cell<u32>,
+    /// выживание: какой блок начали копать (статус 0) и когда — ломать можно только его
+    dig: Option<((i32, i32, i32), std::time::Instant)>,
     held: usize,
     gamemode: u8,
     /// низ окна высоты у клиента
@@ -842,8 +869,11 @@ impl Conn {
             skin: None,
             parts: 0x7F,
             vd: self.vd,
+            skills: prof.as_ref().map_or_else(skills::Data::default, |p| skills::Data::new(p.skills.clone(), p.visited.clone())),
             tx: self.tx.clone(),
         };
+        // здоровье — не больше максимума по выносливости
+        self.health = self.health.min(me.skills.max_health());
         self.wy = me.wy;
         self.client_wy = me.wy;
 
@@ -902,6 +932,7 @@ impl Conn {
         self.send(position_look(sx, sy - self.wy as f64, sz, yaw0, pitch0));
         self.send(parts_meta(self.eid, 0x7F));
         self.send(survival::window_items(&self.inv));
+        self.sh.skill_effects(self.eid); // максимум здоровья (до 0x06) и спешка
         self.send_health();
         self.send_drops();
         self.pending_y = Some(sy - self.wy as f64);
@@ -1587,8 +1618,18 @@ impl Conn {
             self.resync_block(x, y, z);
             return;
         }
-        if apply_block(&self.sh, self.wid, x, y, z, b, Some(self.eid)).is_some() && fresh && self.wid == SPACE {
-            self.rocks_stale.set(true);
+        if apply_block(&self.sh, self.wid, x, y, z, b, Some(self.eid)).is_some() {
+            // защита от фарма навыков: поставленное игроком запоминаем, сломанное — забываем (переключение двери — не в счёт)
+            let mut pl = self.sh.placed.lock().unwrap();
+            if b == AIR {
+                pl.forget(self.wid, x, y, z);
+            } else if b >> 4 != old >> 4 {
+                pl.mark(self.wid, x, y, z);
+            }
+            drop(pl);
+            if fresh && self.wid == SPACE {
+                self.rocks_stale.set(true);
+            }
         }
     }
 
@@ -1663,6 +1704,7 @@ impl Conn {
             "ship" => self.ship_command(&args[1..]),
             "nav" => self.nav_command(&args[1..]),
             "hangar" => self.ui_open("hangar"),
+            "skills" => self.skills_command(&args[1..]),
             "point" => self.point_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
@@ -1684,8 +1726,8 @@ impl Conn {
                 }
             }
             "help" => {
-                let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"),
+                let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]"];
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -1847,6 +1889,30 @@ impl Conn {
                     return Ok(());
                 }
                 let creative = self.gamemode == 1;
+                // выживание: ломать можно только начатый (статус 0) блок в пределах досягаемости; мгновенно
+                // ломающиеся (трава, цветы, факелы) клиент присылает одним статусом 0
+                let mut status = status;
+                if !creative {
+                    if status == 1 {
+                        self.dig = None;
+                    } else if status == 0 {
+                        self.dig = Some(((x, y, z), std::time::Instant::now()));
+                        let b = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
+                        if instant_break(b) {
+                            status = 2;
+                        }
+                    }
+                    if status == 2 {
+                        let (px, py, pz) = self.cur_pos();
+                        let (dx, dy, dz) = (x as f64 + 0.5 - px, y as f64 + 0.5 - (py + 1.62), z as f64 + 0.5 - pz);
+                        let started = self.dig.is_some_and(|(p, t)| p == (x, y, z) && t.elapsed() < Duration::from_secs(60));
+                        if !started || dx * dx + dy * dy + dz * dz > 6.5 * 6.5 {
+                            self.resync_block(x, y, z);
+                            return Ok(());
+                        }
+                        self.dig = None;
+                    }
+                }
                 if (status == 0 && creative) || (status == 2 && !creative) {
                     if self.gamemode == 2 || self.gamemode == 3 || (!creative && y == MIN_Y) {
                         self.resync_block(x, y, z);
@@ -1857,9 +1923,11 @@ impl Conn {
                             Some(d) if matches!(d.kind, blocks::Kind::Door | blocks::Kind::Tall) => Some(if old & 8 != 0 { y - 1 } else { y + 1 }),
                             _ => None,
                         };
+                        let placed = self.sh.placed.lock().unwrap().is_placed(self.wid, x, y, z);
                         self.set_block(x, y, z, AIR);
                         if self.survival() && old != AIR && self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) == AIR {
                             self.block_drops(x, y, z, old);
+                            self.skills_on_break(x, y, z, old, placed); // опыт навыков и двойная добыча
                         }
                         if let Some(oy) = other {
                             let w = self.sh.worlds[self.wid].lock().unwrap().get(x, oy, z);

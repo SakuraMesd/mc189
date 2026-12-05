@@ -12,7 +12,8 @@
 //!     4 CLOSED string окно — игрок закрыл окно
 //! JSON — не длиннее 30000 байт.
 //!
-//! Сейчас окно одно — «Ангар» (данные — ships::hangar_window). Пока окно открыто, тикер раз в секунду шлёт
+//! Окна: «Ангар» (данные — ships::hangar_window) и «Навыки» (skills::window, docs/SKILLS.md §5; вкладка и чей
+//! просмотр — skills::view_*). Пока окно открыто, тикер раз в секунду шлёт
 //! SHOW, если окно изменилось (состояние, прочность, щит, таймеры).
 use crate::proto::*;
 use crate::{send, Conn, Shared};
@@ -86,6 +87,7 @@ pub fn native_msg(id: &str) -> Vec<u8> {
 fn build(sh: &Shared, eid: i32, id: &str, selected: &str) -> Option<Value> {
     match id {
         "hangar" => sh.hangar_json(eid, selected),
+        "skills" => sh.skills_json(eid, selected),
         _ => None,
     }
 }
@@ -93,6 +95,7 @@ fn build(sh: &Shared, eid: i32, id: &str, selected: &str) -> Option<Value> {
 /// Игрок ушёл — его окно забыть.
 pub fn forget(eid: i32) {
     open().lock().unwrap().remove(&eid);
+    crate::skills::view_forget(eid);
 }
 
 /// Игрок вышел: окно и счётчик сообщений — забыть.
@@ -189,18 +192,22 @@ impl Conn {
                 // "navigator" — окно клиента, сервер его не описывает
                 if id == "hangar" {
                     self.ui_open(&id);
+                } else if id == "skills" {
+                    // клавиша K — свои навыки (вкладка «Все»)
+                    crate::skills::view_set(self.eid, None);
+                    self.ui_open(&id);
                 }
             }
             2 => {
                 let (window, key) = (r.string(32)?, r.string(64)?);
                 // клик в окне, которое сервер уже забыл (запоздалый SHOW открыл его снова), — как открытое
-                if self.ui_is_open(&window) || window == "hangar" {
+                if self.ui_is_open(&window) || window == "hangar" || window == "skills" {
                     self.ui_show(&window, &key);
                 }
             }
             3 => {
                 let (window, button, key) = (r.string(32)?, r.string(64)?, r.string(64)?);
-                if self.ui_is_open(&window) || window == "hangar" {
+                if self.ui_is_open(&window) || window == "hangar" || window == "skills" {
                     self.ui_button(&window, &button, &key);
                 }
             }
@@ -209,6 +216,7 @@ impl Conn {
                 let mut o = open().lock().unwrap();
                 if o.get(&self.eid).is_some_and(|o| o.window == window) {
                     o.remove(&self.eid);
+                    crate::skills::view_forget(self.eid);
                 }
             }
             _ => {}
@@ -219,10 +227,11 @@ impl Conn {
     /// Кнопка окна: то же, что команда (тот же текст в чат), потом обновлённый SHOW.
     fn ui_button(&mut self, window: &str, button: &str, key: &str) {
         match (window, button) {
-            ("hangar", "close") => {
+            ("hangar" | "skills", "close") => {
                 forget(self.eid);
                 return;
             }
+            ("skills", b) if b.starts_with("tab:") => crate::skills::view_tab(self.eid, &b[4..]),
             ("hangar", "call" | "store" | "route") => {
                 let Some(id) = key.strip_prefix("ship").and_then(|n| n.parse::<i32>().ok()) else {
                     return self.ui_show(window, key);

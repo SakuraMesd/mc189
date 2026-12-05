@@ -32,10 +32,10 @@ final class ServerWindow extends ListWindow {
         Screens.send(Screens.C_BUTTON, m.id, "tab:" + id, selKey == null ? "" : selKey);
     }
 
-    /** H закрывает ангар (той же клавишей, что открыла). */
+    /** H закрывает ангар, K — навыки (той же клавишей, что открыла). */
     @Override
     boolean extraKey(char c, int code) {
-        if (code == 35 && m.id.equals("hangar")) { // H
+        if (code == 35 && m.id.equals("hangar") || code == 37 && m.id.equals("skills")) { // H, K
             requestClose();
             return true;
         }

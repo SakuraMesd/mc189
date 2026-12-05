@@ -526,7 +526,7 @@ abstract class ListWindow implements Window {
         }
         if (!d.slots.isEmpty()) {
             cy += 4;
-            if (draw) Ui.header(fr, "Слоты", cx, cy, 0x6E7894);
+            if (draw) Ui.header(fr, d.slotsTitle, cx, cy, 0x6E7894);
             cy += 8 + 4;
             int cols = cw >= 240 ? 2 : 1, sw = (cw - (cols - 1) * 4) / cols;
             for (int i = 0; i < d.slots.size(); i++) {

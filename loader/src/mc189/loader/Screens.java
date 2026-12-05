@@ -139,7 +139,7 @@ final class Screens {
                 if (ev.equals("closed")) {
                     win = null;
                     if (current == w) current = null;
-                    mWas = hWas = true; // клавиша, закрывшая окно, ещё зажата — не открыть снова
+                    mWas = hWas = kWas = true; // клавиша, закрывшая окно, ещё зажата — не открыть снова
                     w.close();
                     return null;
                 }
@@ -196,20 +196,22 @@ final class Screens {
 
     // ---------- клавиши M / H (из тика игрока, когда нет открытого экрана) ----------
 
-    static boolean mWas = true, hWas = true;
+    static boolean mWas = true, hWas = true, kWas = true;
 
     static void tick() {
         try {
-            boolean m = Keyboard.isKeyDown(Keyboard.KEY_M), hk = Keyboard.isKeyDown(Keyboard.KEY_H);
+            boolean m = Keyboard.isKeyDown(Keyboard.KEY_M), hk = Keyboard.isKeyDown(Keyboard.KEY_H), kk = Keyboard.isKeyDown(Keyboard.KEY_K);
             boolean f3 = Keyboard.isKeyDown(Keyboard.KEY_F3); // F3+H — подсказки игры
             Ships.ensure();
             boolean free = Ships.ready && Ships.fScreen.get(Ships.mc()) == null;
             if (free && !f3) {
                 if (m && !mWas && Space.active) open(new Navigator());
                 else if (hk && !hWas) send(C_OPEN, "hangar");
+                else if (kk && !kWas) send(C_OPEN, "skills"); // навыки (docs/SKILLS.md §7)
             }
             mWas = m;
             hWas = hk;
+            kWas = kk;
         } catch (Throwable t) {
             warn("клавиши", t);
         }

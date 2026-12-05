@@ -349,6 +349,20 @@ final class Ui {
     static final String[] ICON_HANGAR = {
             "...##...", ".######.", "########", "#......#", "#.####.#", "#......#", "#.####.#", "#......#"};
 
+    // навыки (docs/SKILLS.md): общий — шеврон уровня, ветки — меч, бластер, кирка, листок, молот
+    static final String[] ICON_SKILL = {
+            "...##...", "..####..", ".##..##.", "##....##", "...##...", "..####..", ".##..##.", "##....##"};
+    static final String[] ICON_SWORD = {
+            ".......#", "......##", ".....##.", "#...##..", ".#.##...", "..##....", ".#.#....", "#...#..."};
+    static final String[] ICON_BLASTER = {
+            "........", ".######.", "########", "#####...", "##.#....", "##......", "##......", "........"};
+    static final String[] ICON_PICK = {
+            ".#####..", "#.....##", "....##.#", "...##..#", "..##....", ".##.....", "##......", "#......."};
+    static final String[] ICON_LEAF = {
+            "....####", "..######", ".####.##", ".###.###", "###.####", "##.####.", ".#.###..", "#......."};
+    static final String[] ICON_HAMMER = {
+            "#####...", "######..", "#####...", "...##...", "....##..", ".....##.", "......##", ".......#"};
+
     /** Значок по имени из JSON окна; неизвестный — точка. */
     static String[] iconByName(String n) {
         if (n == null) return ICON_POINT;
@@ -364,6 +378,13 @@ final class Ui {
             case "warp": return ICON_WARP;
             case "auto": return ICON_AUTO;
             case "close": return ICON_CLOSE;
+            case "skill": case "skills": case "endurance": case "navigation": return ICON_SKILL;
+            case "combat": case "melee": case "sword": return ICON_SWORD;
+            case "plasma": case "ship_weapons": case "weapon": case "blaster": return ICON_BLASTER;
+            case "mining": case "pick": case "pickaxe": case "hunting": return ICON_PICK;
+            case "gathering": case "gather": case "leaf": return ICON_LEAF;
+            case "craft": case "crafting": case "engineering": case "gunsmith": case "cooking": case "chemistry": case "hammer": return ICON_HAMMER;
+            case "pilot": case "piloting": return ICON_SHIP;
             default: return ICON_POINT;
         }
     }

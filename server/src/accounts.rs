@@ -13,6 +13,7 @@
 use hmac::{Hmac, Mac};
 use serde_json::{json, Map, Value};
 use sha2::Sha256;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -111,6 +112,10 @@ pub struct Profile {
     pub credits: i64,
     pub health: f32,
     pub inv: crate::inventory::Inv,
+    /// навыки (skills.rs): id → опыт
+    pub skills: BTreeMap<String, u64>,
+    /// посещённые точки навигации (опыт навигации — один раз на точку)
+    pub visited: Vec<String>,
 }
 
 fn players_dir() -> PathBuf {
@@ -133,8 +138,11 @@ pub fn load_profile(name: &str) -> Option<Profile> {
         pitch: f("pitch").unwrap_or(0.0) as f32,
         gamemode: v["gamemode"].as_u64().unwrap_or(0).min(3) as u8,
         credits: v["credits"].as_i64().unwrap_or(0),
-        health: (v["health"].as_f64().unwrap_or(20.0) as f32).clamp(1.0, 20.0),
+        // до 28: выносливость поднимает максимум (сервер сам срежет до максимума игрока)
+        health: (v["health"].as_f64().unwrap_or(20.0) as f32).clamp(1.0, 28.0),
         inv: crate::inventory::Inv::from_json(&v["inventory"]),
+        skills: skills_of(&v),
+        visited: visited_of(&v),
     };
     (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
 }
@@ -145,12 +153,54 @@ pub fn save_profile(name: &str, p: &Profile) {
     let v = json!({
         "name": name, "world": p.wid, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw, "pitch": p.pitch,
         "gamemode": p.gamemode, "credits": p.credits, "health": p.health, "inventory": p.inv.to_json(),
+        "skills": p.skills, "visited": p.visited,
     });
+    write_profile(name, &v);
+}
+
+fn write_profile(name: &str, v: &Value) -> bool {
     let path = profile_path(name);
     let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap()).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
+    std::fs::write(&tmp, serde_json::to_vec_pretty(v).unwrap()).is_ok() && std::fs::rename(&tmp, &path).is_ok()
+}
+
+fn skills_of(v: &Value) -> BTreeMap<String, u64> {
+    v["skills"].as_object().map(|m| m.iter().filter_map(|(k, x)| Some((k.clone(), x.as_u64()?))).collect()).unwrap_or_default()
+}
+
+fn visited_of(v: &Value) -> Vec<String> {
+    v["visited"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// Навыки и посещённые точки из профиля (игрок не в сети). None — профиля нет.
+pub fn load_skills(name: &str) -> Option<(BTreeMap<String, u64>, Vec<String>)> {
+    let v: Value = serde_json::from_slice(&std::fs::read(profile_path(name)).ok()?).ok()?;
+    Some((skills_of(&v), visited_of(&v)))
+}
+
+/// Записать навыки (и, если дано, посещённые точки) в профиль игрока не в сети. false — профиля нет.
+pub fn save_skills(name: &str, skills: &BTreeMap<String, u64>, visited: Option<&[String]>) -> bool {
+    let Some(mut v) = std::fs::read(profile_path(name)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return false };
+    if !v.is_object() {
+        return false;
     }
+    v["skills"] = json!(skills);
+    if let Some(vis) = visited {
+        v["visited"] = json!(vis);
+    }
+    write_profile(name, &v)
+}
+
+/// Навыки всех сохранённых профилей: (ник, опыт по навыкам) — для /skills top.
+pub fn all_skills() -> Vec<(String, BTreeMap<String, u64>)> {
+    let Ok(rd) = std::fs::read_dir(players_dir()) else { return Vec::new() };
+    rd.flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| {
+            let v: Value = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
+            Some((v["name"].as_str()?.to_string(), skills_of(&v)))
+        })
+        .collect()
 }
 
 // ---------- точка появления (станция-хаб) ----------
