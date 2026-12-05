@@ -1,0 +1,27 @@
+Сторонние ассеты в server/items/models
+======================================
+
+tacz_ak47.bbmodel         — модель и текстура AK-47 из мода TACZ
+tacz_ak47_patron.bbmodel  — модель и текстура патронов 7.62×39 (ящик с патронами) из мода TACZ
+
+Источник: TACZ (Timeless and Classics Zero), https://github.com/MCModderAnchor/TACZ
+  ветка 1.20.1, коммит 4a038593b980b901941f54c397afc7854f8b017a, пакет по умолчанию
+  src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/:
+    geo_models/gun/ak47_geo.json      + textures/gun/uv/ak47.png      → tacz_ak47.bbmodel
+    geo_models/ammo/762x39.json       + textures/ammo/uv/762x39.png   → tacz_ak47_patron.bbmodel
+  Прямые ссылки (raw): https://raw.githubusercontent.com/MCModderAnchor/TACZ/4a038593b980b901941f54c397afc7854f8b017a/src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/<путь выше>
+
+Авторы TACZ (из readme.md репозитория):
+  программисты: 286799714, TartaricAcid, F1zeiL, xjqsh, ClumsyAlien
+  художники: NekoCrane, Receke, Pos_2333
+
+Лицензия ассетов: CC BY-NC-ND 4.0 — https://creativecommons.org/licenses/by-nc-nd/4.0/
+  (код TACZ — GNU GPL 3.0; код TACZ в этом проекте не используется).
+  Использование согласовано владельцем проекта; сервер MC189 некоммерческий.
+
+Что сделано с ассетами: только перевод формата, содержимое не изменено.
+  Bedrock geo.json (кубы, кости, повороты, UV по граням) переведён в формат Blockbench .bbmodel скриптом
+  tools/geo_to_bbmodel.py так же, как это делает импорт Blockbench; PNG-текстура вложена в .bbmodel как есть (base64).
+  Модель целиком равномерно уменьшена (оружие — до 1 блока по длине, патроны — до 3/4 блока) и повёрнута вокруг
+  вертикали, чтобы помещаться в предмет. Из оружия не взяты кости, которых нет в обычном виде (варианты магазинов
+  и прикладов-обвесов, крепление прицела, патрон в патроннике, точки рук и камеры).

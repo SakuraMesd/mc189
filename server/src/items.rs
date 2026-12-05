@@ -40,6 +40,8 @@ pub struct Def {
     pub speed: f32,
     pub model: String,
     pub desc: String,
+    /// вкладка творческого меню у клиента ("tacz" и т.п.); пусто — общая
+    pub tab: String,
 }
 
 #[derive(Default)]
@@ -172,6 +174,7 @@ pub fn build(list: &Value, files: &HashMap<String, Vec<u8>>, mut errors: Vec<Str
             speed: e["speed"].as_f64().unwrap_or(if tool.is_some() { 8.0 } else { 1.0 }) as f32,
             model: e["model"].as_str().unwrap_or("").to_string(),
             desc: e["desc"].as_str().unwrap_or("").to_string(),
+            tab: e["tab"].as_str().unwrap_or("").to_string(),
         };
         reg.by_id.insert(id, reg.defs.len());
         reg.by_key.insert(key, reg.defs.len());
@@ -193,7 +196,7 @@ pub fn build(list: &Value, files: &HashMap<String, Vec<u8>>, mut errors: Vec<Str
         if !d.model.is_empty() {
             match files.get(&format!("models/{}", d.model)).ok_or_else(|| "нет файла".to_string()).and_then(|b| bbmesh::convert(b)) {
                 Ok(m) => {
-                    let names: Vec<String> = (0..m.textures.len()).map(|n| format!("items/{}_{n}", d.key)).collect();
+                    let names: Vec<String> = (0..m.textures.len()).map(|n| format!("items/{}_{n}", tex_key(&d.key))).collect();
                     for (n, png) in names.iter().zip(&m.textures) {
                         textures.insert(n.clone(), Value::String(bbmesh::b64_encode(png)));
                     }
@@ -209,6 +212,9 @@ pub fn build(list: &Value, files: &HashMap<String, Vec<u8>>, mut errors: Vec<Str
             v["durability"] = json!(d.durability);
             v["speed"] = json!(d.speed);
         }
+        if !d.tab.is_empty() {
+            v["tab"] = json!(d.tab);
+        }
         items.push(v);
     }
     let content = json!({"items": items, "textures": textures}).to_string();
@@ -219,6 +225,12 @@ pub fn build(list: &Value, files: &HashMap<String, Vec<u8>>, mut errors: Vec<Str
     reg.bundle = z.finish().unwrap();
     reg.errors = errors;
     reg
+}
+
+/// Ключ предмета → часть имени текстуры: клиент кладёт её файлом textures/<имя>.png и ресурсом игры, поэтому
+/// всё кроме a-z 0-9 _ - . (например «:» в «taczfork:ak-47») заменяется на «_». Старые ключи не меняются.
+pub fn tex_key(key: &str) -> String {
+    key.chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.') { c } else { '_' }).collect()
 }
 
 /// Содержимое (JSON-объект без hash) → текст пакета `{"hash":"<hex>",…}` и sha256 содержимого.
@@ -722,7 +734,7 @@ pub mod tests {
         assert_eq!(roll_rarity(0.95), 3);
         assert_eq!(roll_rarity(0.99), 4);
         assert_eq!(roll_rarity(0.9995), 5);
-        let d = Def { key: "t".into(), id: 5100, name: "Бур".into(), tool: Some(ToolKind::Drill), stack: 1, durability: 1000, speed: 10.0, model: String::new(), desc: String::new() };
+        let d = Def { key: "t".into(), id: 5100, name: "Бур".into(), tool: Some(ToolKind::Drill), stack: 1, durability: 1000, speed: 10.0, model: String::new(), desc: String::new(), tab: String::new() };
         let x = pack(2, &[(SPEED, 63), (DURABILITY, 0)]);
         let s = tool_stats(&d, (5100, 1, 0, x));
         assert_eq!(s.dmax, (1000.0f64 * (1.0 + 15.0 * 1.15 / 100.0)).round() as i32);

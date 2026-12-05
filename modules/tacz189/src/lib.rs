@@ -20,8 +20,17 @@ const RIGHT_HOLD: Duration = Duration::from_millis(260);
 
 // ---------- конфиг ----------
 
+/// Версия конфига: 0/1 — оружие и патроны были ванильными предметами (418 золотая конская броня, 371 золотой
+/// самородок); 2 — свои 3D-предметы ядра (server/items/items.json): АК-47 5200, патрон 7.62×39 5201.
+const CFG_VERSION: u32 = 2;
+/// Замены id при переходе на версию 2 (только точные старые значения — свои id владельца не трогаем).
+const V2_GUN_ITEMS: [(i16, i16); 1] = [(418, 5200)];
+const V2_AMMO_ITEMS: [(i16, i16); 1] = [(371, 5201)];
+
 #[derive(Deserialize, Serialize, Clone)]
 struct Cfg {
+    #[serde(default)]
+    version: u32,
     guns: HashMap<String, Gun>,
     ammo: HashMap<String, Ammo>,
 }
@@ -122,7 +131,21 @@ fn load_cfg(s: &Server) -> Cfg {
     let p = cfg_path();
     match std::fs::read_to_string(&p) {
         Ok(t) => match serde_json::from_str::<Cfg>(&t) {
-            Ok(c) => c,
+            Ok(mut c) => {
+                if migrate(&mut c) {
+                    s.log(&format!("{}: конфиг обновлён до версии {CFG_VERSION} (оружие и патроны — свои предметы 5200/5201)", p.display()));
+                    match serde_json::to_string_pretty(&c) {
+                        Ok(j) => {
+                            let tmp = p.with_extension("json.tmp");
+                            if std::fs::write(&tmp, j).is_err() || std::fs::rename(&tmp, &p).is_err() {
+                                s.log(&format!("{}: не удалось записать обновлённый конфиг", p.display()));
+                            }
+                        }
+                        Err(e) => s.log(&format!("конфиг не сериализован: {e}")),
+                    }
+                }
+                c
+            }
             Err(e) => {
                 s.log(&format!("{}: {e} — беру конфиг по умолчанию", p.display()));
                 def
@@ -139,6 +162,25 @@ fn load_cfg(s: &Server) -> Cfg {
             def
         }
     }
+}
+
+/// Старый конфиг (версия < CFG_VERSION) → новые id предметов. true — что-то поменялось (надо записать).
+fn migrate(c: &mut Cfg) -> bool {
+    if c.version >= CFG_VERSION {
+        return false;
+    }
+    for g in c.guns.values_mut() {
+        if let Some(&(_, new)) = V2_GUN_ITEMS.iter().find(|(old, _)| *old == g.item) {
+            g.item = new;
+        }
+    }
+    for a in c.ammo.values_mut() {
+        if let Some(&(_, new)) = V2_AMMO_ITEMS.iter().find(|(old, _)| *old == a.item) {
+            a.item = new;
+        }
+    }
+    c.version = CFG_VERSION;
+    true
 }
 
 // ---------- состояние ----------
@@ -759,6 +801,25 @@ mod tests {
         assert_eq!(ak.damage_at(45.0), 7.5);
         assert_eq!(ak.damage_at(500.0), 6.0);
         assert!(c.ammo.contains_key(&ak.ammo));
+        assert_eq!((c.version, ak.item, c.ammo[&ak.ammo].item), (CFG_VERSION, 5200, 5201));
+    }
+
+    #[test]
+    fn old_config_migrates() {
+        // конфиг с сервера до версии 2: без поля version, ванильные предметы 418/371
+        let old = DEFAULT_CFG.replace("\"version\": 2,", "").replace("5200", "418").replace("5201", "371");
+        let mut c: Cfg = serde_json::from_str(&old).unwrap();
+        assert_eq!(c.version, 0);
+        assert!(migrate(&mut c));
+        assert_eq!((c.guns["ak47"].item, c.ammo["762x39"].item, c.version), (5200, 5201, CFG_VERSION));
+        assert!(!migrate(&mut c), "второй раз — ничего");
+        // свои id владельца не трогаются
+        let mut c: Cfg = serde_json::from_str(&old.replace("418", "999")).unwrap();
+        migrate(&mut c);
+        assert_eq!(c.guns["ak47"].item, 999);
+        // записанный обратно конфиг читается и уже новой версии
+        let back: Cfg = serde_json::from_str(&serde_json::to_string_pretty(&c).unwrap()).unwrap();
+        assert_eq!(back.version, CFG_VERSION);
     }
 
     #[test]

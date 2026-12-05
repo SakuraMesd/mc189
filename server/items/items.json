@@ -257,6 +257,25 @@
    "stack": 1,
    "model": "hammer_pick.bbmodel",
    "desc": "Ломает область 3×3. Медленнее бура."
+  },
+  {
+   "key": "taczfork:ak-47",
+   "id": 5200,
+   "name": "АК-47",
+   "kind": "material",
+   "stack": 1,
+   "tab": "tacz",
+   "model": "tacz_ak47.bbmodel",
+   "desc": "Автомат Калашникова под патрон 7.62×39, магазин на 30. ПКМ — огонь, Q — перезарядка. Модель: TACZ (CC BY-NC-ND 4.0)."
+  },
+  {
+   "key": "taczfork:ak-47-patron",
+   "id": 5201,
+   "name": "Патрон 7.62×39",
+   "stack": 64,
+   "tab": "tacz",
+   "model": "tacz_ak47_patron.bbmodel",
+   "desc": "Патроны для АК-47. Модель: TACZ (CC BY-NC-ND 4.0)."
   }
  ],
  "ores": {

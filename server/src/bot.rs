@@ -2196,6 +2196,46 @@ async fn main() -> Result<()> {
             println!("26) кирка-молот: удар по центру 3×3 → 9 блоков сломано, 9 булыжников, урон 9");
             clear_inv(&mut s).await?;
         }
+        // оружие TACZ (5200/5201): ключ с «:» и «-», вкладка "tacz", сетка есть, имя текстуры без «:»; патроны в
+        // магазине (урон 30) у материала не дают в описании прочности/«сломан»
+        if let (Some(ak), Some(pat)) = (find("taczfork:ak-47"), find("taczfork:ak-47-patron")) {
+            let tex = v["textures"].as_object().cloned().unwrap_or_default();
+            for it in [&ak, &pat] {
+                let names: Vec<&str> = it["mesh"]["tex"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
+                let quads = it["mesh"]["quads"].as_array().map_or(0, |q| q.len());
+                if it["tab"] != "tacz" || quads == 0 || names.is_empty() || names.iter().any(|n| n.contains(':') || !tex.contains_key(*n)) {
+                    bail!("MC189|Items: {} — tab {}, квадов {quads}, текстуры {names:?}", it["key"], it["tab"]);
+                }
+            }
+            let (ak_id, pat_id) = (ak["id"].as_i64().unwrap_or(0) as i16, pat["id"].as_i64().unwrap_or(0) as i16);
+            if (ak_id, pat_id) != (5200, 5201) {
+                bail!("TACZ: id {ak_id}/{pat_id}, ждали 5200/5201");
+            }
+            s.send(Buf::packet(0x01).string("/item give taczfork:ak-47").take()).await?;
+            chat_until(&mut s, &mut ss, "Выдано").await?;
+            let mut gun = Buf::default();
+            gun.i16(5200).u8(1).i16(30).u8(0);
+            s.send(Buf::packet(0x10).i16(36).bytes(&gun.0).take()).await?;
+            s.send(Buf::packet(0x01).string("/item give taczfork:ak-47-patron 5").take()).await?;
+            let res: Result<(Slot, u32)> = async {
+                loop {
+                    let w = tokio::time::timeout(Duration::from_secs(3), window26(&mut s)).await.context("окно после /item give")??;
+                    let pats: u32 = w.iter().flatten().filter(|i| i.0 == pat_id).map(|i| i.1 as u32).sum();
+                    if pats >= 5 && w[36].as_ref().is_some_and(|i| i.0 == ak_id && i.2 == 30) {
+                        return Ok((w[36].clone(), pats));
+                    }
+                }
+            }
+            .await;
+            clear_inv(&mut s).await?;
+            let (slot, pats) = res?;
+            let (_, n, d, tag) = slot.unwrap();
+            let lore = tag["display"]["Lore"].to_string();
+            if n != 1 || d != 30 || !tag["display"]["Name"].as_str().is_some_and(|t| t.contains("АК-47")) || tag["mc189"]["kind"] != "material" || lore.contains("Прочность") || lore.contains("Сломан") {
+                bail!("АК-47 с магазином 30: ×{n}, урон {d}, NBT {tag}");
+            }
+            println!("26) TACZ: /item give taczfork:ak-47 и …-patron (×{pats}) — ок; АК-47 урон 30 → {} {lore}", tag["display"]["Name"]);
+        }
         println!("26) свои предметы — ок; уборка сделана");
     }
 
@@ -2213,8 +2253,8 @@ async fn main() -> Result<()> {
 
 /// Шаг 26: оружие модуля tacz189.
 async fn tacz_step(addr: &str) -> Result<()> {
-    const GUN: i16 = 418;
-    const AMMO: i16 = 371;
+    const GUN: i16 = 5200;
+    const AMMO: i16 = 5201;
     async fn chat_has(b: &mut Bot, st: &mut Stats, want: &str) -> Result<String> {
         loop {
             let c = b.wait_for(0x02, st).await?;

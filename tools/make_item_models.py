@@ -235,6 +235,13 @@ def main():
         png = tool_texture(t["key"], random.Random(t["key"] + "t"))
         json.dump(m.dump(png, disp), open(os.path.join(MODELS, t["model"]), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         items.append(t)
+    # записи, которые этот скрипт не делает (напр. оружие TACZ из tools/geo_to_bbmodel.py), — сохранить как есть
+    gen = {i["key"] for i in items}
+    try:
+        old = json.load(open(os.path.join(OUT, "items.json"), encoding="utf-8"))["items"]
+    except (OSError, ValueError, KeyError):
+        old = []
+    items += [i for i in old if i.get("key") not in gen]
     assert len({i["id"] for i in items}) == len(items)
     keys = {i["key"] for i in items}
     assert all(v in keys for v in ORES.values())
