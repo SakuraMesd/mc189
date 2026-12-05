@@ -1,0 +1,408 @@
+package mc189.loader;
+
+import org.lwjgl.opengl.GL11;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.Function;
+
+/**
+ * Проверка окон интерфейса v1 без окна игры (docs/UI-V1.md §5): разбор JSON окна в модель, Mc189Screen загружается и
+ * передаёт события, колесо/стрелки/вкладки меняют выбор, кнопки шлют правильные пакеты, SHOW/CLOSE/NATIVE сервера,
+ * навигатор (вкладки, маршрут, варп, автопилот); картинки game/ui-hangar-test.png и game/ui-navigator-test.png.
+ */
+final class VerifyUi {
+    /** Картинки: null — не делали (с OptiFine), true/false — получились ли. */
+    static Boolean shotOk;
+
+    /** Пример ангара с двумя кораблями (как пришлёт сервер). */
+    static String hangarJson(String selected, boolean second) {
+        return "{\"id\":\"hangar\",\"type\":\"list\",\"title\":\"Ангар\",\"subtitle\":\"Кораблей: " + (second ? 2 : 1) + "\","
+                + "\"tabs\":[{\"id\":\"all\",\"label\":\"Все\",\"active\":true},{\"id\":\"world\",\"label\":\"В мире\"}],"
+                + "\"items\":[{\"key\":\"ship11\",\"icon\":\"ship\",\"title\":\"Корабль 11\",\"sub\":\"В мире · 420 км\",\"right\":\"88%\",\"color\":\"#9FB4FF\",\"dim\":false}"
+                + (second ? ",{\"key\":\"ship12\",\"icon\":\"ship\",\"title\":\"Корабль 12\",\"sub\":\"Уничтожен · ещё 42 с\",\"right\":\"0%\",\"color\":\"#9FB4FF\",\"dim\":true}" : "")
+                + "],\"selected\":\"" + selected + "\",\"empty\":\"Кораблей нет. Стартовый корабль выдаётся при первом входе\","
+                + "\"detail\":{\"title\":\"Corabll\",\"subtitle\":\"Корвет · боевой\","
+                + "\"rows\":[[\"Состояние\",\"В мире\"],[\"Место\",\"Космос · 1520 64 -830\"],[\"Скорость\",\"30 км/с · форсаж 50\"],[\"Поворот\",\"×1.0\"],[\"Варп\",\"готов · зарядка 5 с\"]],"
+                + "\"bars\":[{\"label\":\"Корпус\",\"value\":350,\"max\":400,\"color\":\"#E04848\"},{\"label\":\"Щит\",\"value\":100,\"max\":100,\"color\":\"#48A8E8\"}],"
+                + "\"slots\":[{\"label\":\"Двигатель\",\"value\":\"Двигатель I\",\"dim\":false},{\"label\":\"Варп\",\"value\":\"Варп-привод I\",\"dim\":false},"
+                + "{\"label\":\"Защита\",\"value\":\"Щит I\",\"dim\":false},{\"label\":\"Оружие\",\"value\":\"Лазер I\",\"dim\":false},"
+                + "{\"label\":\"Оружие\",\"value\":\"— пусто —\",\"dim\":true},{\"label\":\"Отсек\",\"value\":\"Трюм I\",\"dim\":false}],"
+                + "\"text\":\"Стартовый корвет. Модули пока ставит оператор (/ship fit).\",\"unknown\":42},"
+                + "\"buttons\":[{\"id\":\"call\",\"label\":\"Вызвать\",\"style\":\"primary\",\"enabled\":true},"
+                + "{\"id\":\"store\",\"label\":\"Убрать в ангар\",\"style\":\"normal\",\"enabled\":true},"
+                + "{\"id\":\"route\",\"label\":\"Маршрут к кораблю\",\"style\":\"normal\",\"enabled\":false},"
+                + "{\"id\":\"close\",\"label\":\"Закрыть\",\"style\":\"normal\",\"enabled\":true}],"
+                + "\"hint\":\"Стрелки — выбор · Enter — вызвать · H / Esc — закрыть\"}";
+    }
+
+    /** Пакет MC189|UiC → «ОП арг арг» (пустая строка — ""). */
+    static String show(byte[] b) {
+        String[] ops = {"?", "OPEN", "SELECT", "BUTTON", "CLOSED"};
+        StringBuilder s = new StringBuilder(b[0] >= 1 && b[0] <= 4 ? ops[b[0]] : "op" + b[0]);
+        int[] at = {1};
+        while (at[0] < b.length) {
+            String a = Nav.str(b, at);
+            s.append(' ').append(a.isEmpty() ? "\"\"" : a);
+        }
+        return s.toString();
+    }
+
+    static String all(List<byte[]> l) {
+        StringBuilder s = new StringBuilder();
+        for (byte[] b : l) s.append(s.length() > 0 ? ", " : "").append(b.length > 0 && b[0] == 5 ? Verify.pk(b) : b.length == 1 && b[0] == 4 ? "WARP" : show(b));
+        return s.toString();
+    }
+
+    static byte[] srv(int op, String s) {
+        return Screens.packet(op, s);
+    }
+
+    /** Точки для навигатора: солнце, 9 планет, станция, точка (12). Камера в нуле. */
+    static List<Nav.Mark> twelve() {
+        List<Nav.Mark> l = new ArrayList<Nav.Mark>();
+        l.add(Verify.mark("sun", "Солнце", 30000, 2000, -52000, 1200, 0xFFD040, 0, "Звезда системы. Радиус 1200 км."));
+        String[] pn = {"Зелёная", "Пустынная", "Марс", "Ледяная", "Грибная", "Океан", "Вулканическая", "Энд", "Газовый гигант"};
+        int[] pc = {0x40C040, 0xE0C070, 0xD05030, 0xA0E0FF, 0xC060C0, 0x3070E0, 0xFF6020, 0xE0E0A0, 0xE0A060};
+        for (int i = 0; i < pn.length; i++) {
+            double a = i * 0.7, r = 2500 + i * 6100;
+            l.add(Verify.mark("planet" + i, pn[i], Math.cos(a) * r, 64, Math.sin(a) * r, 150 + i * 40, pc[i], 1,
+                    "Планета: " + pn[i] + ". Радиус " + (150 + i * 40) + " км."));
+        }
+        l.get(1).info = "Планета: Зелёная. Радиус 150 км. Леса, реки и мягкий климат — лучшее место для первой базы.";
+        l.add(Verify.mark("hub", "Станция", 350, 120, 480, 0, 0xFFFFFF, 2, "Станция-хаб: торговля, верфь, обучение."));
+        l.add(Verify.mark("p_belt", "Пояс астероидов", -9000, 80, 4000, 600, 0xB0B0B0, 4, "Руда и лёд. Опасно: метеоры."));
+        return l;
+    }
+
+    static int run(ClassLoader lcl) {
+        int fail = 0;
+        Pilot keepP = Ships.pilot;
+        boolean keepSpace = Space.active;
+        List<byte[]> sent = new ArrayList<byte[]>();
+        try {
+            // 1. JSON → модель
+            UiModel m = UiModel.parse(hangarJson("ship11", true));
+            boolean okJson = m.id.equals("hangar") && m.title.equals("Ангар") && m.tabs.size() == 2 && m.tabs.get(0).active
+                    && m.items.size() == 2 && m.items.get(1).dim && m.items.get(0).color == 0x9FB4FF && "ship11".equals(m.selected)
+                    && m.detail != null && m.detail.rows.size() == 5 && m.detail.bars.size() == 2 && m.detail.bars.get(0).max == 400
+                    && m.detail.bars.get(0).color == 0xE04848 && m.detail.slots.size() == 6 && m.detail.slots.get(4).dim
+                    && m.buttons.size() == 4 && !m.buttons.get(2).enabled && "primary".equals(m.buttons.get(0).style);
+            UiModel bare = UiModel.parse("{\"id\":\"x\"}");
+            okJson &= bare.items.isEmpty() && bare.detail == null && bare.selected == null && bare.type.equals("list");
+            System.out.println("VERIFY: ui JSON окна → модель: строк " + m.items.size() + ", вкладок " + m.tabs.size() + ", подробности "
+                    + (m.detail == null ? "нет" : m.detail.rows.size() + "/" + m.detail.bars.size() + "/" + m.detail.slots.size()) + ", кнопок "
+                    + m.buttons.size() + (okJson ? " — верно" : " — НЕВЕРНО"));
+            if (!okJson) fail++;
+
+            // 2. Mc189Screen: загружается, создаётся, события доходят, игра не на паузе
+            final List<String> evs = new ArrayList<String>();
+            Function<Object[], Object> fn = new Function<Object[], Object>() {
+                public Object apply(Object[] e) {
+                    evs.add(String.valueOf(e[0]) + (e.length > 1 ? ":" + e[1] : ""));
+                    return null;
+                }
+            };
+            Class<?> cs = Class.forName("Mc189Screen", true, lcl);
+            Object scr = cs.getConstructor(Function.class).newInstance(fn);
+            boolean sub = Class.forName("axu", false, lcl).isInstance(scr);
+            boolean pause = (Boolean) cs.getMethod("d").invoke(scr);
+            java.lang.reflect.Method key = cs.getDeclaredMethod("a", char.class, int.class);
+            key.setAccessible(true);
+            key.invoke(scr, 'm', 50);
+            java.lang.reflect.Method clk = cs.getDeclaredMethod("a", int.class, int.class, int.class);
+            clk.setAccessible(true);
+            clk.invoke(scr, 10, 10, 0);
+            cs.getMethod("a", int.class, int.class, float.class).invoke(scr, 1, 2, 0.5f);
+            cs.getMethod("m").invoke(scr);
+            boolean okScr = sub && !pause && evs.toString().equals("[key:m, click:0, draw:0.5, closed]");
+            System.out.println("VERIFY: ui Mc189Screen загружен и создан: GuiScreen " + sub + ", пауза " + pause + ", события " + evs
+                    + (okScr ? " — верно" : " — НЕВЕРНО"));
+            if (!okScr) fail++;
+
+            // 3. окно сервера: SHOW → окно; стрелки, колесо, клик, вкладка, Enter, кнопки, крестик
+            Screens.reset();
+            Screens.headless = true;
+            Screens.testFont = null;
+            Screens.sink = sent;
+            Nav.sink = sent;
+            Screens.onPayload(srv(Screens.S_SHOW, hangarJson("ship11", true)));
+            ServerWindow sw = Screens.current instanceof ServerWindow ? (ServerWindow) Screens.current : null;
+            boolean opened = sw != null && sw.id().equals("hangar") && "ship11".equals(sw.selKey);
+            StringBuilder sel = new StringBuilder();
+            if (sw != null) {
+                sw.size(1280, 720);
+                sw.key('\0', 208);                    // ↓ → ship12
+                sel.append(sw.selKey);
+                sw.key('\0', 208);                    // ↓ на последней — без изменений
+                sw.wheel(0, 0, 120);                  // колесо вверх (над списком) → ship11
+                sel.append(' ').append(sw.selKey);
+                sw.layout();
+                int sc = sw.sc;
+                sw.click((sw.lx + 30) * sc, (sw.ly + 3 + (ListWindow.RH + ListWindow.RG) + 10) * sc, 0); // клик по 2-й строке
+                sel.append(' ').append(sw.selKey);
+                sw.key('\t', 15);                     // Tab → вкладка «В мире»
+                sw.key('\r', 28);                     // Enter → «Вызвать»
+                List<int[]> br = sw.buttonRects(null);
+                int[] r2 = br.get(2), r1 = br.get(1);
+                sw.click((r2[0] + 4) * sc, (r2[1] + 4) * sc, 0); // недоступная — ничего
+                sw.click((r1[0] + 4) * sc, (r1[1] + 4) * sc, 0); // «Убрать в ангар»
+                int[] cb = sw.closeBox();
+                sw.click((cb[0] + 4) * sc, (cb[1] + 4) * sc, 0); // крестик → CLOSED
+            }
+            boolean closed = Screens.current == null;
+            String p1 = all(sent);
+            boolean okSrv = opened && closed && sel.toString().equals("ship12 ship11 ship12")
+                    && p1.equals("SELECT hangar ship12, SELECT hangar ship11, SELECT hangar ship12, BUTTON hangar tab:world ship12, "
+                    + "BUTTON hangar call ship12, BUTTON hangar store ship12, CLOSED hangar");
+            System.out.println("VERIFY: ui окно сервера: выбор " + sel + ", пакеты: " + p1 + (okSrv ? " — верно" : " — НЕВЕРНО"));
+            if (!okSrv) fail++;
+
+            // 4. обновление SHOW сохраняет выбор, если ключ есть; CLOSE сервера — без CLOSED; кнопка «Закрыть» — без запроса
+            sent.clear();
+            // запоздалый SHOW только что закрытого окна (без нового запроса) — не открывается, серверу CLOSED
+            Screens.onPayload(srv(Screens.S_SHOW, hangarJson("ship11", true)));
+            boolean late = Screens.current == null && all(sent).equals("CLOSED hangar");
+            sent.clear();
+            Screens.reqId = "hangar"; // игрок снова попросил окно (H)
+            Screens.reqNs = System.nanoTime();
+            Screens.onPayload(srv(Screens.S_SHOW, hangarJson("ship11", true)));
+            sw = (ServerWindow) Screens.current;
+            sw.size(1280, 720);
+            sw.key('\0', 208); // → ship12 (SELECT)
+            Screens.onPayload(srv(Screens.S_SHOW, hangarJson("ship11", true)));
+            boolean keep1 = Screens.current == sw && "ship12".equals(sw.selKey);
+            Screens.onPayload(srv(Screens.S_SHOW, hangarJson("ship11", false)));
+            boolean keep2 = Screens.current == sw && "ship11".equals(sw.selKey);
+            Screens.onPayload(srv(Screens.S_CLOSE, "other"));
+            boolean keep3 = Screens.current == sw;
+            Screens.onPayload(srv(Screens.S_CLOSE, "hangar"));
+            boolean gone = Screens.current == null;
+            Screens.reqNs = System.nanoTime(); // снова попросил
+            Screens.onPayload(srv(Screens.S_SHOW, hangarJson("ship11", true)));
+            sw = (ServerWindow) Screens.current;
+            sw.press(sw.m.button("close"));
+            boolean gone2 = Screens.current == null;
+            Screens.onPayload(srv(Screens.S_NATIVE, "navigator"));
+            boolean nat = Screens.current instanceof Navigator;
+            Screens.close(Screens.current);
+            String p2 = all(sent);
+            boolean okUpd = late && keep1 && keep2 && keep3 && gone && gone2 && nat && Screens.current == null
+                    && p2.equals("SELECT hangar ship12, CLOSED hangar");
+            System.out.println("VERIFY: ui SHOW-обновление: выбор сохранён " + keep1 + ", пропал → из JSON " + keep2 + "; CLOSE чужого id "
+                    + keep3 + ", CLOSE hangar " + gone + "; «Закрыть» " + gone2 + "; NATIVE navigator " + nat + "; пакеты: " + p2
+                    + (okUpd ? " — верно" : " — НЕВЕРНО"));
+            if (!okUpd) fail++;
+            // OPEN (клавиша H)
+            sent.clear();
+            Screens.send(Screens.C_OPEN, "hangar");
+            byte[] op = sent.get(0);
+            boolean okOpen = Arrays.equals(op, new byte[] {1, 6, 'h', 'a', 'n', 'g', 'a', 'r'});
+            System.out.println("VERIFY: ui OPEN «hangar»: " + op.length + " байт" + (okOpen ? " — верно" : " — НЕВЕРНО"));
+            if (!okOpen) fail++;
+
+            // 5. навигатор: 12 точек, вкладки, сортировка, маршрут; пилоту — варп и автопилот закрывают окно
+            sent.clear();
+            Space.active = true;
+            Nav.reset();
+            Nav.camX = Nav.camY = Nav.camZ = 0;
+            Nav.marks = twelve();
+            Ships.pilot = null;
+            Navigator nv = new Navigator();
+            Screens.open(nv);
+            nv.size(1280, 720);
+            nv.refresh();
+            String first = nv.m.items.isEmpty() ? "—" : nv.m.items.get(0).key;
+            StringBuilder tabs = new StringBuilder();
+            for (UiModel.Tab t : nv.m.tabs) tabs.append(tabs.length() > 0 ? ", " : "").append(t.label);
+            boolean sorted = true;
+            for (int i = 1; i < nv.m.items.size(); i++)
+                sorted &= Nav.distTo(Nav.find(nv.m.items.get(i - 1).key)) <= Nav.distTo(Nav.find(nv.m.items.get(i).key));
+            boolean offPilot = !nv.m.button(Navigator.B_AUTO).enabled && !nv.m.button(Navigator.B_WARP).enabled;
+            nv.key('\t', 15); // → Планеты
+            nv.refresh();
+            int planets = nv.m.items.size();
+            String psel = nv.selKey;
+            nv.key('\0', 208);
+            String psel2 = nv.selKey;
+            nv.key('\r', 28); // Enter → маршрут к выбранной
+            nv.refresh();
+            boolean routed = psel2 != null && psel2.equals(Nav.navId) && nv.m.items.get(nv.m.indexOf(psel2)).badge != null
+                    && nv.m.button(Navigator.B_ROUTE).label.equals("Снять маршрут");
+            nv.key('\r', 28); // ещё раз → снять
+            boolean unrouted = Nav.navId.isEmpty();
+            // пилот с приводом: варп → NAV + WARP, окно закрыто; автопилот → NAV + автопилот, окно закрыто
+            Pilot pp = new Pilot(5, Ships.kind("corabll"), 0, 50, 0, Quat.id());
+            Ships.pilot = pp;
+            Nav.stats = new double[] {38, 62, 1.1, 400, 200, 4, 40};
+            nv.refresh();
+            boolean onPilot = nv.m.button(Navigator.B_AUTO).enabled && nv.m.button(Navigator.B_WARP).enabled;
+            nv.press(nv.m.button(Navigator.B_WARP));
+            boolean warpClosed = Screens.current == null;
+            Navigator nv2 = new Navigator();
+            Screens.open(nv2);
+            nv2.size(1280, 720);
+            nv2.refresh();
+            nv2.select(nv2.m.indexOf("hub"), true);
+            nv2.refresh();
+            nv2.press(nv2.m.button(Navigator.B_AUTO));
+            boolean autoClosed = Screens.current == null && pp.auto;
+            nv2.key('m', 50);
+            String p3 = all(sent);
+            boolean okNav = nv.m.tabs.size() == 5 && tabs.toString().equals("Все 12, Планеты 10, Станции 1, Корабли 0, Точки 1") && sorted
+                    && first.equals("hub") && offPilot && planets == 10 && psel != null && routed && unrouted && onPilot && warpClosed && autoClosed
+                    && p3.equals("NAV «" + psel2 + "», NAV «», NAV «" + psel2 + "», WARP, NAV «hub»");
+            System.out.println("VERIFY: ui навигатор: вкладки [" + tabs + "], ближайшая " + first + ", по расстоянию " + sorted + ", планет " + planets
+                    + ", Enter — маршрут " + routed + "/снят " + unrouted + ", пешком варп/автопилот недоступны " + offPilot + ", пилоту доступны " + onPilot
+                    + ", варп закрыл окно " + warpClosed + ", автопилот " + autoClosed + "; пакеты: " + p3 + (okNav ? " — верно" : " — НЕВЕРНО"));
+            if (!okNav) fail++;
+            // без точек (Земля)
+            Space.active = false;
+            Nav.marks = java.util.Collections.emptyList();
+            Navigator nv3 = new Navigator();
+            nv3.refresh();
+            boolean earth = nv3.m.items.isEmpty() && nv3.m.empty.equals("Навигация работает в космосе") && nv3.m.tabs.isEmpty();
+            System.out.println("VERIFY: ui навигатор на Земле: «" + nv3.m.empty + "»" + (earth ? " — верно" : " — НЕВЕРНО"));
+            if (!earth) fail++;
+        } catch (Throwable t) {
+            fail++;
+            System.out.println("VERIFY: ui — ошибка: " + t);
+            t.printStackTrace(System.out);
+        } finally {
+            Screens.reset();
+            Screens.headless = false;
+            Screens.sink = null;
+            Nav.sink = null;
+            Ships.pilot = keepP;
+            Space.active = keepSpace;
+            Nav.reset();
+        }
+        return fail;
+    }
+
+    // ---------- картинки ----------
+
+    /** Фон «космос»: градиент, звёзды, планета, солнце. */
+    static void space(int W, int H, long seed) {
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glColor4f(0.02f, 0.03f, 0.06f, 1f);
+        GL11.glVertex2d(0, 0);
+        GL11.glColor4f(0.06f, 0.08f, 0.16f, 1f);
+        GL11.glVertex2d(0, H);
+        GL11.glVertex2d(W, H);
+        GL11.glColor4f(0.02f, 0.03f, 0.06f, 1f);
+        GL11.glVertex2d(W, 0);
+        GL11.glEnd();
+        java.util.Random rnd = new java.util.Random(seed);
+        for (int i = 0; i < 500; i++) {
+            float b = 0.4f + rnd.nextFloat() * 0.6f;
+            int sz = rnd.nextInt(9) == 0 ? 2 : 1;
+            Ui.rect(rnd.nextInt(W), rnd.nextInt(H), sz, sz, (int) (b * 255) << 24 | 0xFFFFFF);
+        }
+        Verify.disc(W * 0.86, H * 0.14, 60, 0x30FFD040);
+        Verify.disc(W * 0.86, H * 0.14, 34, 0xFFFFE6A0);
+        Verify.disc(W * 0.12, H * 0.82, 92, 0x403C8CFF);
+        Verify.disc(W * 0.12, H * 0.82, 82, 0xFF2E7D3A);
+        Verify.disc(W * 0.12 - 18, H * 0.82 - 20, 52, 0xFF3F9C4A);
+    }
+
+    /** Кадр Pbuffer → PNG в папке игры; считает пиксели синего выбранного и фона панели. */
+    static int[] save(int W, int H, String name) throws Exception {
+        java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+        GL11.glReadPixels(0, 0, W, H, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        int blue = 0, panel = 0;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int o = ((H - 1 - y) * W + x) * 4;
+                int rgb = (buf.get(o) & 255) << 16 | (buf.get(o + 1) & 255) << 8 | (buf.get(o + 2) & 255);
+                img.setRGB(x, y, rgb);
+                if (rgb == (Ui.SEL & 0xFFFFFF)) blue++;
+                if (Math.abs((rgb >> 16 & 255) - 0x12) <= 2 && Math.abs((rgb >> 8 & 255) - 0x15) <= 2 && Math.abs((rgb & 255) - 0x1D) <= 2) panel++;
+            }
+        java.io.File out = new java.io.File(net.minecraft.launchwrapper.Launch.minecraftHome, name);
+        javax.imageio.ImageIO.write(img, "png", out);
+        return new int[] {blue, panel};
+    }
+
+    static void frame(int W, int H, Window w, int mx, int my, long seed) {
+        GL11.glViewport(0, 0, W, H);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glLoadIdentity();
+        GL11.glOrtho(0, W, H, 0, -1, 1);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glLoadIdentity();
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_ALPHA_TEST);
+        GL11.glAlphaFunc(GL11.GL_GREATER, 0.1f);
+        space(W, H, seed);
+        Ui.flat();
+        Ui.rect(0, 0, W, H, 0x66060810); // затемнение мира, как в игре
+        w.size(W, H);
+        w.draw(mx, my, 0f);
+    }
+
+    /** Ангар (пример JSON с двумя кораблями) и навигатор (12 точек, выбранная планета с маршрутом) — настоящими шрифтами. */
+    static Boolean shots(ClassLoader lcl, Object resManager) {
+        Pilot keepP = Ships.pilot;
+        boolean keepSpace = Space.active;
+        try {
+            int W = 1280, H = 720;
+            new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 8, 0), null).makeCurrent();
+            Object fr = Verify.newFont(lcl, resManager);
+            Screens.headless = true;
+            Screens.testFont = fr;
+            Screens.sink = new ArrayList<byte[]>();
+            // ангар: наведена кнопка «Убрать в ангар»
+            ServerWindow sw = new ServerWindow(UiModel.parse(hangarJson("ship11", true)));
+            sw.size(W, H);
+            sw.layout();
+            List<int[]> br = sw.buttonRects(fr);
+            int[] hb = br.get(1);
+            int sc = sw.sc;
+            frame(W, H, sw, (hb[0] + 10) * sc, (hb[1] + 6) * sc, 3);
+            int[] a = save(W, H, "ui-hangar-test.png");
+            // навигатор: пилот с приводом, выбрана «Зелёная», по ней маршрут; мышь над строкой «Станция»
+            Space.active = true;
+            Nav.reset();
+            Nav.camX = Nav.camY = Nav.camZ = 0;
+            Nav.marks = twelve();
+            Nav.navId = "planet0";
+            Ships.pilot = new Pilot(5, Ships.kind("corabll"), 0, 50, 0, Quat.id());
+            Nav.stats = new double[] {38, 62, 1.1, 400, 200, 4, 40};
+            Navigator nv = new Navigator();
+            nv.size(W, H);
+            nv.refresh();
+            nv.layout();
+            int hub = nv.m.indexOf("hub");
+            frame(W, H, nv, (nv.lx + 40) * nv.sc, (nv.ly + 3 + hub * (ListWindow.RH + ListWindow.RG) + 8) * nv.sc, 5);
+            boolean selOk = "planet0".equals(nv.selKey) && nv.listOver();
+            int[] b = save(W, H, "ui-navigator-test.png");
+            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk;
+            System.out.println("VERIFY: ui окна нарисованы → game/ui-hangar-test.png (синих " + a[0] + ", подложки " + a[1] + "), game/ui-navigator-test.png (синих "
+                    + b[0] + ", подложки " + b[1] + ", выбрана «" + nv.selKey + "», прокрутка " + nv.listOver() + ")" + (ok ? " — верно" : " — НЕВЕРНО"));
+            return ok;
+        } catch (Throwable t) {
+            Throwable c = t;
+            while (c.getCause() != null) c = c.getCause();
+            System.out.println("VERIFY: ui окна — картинку не сделать: " + c);
+            c.printStackTrace(System.out);
+            return false;
+        } finally {
+            Screens.reset();
+            Screens.headless = false;
+            Screens.testFont = null;
+            Screens.sink = null;
+            Ships.pilot = keepP;
+            Space.active = keepSpace;
+            Nav.reset();
+        }
+    }
+
+    private VerifyUi() {}
+}

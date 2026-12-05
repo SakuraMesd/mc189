@@ -26,6 +26,16 @@ final class Ui {
         return Math.max(1, Math.round(h / 300f));
     }
 
+    /**
+     * Масштаб окон (docs/UI-V1.md §1): как у интерфейса, но не крупнее, чем нужно, чтобы по высоте было не меньше
+     * 340 единиц (на 1080p игра даёт 4 — окно вышло бы 230 единиц и не вместило бы список; берём 3).
+     */
+    static int windowScale(int h) {
+        int sc = scale(h);
+        while (sc > 1 && h / sc < 340) sc--;
+        return sc;
+    }
+
     // ---------- прямоугольники ----------
 
     static void color(int argb) {
@@ -156,6 +166,7 @@ final class Ui {
     }
 
     static int width(Object fr, String s) throws Exception {
+        if (fr == null) return s.length() * 6; // без шрифта (проверки без окна) — оценка
         ensure(fr);
         return (Integer) mWidth.invoke(fr, s);
     }
@@ -179,6 +190,7 @@ final class Ui {
     }
 
     static int headerWidth(Object fr, String s) throws Exception {
+        if (fr == null) return Math.max(0, s.length() * 6 - 1);
         ensure(fr);
         String u = s.toUpperCase(java.util.Locale.ROOT);
         int w = 0;
@@ -217,6 +229,143 @@ final class Ui {
             if (line.length() > 0 || para.isEmpty()) out.add(line.toString());
         }
         return out;
+    }
+
+    // ---------- элементы окон (docs/UI-V1.md §1) ----------
+
+    /** Стили кнопок. */
+    static final int B_NORMAL = 0, B_PRIMARY = 1, B_DANGER = 2, B_OFF = 3;
+    static final int DANGER = 0xFFC0392B, DANGER_EDGE = 0xFFE05A4C, DANGER_SHADE = 0xFF8E2A20;
+    static final int HOVER = 0xFF2C3346, HOVER_EDGE = 0xFF4A5470;
+    static final int WELL = 0xFF12151D;
+    static final int ROUTE = 0xFFD060;
+
+    static int style(String s) {
+        if ("primary".equals(s)) return B_PRIMARY;
+        if ("danger".equals(s)) return B_DANGER;
+        return B_NORMAL;
+    }
+
+    /** Кнопка/вкладка стилем st с наведением; рамка 1 px со срезанными углами, кромка сверху/слева, тень снизу. */
+    static void button(int x, int y, int w, int h, int st, boolean hover) {
+        int bg, edge, shade;
+        if (st == B_PRIMARY) {
+            bg = hover ? 0xFF5C7CFF : SEL;
+            edge = SEL_EDGE;
+            shade = SEL_SHADE;
+        } else if (st == B_DANGER) {
+            bg = hover ? 0xFFD44A3B : DANGER;
+            edge = DANGER_EDGE;
+            shade = DANGER_SHADE;
+        } else if (st == B_OFF) {
+            bg = 0xFF1C202B;
+            edge = 0xFF262B39;
+            shade = 0xFF161A22;
+        } else {
+            bg = hover ? HOVER : SUB;
+            edge = hover ? HOVER_EDGE : EDGE;
+            shade = SHADE;
+        }
+        border(x, y, w, h, 1, OUT);
+        rect(x + 1, y + 1, w - 2, h - 2, bg);
+        rect(x + 1, y + 1, w - 2, 1, edge);
+        rect(x + 1, y + 2, 1, h - 3, edge);
+        rect(x + 2, y + h - 2, w - 3, 1, shade);
+    }
+
+    /** Цвет текста кнопки по стилю. */
+    static int buttonText(int st) {
+        return st == B_OFF ? OFF : st == B_NORMAL ? 0xD5DAE6 : TEXT;
+    }
+
+    /** Углублённая подложка (список, подробности): тёмный фон, тёмная рамка, тень сверху/слева, кромка снизу. */
+    static void well(int x, int y, int w, int h) {
+        border(x, y, w, h, 1, OUT);
+        rect(x + 1, y + 1, w - 2, h - 2, WELL);
+        rect(x + 1, y + 1, w - 2, 1, 0xFF0D1016);
+        rect(x + 2, y + h - 2, w - 3, 1, 0xFF1B2029);
+    }
+
+    /** Полоса прокрутки: дорожка и ползунок (доля видимого vis/total, сдвиг off). */
+    static void scrollbar(int x, int y, int w, int h, double off, double vis, double total, boolean hover) {
+        rect(x, y, w, h, 0xFF0B0D12);
+        if (total <= vis || total <= 0) return;
+        int th = Math.max(10, (int) Math.round(h * vis / total));
+        int ty = y + (int) Math.round((h - th) * Math.max(0, Math.min(1, off / (total - vis))));
+        rect(x, ty, w, th, hover ? 0xFF6F8BFF : 0xFF4A5470);
+        rect(x, ty, w, 1, hover ? 0xFF9FB4FF : 0xFF5E6A8A);
+    }
+
+    /** Строка «ключ — значение»: ключ слева второстепенным цветом, значение справа. */
+    static void kv(Object fr, String k, String v, int x, int y, int w, int vc) throws Exception {
+        text(fr, k, x, y, DIM);
+        text(fr, v, x + w - width(fr, v), y, vc);
+    }
+
+    /** Обрезать строку под ширину с «…». */
+    static String fit(Object fr, String s, int maxW) throws Exception {
+        if (s == null) return "";
+        if (width(fr, s) <= maxW) return s;
+        String t = s;
+        while (t.length() > 0 && width(fr, t + "…") > maxW) t = t.substring(0, t.length() - 1);
+        return t + "…";
+    }
+
+    /** Заголовок с обрезкой под ширину. */
+    static String fitHeader(Object fr, String s, int maxW) throws Exception {
+        if (s == null) return "";
+        if (headerWidth(fr, s) <= maxW) return s;
+        String t = s;
+        while (t.length() > 0 && headerWidth(fr, t + "…") > maxW) t = t.substring(0, t.length() - 1);
+        return t + "…";
+    }
+
+    /** Цвет «#RRGGBB» → RGB; не разобрался — def. */
+    static int parseColor(String s, int def) {
+        if (s == null) return def;
+        String t = s.startsWith("#") ? s.substring(1) : s;
+        if (t.length() != 6) return def;
+        try {
+            return Integer.parseInt(t, 16);
+        } catch (NumberFormatException e) {
+            return def;
+        }
+    }
+
+    // ---------- значки окон 8×8 ----------
+
+    static final String[] ICON_SHIP = {
+            "...##...", "..####..", "..#..#..", ".######.", "########", "##.##.##", "#..##..#", "...##..."};
+    static final String[] ICON_STAR = {
+            "#..##..#", ".#....#.", "..####..", "#.####.#", "#.####.#", "..####..", ".#....#.", "#..##..#"};
+    static final String[] ICON_PLANET = {
+            "..####..", ".#..###.", "#.######", "########", "########", "########", ".######.", "..####.."};
+    static final String[] ICON_STATION = {
+            "...##...", ".######.", ".#....#.", "###..###", "###..###", ".#....#.", ".######.", "...##..."};
+    static final String[] ICON_POINT = {
+            "...##...", "..####..", ".##..##.", "##....##", "##....##", ".##..##.", "..####..", "...##..."};
+    static final String[] ICON_MODULE = {
+            ".#.##.#.", "########", ".#....#.", "##.##.##", "##.##.##", ".#....#.", "########", ".#.##.#."};
+    static final String[] ICON_HANGAR = {
+            "...##...", ".######.", "########", "#......#", "#.####.#", "#......#", "#.####.#", "#......#"};
+
+    /** Значок по имени из JSON окна; неизвестный — точка. */
+    static String[] iconByName(String n) {
+        if (n == null) return ICON_POINT;
+        switch (n) {
+            case "ship": return ICON_SHIP;
+            case "star": case "sun": return ICON_STAR;
+            case "planet": return ICON_PLANET;
+            case "station": return ICON_STATION;
+            case "module": return ICON_MODULE;
+            case "hangar": return ICON_HANGAR;
+            case "route": return ICON_ROUTE;
+            case "info": return ICON_INFO;
+            case "warp": return ICON_WARP;
+            case "auto": return ICON_AUTO;
+            case "close": return ICON_CLOSE;
+            default: return ICON_POINT;
+        }
     }
 
     // ---------- список с выбором колесом ----------

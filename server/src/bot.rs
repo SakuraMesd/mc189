@@ -1424,6 +1424,120 @@ async fn main() -> Result<()> {
         println!("21) корабли v2 + навигация v2: ангар, вызов, STATS/STATUS, урон, щит, бой, NAV, мини-варп к planet0 и по носу, /point, уничтожение — ок");
     }
 
+    // 22. окна интерфейса v1 (docs/UI-V1.md §5, BotW): OPEN "hangar" → SHOW с кораблём бота; SELECT → подробности;
+    //     BUTTON call → корабль в мире (SHOW корабля + обновлённое окно); BUTTON store → в ангаре; /nav без аргументов →
+    //     MC189|Ui NATIVE "navigator"; /ship без аргументов → снова ангар; CLOSED. Корабль убирается в конце (и при сбое).
+    {
+        /// MC189|Ui с одной из операций ops → (операция, строка после неё).
+        async fn ui_msg(b: &mut Bot, st: &mut Stats, ops: &[u8]) -> Result<(u8, String)> {
+            loop {
+                let d = wait_payload(b, st, "MC189|Ui").await?;
+                if !d.is_empty() && ops.contains(&d[0]) {
+                    let s = Reader::new(&d[1..]).string(30000)?;
+                    return Ok((d[0], s));
+                }
+            }
+        }
+        /// Следующий SHOW окна, для которого check вернул true (JSON разобран).
+        async fn ui_show_until(b: &mut Bot, st: &mut Stats, check: impl Fn(&serde_json::Value) -> bool) -> Result<serde_json::Value> {
+            loop {
+                let (_, s) = ui_msg(b, st, &[1]).await?;
+                if s.len() > 30000 {
+                    bail!("JSON окна длиннее 30000 байт: {}", s.len());
+                }
+                let v: serde_json::Value = serde_json::from_str(&s).with_context(|| format!("JSON окна: {s}"))?;
+                if check(&v) {
+                    return Ok(v);
+                }
+            }
+        }
+        fn uic(op: u8, parts: &[&str]) -> Vec<u8> {
+            let mut b = Buf::packet(0x17);
+            b.string("MC189|UiC").u8(op);
+            for p in parts {
+                b.string(p);
+            }
+            b.take()
+        }
+        fn item<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            v["items"].as_array()?.iter().find(|i| i["key"] == key)
+        }
+        fn button(v: &serde_json::Value, id: &str) -> Option<bool> {
+            v["buttons"].as_array()?.iter().find(|b| b["id"] == id)?["enabled"].as_bool()
+        }
+        let mut w = Bot::login(&addr, "BotW").await?;
+        let mut sw = Stats::default();
+        let pl = w.wait_for(0x08, &mut sw).await?;
+        let mut r = Reader::new(&pl);
+        let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+        w.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+        w.send(Buf::packet(0x01).string("/ship give BotW").take()).await?;
+        let t = chat_until(&mut w, &mut sw, "выдан корабль").await?;
+        let sid: i32 = match t.find("id ") {
+            Some(i) => t[i + 3..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse()?,
+            None => bail!("ответ /ship give без id: {t}"),
+        };
+        let key = format!("ship{sid}");
+        let r22 = async {
+            w.send(uic(1, &["hangar"])).await?;
+            let v = ui_show_until(&mut w, &mut sw, |v| v["id"] == "hangar").await.context("SHOW ангара после OPEN")?;
+            let it = item(&v, &key).with_context(|| format!("в ангаре нет {key}: {v}"))?;
+            if v["type"] != "list" || v["title"] != "АНГАР" || it["sub"] != "В ангаре" || it["right"] != "100%" || it["icon"] != "ship" {
+                bail!("окно ангара не то: {v}");
+            }
+            println!("22) OPEN hangar → SHOW «{}», {}: {} · {} · {}", v["title"].as_str().unwrap_or(""), key, it["title"], it["sub"], it["right"]);
+            w.send(uic(2, &["hangar", &key])).await?;
+            let v = ui_show_until(&mut w, &mut sw, |v| v["selected"] == key.as_str() && v["detail"].is_object()).await.context("SHOW после SELECT")?;
+            let det = &v["detail"];
+            if det["bars"][0]["max"] != 400.0 || det["bars"][1]["value"] != 100.0 || det["slots"][0]["value"] != "Двигатель I" {
+                bail!("подробности корабля не те: {det}");
+            }
+            if button(&v, "call") != Some(true) || button(&v, "store") != Some(false) {
+                bail!("кнопки в ангаре: вызвать {:?}, убрать {:?} — ждали да/нет", button(&v, "call"), button(&v, "store"));
+            }
+            println!("   SELECT → подробности «{}» ({}), корпус {}/{}, щит {}/{}, кнопки: вызвать да, убрать нет", det["title"].as_str().unwrap_or(""),
+                det["subtitle"].as_str().unwrap_or(""), det["bars"][0]["value"], det["bars"][0]["max"], det["bars"][1]["value"], det["bars"][1]["max"]);
+            w.send(uic(3, &["hangar", "call", &key])).await?;
+            let seen = ship_of(&mut w, &mut sw, 1, sid).await.context("SHOW корабля после кнопки «Вызвать»")?;
+            let v = ui_show_until(&mut w, &mut sw, |v| item(v, &key).is_some_and(|i| i["sub"].as_str().is_some_and(|s| s.starts_with("В мире"))))
+                .await
+                .context("обновлённое окно после «Вызвать»")?;
+            if button(&v, "store") != Some(true) {
+                bail!("корабль в мире, а «Убрать в ангар» недоступна: {v}");
+            }
+            println!("   BUTTON call → корабль {sid} в мире ({:.1} {:.1} {:.1}), окно: {}", seen.pos[0], seen.pos[1], seen.pos[2], item(&v, &key).unwrap()["sub"]);
+            w.send(uic(3, &["hangar", "store", &key])).await?;
+            ship_of(&mut w, &mut sw, 2, sid).await.context("HIDE после кнопки «Убрать в ангар»")?;
+            ui_show_until(&mut w, &mut sw, |v| item(v, &key).is_some_and(|i| i["sub"] == "В ангаре")).await.context("окно после «Убрать в ангар»")?;
+            println!("   BUTTON store → HIDE, окно: В ангаре");
+            w.send(Buf::packet(0x01).string("/nav").take()).await?;
+            let (_, id) = ui_msg(&mut w, &mut sw, &[3]).await.context("NATIVE после /nav")?;
+            if id != "navigator" {
+                bail!("/nav → NATIVE {id:?}, ждали navigator");
+            }
+            println!("   /nav → MC189|Ui NATIVE \"{id}\"");
+            w.send(Buf::packet(0x01).string("/ship").take()).await?;
+            ui_show_until(&mut w, &mut sw, |v| v["id"] == "hangar" && v["selected"] == key.as_str()).await.context("SHOW после /ship")?;
+            println!("   /ship → ангар (выбор {key} сохранён)");
+            w.send(uic(4, &["hangar"])).await?;
+            Ok::<(), anyhow::Error>(())
+        }
+        .await;
+        w.send(Buf::packet(0x01).string(&format!("/ship remove {sid}")).take()).await?;
+        if r22.is_ok() {
+            chat_until(&mut w, &mut sw, &format!("Корабль {sid} убран")).await?;
+            // окно закрыто (CLOSED) — тикер больше не шлёт SHOW
+            let quiet = tokio::time::timeout(Duration::from_millis(1600), wait_payload(&mut w, &mut sw, "MC189|Ui")).await;
+            if quiet.is_ok() {
+                bail!("после CLOSED пришло MC189|Ui");
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        r22?;
+        println!("22) окна v1: ангар (OPEN, SELECT, «Вызвать», «Убрать в ангар», /ship), /nav → навигатор, CLOSED — ок");
+    }
+
     println!("ВСЁ ОК");
     Ok(())
 }

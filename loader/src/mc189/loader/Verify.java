@@ -173,6 +173,8 @@ final class Verify {
         fail += shipsV2();
         fail += navV2();
         if (navShotOk == Boolean.FALSE) fail++;
+        fail += VerifyUi.run(lcl);
+        if (VerifyUi.shotOk == Boolean.FALSE) fail++;
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
@@ -271,6 +273,7 @@ final class Verify {
             fontShot(lcl, res);
             shipShot();
             navShotOk = navShot(lcl, res);
+            VerifyUi.shotOk = VerifyUi.shots(lcl, res);
             return ok == all ? 0 : 1;
         } catch (Throwable t) {
             Throwable c = t;

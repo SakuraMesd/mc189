@@ -152,6 +152,7 @@ public final class Ships {
         ships.clear();
         pilot = null;
         Nav.reset();
+        Screens.reset();
     }
 
     // ---------- сообщения сервера (главный поток) ----------
@@ -388,6 +389,7 @@ public final class Ships {
 
     /** Вшито в начало EntityPlayerSP.onUpdate: true — обновление игры пропустить. */
     public static boolean playerTick(Object player) {
+        Screens.tick(); // M — навигатор, H — ангар (docs/UI-V1.md)
         if (Nav.menu != null || Nav.swallowL || Nav.swallowR) Nav.tick(); // меню навигации: окна, отпущенные кнопки
         Pilot p = pilot;
         if (p == null) return false;

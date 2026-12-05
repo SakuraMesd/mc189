@@ -198,6 +198,8 @@ public final class Tall {
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
             } else if (ch.equals("MC189|Ship")) {
                 Ships.onPayload(d);
+            } else if (ch.equals("MC189|Ui")) {
+                Screens.onPayload(d);
             } else if (ch.equals("MC189|Skin")) {
                 Skins.onSkin(d);
             } else if (ch.equals("MC189|Win")) {

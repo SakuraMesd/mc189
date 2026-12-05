@@ -637,37 +637,52 @@ final class Nav {
             return;
         }
         closeMenu();
-        if (i == I_ROUTE) {
-            if (m.id.equals(navId)) {
-                navId = "";
-                send(navPacket(""));
-                say("Маршрут снят", Ui.DIM);
-            } else {
-                navId = m.id; // сервер подтвердит NAV-ом
-                send(navPacket(m.id));
-                say("Маршрут: " + m.name, Ui.ACCENT);
-            }
-        } else if (i == I_WARP) {
-            if (chargeNs != 0) {
-                say("Варп уже заряжается (J — отмена)", 0xFFD060);
-                return;
-            }
-            if (!m.id.equals(navId)) {
-                navId = m.id;
-                send(navPacket(m.id));
-            }
-            send(new byte[] {4});
-            say("Варп в сторону: " + m.name, 0x9FE8FF);
-        } else if (i == I_AUTO) {
-            Pilot p = Ships.pilot;
-            if (p == null) return;
-            if (!m.id.equals(navId)) {
-                navId = m.id;
-                send(navPacket(m.id));
-            }
-            p.auto = true;
-            say("Автопилот: " + m.name, 0x60FF60);
+        if (i == I_ROUTE) toggleRoute(m);
+        else if (i == I_WARP) warpTo(m);
+        else if (i == I_AUTO) autoTo(m);
+    }
+
+    // ---------- действия с точкой (меню ПКМ и навигатор, docs/UI-V1.md §4) ----------
+
+    /** Проложить маршрут к точке или снять его, если она уже выбрана (NAV id / NAV ""). */
+    static void toggleRoute(Mark m) {
+        if (m.id.equals(navId)) {
+            navId = "";
+            send(navPacket(""));
+            say("Маршрут снят", Ui.DIM);
+        } else {
+            navId = m.id; // сервер подтвердит NAV-ом
+            send(navPacket(m.id));
+            say("Маршрут: " + m.name, Ui.ACCENT);
         }
+    }
+
+    /** Варп в сторону точки (пилоту с приводом): NAV id, если не выбрана, + WARP. false — не начали. */
+    static boolean warpTo(Mark m) {
+        if (chargeNs != 0) {
+            say("Варп уже заряжается (J — отмена)", 0xFFD060);
+            return false;
+        }
+        if (!m.id.equals(navId)) {
+            navId = m.id;
+            send(navPacket(m.id));
+        }
+        send(new byte[] {4});
+        say("Варп в сторону: " + m.name, 0x9FE8FF);
+        return true;
+    }
+
+    /** Автопилот к точке (пилоту): NAV id, если не выбрана, + автопилот. false — не пилот. */
+    static boolean autoTo(Mark m) {
+        Pilot p = Ships.pilot;
+        if (p == null) return false;
+        if (!m.id.equals(navId)) {
+            navId = m.id;
+            send(navPacket(m.id));
+        }
+        p.auto = true;
+        say("Автопилот: " + m.name, 0x60FF60);
+        return true;
     }
 
     /** ЛКМ (из Ships.leftClick): при открытом меню — выполнить пункт; true — клик съеден. */

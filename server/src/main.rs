@@ -18,6 +18,7 @@ mod shipmods;
 mod ships;
 mod space;
 mod survival;
+mod ui;
 mod world;
 
 use anyhow::{bail, Context, Result};
@@ -322,6 +323,7 @@ async fn main() -> Result<()> {
         drops: Mutex::new(HashMap::new()),
     });
     ships::spawn_ticker(sh.clone());
+    ui::spawn_ticker(sh.clone()); // окна интерфейса: обновление открытого ангара раз в секунду
     let _ = navpoints::points(); // navpoints.json: прочитать или создать из меток v2
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
     println!("mc189-server: слушаю {addr}, мир в {dir}");
@@ -1017,6 +1019,7 @@ impl Conn {
             st.pending_tp.remove(&self.eid);
             st.nav.remove(&self.eid);
         }
+        ui::gone(self.eid);
         let gone = self.sh.players.lock().unwrap().remove(&self.eid);
         if let Some(p) = gone.as_ref().filter(|p| !is_test_bot(&p.name)) {
             accounts::save_profile(&p.name, &profile_of(p));
@@ -1659,6 +1662,7 @@ impl Conn {
         match first {
             "ship" => self.ship_command(&args[1..]),
             "nav" => self.nav_command(&args[1..]),
+            "hangar" => self.ui_open("hangar"),
             "point" => self.point_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
@@ -1680,7 +1684,7 @@ impl Conn {
                 }
             }
             "help" => {
-                let mut cmds = vec!["/spawn", "/list", "/ship call|store|info|list", "/nav"];
+                let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav"];
                 for (p, c) in [("world", "/space"), ("earth", "/earth"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
@@ -1969,6 +1973,7 @@ impl Conn {
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
                     "MC189|ShipC" => self.on_ship_packet(r.rest())?,
+                    "MC189|UiC" => self.on_ui_packet(r.rest())?,
                     "MC189|Ack" => {
                         let w = r.i32()?;
                         if self.pending_y.is_none() {

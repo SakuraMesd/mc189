@@ -787,11 +787,12 @@ fn exit_spot(w: &World, s: &Ship) -> (f64, f64, f64) {
     (s.pos[0] + right[0] * side, s.pos[1] - h[1], s.pos[2] + right[2] * side)
 }
 
-/// Право на подкоманду /ship (проверяет main.rs): вызов, уборка, свои корабли — всем;
+/// Право на подкоманду /ship (проверяет main.rs): ангар, вызов, уборка, свои корабли — всем;
 /// spawn/remove/tp — «ship»; урон, модули, выдача, список всех — «ship.admin».
 pub fn ship_perm(args: &[&str]) -> Option<&'static str> {
     match args.first().copied().unwrap_or("") {
-        "call" | "store" | "info" => None,
+        // без аргументов — окно «Ангар» (docs/UI-V1.md §3)
+        "" | "call" | "store" | "info" => None,
         "list" if args.get(1).copied() != Some("all") => None,
         "list" | "hurt" | "fit" | "give" => Some("ship.admin"),
         _ => Some("ship"),
@@ -1185,24 +1186,11 @@ impl Conn {
         }
     }
 
-    /// /nav [цель] — без аргумента список меток.
+    /// /nav [цель] — без аргумента окно навигатора у клиента (MC189|Ui NATIVE "navigator", docs/UI-V1.md §4);
+    /// список в чат больше не пишется.
     pub fn nav_command(&mut self, args: &[&str]) {
         if args.is_empty() {
-            let (marks, cur) = {
-                let st = self.sh.ships.lock().unwrap();
-                (marks_for(&st, &self.name, self.wid), st.nav.get(&self.eid).cloned().unwrap_or_default())
-            };
-            if marks.is_empty() {
-                return self.msg("§7Меток нет (навигация — только в космосе)");
-            }
-            let (x, y, z) = self.cur_pos();
-            self.msg("§7Цели (/nav <номер|id|название>, /nav - — снять):");
-            for (i, m) in marks.iter().enumerate() {
-                let d = ((m.pos[0] - x).powi(2) + (m.pos[1] - y).powi(2) + (m.pos[2] - z).powi(2)).sqrt();
-                let sel = if m.id == cur { "§e" } else { "§7" };
-                self.msg(&format!("{sel}{} {} ({}) — {}", i + 1, m.name, m.id, fmt_dist(d, self.wid)));
-            }
-            return;
+            return self.send(crate::ui::native_msg("navigator"));
         }
         self.set_nav(&args.join(" "), true);
     }
@@ -1517,6 +1505,7 @@ impl Conn {
     pub fn ship_command(&mut self, args: &[&str]) {
         let names: Vec<&str> = kinds().iter().map(|k| k.name.as_str()).collect();
         match args.first().copied().unwrap_or("") {
+            "" => self.ui_open("hangar"),
             "spawn" => {
                 let Some(k) = args.get(1).and_then(|n| kind_index(n)) else {
                     return self.msg(&format!("§c/ship spawn <вид>: {}", names.join(", ")));
@@ -1849,7 +1838,7 @@ impl Conn {
                 self.teleport_world(x, y, z, 0.0, 0.0);
             }
             _ => {
-                self.msg("§c/ship call [id] | store [id] | info [id] | list");
+                self.msg("§c/ship — ангар; /ship call [id] | store [id] | info [id] | list");
                 if self.can("ship") {
                     self.msg(&format!("§c/ship spawn <вид> | remove [id] | tp <id>; виды: {}", names.join(", ")));
                 }
@@ -1858,6 +1847,142 @@ impl Conn {
                 }
             }
         }
+    }
+}
+
+// ---- окно «Ангар» (docs/UI-V1.md §3; протокол окон — ui.rs) ----
+
+/// Кто смотрит ангар: ник, eid, мир и место.
+pub struct Viewer {
+    pub name: String,
+    pub eid: i32,
+    pub wid: usize,
+    pub pos: [f64; 3],
+}
+
+fn world_title(wid: usize) -> &'static str {
+    if wid == SPACE { "Космос" } else { "Земля" }
+}
+
+/// Первая буква заглавная («двигатель» → «Двигатель»).
+fn cap_first(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// Состояние корабля для строки списка: «В мире · 420 км» / «В ангаре» / «Уничтожен · ещё N с» / «Летит: ник».
+fn hangar_state(s: &Ship, me: &Viewer, pilots: &HashMap<i32, String>) -> String {
+    match s.state {
+        State::World => match s.pilot {
+            Some(p) => format!("Летит: {}", pilots.get(&p).map_or("?", |n| n.as_str())),
+            None if s.wid == me.wid => format!("В мире · {}", fmt_dist(dot(sub(s.pos, me.pos), sub(s.pos, me.pos)).sqrt(), me.wid)),
+            None => format!("В мире · {}", world_title(s.wid)),
+        },
+        State::Hangar => "В ангаре".into(),
+        State::Destroyed => match (s.destroyed_at + RESPAWN_SECS).saturating_sub(unix_now()) {
+            0 => "Уничтожен · можно вызвать".into(),
+            left => format!("Уничтожен · ещё {left} с"),
+        },
+    }
+}
+
+/// Можно ли вызвать (те же правила, что у /ship call): сам не пилот, никто не летит, восстановление прошло.
+fn can_call(s: &Ship, i_pilot: bool) -> bool {
+    !i_pilot && s.pilot.is_none() && (s.state != State::Destroyed || s.destroyed_at + RESPAWN_SECS <= unix_now())
+}
+
+/// JSON окна «Ангар» для игрока me: свои корабли (оператору тоже только свои), выбранный — selected
+/// (нет в списке — первый). pilots — eid → ник (для «Летит: ник»).
+pub fn hangar_window(st: &Ships, me: &Viewer, selected: &str, pilots: &HashMap<i32, String>) -> Value {
+    let mine: Vec<&Ship> = st.list.iter().filter(|s| s.owned_by(&me.name)).collect();
+    let i_pilot = st.list.iter().any(|s| s.pilot == Some(me.eid));
+    let items: Vec<Value> = mine
+        .iter()
+        .map(|s| {
+            let sts = s.stats();
+            let pct = if sts.hull_max > 0.0 { (s.hull.max(0.0) / sts.hull_max * 100.0).round() } else { 0.0 };
+            let color = match s.state {
+                State::World if s.pilot.is_some() => "#FFD060",
+                State::World => "#9FB4FF",
+                State::Hangar => "#FFFFFF",
+                State::Destroyed => "#E04848",
+            };
+            json!({"key": format!("ship{}", s.id), "icon": "ship", "title": format!("Корабль {}", s.id),
+                "sub": hangar_state(s, me, pilots), "right": format!("{pct:.0}%"), "color": color, "dim": s.state == State::Destroyed})
+        })
+        .collect();
+    let sel = mine.iter().find(|s| format!("ship{}", s.id) == selected).or(mine.first()).copied();
+    let mut v = json!({
+        "id": "hangar", "type": "list", "title": "АНГАР", "subtitle": format!("Кораблей: {}", mine.len()),
+        "items": items,
+        "selected": sel.map_or(String::new(), |s| format!("ship{}", s.id)),
+        "empty": "Кораблей нет. Стартовый корабль выдаётся при первом входе",
+        "hint": "H — ангар · ↑/↓ — выбор · Enter — вызвать · Esc — закрыть",
+    });
+    let close = json!({"id": "close", "label": "Закрыть", "style": "normal", "enabled": true});
+    let Some(s) = sel else {
+        v["buttons"] = json!([close]);
+        return v;
+    };
+    let h = hull_of(s.kind);
+    let sts = s.stats();
+    let unit = speed_unit(me.wid);
+    let mut rows = vec![json!(["Состояние", hangar_state(s, me, pilots)])];
+    if s.state == State::World {
+        rows.push(json!(["Место", format!("{} · {:.0} {:.0} {:.0}", world_title(s.wid), s.pos[0], s.pos[1], s.pos[2])]));
+    }
+    rows.push(json!(["Скорость", format!("{} {unit} · форсаж {}", sts.speed, sts.boost)]));
+    rows.push(json!(["Поворот", format!("×{:.1}", sts.turn_mul)]));
+    let warp = if sts.warp_charge <= 0.0 {
+        "нет привода".to_string()
+    } else if s.warp_left() > 0.0 {
+        format!("перезарядка, ещё {:.0} с", s.warp_left().ceil())
+    } else {
+        format!("зарядка {} с · перезарядка {} с", sts.warp_charge, sts.warp_cooldown)
+    };
+    rows.push(json!(["Варп", warp]));
+    let slots: Vec<Value> = h
+        .slots
+        .iter()
+        .enumerate()
+        .map(|(i, slot)| match s.mods.get(i).and_then(|m| m.as_deref()).and_then(shipmods::get) {
+            Some(m) => json!({"label": cap_first(slot.title()), "value": m.title, "dim": false}),
+            None => json!({"label": cap_first(slot.title()), "value": "— пусто —", "dim": true}),
+        })
+        .collect();
+    let in_world = s.state == State::World;
+    v["detail"] = json!({
+        "title": kinds()[s.kind].title, "subtitle": format!("{} · {}", h.class, h.role),
+        "rows": rows,
+        "bars": [
+            {"label": "Корпус", "value": s.hull.max(0.0).round(), "max": sts.hull_max, "color": "#E04848"},
+            {"label": "Щит", "value": s.shield.max(0.0).round(), "max": sts.shield_max, "color": "#48A8E8"},
+        ],
+        "slots": slots,
+    });
+    if s.in_combat() {
+        v["detail"]["text"] = json!("В бою: варп недоступен");
+    }
+    v["buttons"] = json!([
+        {"id": "call", "label": "Вызвать", "style": "primary", "enabled": can_call(s, i_pilot)},
+        {"id": "store", "label": "Убрать в ангар", "style": "normal", "enabled": in_world && s.pilot.is_none()},
+        // метки кораблей есть только в мире космоса — маршрут к кораблю, стоящему в том же мире
+        {"id": "route", "label": "Маршрут к кораблю", "style": "normal", "enabled": in_world && s.wid == me.wid && me.wid == SPACE},
+        close,
+    ]);
+    v
+}
+
+impl Shared {
+    /// Окно «Ангар» игрока eid (None — игрока нет).
+    pub fn hangar_json(&self, eid: i32, selected: &str) -> Option<Value> {
+        let (me, pilots) = {
+            let ps = self.players.lock().unwrap();
+            let p = ps.get(&eid)?;
+            let me = Viewer { name: p.name.clone(), eid, wid: p.wid, pos: [p.x, p.y, p.z] };
+            (me, ps.iter().map(|(e, p)| (*e, p.name.clone())).collect::<HashMap<i32, String>>())
+        };
+        Some(hangar_window(&self.ships.lock().unwrap(), &me, selected, &pilots))
     }
 }
 
@@ -2023,6 +2148,7 @@ mod tests {
         // запись заканчивается описанием: последняя запись (hub) — строка описания в самом конце пакета
         assert!(msg.ends_with("Станция-хаб: торговля, верфь, обучение.".as_bytes()));
         assert_eq!(ship_perm(&["call"]), None);
+        assert_eq!(ship_perm(&[]), None);
         assert_eq!(ship_perm(&["list"]), None);
         assert_eq!(ship_perm(&["list", "all"]), Some("ship.admin"));
         assert_eq!(ship_perm(&["hurt", "5"]), Some("ship.admin"));
@@ -2047,5 +2173,86 @@ mod tests {
         let st2 = Ships::load(vec![dir.clone()]);
         assert_eq!(st2.get(3).unwrap().mods, s.mods);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Окно «Ангар»: строки, подробности, кнопки доступны/недоступны по состоянию (docs/UI-V1.md §3, §5).
+    #[test]
+    fn hangar_json() {
+        let mut st = Ships { list: Vec::new(), next: 1, dirs: Vec::new(), pending_tp: HashMap::new(), nav: HashMap::new(), last_save: Instant::now(), dirty: false };
+        let k = kind_index("corabll").unwrap();
+        let bob = Some("bob".to_string());
+        let q = [0.0, 0.0, 0.0, 1.0];
+        st.list.push(Ship::new(1, k, SPACE, [0.0; 3], q, bob.clone(), State::Hangar));
+        let mut w = Ship::new(2, k, SPACE, [300.0, 0.0, 400.0], q, bob.clone(), State::World);
+        w.hull = 350.0;
+        st.list.push(w);
+        let mut d = Ship::new(3, k, SPACE, [0.0; 3], q, bob.clone(), State::Destroyed);
+        d.destroyed_at = unix_now();
+        d.hull = 0.0;
+        st.list.push(d);
+        st.list.push(Ship::new(4, k, SPACE, [0.0; 3], q, Some("other".into()), State::World));
+        let mut f = Ship::new(5, k, SPACE, [0.0; 3], q, bob.clone(), State::World);
+        f.pilot = Some(77);
+        st.list.push(f);
+        let pilots: HashMap<i32, String> = [(77, "Pilot".to_string()), (10, "Bob".to_string())].into_iter().collect();
+        let me = Viewer { name: "Bob".into(), eid: 10, wid: SPACE, pos: [0.0; 3] };
+        let btn = |v: &Value, id: &str| v["buttons"].as_array().unwrap().iter().find(|b| b["id"] == id).map(|b| b["enabled"].as_bool().unwrap());
+
+        let v = hangar_window(&st, &me, "", &pilots);
+        assert_eq!((v["id"].as_str(), v["type"].as_str(), v["title"].as_str()), (Some("hangar"), Some("list"), Some("АНГАР")));
+        let items = v["items"].as_array().unwrap();
+        assert_eq!(items.len(), 4, "чужой корабль 4 не в списке");
+        assert_eq!(v["subtitle"], "Кораблей: 4");
+        let sub = |key: &str| items.iter().find(|i| i["key"] == key).unwrap()["sub"].as_str().unwrap().to_string();
+        assert_eq!(sub("ship1"), "В ангаре");
+        assert_eq!(sub("ship2"), "В мире · 500 км");
+        assert!(sub("ship3").starts_with("Уничтожен · ещё "), "{}", sub("ship3"));
+        assert_eq!(sub("ship5"), "Летит: Pilot");
+        assert_eq!(items[1]["right"], "88%");
+        assert_eq!(items[2]["dim"], true);
+        assert_eq!(items[0]["icon"], "ship");
+        assert!(serde_json::to_string(&v).unwrap().len() <= 30000);
+        // ничего не выбрано — первый; подробности
+        assert_eq!(v["selected"], "ship1");
+        let det = &v["detail"];
+        assert_eq!(det["title"].as_str(), Some(kinds()[k].title.as_str()));
+        assert_eq!(det["subtitle"], "корвет · боевой");
+        assert_eq!(det["rows"][0], json!(["Состояние", "В ангаре"]));
+        assert_eq!(det["rows"][1], json!(["Скорость", "30 км/с · форсаж 50"]));
+        assert_eq!(det["bars"][0]["max"], 400.0);
+        assert_eq!(det["bars"][1]["value"], 100.0);
+        assert_eq!(det["slots"][0], json!({"label": "Двигатель", "value": "Двигатель I", "dim": false}));
+        assert_eq!(det["slots"][4]["dim"], true);
+        assert_eq!((btn(&v, "call"), btn(&v, "store"), btn(&v, "route"), btn(&v, "close")), (Some(true), Some(false), Some(false), Some(true)));
+        // в мире: убрать и маршрут доступны, место — в строках
+        let v = hangar_window(&st, &me, "ship2", &pilots);
+        assert_eq!(v["selected"], "ship2");
+        assert_eq!(v["detail"]["rows"][1], json!(["Место", "Космос · 300 0 400"]));
+        assert_eq!((btn(&v, "call"), btn(&v, "store"), btn(&v, "route")), (Some(true), Some(true), Some(true)));
+        // на Земле маршрута к кораблю в космосе нет (метки кораблей — только в космосе)
+        let earth = Viewer { name: "bob".into(), eid: 10, wid: crate::EARTH, pos: [0.0; 3] };
+        let v = hangar_window(&st, &earth, "ship2", &pilots);
+        assert_eq!((btn(&v, "store"), btn(&v, "route")), (Some(true), Some(false)));
+        assert_eq!(v["items"][1]["sub"], "В мире · Космос");
+        // уничтожен недавно — вызвать нельзя; летит другой — ни вызвать, ни убрать
+        let v = hangar_window(&st, &me, "ship3", &pilots);
+        assert_eq!((btn(&v, "call"), btn(&v, "store")), (Some(false), Some(false)));
+        let v = hangar_window(&st, &me, "ship5", &pilots);
+        assert_eq!((btn(&v, "call"), btn(&v, "store"), btn(&v, "route")), (Some(false), Some(false), Some(true)));
+        // уничтожен давно — можно вызвать
+        st.get_mut(3).unwrap().destroyed_at = unix_now() - RESPAWN_SECS;
+        assert_eq!(btn(&hangar_window(&st, &me, "ship3", &pilots), "call"), Some(true));
+        // сам пилот — вызывать нельзя
+        st.get_mut(5).unwrap().pilot = Some(10);
+        assert_eq!(btn(&hangar_window(&st, &me, "ship1", &pilots), "call"), Some(false));
+        // неизвестный выбор — первый; нет кораблей — пусто, только «Закрыть»
+        assert_eq!(hangar_window(&st, &me, "ship4", &pilots)["selected"], "ship1");
+        let nobody = Viewer { name: "nobody".into(), eid: 11, wid: SPACE, pos: [0.0; 3] };
+        let v = hangar_window(&st, &nobody, "", &pilots);
+        assert_eq!(v["items"].as_array().unwrap().len(), 0);
+        assert_eq!(v["selected"], "");
+        assert!(v["detail"].is_null());
+        assert_eq!(v["buttons"].as_array().unwrap().len(), 1);
+        assert!(v["empty"].as_str().unwrap().starts_with("Кораблей нет"));
     }
 }
