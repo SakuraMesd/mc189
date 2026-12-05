@@ -53,14 +53,66 @@ public final class Light {
         POS_Z = pz;
     }
 
-    static final ThreadLocal<int[]> scratch = new ThreadLocal<int[]>() {
-        protected int[] initialValue() { return new int[28]; }
+    /** Своё на каждый поток сборки чанков: копия вершин, множители, свет ламп по 6 сторонам текущего блока. */
+    static final class Scratch {
+        final int[] q = new int[28];
+        final float[] s = new float[3];
+        Object world;
+        int px, py, pz;
+        final float[] lamp = new float[6];
+        int have; // биты сторон, для которых свет ламп уже взят
+    }
+
+    static final ThreadLocal<Scratch> scratch = new ThreadLocal<Scratch>() {
+        protected Scratch initialValue() { return new Scratch(); }
     };
 
     /** Множители цвета грани с нормалью n при направлении на солнце l. */
     static float[] shade(double nx, double ny, double nz, double[] l) {
+        return shade(nx, ny, nz, l, new float[3]);
+    }
+
+    static float[] shade(double nx, double ny, double nz, double[] l, float[] out) {
         float lam = (float) Math.max(0, nx * l[0] + ny * l[1] + nz * l[2]);
-        return new float[] {AMB_R + SUN_R * lam, AMB_G + SUN_G * lam, AMB_B + SUN_B * lam};
+        out[0] = AMB_R + SUN_R * lam;
+        out[1] = AMB_G + SUN_G * lam;
+        out[2] = AMB_B + SUN_B * lam;
+        return out;
+    }
+
+    /** Сторона (0..5: −y +y −z +z −x +x) по преобладающей оси нормали. */
+    static int dir(double nx, double ny, double nz) {
+        double ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+        if (ay >= ax && ay >= az) return ny > 0 ? 1 : 0;
+        if (ax >= az) return nx > 0 ? 5 : 4;
+        return nz > 0 ? 3 : 2;
+    }
+
+    /** lamp(), но не больше одного запроса света на сторону блока: у моделей сотни граней на один блок. */
+    static float lampCached(Scratch sc, Object world, Object pos, double nx, double ny, double nz) {
+        if (world == null || pos == null) return 0f;
+        // по координатам, не по объекту: сборка чанка гоняет один изменяемый BlockPos по всем блокам
+        int x, y, z;
+        try {
+            x = (int) POS_X.invokeExact(pos);
+            y = (int) POS_Y.invokeExact(pos);
+            z = (int) POS_Z.invokeExact(pos);
+        } catch (Throwable t) {
+            return 0f;
+        }
+        if (sc.world != world || sc.px != x || sc.py != y || sc.pz != z) {
+            sc.world = world;
+            sc.px = x;
+            sc.py = y;
+            sc.pz = z;
+            sc.have = 0;
+        }
+        int d = dir(nx, ny, nz);
+        if ((sc.have & 1 << d) == 0) {
+            sc.lamp[d] = lamp(world, pos, nx, ny, nz);
+            sc.have |= 1 << d;
+        }
+        return sc.lamp[d];
     }
 
     /** Свет ламп у грани (0..1): блочный свет клетки, куда смотрит грань (для внутренних граней моделей — своя). */
@@ -94,7 +146,8 @@ public final class Light {
             ADD.invokeExact(wr, d);
             return;
         }
-        int[] q = scratch.get();
+        Scratch sc = scratch.get();
+        int[] q = sc.q;
         System.arraycopy(d, 0, q, 0, 28);
         float x0 = Float.intBitsToFloat(d[0]), y0 = Float.intBitsToFloat(d[1]), z0 = Float.intBitsToFloat(d[2]);
         float ax = Float.intBitsToFloat(d[7]) - x0, ay = Float.intBitsToFloat(d[8]) - y0, az = Float.intBitsToFloat(d[9]) - z0;
@@ -105,9 +158,9 @@ public final class Light {
             ADD.invokeExact(wr, d);
             return;
         }
-        float[] s = shade(nx / len, ny / len, nz / len, sunDir);
+        float[] s = shade(nx / len, ny / len, nz / len, sunDir, sc.s);
         // лампы рядом: грань не темнее их тёплого света (солнце и лампа — что ярче)
-        float lp = lamp(world, pos, nx, ny, nz);
+        float lp = lampCached(sc, world, pos, nx, ny, nz);
         if (lp > 0) {
             s[0] = Math.max(s[0], lp * LAMP_R);
             s[1] = Math.max(s[1], lp * LAMP_G);

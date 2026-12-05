@@ -733,6 +733,15 @@ async fn main() -> Result<()> {
     }
     v.send(Buf::packet(0x17).string("MC189|Skin").bytes(&[9, 9]).take()).await?; // мусор — сервер молча пропускает
     println!("15) скин BotV дошёл до BotT");
+    // части скина (плащ + шляпа) из настроек клиента → метаданные 10 у всех игроков мира
+    v.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x41).take()).await?;
+    loop {
+        let m = t.wait_for(0x1C, &mut st).await?;
+        if m.ends_with(&[10, 0x41, 0x7F]) {
+            break;
+        }
+    }
+    println!("15) части скина BotV (плащ, шляпа) дошли до BotT");
     drop(v);
 
     // 16. права и редактор мира. Боты BotA…BotV и BotE должны быть операторами (perms.json или «op» в консоли),

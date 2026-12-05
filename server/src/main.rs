@@ -54,6 +54,8 @@ struct Player {
     ch: i32,
     /// скин и плащ из лаунчера: готовое сообщение MC189|Skin для рассылки
     skin: Option<Vec<u8>>,
+    /// какие части скина показывать (настройки клиента: плащ, куртка, рукава, штанины, шляпа) — метаданные 10
+    parts: u8,
     /// дальность прорисовки клиента (для рассылки правок редактора)
     vd: i32,
     tx: UnboundedSender<Out>,
@@ -183,6 +185,7 @@ fn spawn_player(eid: i32, p: &Player, wy: i32) -> Vec<u8> {
     // метаданные: 0 — флаги, 6 — здоровье; 0x7F — конец
     b.u8(0).u8(if p.sneaking { 0x02 } else { 0 });
     b.u8((3 << 5) | 6).f32(20.0);
+    b.u8(10).u8(p.parts); // части скина: без них у всех игроков не видно второго слоя и плаща
     b.u8(0x7F);
     b.take()
 }
@@ -201,6 +204,11 @@ fn teleport(eid: i32, p: &Player, wy: i32) -> Vec<u8> {
 
 fn head_look(eid: i32, yaw: f32) -> Vec<u8> {
     Buf::packet(0x19).varint(eid).i8(angle(yaw)).take()
+}
+
+/// Метаданные 10 (байт): видимые части скина игрока — бит 0 плащ, 1 куртка, 2–3 рукава, 4–5 штанины, 6 шляпа.
+fn parts_meta(eid: i32, parts: u8) -> Vec<u8> {
+    Buf::packet(0x1C).varint(eid).u8(10).u8(parts).u8(0x7F).take()
 }
 
 fn sneak_meta(eid: i32, sneaking: bool) -> Vec<u8> {
@@ -734,6 +742,7 @@ impl Conn {
             wid: EARTH,
             ch: 256,
             skin: None,
+            parts: 0x7F,
             vd: self.vd,
             tx: self.tx.clone(),
         };
@@ -780,6 +789,7 @@ impl Conn {
             ps.insert(self.eid, me);
         }
         self.send(position_look(sx, sy - self.wy as f64, sz, 0.0, 0.0));
+        self.send(parts_meta(self.eid, 0x7F));
         self.pending_y = Some(sy - self.wy as f64);
         self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
         self.msg("§7Команды: /help");
@@ -1195,6 +1205,7 @@ impl Conn {
         {
             let ps = self.sh.players.lock().unwrap();
             if let Some(mep) = ps.get(&me) {
+                self.send(parts_meta(me, mep.parts)); // новая сущность игрока у клиента — части скина заново
                 for (id, p) in ps.iter() {
                     if *id != me && p.wid == nw {
                         self.send(spawn_player(*id, p, self.wy));
@@ -1643,6 +1654,20 @@ impl Conn {
             0x15 => {
                 let _lang = r.string(16)?;
                 let vd = (r.i8()? as i32).clamp(2, 32);
+                // режим чата, цвета чата, части скина (у старых ботов могут отсутствовать)
+                if r.remaining() >= 3 {
+                    let _chat = r.i8()?;
+                    let _colors = r.u8()?;
+                    let parts = r.u8()? & 0x7F;
+                    let changed = self.sh.players.lock().unwrap().get_mut(&self.eid).map_or(false, |p| {
+                        let c = p.parts != parts;
+                        p.parts = parts;
+                        c
+                    });
+                    if changed {
+                        self.sh.broadcast_world(self.wid, parts_meta(self.eid, parts), None);
+                    }
+                }
                 if vd != self.vd {
                     self.vd = vd;
                     if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {

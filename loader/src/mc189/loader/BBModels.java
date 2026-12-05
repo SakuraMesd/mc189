@@ -70,14 +70,18 @@ public final class BBModels {
                 if (!"model".equals(d.kind)) continue;
                 JsonObject m = mesh(d.name.substring("mc189_".length()));
                 if (m == null) continue;
-                if (kModel == null) kModel = Class.forName("Mc189BakedModel", true, cl).getConstructors()[0];
+                if (kModel == null)
+                    for (Constructor<?> k : Class.forName("Mc189BakedModel", true, cl).getConstructors())
+                        if (k.getParameterTypes().length == 4) kModel = k;
                 JsonArray tex = m.getAsJsonArray("tex");
                 Object[] sprites = new Object[tex.size()];
                 for (int i = 0; i < sprites.length; i++) sprites[i] = getSprite.invoke(texMap, "minecraft:" + tex.get(i).getAsString());
                 JsonArray quads = m.getAsJsonArray("quads");
                 for (int r = 0; r < 4; r++) {
                     List<Object> list = build(quads, sprites, r, null, u, v, kQuad, faces);
-                    put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "facing=" + FACINGS[r]), kModel.newInstance(list, sprites[0], transforms));
+                    List<?>[] sides = new List<?>[6];
+                    split(list, sides, faces);
+                    put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "facing=" + FACINGS[r]), kModel.newInstance(list, sides, sprites[0], transforms));
                 }
                 // предмет: вся модель уменьшена в один блок, стоит на дне по центру
                 JsonArray b = m.getAsJsonArray("bounds");
@@ -86,7 +90,7 @@ public final class BBModels {
                 float size = Math.max(hi[0] - lo[0], Math.max(hi[1] - lo[1], hi[2] - lo[2]));
                 float s = size > 1f ? 1f / size : 1f;
                 float[] fit = {s, 0.5f - (lo[0] + hi[0]) / 2 * s, -lo[1] * s, 0.5f - (lo[2] + hi[2]) / 2 * s};
-                put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "inventory"), kModel.newInstance(build(quads, sprites, 0, fit, u, v, kQuad, faces), sprites[0], transforms));
+                put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "inventory"), kModel.newInstance(build(quads, sprites, 0, fit, u, v, kQuad, faces), null, sprites[0], transforms));
                 n++;
             }
             injected = n;
@@ -133,6 +137,58 @@ public final class BBModels {
             out.add(kQuad.newInstance(data, -1, faces[face]));
         }
         return out;
+    }
+
+    static final float EPS = 1e-4f;
+
+    /**
+     * Грани на краю клетки (все 4 вершины на её стороне, внутри квадрата, нормаль наружу) — из общих в списки по
+     * сторонам: такие игра не рисует, если сосед там непрозрачный (дно на полу, задник у стены).
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static void split(List<Object> list, List[] sides, Object[] faces) throws Exception {
+        Method dataOf = null;
+        for (java.util.Iterator<Object> it = list.iterator(); it.hasNext(); ) {
+            Object q = it.next();
+            if (dataOf == null) dataOf = q.getClass().getMethod("a"); // BakedQuad.getVertexData
+            int[] d = (int[]) dataOf.invoke(q);
+            int side = side(d);
+            if (side < 0) continue;
+            if (sides[side] == null) sides[side] = new ArrayList<Object>();
+            sides[side].add(q);
+            it.remove();
+        }
+    }
+
+    /** Сторона клетки (индекс EnumFacing: вниз, вверх, север, юг, запад, восток), на которой лежит грань, или −1. */
+    static int side(int[] d) {
+        float[] x = new float[4], y = new float[4], z = new float[4];
+        for (int k = 0; k < 4; k++) {
+            x[k] = Float.intBitsToFloat(d[k * 7]);
+            y[k] = Float.intBitsToFloat(d[k * 7 + 1]);
+            z[k] = Float.intBitsToFloat(d[k * 7 + 2]);
+        }
+        // нормаль (обход вершин как у игры — наружу)
+        float ax = x[1] - x[0], ay = y[1] - y[0], az = z[1] - z[0], bx = x[3] - x[0], by = y[3] - y[0], bz = z[3] - z[0];
+        float nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+        if (!in01(x) || !in01(y) || !in01(z)) return -1;
+        if (all(y, 0f) && ny < 0) return 0;
+        if (all(y, 1f) && ny > 0) return 1;
+        if (all(z, 0f) && nz < 0) return 2;
+        if (all(z, 1f) && nz > 0) return 3;
+        if (all(x, 0f) && nx < 0) return 4;
+        if (all(x, 1f) && nx > 0) return 5;
+        return -1;
+    }
+
+    static boolean all(float[] a, float v) {
+        for (float f : a) if (Math.abs(f - v) > EPS) return false;
+        return true;
+    }
+
+    static boolean in01(float[] a) {
+        for (float f : a) if (f < -EPS || f > 1 + EPS) return false;
+        return true;
     }
 
     /** (x, z) вокруг центра клетки на r×90° по часовой сверху: север → восток → юг → запад. */

@@ -12,13 +12,17 @@
   models/item/mc189_<id>.json; строки в loader/res/mc189_blocks.txt (вид model).
 Координаты: формат free — начало в центре низа блока; java_block — в углу блока (0..16).
 Поворот: как в Blockbench (Эйлер ZYX, сначала X, потом Y, потом Z), элемент вокруг своей точки, затем группы наружу.
+Лишнее не пишется: грань, целиком закрытая снаружи другими непрозрачными кубами модели (без поворотов), выбрасывается —
+её всё равно не видно. Грани на краю клетки загрузчик отдаёт игре как «прячущиеся» за непрозрачным соседом.
 """
 import base64
+import io
 import json
 import math
 import os
 import struct
 import zlib
+from PIL import Image
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 SRC = os.path.join(ROOT, "models", "bbmodel")
@@ -98,6 +102,96 @@ def png_alpha_kind(png):
     return "cutout" if min(alpha) < 255 else "solid"
 
 
+AXES = {"west": (0, -1), "east": (0, 1), "down": (1, -1), "up": (1, 1), "north": (2, -1), "south": (2, 1)}
+
+
+def opaque_uv(img, face, tw, th):
+    """Область UV грани на текстуре без прозрачных пикселей."""
+    if img is None:
+        return False
+    u1, v1, u2, v2 = face["uv"]
+    sx, sy = img.size[0] / tw, img.size[1] / th
+    x1, x2 = sorted((u1 * sx, u2 * sx))
+    y1, y2 = sorted((v1 * sy, v2 * sy))
+    x1, y1 = int(math.floor(x1)), int(math.floor(y1))
+    x2, y2 = max(x1 + 1, int(math.ceil(x2))), max(y1 + 1, int(math.ceil(y2)))
+    crop = img.crop((x1, y1, min(x2, img.size[0]), min(y2, img.size[1])))
+    lo, _ = crop.getchannel("A").getextrema()
+    return lo == 255
+
+
+def covered(rect, rects):
+    """Прямоугольник (a1, b1, a2, b2) целиком покрыт объединением rects (точно, сжатием координат)."""
+    a1, b1, a2, b2 = rect
+    rs = [(max(a1, r[0]), max(b1, r[1]), min(a2, r[2]), min(b2, r[3])) for r in rects]
+    rs = [r for r in rs if r[2] > r[0] + 1e-9 and r[3] > r[1] + 1e-9]
+    if not rs:
+        return False
+    xs = sorted({a1, a2, *[r[0] for r in rs], *[r[2] for r in rs]})
+    ys = sorted({b1, b2, *[r[1] for r in rs], *[r[3] for r in rs]})
+    for i in range(len(xs) - 1):
+        cx = (xs[i] + xs[i + 1]) / 2
+        if xs[i + 1] - xs[i] < 1e-9:
+            continue
+        for j in range(len(ys) - 1):
+            if ys[j + 1] - ys[j] < 1e-9:
+                continue
+            cy = (ys[j] + ys[j + 1]) / 2
+            if not any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] for r in rs):
+                return False
+    return True
+
+
+def hidden_faces(m, chain, groups, images, tw, th):
+    """(индекс элемента, грань) — грани, закрытые снаружи другими непрозрачными кубами без поворотов."""
+    boxes = []
+    for e in m["elements"]:
+        if e.get("type", "cube") != "cube":
+            boxes.append(None)
+            continue
+        g = chain.get(e["uuid"], [])
+        if any(e.get("rotation", [0, 0, 0])) or any(any(groups.get(u, {}).get("rotation", [0, 0, 0])) for u in g):
+            boxes.append(None)
+            continue
+        inf = e.get("inflate", 0)
+        boxes.append(([e["from"][i] - inf for i in range(3)], [e["to"][i] + inf for i in range(3)]))
+    occ = []
+    for idx, e in enumerate(m["elements"]):
+        b = boxes[idx]
+        if b is None or e.get("export") is False or e.get("visibility") is False:
+            continue
+        if any(groups.get(u, {}).get("visibility") is False or groups.get(u, {}).get("export") is False for u in chain.get(e["uuid"], [])):
+            continue
+        faces = e.get("faces", {})
+        if any(b[1][i] - b[0][i] < 1e-6 for i in range(3)):
+            continue  # плоскость — не тело
+        ok = all(fn in faces and faces[fn].get("texture") is not None and "uv" in faces[fn]
+                 and opaque_uv(images.get(int(faces[fn]["texture"])), faces[fn], tw, th) for fn in AXES)
+        if ok:
+            occ.append((idx, b))
+    out = set()
+    for idx, e in enumerate(m["elements"]):
+        b = boxes[idx]
+        if b is None:
+            continue
+        f0, t0 = b
+        for fn, face in e.get("faces", {}).items():
+            if fn not in AXES:
+                continue
+            ax, sg = AXES[fn]
+            plane = t0[ax] if sg > 0 else f0[ax]
+            o0, o1 = [i for i in range(3) if i != ax]
+            rects = []
+            for j, (lo, hi) in occ:
+                # закрывает: тело соседа есть сразу снаружи грани
+                if j != idx and lo[ax] - 1e-6 <= plane and plane <= hi[ax] + 1e-6 and (
+                        (sg > 0 and hi[ax] > plane + 1e-6) or (sg < 0 and lo[ax] < plane - 1e-6)):
+                    rects.append((lo[o0], lo[o1], hi[o0], hi[o1]))
+            if covered((f0[o0], f0[o1], t0[o0], t0[o1]), rects):
+                out.add((idx, fn))
+    return out
+
+
 def convert(path):
     m = json.load(open(path, encoding="utf-8"))
     free = m.get("meta", {}).get("model_format") != "java_block"
@@ -105,8 +199,14 @@ def convert(path):
     groups = {g["uuid"]: g for g in m.get("groups", [])}
     chain = parents(m.get("outliner", []))
     tw, th = m["resolution"]["width"], m["resolution"]["height"]
+    images = {}
+    for i, t in enumerate(m.get("textures", [])):
+        src = t.get("source", "")
+        if src.startswith("data:image/png;base64,"):
+            images[i] = Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1]))).convert("RGBA")
+    hidden = hidden_faces(m, chain, groups, images, tw, th)
     quads, lo, hi = [], [1e9] * 3, [-1e9] * 3
-    for e in m["elements"]:
+    for idx, e in enumerate(m["elements"]):
         if e.get("type", "cube") != "cube" or e.get("export") is False or e.get("visibility") is False:
             continue
         g = chain.get(e["uuid"], [])
@@ -121,7 +221,7 @@ def convert(path):
             if gr and any(gr.get("rotation", [0, 0, 0])):
                 steps.append((rot_matrix(gr["rotation"]), gr.get("origin", [0, 0, 0])))
         for fname, face in e.get("faces", {}).items():
-            if face.get("texture") is None or fname not in FACES or "uv" not in face:
+            if face.get("texture") is None or fname not in FACES or "uv" not in face or (idx, fname) in hidden:
                 continue
             corners, _ = FACES[fname]
             pts = []

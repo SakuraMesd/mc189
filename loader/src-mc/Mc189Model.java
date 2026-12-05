@@ -24,7 +24,8 @@ public class Mc189Model extends Mc189Facing {
 
     public boolean d() { return false; } // isFullCube
 
-    public boolean a(adq w, cj p, cq side) { return true; } // соседние грани не прячем
+    /** shouldSideBeRendered (p — соседняя клетка): только для граней модели на краю клетки — за непрозрачным соседом не видно */
+    public boolean a(adq w, cj p, cq side) { return !w.p(p).c().c(); }
 
     /** рамка под поворот: север 0°, восток 90°, юг 180°, запад 270° (по часовой сверху) */
     void bounds(alz s) {

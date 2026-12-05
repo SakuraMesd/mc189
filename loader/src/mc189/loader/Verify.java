@@ -244,7 +244,7 @@ final class Verify {
             }
             System.out.println("VERIFY: модели своих блоков испеклись: " + ok + "/" + all + (bad.length() > 0 ? " НЕТ:" + bad : ""));
             // модели Blockbench: в реестре — наши запечённые, на 4 поворота и предмет
-            int bbOk = 0, bbAll = 0, quads = 0;
+            int bbOk = 0, bbAll = 0, quads = 0, edge = 0;
             for (Blocks.Def d : Blocks.defs) {
                 if (!"model".equals(d.kind)) continue;
                 for (String k : new String[] {"facing=north", "facing=east", "facing=south", "facing=west", "inventory"}) {
@@ -252,11 +252,18 @@ final class Verify {
                     Object mdl = get.invoke(baked, loc.newInstance("minecraft:" + d.name, k));
                     if (mdl != null && mdl.getClass().getName().equals("Mc189BakedModel")) {
                         bbOk++;
-                        if (k.equals("facing=north")) quads += ((java.util.List<?>) mdl.getClass().getMethod("a").invoke(mdl)).size();
+                        if (k.equals("facing=north")) {
+                            quads += ((java.util.List<?>) mdl.getClass().getMethod("a").invoke(mdl)).size();
+                            for (Object f : Class.forName("cq", false, lcl).getEnumConstants()) {
+                                int n = ((java.util.List<?>) mdl.getClass().getMethod("a", f.getClass()).invoke(mdl, f)).size();
+                                quads += n;
+                                edge += n;
+                            }
+                        }
                     }
                 }
             }
-            System.out.println("VERIFY: модели Blockbench в реестре: " + bbOk + "/" + bbAll + ", четырёхугольников " + quads);
+            System.out.println("VERIFY: модели Blockbench в реестре: " + bbOk + "/" + bbAll + ", четырёхугольников " + quads + " (на краю клетки, прячутся за соседом: " + edge + ")");
             if (bbOk != bbAll) return 1;
             fontShot(lcl, res);
             shipShot();
