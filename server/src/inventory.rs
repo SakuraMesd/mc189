@@ -1,0 +1,445 @@
+//! Инвентарь игрока на сервере (выживание): 45 ячеек окна игрока 1.8 + предмет на курсоре.
+//!   0 — результат крафта 2×2, 1–4 — сетка крафта, 5–8 — броня (шлем, нагрудник, поножи, ботинки),
+//!   9–35 — рюкзак, 36–44 — хотбар.
+//! Клики окна (0x0E) считаются здесь так же, как у игры; после каждого клика сервер шлёт окно целиком,
+//! так что расхождение с предсказанием клиента сразу исправляется. В творческом режиме клиент сам кладёт
+//! предметы (0x10) — их сервер просто записывает.
+use serde_json::{json, Value};
+
+/// (id, количество, урон/вариант)
+pub type Item = (i16, u8, i16);
+
+pub const SLOTS: usize = 45;
+pub const HOTBAR: usize = 36;
+
+/// Сколько помещается в стопку.
+pub fn max_stack(id: i16) -> u8 {
+    match id {
+        323 | 332 | 344 | 368 | 325 => 16, // табличка, снежок, яйцо, жемчуг, пустое ведро
+        _ if is_equipment(id) => 1,
+        326 | 327 | 335 | 282 | 355 | 358 | 373 | 386 | 387 | 403 | 329 | 342 | 343 | 333 | 407 | 408 | 417..=419 => 1,
+        2256..=2267 => 1,
+        _ => 64,
+    }
+}
+
+/// Снаряжение (инструменты, оружие, броня) — при смерти остаётся у игрока; остальное — добыча, выпадает.
+pub fn is_equipment(id: i16) -> bool {
+    matches!(id, 256..=259 | 261 | 267..=279 | 283..=286 | 290..=294 | 298..=317 | 346 | 359 | 398)
+}
+
+/// В какую ячейку брони (5..8) можно надеть предмет.
+pub fn armor_slot(id: i16) -> Option<usize> {
+    match id {
+        298..=317 => Some(5 + ((id - 298) % 4) as usize),
+        86 | 397 => Some(5), // тыква, голова — на голову
+        _ => None,
+    }
+}
+
+fn same(a: Item, b: Item) -> bool {
+    a.0 == b.0 && a.2 == b.2
+}
+
+fn fits(slot: usize, it: Item) -> bool {
+    match slot {
+        0 => false, // результат крафта — только забирать
+        5..=8 => armor_slot(it.0) == Some(slot),
+        _ => true,
+    }
+}
+
+/// Сколько можно положить в ячейку (с учётом брони — по одному).
+fn limit(slot: usize, id: i16) -> u8 {
+    if (5..=8).contains(&slot) {
+        1
+    } else {
+        max_stack(id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inv {
+    pub s: [Option<Item>; SLOTS],
+    pub cursor: Option<Item>,
+    /// растягивание мышью (режим 5): кнопка (0 левая, 1 правая) и ячейки
+    drag: Option<(u8, Vec<usize>)>,
+}
+
+impl Default for Inv {
+    fn default() -> Self {
+        Inv { s: [None; SLOTS], cursor: None, drag: None }
+    }
+}
+
+/// Результат клика: что выпало из окна (выброшено) — сервер превратит в предметы на земле.
+#[derive(Default, Debug)]
+pub struct Click {
+    pub dropped: Vec<Item>,
+}
+
+impl Inv {
+    pub fn held(&self, h: usize) -> Option<Item> {
+        self.s[HOTBAR + h]
+    }
+
+    /// Убрать n штук из ячейки (сколько есть).
+    pub fn take(&mut self, slot: usize, n: u8) -> Option<Item> {
+        let it = self.s[slot]?;
+        let k = n.min(it.1);
+        self.s[slot] = if it.1 > k { Some((it.0, it.1 - k, it.2)) } else { None };
+        Some((it.0, k, it.2))
+    }
+
+    /// Положить в рюкзак/хотбар (сначала в такие же стопки, потом в пустые; хотбар первым, как у игры).
+    /// Возвращает, сколько не влезло.
+    pub fn add(&mut self, it: Item) -> u8 {
+        let order: Vec<usize> = (HOTBAR..SLOTS).chain(9..HOTBAR).collect();
+        self.add_into(it, &order)
+    }
+
+    fn add_into(&mut self, it: Item, order: &[usize]) -> u8 {
+        let mut left = it.1;
+        let max = max_stack(it.0);
+        for &i in order {
+            if left == 0 {
+                break;
+            }
+            if let Some(s) = self.s[i] {
+                if same(s, it) && s.1 < max {
+                    let k = left.min(max - s.1);
+                    self.s[i] = Some((s.0, s.1 + k, s.2));
+                    left -= k;
+                }
+            }
+        }
+        for &i in order {
+            if left == 0 {
+                break;
+            }
+            if self.s[i].is_none() && fits(i, it) {
+                let k = left.min(limit(i, it.0));
+                self.s[i] = Some((it.0, k, it.2));
+                left -= k;
+            }
+        }
+        left
+    }
+
+    /// Клик в окне игрока. Err — клик бессмысленный (ячейка вне окна и т.п.): сервер просто пришлёт окно заново.
+    pub fn click(&mut self, slot: i16, button: u8, mode: u8) -> Result<Click, &'static str> {
+        let mut out = Click::default();
+        let si = if (0..SLOTS as i16).contains(&slot) { Some(slot as usize) } else { None };
+        if si.is_none() && slot != -999 {
+            return Err("ячейка вне окна");
+        }
+        if mode != 5 {
+            self.drag = None;
+        }
+        match mode {
+            0 => {
+                let Some(i) = si else {
+                    // клик мимо окна: выбросить с курсора всё (левой) или одну (правой)
+                    if let Some(c) = self.cursor {
+                        let k = if button == 1 { 1 } else { c.1 };
+                        out.dropped.push((c.0, k, c.2));
+                        self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2)) } else { None };
+                    }
+                    return Ok(out);
+                };
+                if i == 0 {
+                    return Ok(out); // рецептов пока нет — результат всегда пуст
+                }
+                match (self.cursor, self.s[i]) {
+                    (None, None) => {}
+                    (None, Some(s)) => {
+                        let k = if button == 1 { (s.1 + 1) / 2 } else { s.1 };
+                        self.cursor = self.take(i, k);
+                    }
+                    (Some(c), None) => {
+                        if !fits(i, c) {
+                            return Ok(out);
+                        }
+                        let k = if button == 1 { 1 } else { c.1.min(limit(i, c.0)) };
+                        self.s[i] = Some((c.0, k, c.2));
+                        self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2)) } else { None };
+                    }
+                    (Some(c), Some(s)) => {
+                        if same(c, s) {
+                            let room = limit(i, s.0).saturating_sub(s.1);
+                            let k = if button == 1 { 1.min(room).min(c.1) } else { room.min(c.1) };
+                            self.s[i] = Some((s.0, s.1 + k, s.2));
+                            self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2)) } else { None };
+                        } else if fits(i, c) && c.1 <= limit(i, c.0) {
+                            self.s[i] = Some(c);
+                            self.cursor = Some(s);
+                        }
+                    }
+                }
+            }
+            1 => {
+                // Shift+клик: перенос между частями окна
+                let Some(i) = si else { return Ok(out) };
+                let Some(it) = self.s[i] else { return Ok(out) };
+                if i == 0 {
+                    return Ok(out);
+                }
+                self.s[i] = None;
+                let mut rest = it;
+                // броня из рюкзака/хотбара — сразу на себя, если ячейка свободна
+                if (9..SLOTS).contains(&i) {
+                    if let Some(a) = armor_slot(it.0) {
+                        if self.s[a].is_none() {
+                            self.s[a] = Some((it.0, 1, it.2));
+                            rest.1 -= 1;
+                        }
+                    }
+                }
+                if rest.1 > 0 {
+                    let order: Vec<usize> = if (HOTBAR..SLOTS).contains(&i) {
+                        (9..HOTBAR).collect()
+                    } else if (9..HOTBAR).contains(&i) {
+                        (HOTBAR..SLOTS).collect()
+                    } else {
+                        (9..SLOTS).collect()
+                    };
+                    let left = self.add_into(rest, &order);
+                    if left > 0 {
+                        self.s[i] = Some((it.0, left, it.2));
+                    }
+                }
+            }
+            2 => {
+                // цифра 1–9: обмен с ячейкой хотбара
+                let Some(i) = si else { return Ok(out) };
+                if button > 8 || i == 0 {
+                    return Ok(out);
+                }
+                let h = HOTBAR + button as usize;
+                let (a, b) = (self.s[i], self.s[h]);
+                if b.is_some_and(|b| !fits(i, b)) {
+                    return Ok(out);
+                }
+                self.s[i] = b;
+                self.s[h] = a;
+            }
+            3 => {} // средняя кнопка — только в творческом
+            4 => {
+                // Q над ячейкой: выбросить одну (0) или всю стопку (1); мимо окна с пустым курсором — ничего
+                let Some(i) = si else { return Ok(out) };
+                if self.cursor.is_some() {
+                    return Ok(out);
+                }
+                let n = if button == 1 { 64 } else { 1 };
+                if let Some(t) = self.take(i, n) {
+                    out.dropped.push(t);
+                }
+            }
+            5 => {
+                // растягивание: 0/4 начало (левая/правая), 1/5 + ячейка, 2/6 конец
+                match button {
+                    0 | 4 => self.drag = Some((button / 4, Vec::new())),
+                    1 | 5 => {
+                        if let (Some((b, v)), Some(i)) = (&mut self.drag, si) {
+                            if *b == button / 4 && !v.contains(&i) && i != 0 {
+                                v.push(i);
+                            }
+                        }
+                    }
+                    2 | 6 => {
+                        let Some((b, v)) = self.drag.take() else { return Ok(out) };
+                        let Some(c) = self.cursor else { return Ok(out) };
+                        let v: Vec<usize> = v.into_iter().filter(|&i| fits(i, c) && self.s[i].map_or(true, |s| same(s, c))).collect();
+                        if v.is_empty() {
+                            return Ok(out);
+                        }
+                        let per = if b == 1 { 1 } else { (c.1 as usize / v.len()).max(1) as u8 };
+                        let mut left = c.1;
+                        for i in v {
+                            if left == 0 {
+                                break;
+                            }
+                            let have = self.s[i].map_or(0, |s| s.1);
+                            let k = per.min(left).min(limit(i, c.0).saturating_sub(have));
+                            if k > 0 {
+                                self.s[i] = Some((c.0, have + k, c.2));
+                                left -= k;
+                            }
+                        }
+                        self.cursor = if left > 0 { Some((c.0, left, c.2)) } else { None };
+                    }
+                    _ => return Err("неизвестная кнопка растягивания"),
+                }
+            }
+            6 => {
+                // двойной клик: собрать такие же на курсор
+                let Some(c) = self.cursor else { return Ok(out) };
+                let max = max_stack(c.0);
+                let mut have = c.1;
+                for i in (1..SLOTS).filter(|&i| !(5..=8).contains(&i)) {
+                    if have >= max {
+                        break;
+                    }
+                    if let Some(s) = self.s[i] {
+                        if same(s, c) {
+                            let k = (max - have).min(s.1);
+                            self.take(i, k);
+                            have += k;
+                        }
+                    }
+                }
+                self.cursor = Some((c.0, have, c.2));
+            }
+            _ => return Err("неизвестный режим клика"),
+        }
+        Ok(out)
+    }
+
+    /// Закрыли окно: курсор и сетка крафта — обратно в рюкзак; что не влезло — выбросить.
+    pub fn close(&mut self) -> Vec<Item> {
+        self.drag = None;
+        let mut back: Vec<Item> = self.cursor.take().into_iter().collect();
+        for i in 1..=4 {
+            if let Some(it) = self.s[i].take() {
+                back.push(it);
+            }
+        }
+        let mut dropped = Vec::new();
+        for it in back {
+            let left = self.add(it);
+            if left > 0 {
+                dropped.push((it.0, left, it.2));
+            }
+        }
+        dropped
+    }
+
+    /// Смерть: добыча (всё, кроме снаряжения) уходит из инвентаря — её выбросят на месте смерти.
+    pub fn death_loot(&mut self) -> Vec<Item> {
+        let mut out: Vec<Item> = self.cursor.take().into_iter().collect();
+        for i in 1..SLOTS {
+            if (5..=8).contains(&i) {
+                continue; // надетая броня остаётся
+            }
+            if let Some(it) = self.s[i] {
+                if !is_equipment(it.0) {
+                    out.push(it);
+                    self.s[i] = None;
+                }
+            }
+        }
+        out
+    }
+
+    pub fn to_json(&self) -> Value {
+        let v: Vec<Value> = self
+            .s
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| s.map(|(id, n, d)| json!([i, id, n, d])))
+            .collect();
+        Value::Array(v)
+    }
+
+    pub fn from_json(v: &Value) -> Inv {
+        let mut inv = Inv::default();
+        for e in v.as_array().into_iter().flatten() {
+            let (Some(i), Some(id), Some(n), Some(d)) = (e[0].as_u64(), e[1].as_i64(), e[2].as_u64(), e[3].as_i64()) else { continue };
+            if (i as usize) < SLOTS && id > 0 && n > 0 {
+                inv.s[i as usize] = Some((id as i16, n.min(64) as u8, d as i16));
+            }
+        }
+        inv
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STONE: Item = (1, 64, 0);
+
+    #[test]
+    fn add_stacks_hotbar_first() {
+        let mut v = Inv::default();
+        assert_eq!(v.add((4, 70, 0)), 0);
+        assert_eq!(v.s[36], Some((4, 64, 0)));
+        assert_eq!(v.s[37], Some((4, 6, 0)));
+        assert_eq!(v.add((4, 10, 0)), 0);
+        assert_eq!(v.s[37], Some((4, 16, 0)));
+        assert_eq!(v.add((276, 3, 0)), 0); // мечи по одному
+        assert_eq!(v.s[38..41].iter().filter(|s| s.is_some()).count(), 3);
+    }
+
+    #[test]
+    fn left_right_clicks() {
+        let mut v = Inv::default();
+        v.s[36] = Some(STONE);
+        v.click(36, 1, 0).unwrap(); // правой — половина
+        assert_eq!(v.cursor, Some((1, 32, 0)));
+        assert_eq!(v.s[36], Some((1, 32, 0)));
+        v.click(9, 1, 0).unwrap(); // правой в пустую — одну
+        assert_eq!(v.s[9], Some((1, 1, 0)));
+        v.click(9, 0, 0).unwrap(); // левой в такую же — всё
+        assert_eq!(v.s[9], Some((1, 32, 0)));
+        assert_eq!(v.cursor, None);
+        v.s[10] = Some((3, 5, 0));
+        v.click(9, 0, 0).unwrap();
+        v.click(10, 0, 0).unwrap(); // разные — обмен
+        assert_eq!(v.s[10], Some((1, 32, 0)));
+        assert_eq!(v.cursor, Some((3, 5, 0)));
+        let c = v.click(-999, 0, 0).unwrap(); // мимо окна — выбросить
+        assert_eq!(c.dropped, vec![(3, 5, 0)]);
+        assert_eq!(v.cursor, None);
+    }
+
+    #[test]
+    fn armor_only_in_its_slot() {
+        let mut v = Inv::default();
+        v.s[9] = Some((310, 1, 0)); // алмазный шлем
+        v.click(9, 0, 0).unwrap();
+        v.click(6, 0, 0).unwrap(); // нагрудник — нельзя
+        assert_eq!(v.s[6], None);
+        v.click(5, 0, 0).unwrap();
+        assert_eq!(v.s[5], Some((310, 1, 0)));
+        v.s[20] = Some((311, 1, 0));
+        v.click(20, 0, 1).unwrap(); // Shift — сразу на себя
+        assert_eq!(v.s[6], Some((311, 1, 0)));
+    }
+
+    #[test]
+    fn shift_number_drop_drag_double() {
+        let mut v = Inv::default();
+        v.s[36] = Some(STONE);
+        v.click(36, 0, 1).unwrap();
+        assert_eq!(v.s[9], Some(STONE));
+        v.click(9, 3, 2).unwrap(); // цифра 4
+        assert_eq!(v.s[39], Some(STONE));
+        let c = v.click(39, 0, 4).unwrap();
+        assert_eq!(c.dropped, vec![(1, 1, 0)]);
+        assert_eq!(v.s[39], Some((1, 63, 0)));
+        v.click(39, 0, 0).unwrap(); // на курсор 63
+        v.click(-999, 0, 5).unwrap();
+        for s in [9, 10, 11] {
+            v.click(s, 1, 5).unwrap();
+        }
+        v.click(-999, 2, 5).unwrap();
+        assert_eq!((v.s[9], v.s[10], v.s[11], v.cursor), (Some((1, 21, 0)), Some((1, 21, 0)), Some((1, 21, 0)), None));
+        v.click(9, 0, 0).unwrap();
+        v.click(9, 0, 6).unwrap(); // двойной — собрать
+        assert_eq!(v.cursor, Some((1, 63, 0)));
+    }
+
+    #[test]
+    fn death_keeps_equipment() {
+        let mut v = Inv::default();
+        v.s[36] = Some((278, 1, 5)); // алмазная кирка
+        v.s[9] = Some((4, 30, 0));
+        v.s[6] = Some((311, 1, 0));
+        let loot = v.death_loot();
+        assert_eq!(loot, vec![(4, 30, 0)]);
+        assert!(v.s[36].is_some() && v.s[6].is_some());
+        let j = v.to_json();
+        assert_eq!(Inv::from_json(&j).s, v.s);
+    }
+}

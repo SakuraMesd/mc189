@@ -8,7 +8,7 @@
 //!                    аккаунта нет — сам ключ (32 байта): так ник регистрируется.
 //! Сервер хранит только ключи (accounts.json, MC189_ACCOUNTS), сам пароль никогда не видит.
 //!
-//! Профиль (players/<ник>.json, MC189_PLAYERS): мир, место, взгляд, режим игры, кредиты.
+//! Профиль (players/<ник>.json, MC189_PLAYERS): мир, место, взгляд, режим игры, кредиты, здоровье, инвентарь.
 //! Точка появления новичков и после смерти — spawn.json (MC189_SPAWN), ставится /setspawn.
 use hmac::{Hmac, Mac};
 use serde_json::{json, Map, Value};
@@ -109,6 +109,8 @@ pub struct Profile {
     pub pitch: f32,
     pub gamemode: u8,
     pub credits: i64,
+    pub health: f32,
+    pub inv: crate::inventory::Inv,
 }
 
 fn players_dir() -> PathBuf {
@@ -131,6 +133,8 @@ pub fn load_profile(name: &str) -> Option<Profile> {
         pitch: f("pitch").unwrap_or(0.0) as f32,
         gamemode: v["gamemode"].as_u64().unwrap_or(0).min(3) as u8,
         credits: v["credits"].as_i64().unwrap_or(0),
+        health: (v["health"].as_f64().unwrap_or(20.0) as f32).clamp(1.0, 20.0),
+        inv: crate::inventory::Inv::from_json(&v["inventory"]),
     };
     (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
 }
@@ -140,7 +144,7 @@ pub fn save_profile(name: &str, p: &Profile) {
     let _ = std::fs::create_dir_all(&dir);
     let v = json!({
         "name": name, "world": p.wid, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw, "pitch": p.pitch,
-        "gamemode": p.gamemode, "credits": p.credits,
+        "gamemode": p.gamemode, "credits": p.credits, "health": p.health, "inventory": p.inv.to_json(),
     });
     let path = profile_path(name);
     let tmp = path.with_extension("tmp");

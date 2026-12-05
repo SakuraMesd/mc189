@@ -7,12 +7,15 @@
 
 mod accounts;
 mod blocks;
+mod drops;
+mod inventory;
 mod edit;
 mod modules;
 mod perms;
 mod proto;
 mod ships;
 mod space;
+mod survival;
 mod world;
 
 use anyhow::{bail, Context, Result};
@@ -57,6 +60,10 @@ struct Player {
     skin: Option<Vec<u8>>,
     /// кредиты (валюта)
     credits: i64,
+    /// копия инвентаря, ячейка в руке и здоровье (сохранение профиля, что видно на игроке другим)
+    inv: inventory::Inv,
+    held: usize,
+    health: f32,
     /// какие части скина показывать (настройки клиента: плащ, куртка, рукава, штанины, шляпа) — метаданные 10
     parts: u8,
     /// дальность прорисовки клиента (для рассылки правок редактора)
@@ -92,6 +99,8 @@ struct Shared {
     perms: Mutex<perms::Perms>,
     ships: Mutex<ships::Ships>,
     accounts: Mutex<accounts::Accounts>,
+    /// предметы на земле: eid → предмет (survival.rs)
+    drops: Mutex<HashMap<i32, drops::Drop>>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -104,12 +113,23 @@ fn send(tx: &UnboundedSender<Out>, body: Vec<u8>) {
 
 /// Ники тест-бота (mc189-bot): у них нет профиля — всегда появляются на земле, как раньше, и не сохраняются.
 fn is_test_bot(name: &str) -> bool {
-    matches!(name, "BotA" | "BotB" | "BotC" | "BotE" | "BotFix" | "BotN" | "BotT" | "BotV" | "BotW")
+    matches!(name, "BotA" | "BotB" | "BotC" | "BotE" | "BotFix" | "BotN" | "BotS" | "BotT" | "BotV" | "BotW")
 }
 
 /// Профиль из того, что знает сервер об игроке (мировые координаты).
 fn profile_of(p: &Player) -> accounts::Profile {
-    accounts::Profile { wid: p.wid, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, gamemode: p.gamemode, credits: p.credits }
+    accounts::Profile {
+        wid: p.wid,
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        yaw: p.yaw,
+        pitch: p.pitch,
+        gamemode: p.gamemode,
+        credits: p.credits,
+        health: p.health,
+        inv: p.inv.clone(),
+    }
 }
 
 /// Станция-хаб: точка появления новичков, после смерти и при падении из мира.
@@ -297,6 +317,7 @@ async fn main() -> Result<()> {
         perms: Mutex::new(perms::Perms::load()),
         ships: Mutex::new(ships::Ships::load(vec![dir.clone().into(), format!("{dir}_space").into()])),
         accounts: Mutex::new(accounts::Accounts::load()),
+        drops: Mutex::new(HashMap::new()),
     });
     ships::spawn_ticker(sh.clone());
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
@@ -319,6 +340,7 @@ async fn main() -> Result<()> {
                 let space = Buf::packet(0x03).i64(ticks).i64(-6000).take();
                 sh.broadcast_with(None, |p| Some(if p.wid == SPACE { space.clone() } else { earth.clone() }));
                 n += 1;
+                sh.expire_drops();
                 if n % 30 == 0 {
                     sh.save_profiles();
                     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
@@ -638,7 +660,12 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         tx: tx.clone(),
         view: HashSet::new(),
         center: (i32::MAX, 0),
-        hotbar: [None; 9],
+        inv: inventory::Inv::default(),
+        health: survival::MAX_HEALTH,
+        dead: false,
+        air_top: None,
+        regen_at: std::time::Instant::now(),
+        placed: std::cell::Cell::new(0),
         held: 0,
         gamemode: 1,
         wy: 0,
@@ -671,7 +698,15 @@ struct Conn {
     tx: UnboundedSender<Out>,
     view: HashSet<(i32, i32)>,
     center: (i32, i32),
-    hotbar: [Option<(i16, u8, i16)>; 9],
+    /// инвентарь (survival.rs): в выживании его ведёт сервер, в творческом — пишет клиент
+    inv: inventory::Inv,
+    health: f32,
+    dead: bool,
+    /// высшая точка в воздухе с последнего касания земли (урон от падения)
+    air_top: Option<f64>,
+    regen_at: std::time::Instant,
+    /// сколько блоков поставлено из руки (place_counted)
+    placed: std::cell::Cell<u32>,
     held: usize,
     gamemode: u8,
     /// низ окна высоты у клиента
@@ -771,8 +806,14 @@ impl Conn {
                 (w, x, y, z, yaw, 0.0)
             }
         };
-        if let Some(p) = &prof {
-            self.gamemode = p.gamemode;
+        match &prof {
+            Some(p) => {
+                self.gamemode = p.gamemode;
+                self.inv = p.inv.clone();
+                self.health = p.health;
+            }
+            None if !test => self.gamemode = 0, // новичок — выживание
+            None => {}
         }
         self.wid = wid;
         let me = Player {
@@ -790,6 +831,9 @@ impl Conn {
             wid,
             ch: 256,
             credits: prof.as_ref().map_or(0, |p| p.credits),
+            inv: self.inv.clone(),
+            held: 0,
+            health: self.health,
             skin: None,
             parts: 0x7F,
             vd: self.vd,
@@ -839,13 +883,22 @@ impl Conn {
                 }
                 if p.wid == me.wid {
                     self.send(spawn_player(*id, p, self.wy));
+                    for b in survival::equipment(*id, p) {
+                        self.send(b);
+                    }
                     send(&p.tx, spawn_player(self.eid, &me, p.wy));
+                    for b in survival::equipment(self.eid, &me) {
+                        send(&p.tx, b);
+                    }
                 }
             }
             ps.insert(self.eid, me);
         }
         self.send(position_look(sx, sy - self.wy as f64, sz, yaw0, pitch0));
         self.send(parts_meta(self.eid, 0x7F));
+        self.send(survival::window_items(&self.inv));
+        self.send_health();
+        self.send_drops();
         self.pending_y = Some(sy - self.wy as f64);
         self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
         self.msg("§7Команды: /help");
@@ -1185,6 +1238,7 @@ impl Conn {
 
     /// force — пересобрать окно, даже если его низ не изменился (вход в высокий режим).
     fn teleport_world_ex(&mut self, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, force: bool) {
+        self.air_top = None; // телепорт — не падение
         let nw = window_for_h(y, self.ch);
         let moved_window = nw != self.wy || force;
         self.wy = nw;
@@ -1214,6 +1268,7 @@ impl Conn {
             for b in others {
                 self.send(b);
             }
+            self.reposition_drops();
         }
         self.moved(Some((x, y, z)), Some((yaw, pitch)));
         self.height_bar(y, true);
@@ -1324,18 +1379,172 @@ impl Conn {
                 for (id, p) in ps.iter() {
                     if *id != me && p.wid == nw {
                         self.send(spawn_player(*id, p, self.wy));
+                        for b in survival::equipment(*id, p) {
+                            self.send(b);
+                        }
                         send(&p.tx, spawn_player(me, mep, p.wy));
+                        for b in survival::equipment(me, mep) {
+                            send(&p.tx, b);
+                        }
                     }
                 }
             }
         }
         self.ship_sync(Some(old_wid));
-        self.msg(if nw == SPACE { "§bКосмос. Назад — /earth" } else { "§aЗемля. В космос — /space" });
+        self.send_drops();
+        if nw == EARTH {
+            self.msg("§aЗемля (только для проверок). В космос — /space");
+        }
     }
 
     fn cur_pos(&self) -> (f64, f64, f64) {
         let ps = self.sh.players.lock().unwrap();
         ps.get(&self.eid).map(|p| (p.x, p.y, p.z)).unwrap_or(SPAWN)
+    }
+
+    /// Установка блока / правый клик (0x08). item — что в руке (в выживании — по серверу).
+    fn on_place(&mut self, r: &mut Reader, x: i32, y: i32, z: i32, face: u8, item: Option<(i16, u8, i16)>) -> Result<()> {
+        if item.is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
+            self.wand_click(false, x, y, z);
+            self.resync_block(x, y, z);
+            return Ok(());
+        }
+        // правый клик по калитке или люку открывает/закрывает (с Shift — как обычно, ставим блок рядом)
+        let (sneak, yaw0) = self.sh.players.lock().unwrap().get(&self.eid).map_or((false, 0.0), |p| (p.sneaking, p.yaw));
+        let hit = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
+        if let Some(d) = blocks::get(hit >> 4) {
+            if !sneak && matches!(d.kind, blocks::Kind::Gate | blocks::Kind::Trapdoor) && self.gamemode < 3 {
+                if let Some(m) = blocks::toggle_meta(d.kind, hit & 15, yaw0) {
+                    self.set_block(x, y, z, block(hit >> 4, m));
+                    return Ok(());
+                }
+            }
+            // дверь: переключаем открытость у нижней половинки, даже если кликнули по верхней
+            if !sneak && d.kind == blocks::Kind::Door && self.gamemode < 3 {
+                let ly = if hit & 8 != 0 { y - 1 } else { y };
+                let low = self.sh.worlds[self.wid].lock().unwrap().get(x, ly, z);
+                if low >> 4 == hit >> 4 && low & 8 == 0 {
+                    if let Some(m) = blocks::toggle_meta(d.kind, low & 15, yaw0) {
+                        self.set_block(x, ly, z, block(low >> 4, m));
+                    }
+                }
+                return Ok(());
+            }
+            // кнопка: нажата на 20 тиков (камень) / 30 (дерево), потом сама отпускается
+            if !sneak && d.kind == blocks::Kind::Button && self.gamemode < 3 {
+                if let Some(m) = blocks::press_meta(hit & 15) {
+                    let pressed = block(hit >> 4, m);
+                    self.set_block(x, y, z, pressed);
+                    let (sh, wid) = (self.sh.clone(), self.wid);
+                    let ms = if blocks::name(hit >> 4).is_some_and(|n| n.contains("blackstone")) { 1000 } else { 1500 };
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                        let now = sh.worlds[wid].lock().unwrap().get(x, y, z);
+                        if now == pressed {
+                            apply_block(&sh, wid, x, y, z, block(pressed >> 4, (pressed & 15) & !8), None);
+                        }
+                    });
+                } else {
+                    self.resync_block(x, y, z);
+                }
+                return Ok(());
+            }
+        }
+        let (tx, ty, tz) = match face {
+            0 => (x, y - 1, z),
+            1 => (x, y + 1, z),
+            2 => (x, y, z - 1),
+            3 => (x, y, z + 1),
+            4 => (x - 1, y, z),
+            _ => (x + 1, y, z),
+        };
+        // точка клика внутри клетки (0..15 → 0..1)
+        let _hx = r.u8().unwrap_or(8);
+        let hy = r.u8().unwrap_or(8) as f32 / 16.0;
+        let own = item.and_then(|(id, _, _)| blocks::get(id as u16));
+        let placeable = matches!(item, Some((id, _, _)) if (1..256).contains(&id)) || own.is_some();
+        let (clicked, target) = {
+            let w = self.sh.worlds[self.wid].lock().unwrap();
+            (w.get(x, y, z), w.get(tx, ty, tz) >> 4)
+        };
+        let replaceable = matches!(target, 0 | 8 | 9 | 10 | 11 | 31 | 78);
+        let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
+        // дверь: клик по верху блока кладёт обе половинки сразу (как ItemDoor игры); по другим граням не кладётся
+        if own.is_some_and(|d| d.kind == blocks::Kind::Door) {
+            let (id, _, _) = item.unwrap();
+            let ok = face == 1 && self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
+                let w = self.sh.worlds[self.wid].lock().unwrap();
+                let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
+                !free(clicked) && free(w.get(tx, ty, tz)) && free(w.get(tx, ty + 1, tz))
+            };
+            if !ok {
+                self.resync_block(tx, ty, tz);
+                self.resync_block(tx, ty + 1, tz);
+                self.resync_block(x, y, z);
+                return Ok(());
+            }
+            // петли — как у игры: справа, если справа больше стены или слева уже дверь
+            let look = blocks::horizontal(yaw);
+            let hinge = {
+                let w = self.sh.worlds[self.wid].lock().unwrap();
+                let (l, r) = (blocks::step(look + 3), blocks::step(look + 1));
+                let solid = |dx: i32, dz: i32| (0..2).filter(|k| world::opaque(w.get(tx + dx, ty + k, tz + dz) >> 4)).count() as u8;
+                let door = |dx: i32, dz: i32| (0..2).any(|k| w.get(tx + dx, ty + k, tz + dz) >> 4 == id as u16);
+                blocks::hinge_right(solid(l.0, l.1), solid(r.0, r.1), door(l.0, l.1), door(r.0, r.1))
+            };
+            self.place_counted(tx, ty, tz, block(id as u16, blocks::door_lower(look)));
+            if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
+                self.set_block(tx, ty + 1, tz, block(id as u16, blocks::door_upper(hinge)));
+            }
+            return Ok(());
+        }
+        // двухэтажное растение: обе половинки сразу, клик по любой грани (нужны две свободные клетки)
+        if own.is_some_and(|d| d.kind == blocks::Kind::Tall) {
+            let (id, _, _) = item.unwrap();
+            let ok = self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
+                let w = self.sh.worlds[self.wid].lock().unwrap();
+                let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
+                free(w.get(tx, ty, tz)) && free(w.get(tx, ty + 1, tz))
+            };
+            if !ok {
+                self.resync_block(tx, ty, tz);
+                self.resync_block(tx, ty + 1, tz);
+                self.resync_block(x, y, z);
+                return Ok(());
+            }
+            self.place_counted(tx, ty, tz, block(id as u16, 0));
+            if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
+                self.set_block(tx, ty + 1, tz, block(id as u16, 8));
+            }
+            return Ok(());
+        }
+        // полублок на такую же половинку — двойной (кликнули по верху нижней или по низу верхней)
+        let joins = own.is_some_and(|d| d.kind == blocks::Kind::Slab)
+            && item.is_some_and(|(id, _, _)| clicked >> 4 == id as u16)
+            && ((face == 1 && clicked & 15 == 0) || (face == 0 && clicked & 15 == 1));
+        if joins && self.gamemode < 2 {
+            self.place_counted(x, y, z, block(clicked >> 4, 2));
+            self.resync_block(tx, ty, tz); // клиент уже нарисовал половинку рядом
+        } else if placeable && replaceable && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty) {
+            let (id, _, dmg) = item.unwrap();
+            let meta = match own {
+                Some(d) => blocks::place_meta(d.kind, face, hy, yaw),
+                None => (dmg & 15) as u16,
+            };
+            self.place_counted(tx, ty, tz, block(id as u16, meta));
+        } else {
+            self.resync_block(tx, ty, tz);
+            self.resync_block(x, y, z);
+        }
+        Ok(())
+    }
+
+    /// Установка из руки: если блок встал — счётчик (в выживании по нему списывается предмет).
+    fn place_counted(&self, x: i32, y: i32, z: i32, b: BlockState) {
+        self.set_block(x, y, z, b);
+        if self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) == b {
+            self.placed.set(self.placed.get() + 1);
+        }
     }
 
     fn set_block(&self, x: i32, y: i32, z: i32, b: BlockState) {
@@ -1541,6 +1750,16 @@ impl Conn {
     }
 
     fn on_packet(&mut self, id: i32, r: &mut Reader) -> Result<()> {
+        // мёртвый (экран смерти): только чат, настройки, свои сообщения и «Возродиться»
+        if self.dead && !matches!(id, 0x00 | 0x01 | 0x0F | 0x15 | 0x16 | 0x17) {
+            return Ok(());
+        }
+        let res = self.on_packet_inner(id, r);
+        self.regen();
+        res
+    }
+
+    fn on_packet_inner(&mut self, id: i32, r: &mut Reader) -> Result<()> {
         match id {
             0x00 => {} // keep-alive ответ
             0x01 => {
@@ -1556,11 +1775,21 @@ impl Conn {
                     }
                 }
             }
-            0x03 => {}
+            0x03 => {
+                let og = r.bool().unwrap_or(true);
+                let y = self.cur_pos().1;
+                self.fall(y, og);
+            }
             0x04 => {
                 let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
-                let wy = self.client_y(y, false).unwrap_or(self.cur_pos().1);
+                let og = r.bool().unwrap_or(true);
+                let cy = self.client_y(y, false);
+                let wy = cy.unwrap_or(self.cur_pos().1);
                 self.moved(Some((x, wy, z)), None);
+                if cy.is_some() {
+                    self.fall(wy, og);
+                }
+                self.pickup();
             }
             0x05 => {
                 let (yaw, pitch) = (r.f32()?, r.f32()?);
@@ -1569,15 +1798,27 @@ impl Conn {
             0x06 => {
                 let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
                 let (yaw, pitch) = (r.f32()?, r.f32()?);
-                let wy = self.client_y(y, true).unwrap_or(self.cur_pos().1);
+                let og = r.bool().unwrap_or(true);
+                let cy = self.client_y(y, true);
+                let wy = cy.unwrap_or(self.cur_pos().1);
                 self.moved(Some((x, wy, z)), Some((yaw, pitch)));
+                if cy.is_some() {
+                    self.fall(wy, og);
+                }
+                self.pickup();
             }
             0x07 => {
                 let status = r.i8()?;
                 let (x, y, z) = r.position()?;
                 let y = y + self.client_wy;
                 // топорик редактора: ЛКМ — точка 1, блок не ломаем
-                if status == 0 && self.hotbar[self.held].is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
+                if status == 3 || status == 4 {
+                    if self.gamemode != 3 {
+                        self.drop_held(status == 3);
+                    }
+                    return Ok(());
+                }
+                if status == 0 && self.inv.held(self.held).is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
                     self.wand_click(true, x, y, z);
                     self.resync_block(x, y, z);
                     return Ok(());
@@ -1594,6 +1835,9 @@ impl Conn {
                             _ => None,
                         };
                         self.set_block(x, y, z, AIR);
+                        if self.survival() && old != AIR && self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) == AIR {
+                            self.block_drops(x, y, z, old);
+                        }
                         if let Some(oy) = other {
                             let w = self.sh.worlds[self.wid].lock().unwrap().get(x, oy, z);
                             if w >> 4 == old >> 4 && (w & 8) != (old & 8) {
@@ -1607,147 +1851,39 @@ impl Conn {
                 let (x, y, z) = r.position()?;
                 let y = y + self.client_wy;
                 let face = r.u8()?;
-                let item = r.slot()?;
+                let sent = r.slot()?;
                 if face == 255 {
                     return Ok(());
                 }
-                if item.is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
-                    self.wand_click(false, x, y, z);
-                    self.resync_block(x, y, z);
-                    return Ok(());
+                // в выживании ставим то, что на самом деле в руке по серверу (клиенту не верим)
+                let item = if self.survival() { self.inv.held(self.held) } else { sent };
+                let placed_before = self.placed.get();
+                let res = self.on_place(r, x, y, z, face, item);
+                if self.survival() && self.placed.get() > placed_before && item.is_some_and(|i| (1..256).contains(&i.0) || blocks::get(i.0 as u16).is_some()) {
+                    self.consume_held();
                 }
-                // правый клик по калитке или люку открывает/закрывает (с Shift — как обычно, ставим блок рядом)
-                let (sneak, yaw0) = self.sh.players.lock().unwrap().get(&self.eid).map_or((false, 0.0), |p| (p.sneaking, p.yaw));
-                let hit = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
-                if let Some(d) = blocks::get(hit >> 4) {
-                    if !sneak && matches!(d.kind, blocks::Kind::Gate | blocks::Kind::Trapdoor) && self.gamemode < 3 {
-                        if let Some(m) = blocks::toggle_meta(d.kind, hit & 15, yaw0) {
-                            self.set_block(x, y, z, block(hit >> 4, m));
-                            return Ok(());
-                        }
-                    }
-                    // дверь: переключаем открытость у нижней половинки, даже если кликнули по верхней
-                    if !sneak && d.kind == blocks::Kind::Door && self.gamemode < 3 {
-                        let ly = if hit & 8 != 0 { y - 1 } else { y };
-                        let low = self.sh.worlds[self.wid].lock().unwrap().get(x, ly, z);
-                        if low >> 4 == hit >> 4 && low & 8 == 0 {
-                            if let Some(m) = blocks::toggle_meta(d.kind, low & 15, yaw0) {
-                                self.set_block(x, ly, z, block(low >> 4, m));
-                            }
-                        }
-                        return Ok(());
-                    }
-                    // кнопка: нажата на 20 тиков (камень) / 30 (дерево), потом сама отпускается
-                    if !sneak && d.kind == blocks::Kind::Button && self.gamemode < 3 {
-                        if let Some(m) = blocks::press_meta(hit & 15) {
-                            let pressed = block(hit >> 4, m);
-                            self.set_block(x, y, z, pressed);
-                            let (sh, wid) = (self.sh.clone(), self.wid);
-                            let ms = if blocks::name(hit >> 4).is_some_and(|n| n.contains("blackstone")) { 1000 } else { 1500 };
-                            tokio::spawn(async move {
-                                tokio::time::sleep(Duration::from_millis(ms)).await;
-                                let now = sh.worlds[wid].lock().unwrap().get(x, y, z);
-                                if now == pressed {
-                                    apply_block(&sh, wid, x, y, z, block(pressed >> 4, (pressed & 15) & !8), None);
-                                }
-                            });
-                        } else {
-                            self.resync_block(x, y, z);
-                        }
-                        return Ok(());
-                    }
-                }
-                let (tx, ty, tz) = match face {
-                    0 => (x, y - 1, z),
-                    1 => (x, y + 1, z),
-                    2 => (x, y, z - 1),
-                    3 => (x, y, z + 1),
-                    4 => (x - 1, y, z),
-                    _ => (x + 1, y, z),
-                };
-                // точка клика внутри клетки (0..15 → 0..1)
-                let _hx = r.u8().unwrap_or(8);
-                let hy = r.u8().unwrap_or(8) as f32 / 16.0;
-                let own = item.and_then(|(id, _, _)| blocks::get(id as u16));
-                let placeable = matches!(item, Some((id, _, _)) if (1..256).contains(&id)) || own.is_some();
-                let (clicked, target) = {
-                    let w = self.sh.worlds[self.wid].lock().unwrap();
-                    (w.get(x, y, z), w.get(tx, ty, tz) >> 4)
-                };
-                let replaceable = matches!(target, 0 | 8 | 9 | 10 | 11 | 31 | 78);
-                let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
-                // дверь: клик по верху блока кладёт обе половинки сразу (как ItemDoor игры); по другим граням не кладётся
-                if own.is_some_and(|d| d.kind == blocks::Kind::Door) {
-                    let (id, _, _) = item.unwrap();
-                    let ok = face == 1 && self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
-                        let w = self.sh.worlds[self.wid].lock().unwrap();
-                        let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
-                        !free(clicked) && free(w.get(tx, ty, tz)) && free(w.get(tx, ty + 1, tz))
-                    };
-                    if !ok {
-                        self.resync_block(tx, ty, tz);
-                        self.resync_block(tx, ty + 1, tz);
-                        self.resync_block(x, y, z);
-                        return Ok(());
-                    }
-                    // петли — как у игры: справа, если справа больше стены или слева уже дверь
-                    let look = blocks::horizontal(yaw);
-                    let hinge = {
-                        let w = self.sh.worlds[self.wid].lock().unwrap();
-                        let (l, r) = (blocks::step(look + 3), blocks::step(look + 1));
-                        let solid = |dx: i32, dz: i32| (0..2).filter(|k| world::opaque(w.get(tx + dx, ty + k, tz + dz) >> 4)).count() as u8;
-                        let door = |dx: i32, dz: i32| (0..2).any(|k| w.get(tx + dx, ty + k, tz + dz) >> 4 == id as u16);
-                        blocks::hinge_right(solid(l.0, l.1), solid(r.0, r.1), door(l.0, l.1), door(r.0, r.1))
-                    };
-                    self.set_block(tx, ty, tz, block(id as u16, blocks::door_lower(look)));
-                    if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
-                        self.set_block(tx, ty + 1, tz, block(id as u16, blocks::door_upper(hinge)));
-                    }
-                    return Ok(());
-                }
-                // двухэтажное растение: обе половинки сразу, клик по любой грани (нужны две свободные клетки)
-                if own.is_some_and(|d| d.kind == blocks::Kind::Tall) {
-                    let (id, _, _) = item.unwrap();
-                    let ok = self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
-                        let w = self.sh.worlds[self.wid].lock().unwrap();
-                        let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
-                        free(w.get(tx, ty, tz)) && free(w.get(tx, ty + 1, tz))
-                    };
-                    if !ok {
-                        self.resync_block(tx, ty, tz);
-                        self.resync_block(tx, ty + 1, tz);
-                        self.resync_block(x, y, z);
-                        return Ok(());
-                    }
-                    self.set_block(tx, ty, tz, block(id as u16, 0));
-                    if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
-                        self.set_block(tx, ty + 1, tz, block(id as u16, 8));
-                    }
-                    return Ok(());
-                }
-                // полублок на такую же половинку — двойной (кликнули по верху нижней или по низу верхней)
-                let joins = own.is_some_and(|d| d.kind == blocks::Kind::Slab)
-                    && item.is_some_and(|(id, _, _)| clicked >> 4 == id as u16)
-                    && ((face == 1 && clicked & 15 == 0) || (face == 0 && clicked & 15 == 1));
-                if joins && self.gamemode < 2 {
-                    self.set_block(x, y, z, block(clicked >> 4, 2));
-                    self.resync_block(tx, ty, tz); // клиент уже нарисовал половинку рядом
-                } else if placeable && replaceable && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty) {
-                    let (id, _, dmg) = item.unwrap();
-                    let meta = match own {
-                        Some(d) => blocks::place_meta(d.kind, face, hy, yaw),
-                        None => (dmg & 15) as u16,
-                    };
-                    self.set_block(tx, ty, tz, block(id as u16, meta));
-                } else {
-                    self.resync_block(tx, ty, tz);
-                    self.resync_block(x, y, z);
-                }
+                return res;
             }
             0x09 => {
                 let s = r.i16()?;
                 if (0..9).contains(&s) {
                     self.held = s as usize;
+                    self.mirror_inv(true);
+                }
+            }
+            0x0D => {
+                let w = r.u8()?;
+                self.on_close(w);
+            }
+            0x0E => {
+                let (window, slot, button, action, mode) = (r.u8()?, r.i16()?, r.u8()?, r.i16()?, r.u8()?);
+                let _ = r.slot();
+                self.on_click(window, slot, button, action, mode);
+            }
+            0x0F => {} // подтверждение транзакции — сервер всегда принимает клики
+            0x16 => {
+                if r.varint()? == 0 {
+                    self.respawn();
                 }
             }
             0x0A => {
@@ -1767,9 +1903,7 @@ impl Conn {
             0x10 => {
                 let slot = r.i16()?;
                 let item = r.slot()?;
-                if (36..45).contains(&slot) {
-                    self.hotbar[(slot - 36) as usize] = item;
-                }
+                self.on_creative_slot(slot, item);
             }
             0x15 => {
                 let _lang = r.string(16)?;

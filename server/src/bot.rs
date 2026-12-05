@@ -9,6 +9,9 @@ mod proto;
 #[allow(dead_code)]
 #[path = "accounts.rs"]
 mod accounts;
+#[allow(dead_code)]
+#[path = "inventory.rs"]
+mod inventory;
 
 use anyhow::{bail, Context, Result};
 use proto::*;
@@ -1030,6 +1033,93 @@ async fn main() -> Result<()> {
             }
             println!("19) профиль: вышел на x {:.2} — при новом входе там же", x1);
         }
+    }
+
+    // 20. выживание (BotS — оператор): камень ставит в творческом, ломает в выживании → булыжник выпадает и подбирается;
+    //     клики в инвентаре, выброс Q и подбор; падение с 10 блоков — урон; с 30 — смерть, добыча выпала, возрождение
+    {
+        async fn health(b: &mut Bot, st: &mut Stats) -> Result<f32> {
+            let h = b.wait_for(0x06, st).await?;
+            Ok(Reader::new(&h).f32()?)
+        }
+        async fn window(b: &mut Bot, st: &mut Stats) -> Result<Vec<Option<(i16, u8, i16)>>> {
+            let w = b.wait_for(0x30, st).await?;
+            let mut r = Reader::new(&w);
+            let (_win, n) = (r.u8()?, r.i16()?);
+            (0..n).map(|_| r.slot()).collect()
+        }
+        let mut s = Bot::login(&addr, "BotS").await?;
+        let mut ss = Stats::default();
+        let pl = s.wait_for(0x08, &mut ss).await?;
+        let mut r = Reader::new(&pl);
+        let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+        s.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+        window(&mut s, &mut ss).await?;
+        let gy = y0 as i32 - 1;
+        let (bx, bz) = (x0.floor() as i32 + 2, z0.floor() as i32);
+        let mut st1 = Buf::default();
+        st1.i16(1).u8(1).i16(0).u8(0);
+        s.send(Buf::packet(0x10).i16(36).bytes(&st1.0).take()).await?;
+        s.send(Buf::packet(0x08).position(bx, gy, bz).u8(1).bytes(&st1.0).u8(8).u8(16).u8(8).take()).await?;
+        s.send(Buf::packet(0x10).i16(36).i16(-1).take()).await?; // убрать из руки (творческий)
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(Buf::packet(0x07).i8(0).position(bx, gy + 1, bz).i8(1).take()).await?;
+        s.send(Buf::packet(0x07).i8(2).position(bx, gy + 1, bz).i8(1).take()).await?;
+        s.wait_for(0x0E, &mut ss).await.context("булыжник не выпал")?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        s.send(Buf::packet(0x04).f64(bx as f64 + 0.5).f64(y0).f64(bz as f64 + 0.5).bool(true).take()).await?;
+        s.wait_for(0x0D, &mut ss).await.context("не подобрал")?;
+        let w = window(&mut s, &mut ss).await?;
+        if w[36] != Some((4, 1, 0)) {
+            bail!("после подбора в хотбаре не булыжник: {:?}", w[36]);
+        }
+        println!("20) выживание: камень сломан → выпал булыжник → подобран в хотбар");
+        s.send(Buf::packet(0x0E).u8(0).i16(36).u8(0).i16(1).u8(0).bytes(&st1.0).take()).await?;
+        s.send(Buf::packet(0x0E).u8(0).i16(9).u8(0).i16(2).u8(0).i16(-1).take()).await?;
+        let mut w = Vec::new();
+        for _ in 0..2 {
+            w = window(&mut s, &mut ss).await?;
+        }
+        if w[9] != Some((4, 1, 0)) || w[36].is_some() {
+            bail!("клик в инвентаре: ячейка 9 = {:?}, 36 = {:?}", w[9], w[36]);
+        }
+        s.send(Buf::packet(0x0E).u8(0).i16(9).u8(0).i16(3).u8(2).i16(-1).take()).await?; // цифра 1 → обратно в хотбар
+        window(&mut s, &mut ss).await?;
+        s.send(Buf::packet(0x07).i8(4).position(0, 0, 0).i8(0).take()).await?; // Q
+        s.wait_for(0x0E, &mut ss).await.context("Q: предмет не выпал")?;
+        tokio::time::sleep(Duration::from_millis(1700)).await;
+        s.send(Buf::packet(0x04).f64(bx as f64 + 0.5).f64(y0).f64(bz as f64 + 0.5).bool(true).take()).await?;
+        s.wait_for(0x0D, &mut ss).await.context("выброшенное не подобралось")?;
+        println!("   клик (взял/положил), цифра, Q и снова подбор — ок");
+        // падение с 10 блоков: урон 7
+        for (dy, og) in [(10.0, false), (5.0, false), (0.0, true)] {
+            s.send(Buf::packet(0x04).f64(bx as f64 + 0.5).f64(y0 + dy).f64(bz as f64 + 0.5).bool(og).take()).await?;
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        let h = health(&mut s, &mut ss).await?;
+        if (h - 13.0).abs() > 0.01 {
+            bail!("падение с 10 блоков: здоровье {h}, ждали 13");
+        }
+        for (dy, og) in [(30.0, false), (10.0, false), (0.0, true)] {
+            s.send(Buf::packet(0x04).f64(bx as f64 + 0.5).f64(y0 + dy).f64(bz as f64 + 0.5).bool(og).take()).await?;
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        let h = health(&mut s, &mut ss).await?;
+        if h > 0.0 {
+            bail!("падение с 30 блоков: здоровье {h}, ждали смерть");
+        }
+        s.wait_for(0x0E, &mut ss).await.context("добыча не выпала при смерти")?;
+        s.send(Buf::packet(0x16).varint(0).take()).await?;
+        s.wait_for(0x07, &mut ss).await.context("нет возрождения")?;
+        let h = health(&mut s, &mut ss).await?;
+        let w = window(&mut s, &mut ss).await?;
+        if h != 20.0 || w.iter().any(|x| x.is_some()) {
+            bail!("после возрождения здоровье {h}, инвентарь {:?}", w.iter().flatten().collect::<Vec<_>>());
+        }
+        println!("20) урон от падения 7 (здоровье 13), смерть с 30 блоков, добыча выпала, возрождение со здоровьем 20");
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
     println!("ВСЁ ОК");

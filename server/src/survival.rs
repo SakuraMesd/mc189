@@ -1,0 +1,430 @@
+//! Выживание (этап 1б по docs/ROADMAP.txt): инвентарь на сервере, предметы на земле (выпадение, подбор, выброс Q),
+//! здоровье (урон от падения, восстановление без голода), смерть и возрождение на станции-хабе.
+//! Голода нет: полоска еды всегда полная (ТЗ).
+use crate::drops::{self, Drop};
+use crate::inventory::{self, Inv, Item, HOTBAR};
+use crate::proto::Buf;
+use crate::world::BlockState;
+use crate::{send, Conn, Player, Shared};
+use std::time::{Duration, Instant};
+
+pub const MAX_HEALTH: f32 = 20.0;
+/// Восстановление: +1 (полсердца) раз в 4 с.
+const REGEN_EVERY: Duration = Duration::from_secs(4);
+
+pub fn write_slot(b: &mut Buf, it: Option<Item>) {
+    match it {
+        Some((id, n, d)) if id > 0 && n > 0 => {
+            b.i16(id).u8(n).i16(d).u8(0);
+        }
+        _ => {
+            b.i16(-1);
+        }
+    }
+}
+
+/// 0x30: всё окно игрока (45 ячеек).
+pub fn window_items(inv: &Inv) -> Vec<u8> {
+    let mut b = Buf::packet(0x30);
+    b.u8(0).i16(inventory::SLOTS as i16);
+    for s in inv.s.iter() {
+        write_slot(&mut b, *s);
+    }
+    b.take()
+}
+
+/// 0x2F: одна ячейка (окно -1, ячейка -1 — предмет на курсоре).
+pub fn set_slot(window: i8, slot: i16, it: Option<Item>) -> Vec<u8> {
+    let mut b = Buf::packet(0x2F);
+    b.i8(window).i16(slot);
+    write_slot(&mut b, it);
+    b.take()
+}
+
+/// 0x04: что видно на игроке — в руке (0) и броня (1 ботинки … 4 шлем).
+pub fn equipment(eid: i32, p: &Player) -> Vec<Vec<u8>> {
+    let held = p.inv.s[HOTBAR + p.held.min(8)];
+    let armor = [p.inv.s[8], p.inv.s[7], p.inv.s[6], p.inv.s[5]];
+    std::iter::once(held)
+        .chain(armor)
+        .enumerate()
+        .map(|(i, it)| {
+            let mut b = Buf::packet(0x04);
+            b.varint(eid).i16(i as i16);
+            write_slot(&mut b, it);
+            b.take()
+        })
+        .collect()
+}
+
+fn fixed(v: f64) -> i32 {
+    (v * 32.0).floor() as i32
+}
+
+/// Предмет на земле для одного зрителя (у каждого своё окно по высоте wy): появление + метаданные с предметом.
+pub fn drop_spawn(eid: i32, d: &Drop, wy: i32, vel: (f64, f64, f64)) -> Vec<Vec<u8>> {
+    let v = |a: f64| (a.clamp(-3.9, 3.9) * 8000.0) as i16;
+    let spawn = Buf::packet(0x0E)
+        .varint(eid)
+        .i8(2)
+        .i32(fixed(d.x))
+        .i32(fixed(d.y - wy as f64))
+        .i32(fixed(d.z))
+        .i8(0)
+        .i8(0)
+        .i32(1)
+        .i16(v(vel.0))
+        .i16(v(vel.1))
+        .i16(v(vel.2))
+        .take();
+    let mut m = Buf::packet(0x1C);
+    m.varint(eid).u8((5 << 5) | 10);
+    write_slot(&mut m, Some(d.item));
+    m.u8(0x7F);
+    vec![spawn, m.take()]
+}
+
+fn destroy(eids: &[i32]) -> Vec<u8> {
+    let mut b = Buf::packet(0x13);
+    b.varint(eids.len() as i32);
+    for e in eids {
+        b.varint(*e);
+    }
+    b.take()
+}
+
+impl Shared {
+    /// Положить предмет на землю (мировые координаты), разослать игрокам этого мира.
+    pub fn spawn_drop(&self, wid: usize, pos: (f64, f64, f64), vel: (f64, f64, f64), item: Item, thrower: Option<i32>) {
+        if item.1 == 0 || item.0 <= 0 {
+            return;
+        }
+        let eid = self.next_eid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let d = Drop { wid, x: pos.0, y: pos.1, z: pos.2, item, born: Instant::now(), thrower };
+        for p in self.players.lock().unwrap().values().filter(|p| p.wid == wid) {
+            for b in drop_spawn(eid, &d, p.wy, vel) {
+                send(&p.tx, b);
+            }
+        }
+        self.drops.lock().unwrap().insert(eid, d);
+    }
+
+    /// Раз в секунду: убрать пролежавшие 5 минут.
+    pub fn expire_drops(&self) {
+        let gone: Vec<(i32, usize)> = {
+            let mut ds = self.drops.lock().unwrap();
+            let g: Vec<(i32, usize)> = ds.iter().filter(|(_, d)| d.born.elapsed() > drops::LIFETIME).map(|(e, d)| (*e, d.wid)).collect();
+            for (e, _) in &g {
+                ds.remove(e);
+            }
+            g
+        };
+        for (e, wid) in gone {
+            self.broadcast_world(wid, destroy(&[e]), None);
+        }
+    }
+}
+
+/// Случайное число 0..1 без отдельной зависимости (разлёт выпавших предметов).
+fn rnd() -> f64 {
+    let mut b = [0u8; 2];
+    let _ = getrandom::getrandom(&mut b);
+    u16::from_le_bytes(b) as f64 / 65535.0
+}
+
+impl Conn {
+    pub fn survival(&self) -> bool {
+        self.gamemode == 0 || self.gamemode == 2
+    }
+
+    /// Инвентарь изменился на сервере: отправить окно целиком, курсор и копию — в Player (сохранение, снаряжение для других).
+    pub fn inv_changed(&mut self) {
+        self.send(window_items(&self.inv));
+        self.send(set_slot(-1, -1, self.inv.cursor));
+        self.mirror_inv(true);
+    }
+
+    /// Копия инвентаря в общий список игроков; equip — разослать другим, что в руке и надето.
+    pub fn mirror_inv(&mut self, equip: bool) {
+        let me = self.eid;
+        let pk = {
+            let mut ps = self.sh.players.lock().unwrap();
+            let Some(p) = ps.get_mut(&me) else { return };
+            p.inv = self.inv.clone();
+            p.held = self.held;
+            p.health = self.health;
+            if equip { Some(equipment(me, p)) } else { None }
+        };
+        if let Some(pk) = pk {
+            for b in pk {
+                self.sh.broadcast_world(self.wid, b, Some(me));
+            }
+        }
+    }
+
+    /// Глаза игрока и направление взгляда — откуда летит выброшенное.
+    fn throw_from(&self) -> ((f64, f64, f64), (f64, f64, f64)) {
+        let (x, y, z) = self.cur_pos();
+        let (yaw, pitch) = self.sh.players.lock().unwrap().get(&self.eid).map_or((0.0, 0.0), |p| (p.yaw, p.pitch));
+        let (yr, pr) = ((yaw as f64).to_radians(), (pitch as f64).to_radians());
+        let v = (-yr.sin() * pr.cos() * 0.3, -pr.sin() * 0.3 + 0.1, yr.cos() * pr.cos() * 0.3);
+        ((x, y + 1.32, z), v)
+    }
+
+    pub fn throw_items(&mut self, items: Vec<Item>) {
+        if items.is_empty() {
+            return;
+        }
+        let (p, v) = self.throw_from();
+        for it in items {
+            self.sh.spawn_drop(self.wid, p, v, it, Some(self.eid));
+        }
+    }
+
+    /// 0x0E: клик в окне игрока.
+    pub fn on_click(&mut self, window: u8, slot: i16, button: u8, action: i16, mode: u8) {
+        if window != 0 {
+            self.send(Buf::packet(0x32).u8(window).i16(action).bool(false).take());
+            return;
+        }
+        let res = self.inv.click(slot, button, mode);
+        self.send(Buf::packet(0x32).u8(0).i16(action).bool(true).take());
+        if let Ok(c) = res {
+            self.throw_items(c.dropped);
+        }
+        self.inv_changed();
+    }
+
+    /// 0x0D: окно закрыто — курсор и сетка крафта обратно в рюкзак.
+    pub fn on_close(&mut self, window: u8) {
+        if window == 0 {
+            let d = self.inv.close();
+            self.throw_items(d);
+            self.inv_changed();
+        }
+    }
+
+    /// 0x10 (творческий режим): клиент сам кладёт предмет в ячейку; -1 — выбросил из творческого меню.
+    pub fn on_creative_slot(&mut self, slot: i16, item: Option<Item>) {
+        if self.gamemode != 1 {
+            self.inv_changed(); // в выживании так нельзя — вернуть как было
+            return;
+        }
+        if slot == -1 {
+            if let Some(it) = item {
+                self.throw_items(vec![it]);
+            }
+        } else if (0..inventory::SLOTS as i16).contains(&slot) {
+            self.inv.s[slot as usize] = item.filter(|i| i.0 > 0 && i.1 > 0);
+            self.mirror_inv(true);
+        }
+    }
+
+    /// 0x07 статус 3/4: выбросить из руки стопку или одну.
+    pub fn drop_held(&mut self, all: bool) {
+        let slot = HOTBAR + self.held;
+        if let Some(it) = self.inv.take(slot, if all { 64 } else { 1 }) {
+            self.throw_items(vec![it]);
+        }
+        self.inv_changed();
+    }
+
+    /// Блок сломан в выживании — выпадает добыча.
+    pub fn block_drops(&self, x: i32, y: i32, z: i32, old: BlockState) {
+        for it in drops::drops(old) {
+            let v = ((rnd() - 0.5) * 0.2, 0.2, (rnd() - 0.5) * 0.2);
+            self.sh.spawn_drop(self.wid, (x as f64 + 0.5, y as f64 + 0.25, z as f64 + 0.5), v, it, None);
+        }
+    }
+
+    /// Поставил блок в выживании — одна штука из руки.
+    pub fn consume_held(&mut self) {
+        self.inv.take(HOTBAR + self.held, 1);
+        self.inv_changed();
+    }
+
+    /// Подобрать предметы рядом (после движения).
+    pub fn pickup(&mut self) {
+        if self.dead || self.gamemode == 3 {
+            return;
+        }
+        let (x, y, z) = self.cur_pos();
+        let me = self.eid;
+        let near: Vec<(i32, Item)> = self
+            .sh
+            .drops
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, d)| d.pickable(me, self.wid, x, y, z))
+            .map(|(e, d)| (*e, d.item))
+            .take(8)
+            .collect();
+        if near.is_empty() {
+            return;
+        }
+        let mut got = false;
+        for (e, it) in near {
+            let left = self.inv.add(it);
+            if left == it.1 {
+                continue; // некуда
+            }
+            got = true;
+            if left > 0 {
+                // забрал часть: остаток лежит дальше
+                let d = {
+                    let mut ds = self.sh.drops.lock().unwrap();
+                    let Some(d) = ds.get_mut(&e) else { continue };
+                    d.item.1 = left;
+                    d.clone()
+                };
+                let mut m = Buf::packet(0x1C);
+                m.varint(e).u8((5 << 5) | 10);
+                write_slot(&mut m, Some(d.item));
+                m.u8(0x7F);
+                self.sh.broadcast_world(self.wid, m.take(), None);
+            } else {
+                if self.sh.drops.lock().unwrap().remove(&e).is_none() {
+                    continue; // успел другой
+                }
+                self.sh.broadcast_world(self.wid, Buf::packet(0x0D).varint(e).varint(me).take(), None);
+                self.sh.broadcast_world(self.wid, destroy(&[e]), None);
+            }
+        }
+        if got {
+            self.inv_changed();
+        }
+    }
+
+    /// Предметы на земле этого мира — новому зрителю (вход, переход между мирами).
+    pub fn send_drops(&self) {
+        let ds: Vec<(i32, Drop)> = self.sh.drops.lock().unwrap().iter().filter(|(_, d)| d.wid == self.wid).map(|(e, d)| (*e, d.clone())).collect();
+        for (e, d) in ds {
+            for b in drop_spawn(e, &d, self.wy, (0.0, 0.0, 0.0)) {
+                self.send(b);
+            }
+        }
+    }
+
+    /// Окно по высоте сдвинулось — предметы на земле переставить (их Y у клиента считается от окна).
+    pub fn reposition_drops(&self) {
+        let ds: Vec<(i32, f64, f64, f64)> = self.sh.drops.lock().unwrap().iter().filter(|(_, d)| d.wid == self.wid).map(|(e, d)| (*e, d.x, d.y, d.z)).collect();
+        for (e, x, y, z) in ds {
+            self.send(Buf::packet(0x18).varint(e).i32(fixed(x)).i32(fixed(y - self.wy as f64)).i32(fixed(z)).i8(0).i8(0).bool(false).take());
+        }
+    }
+
+    // ---------- здоровье ----------
+
+    pub fn send_health(&self) {
+        self.send(Buf::packet(0x06).f32(self.health).varint(20).f32(5.0).take());
+    }
+
+    /// Урон (только в выживании); дошло до нуля — смерть.
+    pub fn damage(&mut self, amount: f32, why: &str) {
+        if !self.survival() || self.dead || amount <= 0.0 {
+            return;
+        }
+        self.health = (self.health - amount).max(0.0);
+        self.regen_at = Instant::now();
+        self.send_health();
+        self.sh.broadcast_world(self.wid, Buf::packet(0x1A).i32(self.eid).i8(2).take(), None);
+        if self.health <= 0.0 {
+            self.die(why);
+        } else {
+            self.mirror_inv(false);
+        }
+    }
+
+    fn die(&mut self, why: &str) {
+        self.dead = true;
+        self.air_top = None;
+        self.ship_drop();
+        // добыча выпадает на месте смерти, снаряжение и надетая броня остаются
+        let loot = self.inv.death_loot();
+        let (x, y, z) = self.cur_pos();
+        for it in loot {
+            let v = ((rnd() - 0.5) * 0.4, 0.25, (rnd() - 0.5) * 0.4);
+            self.sh.spawn_drop(self.wid, (x, y + 0.5, z), v, it, None);
+        }
+        self.inv_changed();
+        self.sh.broadcast_world(self.wid, Buf::packet(0x1A).i32(self.eid).i8(3).take(), Some(self.eid));
+        let name = self.name.clone();
+        self.sh.broadcast_chat(&format!("§7{name} {why}"));
+    }
+
+    /// 0x16 «Возродиться»: на станцию-хаб, полное здоровье.
+    pub fn respawn(&mut self) {
+        if !self.dead {
+            return;
+        }
+        self.dead = false;
+        self.health = MAX_HEALTH;
+        // новый игрок у клиента (тот же мир — чанки остаются)
+        self.send(Buf::packet(0x07).i32(0).u8(1).u8(self.gamemode).string("flat").take());
+        self.send(crate::abilities(self.gamemode));
+        let me = self.eid;
+        self.sh.broadcast_world(self.wid, destroy(&[me]), Some(me));
+        let before = self.wid;
+        self.go_hub();
+        if self.wid == before {
+            // в том же мире — другим заново показать игрока на новом месте
+            let pk: Vec<(crate::UnboundedSender<crate::Out>, Vec<Vec<u8>>)> = {
+                let ps = self.sh.players.lock().unwrap();
+                match ps.get(&me) {
+                    Some(mep) => ps
+                        .iter()
+                        .filter(|(id, p)| **id != me && p.wid == self.wid)
+                        .map(|(_, p)| (p.tx.clone(), std::iter::once(crate::spawn_player(me, mep, p.wy)).chain(equipment(me, mep)).collect()))
+                        .collect(),
+                    None => vec![],
+                }
+            };
+            for (tx, bs) in pk {
+                for b in bs {
+                    send(&tx, b);
+                }
+            }
+        }
+        let parts = self.sh.players.lock().unwrap().get(&me).map_or(0x7F, |p| p.parts);
+        self.send(crate::parts_meta(me, parts));
+        self.send_health();
+        self.inv_changed();
+    }
+
+    /// Каждый пакет: восстановление здоровья (голода нет — просто со временем).
+    pub fn regen(&mut self) {
+        if self.dead || self.health >= MAX_HEALTH || self.regen_at.elapsed() < REGEN_EVERY {
+            return;
+        }
+        self.regen_at = Instant::now();
+        self.health = (self.health + 1.0).min(MAX_HEALTH);
+        self.send_health();
+        self.mirror_inv(false);
+    }
+
+    /// Падение: высшая точка в воздухе → при касании земли урон (высота − 3).
+    pub fn fall(&mut self, y: f64, on_ground: bool) {
+        if !self.survival() || self.dead || self.ship.is_some() {
+            self.air_top = None;
+            return;
+        }
+        // вода, лестница, лоза, паутина гасят падение
+        let (x, _, z) = self.cur_pos();
+        let b = self.sh.worlds[self.wid].lock().unwrap().get(x.floor() as i32, y.floor() as i32, z.floor() as i32) >> 4;
+        if matches!(b, 8 | 9 | 10 | 11 | 30 | 65 | 106) {
+            self.air_top = None;
+            return;
+        }
+        if on_ground {
+            if let Some(top) = self.air_top.take() {
+                let d = (top - y - 3.0).ceil();
+                if d > 0.0 {
+                    self.damage(d as f32, "разбился");
+                }
+            }
+        } else {
+            self.air_top = Some(self.air_top.map_or(y, |t| t.max(y)));
+        }
+    }
+}
