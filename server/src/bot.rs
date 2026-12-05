@@ -234,6 +234,12 @@ async fn main() -> Result<()> {
     if std::env::args().nth(2).as_deref() == Some("--cleanup") {
         return cleanup(&addr).await;
     }
+    // только шаг оружия (отладка модуля tacz189)
+    if std::env::args().nth(2).as_deref() == Some("--guns") {
+        tacz_step(&addr).await?;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
 
     // 1. список серверов
     let mut s = Bot::connect(&addr, 1).await?;
@@ -1931,6 +1937,139 @@ async fn main() -> Result<()> {
         println!("25) мир построек: вход и выход, инвентари раздельно — ок; уборка сделана");
     }
 
+    // 26. модуль tacz189 (MC189_BOT_GUNS=1, сервер с module/libtacz189): BotS (стрелок) и BotT (цель), оба операторы.
+    //     /gun give → AK-47 (магазин 30 в «уроне»); одиночный: ПКМ → у BotT падает здоровье, магазин 29;
+    //     Q → перезарядка (не выброс): через 1.55 с магазин 31 (закрытый затвор), патроны −2; авто: MC189|Gun
+    //     нажат/отпущен → очередь. Уборка: творческий режим, ячейки оружия и патронов пусты.
+    if std::env::var("MC189_BOT_GUNS").is_ok() {
+        tacz_step(&addr).await?;
+    }
+
     println!("ВСЁ ОК");
+    Ok(())
+}
+
+/// Шаг 26: оружие модуля tacz189.
+async fn tacz_step(addr: &str) -> Result<()> {
+    const GUN: i16 = 418;
+    const AMMO: i16 = 371;
+    async fn chat_has(b: &mut Bot, st: &mut Stats, want: &str) -> Result<String> {
+        loop {
+            let c = b.wait_for(0x02, st).await?;
+            let t = String::from_utf8_lossy(&c).to_string();
+            if t.contains(want) {
+                return Ok(t);
+            }
+        }
+    }
+    /// Ждать Set Slot (0x2F) окна 0 с предметом id, для которого ok(урон, кол-во); вернуть (ячейка, урон, кол-во).
+    async fn slot_until(b: &mut Bot, st: &mut Stats, id: i16, ok: impl Fn(i16, u8) -> bool) -> Result<(i16, i16, u8)> {
+        loop {
+            let p = b.wait_for(0x2F, st).await?;
+            let mut r = Reader::new(&p);
+            let (w, slot) = (r.i8()?, r.i16()?);
+            if let Some((i, n, d)) = r.slot()? {
+                if w == 0 && i == id && ok(d, n) {
+                    return Ok((slot, d, n));
+                }
+            }
+        }
+    }
+    async fn hurt(b: &mut Bot, st: &mut Stats) -> Result<f32> {
+        loop {
+            let h = b.wait_for(0x06, st).await?;
+            let v = Reader::new(&h).f32()?;
+            if v < 20.0 {
+                return Ok(v);
+            }
+        }
+    }
+    let use_air = || {
+        let mut p = Buf::packet(0x08);
+        p.position(-1, -1, -1).u8(255).i16(-1).u8(0).u8(0).u8(0);
+        p.take()
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut ss = Stats::default();
+    let pl = s.wait_for(0x08, &mut ss).await?;
+    let mut r = Reader::new(&pl);
+    let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+    let mut t = Bot::login(addr, "BotT").await?;
+    let mut tt = Stats::default();
+    t.wait_for(0x08, &mut tt).await?;
+    // цель в 2.5 блока к +Z, стрелок смотрит на +Z (yaw 0) и чуть вниз — в середину тела
+    t.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0 + 2.5).f32(180.0).f32(0.0).bool(true).take()).await?;
+    s.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(16.0).bool(true).take()).await?;
+    s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // чистая рука: ячейка 36 пуста (творческий), выбрана ячейка 0
+    s.send(Buf::packet(0x10).i16(36).i16(-1).take()).await?;
+    s.send(Buf::packet(0x09).i16(0).take()).await?;
+    s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    t.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.send(Buf::packet(0x01).string("/gun give ak47").take()).await?;
+    // сообщение «Выдано» приходит раньше ячейки (модуль пишет сразу, ячейку соединение шлёт после пакета)
+    let (gslot, mag, _) = slot_until(&mut s, &mut ss, GUN, |_, _| true).await.context("оружие не выдано")?;
+    if gslot != 36 || mag != 30 {
+        bail!("/gun give: ячейка {gslot}, магазин {mag} — ждали 36 и 30");
+    }
+    s.send(Buf::packet(0x01).string("/gun ammo 64").take()).await?;
+    let (aslot, _, an) = slot_until(&mut s, &mut ss, AMMO, |_, _| true).await.context("патроны не выданы")?;
+    println!("26) /gun give: AK-47 в ячейке {gslot} (магазин {mag}), патроны {an} в ячейке {aslot}");
+    // одиночный режим: один ПКМ — один выстрел
+    s.send(Buf::packet(0x01).string("/gun mode").take()).await?;
+    chat_has(&mut s, &mut ss, "одиночный").await?;
+    tokio::time::sleep(Duration::from_millis(400)).await; // доставание 0.35 с
+    s.send(use_air()).await?;
+    let (_, mag, _) = slot_until(&mut s, &mut ss, GUN, |_, _| true).await?;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    t.send(Buf::packet(0x03).bool(true).take()).await?; // цель забирает очередь урона на своём пакете
+    let hp = hurt(&mut t, &mut tt).await.context("BotT не получил урон")?;
+    if mag != 29 || hp > 13.0 {
+        bail!("выстрел: магазин {mag} (ждали 29), здоровье цели {hp} (ждали ≤ 13)");
+    }
+    println!("26) выстрел: магазин 29, у BotT здоровье {hp}");
+    // Q — перезарядка, предмет не выпадает; через 1.55 с магазин 31, патронов на 2 меньше
+    s.send(Buf::packet(0x07).i8(4).position(0, 0, 0).i8(0).take()).await?;
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    s.send(Buf::packet(0x03).bool(true).take()).await?;
+    // ячейки патронов и оружия приходят вместе (сначала патроны)
+    let (mut mag, mut ammo_left) = (29i16, an);
+    while mag == 29 {
+        let p = s.wait_for(0x2F, &mut ss).await.context("перезарядка")?;
+        let mut r = Reader::new(&p);
+        let (_w, slot) = (r.i8()?, r.i16()?);
+        match r.slot()? {
+            Some((GUN, _, d)) => mag = d,
+            Some((AMMO, n, _)) if slot == aslot => ammo_left = n,
+            _ => {}
+        }
+    }
+    if mag != 31 || ammo_left != an - 2 {
+        bail!("перезарядка: магазин {mag}, патронов {ammo_left} — ждали 31 и {}", an - 2);
+    }
+    println!("26) перезарядка Q: магазин 31 (патрон в патроннике), предмет не выброшен");
+    // автоогонь: цель — в творческий (урон не идёт), MC189|Gun нажат 0.45 с → очередь
+    t.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    s.send(Buf::packet(0x01).string("/gun mode").take()).await?;
+    chat_has(&mut s, &mut ss, "авто").await?;
+    tokio::time::sleep(Duration::from_millis(2300)).await; // ждём конца перезарядки (2.0 с)
+    s.send(Buf::packet(0x17).string("MC189|Gun").bytes(&[1]).take()).await?;
+    tokio::time::sleep(Duration::from_millis(450)).await;
+    s.send(Buf::packet(0x17).string("MC189|Gun").bytes(&[0]).take()).await?;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.send(Buf::packet(0x03).bool(true).take()).await?;
+    let (_, mag, _) = slot_until(&mut s, &mut ss, GUN, |d, _| d <= 28).await.context("автоогонь")?;
+    println!("26) автоогонь 0.45 с: магазин {mag} (было 31)");
+    // уборка
+    s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for sl in (9..45).filter(|&i| i == gslot || i == aslot) {
+        s.send(Buf::packet(0x10).i16(sl).i16(-1).take()).await?;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    println!("26) оружие: выдача, выстрел, урон, перезарядка, автоогонь — ок; уборка сделана");
     Ok(())
 }

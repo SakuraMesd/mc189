@@ -147,18 +147,48 @@ impl Conn {
     /// Копия инвентаря в общий список игроков; equip — разослать другим, что в руке и надето.
     pub fn mirror_inv(&mut self, equip: bool) {
         let me = self.eid;
-        let pk = {
+        let (pk, slots) = {
             let mut ps = self.sh.players.lock().unwrap();
             let Some(p) = ps.get_mut(&me) else { return };
+            // записи ячеек от модулей — сначала в свой инвентарь, иначе копия их затрёт
+            let slots = crate::modules::apply_slots(&mut p.pending, &mut self.inv);
             p.inv = self.inv.clone();
             p.held = self.held;
             p.health = self.health;
-            if equip { Some(equipment(me, p)) } else { None }
+            (if equip || !slots.is_empty() { Some(equipment(me, p)) } else { None }, slots)
         };
+        for b in slots {
+            self.send(b);
+        }
         if let Some(pk) = pk {
             for b in pk {
                 self.sh.broadcast_world(self.wid, b, Some(me));
             }
+        }
+    }
+
+    /// Очередь модулей (modules::Pending): записи ячеек и урон. Зовётся после каждого пакета клиента.
+    pub fn module_inbox(&mut self) {
+        let dmg: Vec<(f32, String)> = {
+            let mut ps = self.sh.players.lock().unwrap();
+            let Some(p) = ps.get_mut(&self.eid) else { return };
+            if p.pending.is_empty() {
+                return;
+            }
+            let all = std::mem::take(&mut p.pending);
+            let (mut d, mut rest) = (Vec::new(), Vec::new());
+            for op in all {
+                match op {
+                    crate::modules::Pending::Damage(a, w) => d.push((a, w)),
+                    s => rest.push(s),
+                }
+            }
+            p.pending = rest;
+            d
+        };
+        self.mirror_inv(false); // записи ячеек
+        for (a, why) in dmg {
+            self.damage(a, &why);
         }
     }
 

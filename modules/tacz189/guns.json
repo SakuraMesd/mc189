@@ -1,0 +1,32 @@
+{
+  "guns": {
+    "ak47": {
+      "name": "AK-47",
+      "item": 418,
+      "ammo": "762x39",
+      "magazine": 30,
+      "rpm": 600,
+      "modes": ["auto", "semi"],
+      "closed_bolt": true,
+      "damage": [[30.0, 9.0], [60.0, 7.5], [100000.0, 6.0]],
+      "head": 1.5,
+      "bullet": { "speed": 25.0, "gravity": 0.15, "friction": 0.02, "life_ticks": 16, "pierce": 1 },
+      "reload_tactical": { "feed": 1.55, "cooldown": 2.0 },
+      "reload_empty": { "feed": 2.25, "cooldown": 2.6 },
+      "draw": 0.35,
+      "spread": { "stand": 4.5, "move": 5.0, "sneak": 2.5, "aim": 0.15 },
+      "sounds": {
+        "shoot": "fireworks.blast",
+        "dry": "random.click",
+        "reload_tactical": "random.click",
+        "reload_empty": "random.click",
+        "draw": "random.click",
+        "hit": "random.successful_hit",
+        "hit_block": "dig.stone"
+      }
+    }
+  },
+  "ammo": {
+    "762x39": { "name": "7.62×39", "item": 371 }
+  }
+}

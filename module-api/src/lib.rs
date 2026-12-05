@@ -25,7 +25,9 @@
 use std::ffi::c_void;
 
 /// Версия C-интерфейса. Сервер не грузит модуль с другой версией.
-pub const ABI: u32 = 1;
+/// 2 — добавлены (только в конец таблиц): raycast, урон, звук, ячейки инвентаря, сведения об игроке, права,
+/// строка над хотбаром; события use_item и plugin_message.
+pub const ABI: u32 = 2;
 
 /// Строка UTF-8 (указатель + длина), живёт только во время вызова.
 #[repr(C)]
@@ -61,6 +63,73 @@ pub struct Pos {
     pub pitch: f32,
 }
 
+/// Предмет в ячейке: id (−1 — пусто), количество, урон/вариант (у оружия модуля — патроны в магазине).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub id: i16,
+    pub count: u8,
+    pub damage: i16,
+}
+
+impl Item {
+    pub const EMPTY: Item = Item { id: -1, count: 0, damage: 0 };
+    pub fn new(id: i16, count: u8, damage: i16) -> Item {
+        Item { id, count, damage }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.id <= 0 || self.count == 0
+    }
+}
+
+/// Сведения об игроке (ABI 2).
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct PlayerInfo {
+    /// 0 выживание, 1 творческий, 2 приключение, 3 наблюдатель
+    pub gamemode: u8,
+    pub sneaking: bool,
+    /// выбранная ячейка хотбара 0..8 (ячейка окна = 36 + held)
+    pub held: u8,
+    pub health: f32,
+    pub max_health: f32,
+}
+
+/// Попадание луча (ABI 2): kind 0 — ничего, 1 — блок, 2 — игрок.
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Hit {
+    pub kind: u32,
+    /// игрок (kind 2)
+    pub player: i32,
+    /// в голову (kind 2)
+    pub head: bool,
+    /// точка попадания и расстояние от начала луча
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub dist: f64,
+    /// блок (kind 1): координаты и состояние id << 4 | meta
+    pub bx: i32,
+    pub by: i32,
+    pub bz: i32,
+    pub block: u32,
+}
+
+impl Hit {
+    pub const NONE: u32 = 0;
+    pub const BLOCK: u32 = 1;
+    pub const PLAYER: u32 = 2;
+}
+
+/// Как игрок использовал предмет в руке (событие use_item, ABI 2).
+pub mod use_kind {
+    /// ПКМ (в воздух или по блоку; при зажатой кнопке клиент 1.8.9 повторяет раз в 4 тика)
+    pub const RIGHT: u32 = 1;
+    /// Q — выбросить (true из обработчика — не выбрасывать)
+    pub const DROP: u32 = 2;
+}
+
 /// Функции сервера для модуля. `ctx` — контекст этого модуля, передавать первым аргументом.
 #[repr(C)]
 pub struct Host {
@@ -80,6 +149,24 @@ pub struct Host {
     pub get_block: extern "C" fn(*mut c_void, u32, i32, i32, i32) -> u32,
     pub set_block: extern "C" fn(*mut c_void, u32, i32, i32, i32, u32) -> bool,
     pub register_command: extern "C" fn(*mut c_void, Str, Str),
+    // ---------- ABI 2 ----------
+    /// сведения об игроке, false — нет такого
+    pub player_info: extern "C" fn(*mut c_void, i32, *mut PlayerInfo) -> bool,
+    /// есть ли право (perms.json; операторы — все права)
+    pub has_perm: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    /// строка над хотбаром (action bar)
+    pub action_bar: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    /// ячейка окна игрока 0..44 (36..44 — хотбар), false — нет игрока/ячейки
+    pub get_slot: extern "C" fn(*mut c_void, i32, i32, *mut Item) -> bool,
+    /// записать ячейку, если сейчас там предмет с id expect (−1 — пусто, i32::MIN — не проверять); false — не записано
+    pub set_slot: extern "C" fn(*mut c_void, i32, i32, i32, Item) -> bool,
+    /// урон игроку (только в выживании; применяется на следующем пакете игрока, ≤ 50 мс), why — «застрелен …»
+    pub damage_player: extern "C" fn(*mut c_void, i32, f32, Str) -> bool,
+    /// звук всем в мире в радиусе (блоков): имя звука 1.8.9 / ресурс-пака, громкость, высота 0.5..2
+    pub play_sound: extern "C" fn(*mut c_void, u32, f64, f64, f64, Str, f32, f32, f64),
+    /// луч из (x,y,z) по направлению (dx,dy,dz) на max блоков: блоки (кроме проходимых — трава, вода, факелы…) и игроки
+    /// (кроме except; наблюдатели и мёртвые не в счёт). Возвращает kind.
+    pub raycast: extern "C" fn(*mut c_void, u32, f64, f64, f64, f64, f64, f64, f64, i32, *mut Hit) -> u32,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -99,6 +186,11 @@ pub struct ModuleVTable {
     pub chat: extern "C" fn(*mut c_void, i32, Str) -> bool,
     pub block_break: extern "C" fn(*mut c_void, i32, u32, i32, i32, i32, u32) -> bool,
     pub block_place: extern "C" fn(*mut c_void, i32, u32, i32, i32, i32, u32) -> bool,
+    // ---------- ABI 2 ----------
+    /// предмет в руке использован (use_kind): игрок, вид, ячейка окна, предмет; true — модуль забрал действие
+    pub use_item: extern "C" fn(*mut c_void, i32, u32, i32, Item) -> bool,
+    /// пакет 0x17 со своим каналом (не из ядра): игрок, канал, данные; true — обработан
+    pub plugin_message: extern "C" fn(*mut c_void, i32, Str, *const u8, usize) -> bool,
 }
 
 /// Имя экспорта модуля.
@@ -173,6 +265,46 @@ impl Server {
     pub fn register_command(&self, name: &str, help: &str) {
         (self.h().register_command)(self.h().ctx, Str::new(name), Str::new(help))
     }
+
+    // ---------- ABI 2 ----------
+
+    /// Режим, присел ли, ячейка в руке, здоровье.
+    pub fn player_info(&self, p: Player) -> Option<PlayerInfo> {
+        let mut i = PlayerInfo::default();
+        (self.h().player_info)(self.h().ctx, p, &mut i).then_some(i)
+    }
+    /// Право из perms.json (у операторов — все).
+    pub fn has_perm(&self, p: Player, perm: &str) -> bool {
+        (self.h().has_perm)(self.h().ctx, p, Str::new(perm))
+    }
+    /// Строка над хотбаром.
+    pub fn action_bar(&self, p: Player, msg: &str) -> bool {
+        (self.h().action_bar)(self.h().ctx, p, Str::new(msg))
+    }
+    /// Ячейка окна игрока (0..44; хотбар 36..44). None — нет игрока; Some(Item::EMPTY) — пусто.
+    pub fn get_slot(&self, p: Player, slot: i32) -> Option<Item> {
+        let mut it = Item::EMPTY;
+        (self.h().get_slot)(self.h().ctx, p, slot, &mut it).then_some(it)
+    }
+    /// Записать ячейку, если в ней сейчас предмет с id `expect` (None — не проверять, Some(-1) — пусто).
+    pub fn set_slot(&self, p: Player, slot: i32, expect: Option<i16>, item: Item) -> bool {
+        (self.h().set_slot)(self.h().ctx, p, slot, expect.map_or(i32::MIN, |e| e as i32), item)
+    }
+    /// Урон (единицы здоровья, 20 — полное) — только в выживании.
+    pub fn damage_player(&self, p: Player, amount: f32, why: &str) -> bool {
+        (self.h().damage_player)(self.h().ctx, p, amount, Str::new(why))
+    }
+    /// Звук всем в мире в радиусе `range` блоков.
+    #[allow(clippy::too_many_arguments)]
+    pub fn play_sound(&self, world: u32, x: f64, y: f64, z: f64, name: &str, volume: f32, pitch: f32, range: f64) {
+        (self.h().play_sound)(self.h().ctx, world, x, y, z, Str::new(name), volume, pitch, range)
+    }
+    /// Луч: от (x,y,z) по направлению dir (длина любая, нормализуется) до max блоков, игрок except не в счёт.
+    pub fn raycast(&self, world: u32, from: [f64; 3], dir: [f64; 3], max: f64, except: Option<Player>) -> Hit {
+        let mut h = Hit::default();
+        (self.h().raycast)(self.h().ctx, world, from[0], from[1], from[2], dir[0], dir[1], dir[2], max, except.unwrap_or(-1), &mut h);
+        h
+    }
 }
 
 /// Модуль. Все методы необязательны.
@@ -195,6 +327,15 @@ pub trait Module: Send + Sync + 'static {
     }
     /// true — запретить ставить
     fn block_place(&self, s: &Server, player: Player, world: u32, x: i32, y: i32, z: i32, block: u32) -> bool {
+        false
+    }
+    /// Предмет в руке использован (use_kind::RIGHT / DROP); slot — ячейка окна (36..44). true — забрать действие
+    /// (блок не ставится, предмет не выбрасывается).
+    fn use_item(&self, s: &Server, player: Player, kind: u32, slot: i32, item: Item) -> bool {
+        false
+    }
+    /// Пакет 0x17 со своим каналом (например "MC189|Gun"); true — обработан.
+    fn plugin_message(&self, s: &Server, player: Player, channel: &str, data: &[u8]) -> bool {
         false
     }
 }
@@ -248,6 +389,15 @@ pub mod glue {
     pub extern "C" fn block_place<M: Module>(st: *mut c_void, p: i32, w: u32, x: i32, y: i32, z: i32, b: u32) -> bool {
         with::<M, bool>(st, false, |m, s| m.block_place(s, p, w, x, y, z, b))
     }
+    pub extern "C" fn use_item<M: Module>(st: *mut c_void, p: i32, k: u32, slot: i32, it: Item) -> bool {
+        with::<M, bool>(st, false, |m, s| m.use_item(s, p, k, slot, it))
+    }
+    pub extern "C" fn plugin_message<M: Module>(st: *mut c_void, p: i32, ch: Str, d: *const u8, n: usize) -> bool {
+        with::<M, bool>(st, false, |m, s| unsafe {
+            let data = if d.is_null() { &[][..] } else { std::slice::from_raw_parts(d, n) };
+            m.plugin_message(s, p, ch.as_str(), data)
+        })
+    }
     pub fn vtable<M: Module>(m: M, id: &'static str, version: &'static str) -> ModuleVTable {
         let st = Box::into_raw(Box::new(Holder { m, server: std::sync::OnceLock::new() })) as *mut c_void;
         ModuleVTable {
@@ -264,6 +414,8 @@ pub mod glue {
             chat: chat::<M>,
             block_break: block_break::<M>,
             block_place: block_place::<M>,
+            use_item: use_item::<M>,
+            plugin_message: plugin_message::<M>,
         }
     }
 }
