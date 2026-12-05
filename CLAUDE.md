@@ -6,7 +6,7 @@
 ## Что это
 Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`loader/`, Java --release 8), сервер на Rust (`server/`),
 модули сервера (`module-api/`, `modules/*`), лаунчеры: `launcher/` (Windows .exe, Rust) и `launcher-jar/` (jar для Mac/всех).
-Описание каждой части — README.md.
+Описание каждой части — README.md. Как делать модули сервера (для любого агента) — docs/MODULES-AGENT.txt.
 
 ## Git и параллельная работа
 - Репозиторий: `honoka-ru:/srv/git/mc189.git` (ssh-хост honoka-ru = root@2.152.87.39). Основная ветка `main`.
