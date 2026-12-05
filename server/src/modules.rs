@@ -3,7 +3,7 @@
 //! потом `module reload` в консоли. Список и вызовы — под RwLock: обработчики идут параллельно, перезагрузка ждёт их.
 
 use crate::{Shared, World};
-use mc189_module_api::{Host, ModuleVTable, Pos, Str, ABI, ENTRY};
+use mc189_module_api::{Hit, Host, Item, ModuleVTable, PlayerInfo, Pos, Str, ABI, ENTRY};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -94,6 +94,14 @@ fn load(file: &Path) -> Result<String, String> {
         get_block: h_get_block,
         set_block: h_set_block,
         register_command: h_register_command,
+        player_info: h_player_info,
+        has_perm: h_has_perm,
+        action_bar: h_action_bar,
+        get_slot: h_get_slot,
+        set_slot: h_set_slot,
+        damage_player: h_damage_player,
+        play_sound: h_play_sound,
+        raycast: h_raycast,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -218,6 +226,48 @@ pub fn block_place(p: i32, w: usize, x: i32, y: i32, z: i32, b: u16) -> bool {
     MODS.read().unwrap().iter().any(|m| (m.vt.block_place)(m.vt.state, p, w as u32, x, y, z, b as u32))
 }
 
+/// Предмет в руке использован (kind — mc189_module_api::use_kind); true — модуль забрал действие.
+pub fn use_item(p: i32, kind: u32, slot: usize, it: crate::inventory::Item) -> bool {
+    let item = Item::new(it.0, it.1, it.2);
+    MODS.read().unwrap().iter().any(|m| (m.vt.use_item)(m.vt.state, p, kind, slot as i32, item))
+}
+
+/// Пакет 0x17 со своим каналом; true — кто-то из модулей обработал.
+pub fn plugin_message(p: i32, ch: &str, data: &[u8]) -> bool {
+    MODS.read().unwrap().iter().any(|m| (m.vt.plugin_message)(m.vt.state, p, Str::new(ch), data.as_ptr(), data.len()))
+}
+
+// ---------- очередь действий модулей для соединения игрока ----------
+// Здоровье и инвентарь ведёт соединение игрока (Conn) в своём потоке. Модуль (из любого потока) кладёт действие в
+// очередь игрока (Player::pending), соединение забирает её после каждого пакета клиента (клиент шлёт их 20 раз в секунду).
+
+pub enum Pending {
+    /// урон и причина смерти
+    Damage(f32, String),
+    /// ячейка окна, ожидаемый id (i32::MIN — не проверять, −1 — пусто), новый предмет
+    Slot(usize, i32, Option<crate::inventory::Item>),
+}
+
+fn slot_id(it: Option<crate::inventory::Item>) -> i32 {
+    it.map_or(-1, |i| i.0 as i32)
+}
+
+/// Применить к инвентарю соединения отложенные записи ячеек; вернуть пакеты Set Slot. Урон остаётся в очереди.
+pub fn apply_slots(pending: &mut Vec<Pending>, inv: &mut crate::inventory::Inv) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    pending.retain(|op| match op {
+        Pending::Slot(slot, expect, it) => {
+            if *expect == i32::MIN || slot_id(inv.s[*slot]) == *expect {
+                inv.s[*slot] = *it;
+            }
+            out.push(crate::survival::set_slot(0, *slot as i16, inv.s[*slot]));
+            false
+        }
+        Pending::Damage(..) => true,
+    });
+    out
+}
+
 // ---------- функции сервера для модулей ----------
 
 fn sh() -> &'static Arc<Shared> {
@@ -298,4 +348,216 @@ extern "C" fn h_register_command(c: *mut c_void, name: Str, help: Str) {
     if !cs.iter().any(|x| x.0 == n) {
         cs.push((n, h));
     }
+}
+
+// ---------- ABI 2 ----------
+
+extern "C" fn h_player_info(_c: *mut c_void, p: i32, out: *mut PlayerInfo) -> bool {
+    let ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get(&p) else { return false };
+    unsafe {
+        *out = PlayerInfo { gamemode: pl.gamemode, sneaking: pl.sneaking, held: pl.held as u8, health: pl.health, max_health: pl.skills.max_health() }
+    };
+    true
+}
+
+extern "C" fn h_has_perm(_c: *mut c_void, p: i32, perm: Str) -> bool {
+    let Some(name) = sh().players.lock().unwrap().get(&p).map(|pl| pl.name.clone()) else { return false };
+    sh().perms.lock().unwrap().has(&name, unsafe { perm.as_str() })
+}
+
+extern "C" fn h_action_bar(_c: *mut c_void, p: i32, s: Str) -> bool {
+    let ps = sh().players.lock().unwrap();
+    match ps.get(&p) {
+        Some(pl) => {
+            crate::send(&pl.tx, crate::chat_packet(&crate::chat_json(unsafe { s.as_str() }), 2));
+            true
+        }
+        None => false,
+    }
+}
+
+extern "C" fn h_get_slot(_c: *mut c_void, p: i32, slot: i32, out: *mut Item) -> bool {
+    if !(0..crate::inventory::SLOTS as i32).contains(&slot) {
+        return false;
+    }
+    let ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get(&p) else { return false };
+    // запись модуля, которую соединение ещё не забрало, важнее копии инвентаря
+    let mut it = pl.inv.s[slot as usize];
+    for op in &pl.pending {
+        if let Pending::Slot(s, expect, v) = op {
+            if *s == slot as usize && (*expect == i32::MIN || slot_id(it) == *expect) {
+                it = *v;
+            }
+        }
+    }
+    unsafe { *out = it.map_or(Item::EMPTY, |i| Item::new(i.0, i.1, i.2)) };
+    true
+}
+
+extern "C" fn h_set_slot(_c: *mut c_void, p: i32, slot: i32, expect: i32, item: Item) -> bool {
+    if !(0..crate::inventory::SLOTS as i32).contains(&slot) {
+        return false;
+    }
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    let mut cur = pl.inv.s[slot as usize];
+    for op in &pl.pending {
+        if let Pending::Slot(s, e, v) = op {
+            if *s == slot as usize && (*e == i32::MIN || slot_id(cur) == *e) {
+                cur = *v;
+            }
+        }
+    }
+    if expect != i32::MIN && slot_id(cur) != expect {
+        return false;
+    }
+    // x (редкость/свойства своих предметов) сохраняем, если id тот же
+    let x = cur.filter(|c| c.0 == item.id).map_or(0, |c| c.3);
+    let it = (!item.is_empty()).then_some((item.id, item.count, item.damage, x));
+    // ожидаем то, что видели сами (с учётом очереди): соединение проверит ещё раз по своему инвентарю
+    pl.pending.push(Pending::Slot(slot as usize, if expect == i32::MIN { i32::MIN } else { slot_id(cur) }, it));
+    true
+}
+
+extern "C" fn h_damage_player(_c: *mut c_void, p: i32, amount: f32, why: Str) -> bool {
+    if !amount.is_finite() || amount <= 0.0 {
+        return false;
+    }
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    let why = unsafe { why.as_str() };
+    pl.pending.push(Pending::Damage(amount.min(1000.0), if why.is_empty() { "погиб".into() } else { why.chars().take(100).collect() }));
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+extern "C" fn h_play_sound(_c: *mut c_void, w: u32, x: f64, y: f64, z: f64, name: Str, volume: f32, pitch: f32, range: f64) {
+    let name = unsafe { name.as_str() };
+    if name.is_empty() || name.len() > 64 || ![x, y, z, range].iter().all(|v| v.is_finite()) {
+        return;
+    }
+    let pitch = (pitch.clamp(0.5, 2.0) * 63.0).round() as u8;
+    let ps = sh().players.lock().unwrap();
+    for pl in ps.values().filter(|pl| pl.wid == w as usize) {
+        let (dx, dy, dz) = (pl.x - x, pl.y - y, pl.z - z);
+        if dx * dx + dy * dy + dz * dz > range * range {
+            continue;
+        }
+        let pk = crate::proto::Buf::packet(0x29)
+            .string(name)
+            .i32((x * 8.0) as i32)
+            .i32(((y - pl.wy as f64) * 8.0) as i32)
+            .i32((z * 8.0) as i32)
+            .f32(volume.max(0.0))
+            .u8(pitch)
+            .take();
+        crate::send(&pl.tx, pk);
+    }
+}
+
+/// Пуля проходит сквозь блок: воздух, жидкости, растения, факелы, рельсы, таблички, кнопки и т.п.
+pub fn bullet_passes(b: u16) -> bool {
+    let id = b >> 4;
+    if matches!(
+        id,
+        0 | 6 | 8..=11 | 27 | 28 | 30..=32 | 37..=40 | 50 | 51 | 55 | 59 | 63 | 65 | 66 | 68..=70 | 72 | 75..=77 | 83 | 90 | 93 | 94
+            | 104 | 105 | 106 | 111 | 115 | 119 | 131 | 132 | 141..=143 | 147..=150 | 157 | 171 | 175
+    ) {
+        return true;
+    }
+    use crate::blocks::Kind;
+    matches!(crate::blocks::get(id).map(|d| d.kind), Some(Kind::Plant | Kind::Flat | Kind::Torch | Kind::Button))
+}
+
+/// Пересечение луча o + t·d (t ≥ 0) с коробкой: вход t или None.
+fn ray_box(o: [f64; 3], d: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
+    let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
+    for a in 0..3 {
+        if d[a].abs() < 1e-12 {
+            if o[a] < lo[a] || o[a] > hi[a] {
+                return None;
+            }
+        } else {
+            let (mut n, mut f) = ((lo[a] - o[a]) / d[a], (hi[a] - o[a]) / d[a]);
+            if n > f {
+                std::mem::swap(&mut n, &mut f);
+            }
+            t0 = t0.max(n);
+            t1 = t1.min(f);
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    Some(t0)
+}
+
+/// Луч по блокам и игрокам мира w (см. Host::raycast).
+pub fn raycast(sh: &Shared, w: usize, o: [f64; 3], d: [f64; 3], max: f64, except: i32) -> Hit {
+    let mut hit = Hit::default();
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if sh.worlds.get(w).is_none() || !len.is_finite() || len < 1e-9 || !o.iter().all(|v| v.is_finite()) || !max.is_finite() {
+        return hit;
+    }
+    let d = [d[0] / len, d[1] / len, d[2] / len];
+    let max = max.clamp(0.0, 1024.0);
+    // игроки: коробка 0.6 × 1.8 (присел — 1.5), голова — верхние 0.45
+    let mut best = max;
+    {
+        let ps = sh.players.lock().unwrap();
+        for (id, p) in ps.iter() {
+            if *id == except || p.wid != w || p.gamemode == 3 || p.health <= 0.0 {
+                continue;
+            }
+            let h = if p.sneaking { 1.5 } else { 1.8 };
+            if let Some(t) = ray_box(o, d, [p.x - 0.3, p.y, p.z - 0.3], [p.x + 0.3, p.y + h, p.z + 0.3]) {
+                if t <= best {
+                    best = t;
+                    let hy = o[1] + d[1] * t;
+                    hit = Hit { kind: Hit::PLAYER, player: *id, head: hy >= p.y + h - 0.45, x: o[0] + d[0] * t, y: hy, z: o[2] + d[2] * t, dist: t, ..Hit::default() };
+                }
+            }
+        }
+    }
+    // блоки: обход клеток (Amanatides–Woo) до ближайшего игрока
+    let world = sh.worlds[w].lock().unwrap();
+    let mut c = [o[0].floor() as i64, o[1].floor() as i64, o[2].floor() as i64];
+    let mut step = [0i64; 3];
+    let mut tmax = [f64::INFINITY; 3];
+    let mut tdelta = [f64::INFINITY; 3];
+    for a in 0..3 {
+        if d[a] > 0.0 {
+            step[a] = 1;
+            tmax[a] = ((c[a] + 1) as f64 - o[a]) / d[a];
+            tdelta[a] = 1.0 / d[a];
+        } else if d[a] < 0.0 {
+            step[a] = -1;
+            tmax[a] = (c[a] as f64 - o[a]) / d[a];
+            tdelta[a] = -1.0 / d[a];
+        }
+    }
+    let mut t = 0.0;
+    while t <= best {
+        let (x, y, z) = (c[0] as i32, c[1] as i32, c[2] as i32);
+        if (crate::MIN_Y..=crate::MAX_Y).contains(&y) {
+            let b = world.get(x, y, z);
+            if !bullet_passes(b) {
+                return Hit { kind: Hit::BLOCK, x: o[0] + d[0] * t, y: o[1] + d[1] * t, z: o[2] + d[2] * t, dist: t, bx: x, by: y, bz: z, block: b as u32, ..Hit::default() };
+            }
+        }
+        let a = if tmax[0] < tmax[1] { if tmax[0] < tmax[2] { 0 } else { 2 } } else if tmax[1] < tmax[2] { 1 } else { 2 };
+        t = tmax[a];
+        tmax[a] += tdelta[a];
+        c[a] += step[a];
+    }
+    hit
+}
+
+#[allow(clippy::too_many_arguments)]
+extern "C" fn h_raycast(_c: *mut c_void, w: u32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, max: f64, except: i32, out: *mut Hit) -> u32 {
+    let h = raycast(sh(), w as usize, [x, y, z], [dx, dy, dz], max, except);
+    unsafe { *out = h };
+    h.kind
 }

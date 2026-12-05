@@ -1,0 +1,13 @@
+[package]
+name = "tacz189"
+version = "0.1.0"
+edition = "2021"
+description = "Модуль MC189: огнестрельное оружие по мотивам TACZ (AK-47) — стрельба, пули, магазин, перезарядка"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mc189-module-api = { path = "../../module-api" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

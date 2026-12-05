@@ -2628,6 +2628,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tacz189"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

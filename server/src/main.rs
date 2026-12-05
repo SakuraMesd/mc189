@@ -85,6 +85,8 @@ struct Player {
     build_inv: Option<inventory::Inv>,
     /// клиент принимает свои предметы (прислал MC189|ItemsHave) — ему же /item reload
     items: bool,
+    /// действия модулей для соединения этого игрока (урон, запись ячеек) — modules::Pending
+    pending: Vec<modules::Pending>,
     tx: UnboundedSender<Out>,
 }
 
@@ -956,6 +958,7 @@ impl Conn {
             back: prof.as_ref().and_then(|p| p.back.clone()),
             build_inv: prof.as_ref().and_then(|p| p.build_inv.clone()),
             items: false,
+            pending: Vec::new(),
             tx: self.tx.clone(),
         };
         // здоровье — не больше максимума по выносливости
@@ -1074,6 +1077,7 @@ impl Conn {
             let mut r = Reader::new(&body);
             let id = r.varint()?;
             self.on_packet(id, &mut r)?;
+            self.module_inbox();
             self.ship_tick();
         }
     }
@@ -2027,6 +2031,14 @@ impl Conn {
                 // топорик редактора: ЛКМ — точка 1, блок не ломаем
                 if status == 3 || status == 4 {
                     if self.gamemode != 3 {
+                        // модуль может забрать Q себе (оружие: перезарядка) — тогда предмет остаётся в руке
+                        let slot = inventory::HOTBAR + self.held;
+                        if let Some(it) = self.inv.held(self.held) {
+                            if modules::use_item(self.eid, mc189_module_api::use_kind::DROP, slot, it) {
+                                self.inv_changed();
+                                return Ok(());
+                            }
+                        }
                         self.drop_held(status == 3);
                     }
                     return Ok(());
@@ -2093,11 +2105,20 @@ impl Conn {
                 let y = y + self.client_wy;
                 let face = r.u8()?;
                 let sent = r.slot()?;
+                // в выживании ставим то, что на самом деле в руке по серверу (клиенту не верим)
+                let item = if self.survival() { self.inv.held(self.held) } else { sent };
+                // предмет модуля (оружие): ПКМ забирает модуль — блок не ставится
+                if let Some(it) = item.filter(|_| self.gamemode != 3) {
+                    if modules::use_item(self.eid, mc189_module_api::use_kind::RIGHT, inventory::HOTBAR + self.held, it) {
+                        if face != 255 {
+                            self.resync_block(x, y, z);
+                        }
+                        return Ok(());
+                    }
+                }
                 if face == 255 {
                     return Ok(());
                 }
-                // в выживании ставим то, что на самом деле в руке по серверу (клиенту не верим)
-                let item = if self.survival() { self.inv.held(self.held) } else { sent };
                 let placed_before = self.placed.get();
                 let res = self.on_place(r, x, y, z, face, item);
                 if self.survival() && self.placed.get() > placed_before && item.is_some_and(|i| (1..256).contains(&i.0) || blocks::get(i.0 as u16).is_some()) {
@@ -2199,7 +2220,10 @@ impl Conn {
                             self.client_wy = w;
                         }
                     }
-                    _ => {}
+                    // свои каналы модулей (например MC189|Gun)
+                    other => {
+                        modules::plugin_message(self.eid, other, r.rest());
+                    }
                 }
             }
             _ => {} // остальное пока игнорируем
