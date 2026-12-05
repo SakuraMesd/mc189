@@ -165,6 +165,7 @@ final class Verify {
             fail++;
             System.out.println("VERIFY: TallView НЕ собрался: " + t);
         }
+        fail += renderer(lcl);
         System.out.println("VERIFY: скины из лаунчера (методов NetworkPlayerInfo): " + HookTransformer.injectedSkins + " из 3");
         System.out.println("VERIFY: Display.setResizable → Hooks (Mac + Java 9+ не падает): вызовов " + HookTransformer.injectedResizable
                 + (Hooks.SKIP_RESIZABLE ? " (здесь пропускается)" : ""));
@@ -181,6 +182,54 @@ final class Verify {
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
+    }
+
+    /**
+     * Свой рендерер (R1): вставки в RenderGlobal есть ровно когда Render.active (галочка + без OptiFine), классы
+     * рендерера грузятся, обход видимости проходит проверку на искусственном графе. Картинка и сравнение с игрой —
+     * в bakeModels (нужны модели и текстуры, только без OptiFine).
+     */
+    static int renderer(LaunchClassLoader lcl) {
+        int fail = 0;
+        System.out.println("VERIFY: рендерер: запрошен " + Render.REQUESTED + ", OptiFine " + Render.optifine + ", включён " + Render.active
+                + " → " + Render.mode());
+        try {
+            java.util.List<String> calls = new java.util.ArrayList<String>();
+            calls.addAll(TallTransformer.rendererCalls(new TallTransformer().transform("bfr", "bfr", lcl.getClassBytes("bfr"))));
+            java.util.Set<String> kinds = new java.util.TreeSet<String>();
+            for (String c : calls) kinds.add(c.substring(c.indexOf("→ ") + 2));
+            int vf = 0;
+            for (String k : TallTransformer.applied.keySet()) if (k.contains("1×1×1")) vf++;
+            java.util.Set<String> want = new java.util.TreeSet<String>(java.util.Arrays.asList(
+                    "setupTerrain", "renderLayer", "markBlocks", "updateChunks", "loadRenderers", "worldChanged"));
+            if (Render.active) {
+                boolean ok = kinds.equals(want) && vf == 1;
+                System.out.println("VERIFY: рендерер: вставки в RenderGlobal " + calls + ", ViewFrustum 1×1×1: " + vf + (ok ? " — все на месте" : " ОШИБКА, ждали " + want));
+                if (!ok) fail++;
+            } else {
+                boolean ok = calls.isEmpty() && vf == 0;
+                System.out.println("VERIFY: рендерер выключен: вставок в RenderGlobal " + calls.size() + ", ViewFrustum 1×1×1: " + vf
+                        + (ok ? " — игра рисует как раньше" : " ОШИБКА: вставки есть при выключенном"));
+                if (!ok) fail++;
+            }
+            Class.forName("Mc189Render", true, lcl); // связь с игрой: поля/конструкторы через отражение находятся
+            Class.forName("Mc189Mesher", true, lcl);
+            @SuppressWarnings("unchecked")
+            java.util.List<String> log = (java.util.List<String>) Class.forName("mc189.render.CullerSelfTest", true, lcl).getMethod("run").invoke(null);
+            boolean ok = log.get(0).equals("OK");
+            System.out.println("VERIFY: рендерер: обход видимости на искусственном графе — " + log.get(0));
+            for (int i = 1; i < log.size(); i++) System.out.println("VERIFY:   " + log.get(i));
+            if (!ok) fail++;
+            Object threads = Class.forName("mc189.render.ChunkBuilder", true, lcl).getMethod("optimalThreadCount").invoke(null);
+            System.out.println("VERIFY: рендерер: классы Mc189Render/Mc189Mesher/mc189.render загружены, потоков сборки было бы " + threads);
+        } catch (Throwable t) {
+            fail++;
+            Throwable c = t;
+            while (c.getCause() != null) c = c.getCause();
+            System.out.println("VERIFY: рендерер — ОШИБКА: " + c);
+            c.printStackTrace(System.out);
+        }
+        return fail;
     }
 
     /**
@@ -277,7 +326,9 @@ final class Verify {
             shipShot();
             navShotOk = navShot(lcl, res);
             VerifyUi.shotOk = VerifyUi.shots(lcl, res);
-            return ok == all ? 0 : 1;
+            // свой рендерер: сборка как у игры (байт в байт) и картинка мира своим конвейером против игры
+            int rfail = (Integer) Class.forName("Mc189RenderVerify", true, lcl).getMethod("run", Object.class).invoke(null, res);
+            return ok == all && rfail == 0 ? 0 : 1;
         } catch (Throwable t) {
             Throwable c = t;
             while (c.getCause() != null) c = c.getCause();

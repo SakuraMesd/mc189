@@ -122,6 +122,16 @@ public final class TallView {
         return sec >= lo - 1 && sec <= hi + 1;
     }
 
+    /** То же для своего рендерера (mc189.render): секция камеры передаётся явно. */
+    public static boolean allowedFor(int cx, int sec, int cz, int cam) {
+        if (!cull) return true;
+        int s = slot(cx, cz);
+        if (!colHas[s] || colX[s] != cx || colZ[s] != cz) return Math.abs(sec - cam) <= 1;
+        int lo = colLo[s] <= colHi[s] ? Math.min(colLo[s], cam) : cam;
+        int hi = colLo[s] <= colHi[s] ? Math.max(colHi[s], cam) : cam;
+        return sec >= lo - 1 && sec <= hi + 1;
+    }
+
     static double cameraY() throws Throwable {
         Object e = MC_VIEW.invokeExact((Object) MC_INST.invokeExact());
         return e == null ? H / 2.0 : (double) ENT_Y.invokeExact(e);

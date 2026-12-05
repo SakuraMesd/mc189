@@ -41,7 +41,8 @@ public class HookTransformer implements IClassTransformer {
         if (bytes == null) return null;
         boolean mc = MC_OBF.equals(transformedName) || MC_DEOBF.equals(transformedName);
         boolean prof = contains(bytes, PROF_BYTES);
-        boolean gl = contains(bytes, GL11_BYTES);
+        // свой рендерер (mc189.render) считает свои вызовы сам (Perf.draws), не подменяем
+        boolean gl = !transformedName.startsWith("mc189.") && contains(bytes, GL11_BYTES);
         // только клиентский NetHandlerPlayClient (у встроенного сервера та же строка)
         boolean payload = ("bcy".equals(transformedName) || "net.minecraft.client.network.NetHandlerPlayClient".equals(transformedName))
                 && contains(bytes, PAYLOAD_BYTES);

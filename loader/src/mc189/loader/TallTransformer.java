@@ -62,6 +62,7 @@ public class TallTransformer implements IClassTransformer {
             if (cn.name.equals("bfk")) patchFog(cn);
             if (cn.name.equals("bfr")) patchSky(cn);
             if (cn.name.equals("bgf")) patchQuads(cn);
+            if (Render.active && (cn.name.equals("bfr") || cn.name.equals("bga"))) patchRenderer(cn);
             patchBlocks(cn);
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -264,5 +265,96 @@ public class TallTransformer implements IClassTransformer {
                 count(cn, m, "сосед → TallView." + target);
             }
         }
+    }
+
+    // ---------- свой рендерер (Render.active): RenderGlobal → Mc189Render (mc189.render), выключен — не трогаем ----------
+
+    static final String R = "Mc189Render";
+
+    /** В начало метода: вызов и возврат (остальное тело игры не выполняется). */
+    static void head(ClassNode cn, MethodNode m, InsnList call, int ret, Object[] locals, String what) {
+        InsnList l = new InsnList();
+        l.add(call);
+        l.add(new InsnNode(ret));
+        l.add(new FrameNode(Opcodes.F_NEW, locals.length, locals, 0, new Object[0]));
+        m.instructions.insert(l);
+        count(cn, m, what);
+    }
+
+    static void patchRenderer(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (cn.name.equals("bga")) {
+                // ViewFrustum.setCountChunksXYZ: кусков игры 1×1×1 — свои секции у Mc189Render (меньше памяти и VBO)
+                if (m.name.equals("a") && m.desc.equals("(I)V")) {
+                    InsnList l = new InsnList();
+                    for (String f : new String[] {"d", "c", "e"}) {
+                        l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                        l.add(new InsnNode(Opcodes.ICONST_1));
+                        l.add(new FieldInsnNode(Opcodes.PUTFIELD, "bga", f, "I"));
+                    }
+                    head(cn, m, l, Opcodes.RETURN, new Object[] {"bga", Opcodes.INTEGER}, "setCountChunksXYZ → 1×1×1 (Mc189Render)");
+                }
+                continue;
+            }
+            if (m.name.equals("a") && m.desc.equals("(Lpk;DLbia;IZ)V")) { // setupTerrain
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                l.add(new VarInsnNode(Opcodes.DLOAD, 2));
+                l.add(new VarInsnNode(Opcodes.ALOAD, 4));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 5));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 6));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, R, "setupTerrain", "(Lbfr;Lpk;DLbia;IZ)V", false));
+                head(cn, m, l, Opcodes.RETURN, new Object[] {"bfr", "pk", Opcodes.DOUBLE, "bia", Opcodes.INTEGER, Opcodes.INTEGER},
+                        "setupTerrain → Mc189Render.setupTerrain");
+            } else if (m.name.equals("a") && m.desc.equals("(Ladf;DILpk;)I")) { // renderBlockLayer
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                l.add(new VarInsnNode(Opcodes.DLOAD, 2));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 4));
+                l.add(new VarInsnNode(Opcodes.ALOAD, 5));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, R, "renderLayer", "(Lbfr;Ladf;DILpk;)I", false));
+                head(cn, m, l, Opcodes.IRETURN, new Object[] {"bfr", "adf", Opcodes.DOUBLE, Opcodes.INTEGER, "pk"},
+                        "renderBlockLayer → Mc189Render.renderLayer");
+            } else if (m.name.equals("b") && m.desc.equals("(IIIIII)V")) { // markBlocksForUpdate (все пути пометки)
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                for (int i = 1; i <= 6; i++) l.add(new VarInsnNode(Opcodes.ILOAD, i));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, R, "markBlocks", "(Lbfr;IIIIII)V", false));
+                Object I = Opcodes.INTEGER;
+                head(cn, m, l, Opcodes.RETURN, new Object[] {"bfr", I, I, I, I, I, I}, "markBlocksForUpdate → Mc189Render.markBlocks");
+            } else if (m.name.equals("a") && m.desc.equals("(J)V")) { // updateChunks
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new VarInsnNode(Opcodes.LLOAD, 1));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, R, "updateChunks", "(Lbfr;J)V", false));
+                head(cn, m, l, Opcodes.RETURN, new Object[] {"bfr", Opcodes.LONG}, "updateChunks → Mc189Render.updateChunks");
+            } else if ((m.name.equals("a") && m.desc.equals("()V")) || (m.name.equals("a") && m.desc.equals("(Lbdb;)V"))) {
+                // loadRenderers / setWorldAndLoadRenderers: в конце — пересоздать или освободить свои секции
+                boolean load = m.desc.equals("()V");
+                for (AbstractInsnNode in : m.instructions.toArray()) {
+                    if (in.getOpcode() != Opcodes.RETURN) continue;
+                    InsnList l = new InsnList();
+                    l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, R, load ? "loadRenderers" : "worldChanged", "(Lbfr;)V", false));
+                    m.instructions.insertBefore(in, l);
+                    count(cn, m, load ? "loadRenderers → Mc189Render.loadRenderers" : "setWorldAndLoadRenderers → Mc189Render.worldChanged");
+                }
+            }
+        }
+    }
+
+    /** Проверка без окна: правки рендерера в байтах bfr/bga (сырые байты игры → этот трансформер). */
+    public static List<String> rendererCalls(byte[] bytes) {
+        List<String> out = new ArrayList<String>();
+        ClassNode cn = new ClassNode();
+        new ClassReader(bytes).accept(cn, 0);
+        for (MethodNode m : cn.methods) {
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in instanceof MethodInsnNode && ((MethodInsnNode) in).owner.equals(R)) out.add(m.name + m.desc + " → " + ((MethodInsnNode) in).name);
+            }
+        }
+        return out;
     }
 }

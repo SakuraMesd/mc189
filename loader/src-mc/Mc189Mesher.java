@@ -1,0 +1,135 @@
+/**
+ * Сборка секции для своего рендерера (docs/RENDERER.md, R1) — ровно как RenderChunk.rebuildChunk 1.8.9 (bht.b):
+ * блоки секции по порядку BlockPos.getAllInBoxMutable, BlockRendererDispatcher.renderBlock (bgd) в WorldRenderer слоя
+ * (вершины от угла секции: setTranslation −угол), VisGraph по непрозрачным, блоки с отрисовщиком (TESR) — в список,
+ * прозрачный слой сортируется от камеры. Вставки в BlockModelRenderer (Light.addQuadBlock) работают как у игры.
+ * Потокобезопасно в той же мере, что сборка игры (она тоже идёт в потоках ChunkRenderWorker).
+ *
+ * Имена 1.8.9: bff RegionRenderCache, adq IBlockAccess, bfd WorldRenderer, bms.a DefaultVertexFormats.BLOCK,
+ * bhw VisGraph, bhx SetVisibility, bhc TileEntityRendererDispatcher, bhd TileEntitySpecialRenderer, akw TileEntity.
+ */
+public final class Mc189Mesher {
+    static final adf[] LAYERS = adf.values();
+    static final cq[] FACINGS = cq.values();
+
+    /** Буферы одной сборки (по WorldRenderer на слой). */
+    public static final class Ctx {
+        final bfd[] buf = new bfd[LAYERS.length];
+
+        public Ctx() {
+            for (int i = 0; i < buf.length; i++) buf[i] = new bfd(i == 0 ? 262144 : 65536); // в int; растут сами
+        }
+    }
+
+    /** Блоки с содержимым секции: все (для renderEntities) и «глобальные» (рисуются всегда, как маяк). */
+    public static final class Extras {
+        public final java.util.List<akw> tiles = new java.util.ArrayList<akw>();
+        public final java.util.List<akw> globals = new java.util.ArrayList<akw>();
+    }
+
+    /** Снимок мира для секции — как в RenderChunk.rebuildChunk; null, если в области нет блоков. */
+    public static bff snapshot(adm world, int ox, int oy, int oz) {
+        cj p = new cj(ox, oy, oz);
+        bff c = new bff(world, p.a(-1, -1, -1), p.a(15, 15, 15).a(1, 1, 1), 1);
+        return c.W() ? null : c;
+    }
+
+    public static mc189.render.BuildResult build(adq cache, int ox, int oy, int oz, Ctx ctx, float cx, float cy, float cz) {
+        mc189.render.BuildResult r = new mc189.render.BuildResult();
+        Extras ex = new Extras();
+        bhw vis = new bhw();
+        boolean[] started = new boolean[LAYERS.length], used = new boolean[LAYERS.length];
+        bgd disp = ave.A().ae();
+        cj from = new cj(ox, oy, oz), to = from.a(15, 15, 15);
+        try {
+            loop(cache, from, to, disp, vis, ex, ctx, started, used, ox, oy, oz);
+        } catch (RuntimeException | Error e) {
+            // буферы контекста вернуть в начальное состояние (иначе следующая сборка: «Already building!»)
+            for (int j = 0; j < LAYERS.length; j++) if (started[j]) ctx.buf[j].e();
+            throw e;
+        }
+        boolean[] done = new boolean[LAYERS.length];
+        try {
+            for (int j = 0; j < LAYERS.length; j++) {
+                if (!started[j]) continue;
+                bfd wr = ctx.buf[j];
+                if (LAYERS[j] == adf.d && used[j]) {
+                    wr.a(cx, cy, cz); // сортировка от камеры
+                    r.translucentState = wr.a();
+                }
+                wr.e(); // finishDrawing: буфер от 0 до конца данных
+                done[j] = true;
+                if (used[j]) {
+                    r.data[j] = wr.f();
+                    r.vertices[j] = wr.h();
+                }
+            }
+        } catch (RuntimeException | Error e) {
+            // ошибка при сортировке/завершении: незавершённые буферы закрыть, иначе контекст «Already building!»
+            for (int j = 0; j < LAYERS.length; j++) {
+                if (started[j] && !done[j]) {
+                    try {
+                        ctx.buf[j].e();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            throw e;
+        }
+        final bhx sv = vis.a();
+        r.visibility = mc189.render.VisibilityEncoding.encode(new mc189.render.VisibilityEncoding.DataHolder() {
+            public boolean canFaceSeeFace(int from, int to) {
+                return sv.a(FACINGS[from], FACINGS[to]);
+            }
+        });
+        r.extras = ex;
+        return r;
+    }
+
+    static void loop(adq cache, cj from, cj to, bgd disp, bhw vis, Extras ex, Ctx ctx, boolean[] started, boolean[] used, int ox, int oy, int oz) {
+        for (cj.a p : cj.b(from, to)) {
+            alz st = cache.p(p);
+            afh b = st.c();
+            if (b.c()) vis.a(p);
+            if (b.z()) {
+                akw te = cache.s(new cj(p));
+                bhd<akw> tesr = bhc.a.b(te);
+                if (te != null && tesr != null) {
+                    ex.tiles.add(te);
+                    if (tesr.a()) ex.globals.add(te);
+                }
+            }
+            if (b.b() != -1) {
+                int j = b.m().ordinal();
+                bfd wr = ctx.buf[j];
+                if (!started[j]) {
+                    started[j] = true;
+                    wr.a(7, bms.a);
+                    wr.c((double) -ox, (double) -oy, (double) -oz);
+                }
+                used[j] |= disp.a(st, p, cache, wr);
+            }
+        }
+    }
+
+    /** Пересортировка прозрачного — как RenderChunk.resortTransparency. */
+    public static mc189.render.BuildResult resort(bfd.a state, int ox, int oy, int oz, Ctx ctx, float cx, float cy, float cz) {
+        mc189.render.BuildResult r = new mc189.render.BuildResult();
+        r.sortOnly = true;
+        bfd wr = ctx.buf[adf.d.ordinal()];
+        wr.a(7, bms.a);
+        wr.c((double) -ox, (double) -oy, (double) -oz);
+        try {
+            wr.a(state);
+            wr.a(cx, cy, cz);
+            r.translucentState = wr.a();
+        } finally {
+            wr.e();
+        }
+        r.data[3] = wr.f();
+        r.vertices[3] = wr.h();
+        return r;
+    }
+
+    private Mc189Mesher() {}
+}

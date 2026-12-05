@@ -25,7 +25,16 @@ Angelica (https://github.com/GTNewHorizons/Angelica, LGPL-3.0). Копирова
 - **R0 (сделан 5 дек)**: переключатель в лаунчерах («Рендерер: свой», `-Dmc189.renderer=1`, `Render.java`), при
   OptiFine — выключается сам; режим в отчёте F6 («рендерер: …»); исправлен свет космоса без OptiFine (вставка в
   ванильные `bgf` renderModel*Quads → `Light.addQuadBlock`). Нужен замер без OptiFine (F6) как точка отсчёта.
-- **R1**: менеджер секций (по RenderSectionManager/OcclusionCuller Celeritas) поверх методов bfr выше; сборка в пуле
+- **R1 (сделан 5 дек, ветка pc/renderer, в игре ещё не проверен)**: при Render.active вставки TallTransformer.patchRenderer
+  ведут setupTerrain/renderBlockLayer/markBlocksForUpdate/updateChunks/loadRenderers/setWorld в `loader/src-mc/Mc189Render`
+  (ViewFrustum игры — 1×1×1); модуль `loader/src/mc189/render` (LGPL-3.0, перенос из Celeritas, NOTICE.md): кольцо
+  секций 3 осей, OcclusionCuller, ChunkBuilder (ядра−2), VBO на секцию и слой, загрузка ≤4 мс/кадр, ближние — сразу,
+  пересортировка прозрачного как у игры, Tall.shift → сдвиг кольца без пересборки; renderInfos игры — заглушки видимых
+  секций (существа и блоки-содержимое рисует игра). Исправлено: `-Dmc189.renderer=1` раньше не включал (Boolean.getBoolean).
+  Проверка `--verify --no-optifine`: сборка байт в байт как RenderChunk игры, картинка своим конвейером =
+  картинке игры (game/render-r1-test.png / render-vanilla-test.png / render-r1-shift-test.png), обход на искусственном графе.
+  Нужен замер F6 у юзера (свой/игра).
+- План R1 был: менеджер секций (по RenderSectionManager/OcclusionCuller Celeritas) поверх методов bfr выше; сборка в пуле
   потоков (RegionRenderCache `bff` + BlockRendererDispatcher `bgd` в свой буфер + VisGraph `bhw`); высокий мир — своё
   трёхосевое кольцо, отсечение пустых столбцов, сдвиг без пересборки; пока по одному VBO на секцию — для проверки
   правильности. Счётчик вызовов отрисовки — сам рендерер (`Perf.draws`).

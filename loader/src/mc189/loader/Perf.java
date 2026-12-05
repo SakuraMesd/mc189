@@ -58,7 +58,8 @@ public final class Perf {
     }
 
     // ---------- кадр ----------
-    static int draws;
+    /** команды отрисовки за кадр (GLCount и свой рендерер) */
+    public static int draws;
     static long lastFrame, secStart;
     static int frames;
     static long drawsSec;
@@ -206,6 +207,8 @@ public final class Perf {
         }
         String tall = Tall.status();
         if (tall != null) out.add(new String[] {"g", tall});
+        String rs = Render.status();
+        if (rs != null) out.add(new String[] {"g", rs});
         out.add(new String[] {"e", "MS PER FRAME"});
         List<String[]> tree = new ArrayList<String[]>();
         sections(ROOT, 0, n, tree);

@@ -340,6 +340,8 @@ public final class Tall {
             fRgDirty.setBoolean(rg, true);
             if (mResetClouds != null) mResetClouds.invoke(rg); // облака OptiFine построены от старой высоты игрока
         }
+        Render.Listener rl = Render.listener;
+        if (rl != null) rl.shift(k); // свой рендерер: секции с геометрией — по кольцу
         long t2 = System.nanoTime();
         lastShiftUs = (t2 - t0) / 1000;
         shifts++;
