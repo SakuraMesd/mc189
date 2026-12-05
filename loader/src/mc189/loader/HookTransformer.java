@@ -47,7 +47,7 @@ public class HookTransformer implements IClassTransformer {
         boolean bakery = "bot".equals(transformedName);
         boolean font = "avn".equals(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
-                || "bew".equals(transformedName) || "avo".equals(transformedName);
+                || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !font && !shipCls) return bytes;
         try {
             ClassNode cn = new ClassNode();
@@ -241,7 +241,7 @@ public class HookTransformer implements IClassTransformer {
     }
 
 
-    /** какие вставки кораблей сделаны (имя → да); ждём 8: отрисовка, камера, рука, прицел-под-курсором, мышь, тик, HUD, ПКМ+ЛКМ */
+    /** какие вставки кораблей сделаны (имя → да); ждём 12: отрисовка, камера, рука, прицел-под-курсором, мышь, тик, HUD, ПКМ+ЛКМ, колесо, Esc, зажатая ЛКМ */
     static final Map<String, Boolean> injectedShips = new ConcurrentHashMap<String, Boolean>();
 
     /** Вставка «if (Ships.x(...)) return;» в начало метода; args — загрузки аргументов, desc — описание хука (boolean). */
@@ -315,16 +315,44 @@ public class HookTransformer implements IClassTransformer {
                 m.instructions.insert(l);
                 injectedShips.put("hud", true);
                 changed = true;
+            } else if (cn.name.equals("wm") && m.name.equals("d") && m.desc.equals("(I)V")) {
+                // InventoryPlayer.changeCurrentItem (колесо мыши): при меню навигации — выбор пункта, хотбар стоит
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ILOAD, 1));
+                guard(m, "Ships", "wheel", "(I)Z", a, new Object[] {cn.name, Opcodes.INTEGER});
+                injectedShips.put("wheel", true);
+                changed = true;
             }
         }
         return changed;
     }
 
-    /** Minecraft.clickMouse aw()V (ЛКМ) и rightClickMouse ax()V (ПКМ): корабль съедает клик. */
+    /**
+     * Minecraft.clickMouse aw()V (ЛКМ) и rightClickMouse ax()V (ПКМ): корабль и меню навигации съедают клик;
+     * displayInGameMenu p()V (Esc) — меню навигации закрывается вместо паузы; sendClickBlockToController b(Z)V —
+     * held = Ships.blockClick(held) (при меню зажатая ЛКМ не ломает).
+     */
     private boolean patchShipClicks(ClassNode cn) {
         boolean changed = false;
         for (MethodNode m : cn.methods) {
-            if ((m.access & Opcodes.ACC_STATIC) != 0 || !m.desc.equals("()V")) continue;
+            if ((m.access & Opcodes.ACC_STATIC) != 0) continue;
+            if (m.name.equals("p") && m.desc.equals("()V")) {
+                guard(m, "Ships", "escape", "()Z", new InsnList(), new Object[] {cn.name});
+                injectedShips.put("esc", true);
+                changed = true;
+                continue;
+            }
+            if (m.name.equals("b") && m.desc.equals("(Z)V")) {
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ILOAD, 1));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Ships", "blockClick", "(Z)Z", false));
+                l.add(new VarInsnNode(Opcodes.ISTORE, 1));
+                m.instructions.insert(l);
+                injectedShips.put("hold", true);
+                changed = true;
+                continue;
+            }
+            if (!m.desc.equals("()V")) continue;
             boolean left = m.name.equals("aw"), right = m.name.equals("ax");
             if (!left && !right) continue;
             guard(m, "Ships", left ? "leftClick" : "rightClick", "()Z", new InsnList(), new Object[] {cn.name});

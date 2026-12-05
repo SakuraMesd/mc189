@@ -1,0 +1,241 @@
+package mc189.loader;
+
+import net.minecraft.launchwrapper.Launch;
+import org.lwjgl.opengl.GL11;
+
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Окна интерфейса в стиле docs/ui-refs (docs/NAV-V2.md, раздел 7): тёмные панели с пиксельной «бевел»-рамкой (углы
+ * срезаны на 1 px), синий выбранный пункт, заголовки ванильным пиксельным шрифтом капсом с разрядкой, пиксельные
+ * значки 8×8. Координаты — в пикселях интерфейса: вызывающий уже сделал 2D в пикселях экрана (Ships.begin2d) и
+ * glScalef(scale). Переиспользуется окнами следующих этапов (список с выбором колесом — {@link #step}).
+ */
+final class Ui {
+    // палитра (ARGB для подложек, RGB для текста)
+    static final int BG = 0xEB1A1E28, SUB = 0xFF232838, OUT = 0xFF0B0D12, EDGE = 0xFF3A4156, SHADE = 0xFF141821;
+    static final int SEL = 0xFF4C6EF5, SEL_EDGE = 0xFF6F8BFF, SEL_SHADE = 0xFF3A56C8;
+    static final int TEXT = 0xFFFFFF, DIM = 0x8A93A8, OFF = 0x555C6E, ACCENT = 0x9FB4FF;
+    /** Высота строки основного шрифта (как FONT_HEIGHT игры). */
+    static final int LINE = 9;
+
+    /** Масштаб интерфейса — как у игры: max(1, round(h/300)). */
+    static int scale(int h) {
+        return Math.max(1, Math.round(h / 300f));
+    }
+
+    // ---------- прямоугольники ----------
+
+    static void color(int argb) {
+        GL11.glColor4f((argb >> 16 & 255) / 255f, (argb >> 8 & 255) / 255f, (argb & 255) / 255f, (argb >>> 24) / 255f);
+    }
+
+    /** Прямоугольник цветом ARGB (текстуры выключаются и включаются обратно не здесь — см. {@link #flat}). */
+    static void rect(double x, double y, double w, double h, int argb) {
+        if (w <= 0 || h <= 0) return;
+        color(argb);
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glVertex2d(x, y);
+        GL11.glVertex2d(x, y + h);
+        GL11.glVertex2d(x + w, y + h);
+        GL11.glVertex2d(x + w, y);
+        GL11.glEnd();
+    }
+
+    /** Перед прямоугольниками: без текстуры. */
+    static void flat() {
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+    }
+
+    /** Рамка толщиной t цветом c, углы срезаны на 1 px (пиксельный край без скругления). */
+    static void border(int x, int y, int w, int h, int t, int c) {
+        rect(x + 1, y, w - 2, t, c);
+        rect(x + 1, y + h - t, w - 2, t, c);
+        rect(x, y + 1, t, h - 2, c);
+        rect(x + w - t, y + 1, t, h - 2, c);
+    }
+
+    /** Панель: внешняя тёмная рамка 2 px, фон, светлая кромка сверху/слева 1 px и тень снизу/справа. */
+    static void panel(int x, int y, int w, int h) {
+        border(x, y, w, h, 2, OUT);
+        rect(x + 2, y + 2, w - 4, h - 4, BG);
+        rect(x + 2, y + 2, w - 4, 1, EDGE);
+        rect(x + 2, y + 3, 1, h - 5, EDGE);
+        rect(x + 3, y + h - 3, w - 5, 1, 0x80000000);
+    }
+
+    /** Пункт/кнопка: подложка #232838 (выбранный — синий с кромкой), тёмная рамка 1 px со срезанными углами. */
+    static void item(int x, int y, int w, int h, boolean selected) {
+        border(x, y, w, h, 1, OUT);
+        rect(x + 1, y + 1, w - 2, h - 2, selected ? SEL : SUB);
+        rect(x + 1, y + 1, w - 2, 1, selected ? SEL_EDGE : EDGE);
+        rect(x + 1, y + 2, 1, h - 3, selected ? SEL_EDGE : EDGE);
+        rect(x + 2, y + h - 2, w - 3, 1, selected ? SEL_SHADE : SHADE);
+    }
+
+    /** Полоска (корпус, щит, зарядка): тёмная ячейка, заливка цветом на долю frac, светлая кромка заливки. */
+    static void bar(int x, int y, int w, int h, double frac, int argb) {
+        border(x, y, w, h, 1, OUT);
+        rect(x + 1, y + 1, w - 2, h - 2, 0xFF10131A);
+        int fw = (int) Math.round((w - 2) * Math.max(0, Math.min(1, frac)));
+        rect(x + 1, y + 1, fw, h - 2, argb);
+        rect(x + 1, y + 1, fw, 1, 0x50FFFFFF);
+    }
+
+    // ---------- значки 8×8 ----------
+
+    static final String[] ICON_ROUTE = {
+            "##......", "#####...", "#######.", "#####...", "##......", "#.......", "#.......", "#......."};
+    static final String[] ICON_INFO = {
+            "...##...", "...##...", "........", "..###...", "...##...", "...##...", "...##...", "..####.."};
+    static final String[] ICON_WARP = {
+            "...#....", "...##...", "#######.", "########", "#######.", "...##...", "...#....", "........"};
+    static final String[] ICON_AUTO = {
+            "..####..", ".#....#.", "#..##..#", "#.####.#", "#.####.#", "#..##..#", ".#....#.", "..####.."};
+    static final String[] ICON_CLOSE = {
+            "##....##", "###..###", ".######.", "..####..", "..####..", ".######.", "###..###", "##....##"};
+
+    /** Пиксельный значок: '#' — пиксель цветом c. */
+    static void icon(String[] rows, int x, int y, int c) {
+        for (int r = 0; r < rows.length; r++) {
+            String s = rows[r];
+            int run = -1;
+            for (int i = 0; i <= s.length(); i++) {
+                boolean on = i < s.length() && s.charAt(i) == '#';
+                if (on && run < 0) run = i;
+                if (!on && run >= 0) {
+                    rect(x + run, y + r, i - run, 1, c);
+                    run = -1;
+                }
+            }
+        }
+    }
+
+    // ---------- текст ----------
+
+    static Method mDraw, mWidth, mGsColor;
+
+    static void ensure(Object fr) throws Exception {
+        if (mDraw != null) return;
+        Class<?> c = fr.getClass();
+        while (c != null && !c.getName().equals("avn")) c = c.getSuperclass();
+        if (c == null) c = fr.getClass();
+        Method d = c.getDeclaredMethod("a", String.class, float.class, float.class, int.class, boolean.class);
+        Method w = c.getDeclaredMethod("a", String.class);
+        d.setAccessible(true);
+        w.setAccessible(true);
+        mWidth = w;
+        mDraw = d;
+    }
+
+    /**
+     * FontRenderer ставит цвет через кэш GlStateManager: если наши прямоугольники поменяли цвет мимо кэша, а цвет текста
+     * совпал с закэшированным, текст вышел бы цветом прямоугольника. Сбиваем кэш на заведомо другое значение.
+     */
+    static void resetColorCache() {
+        try {
+            if (mGsColor == null) {
+                Class<?> gsm = Class.forName("bfl", false, Launch.classLoader);
+                Method m = gsm.getDeclaredMethod("c", float.class, float.class, float.class, float.class);
+                m.setAccessible(true);
+                mGsColor = m;
+            }
+            mGsColor.invoke(null, 0.0123f, 0.0456f, 0.0789f, 0.5f);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Строка основным шрифтом игры (Rostov), без тени. */
+    static void text(Object fr, String s, double x, double y, int rgb) throws Exception {
+        ensure(fr);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        resetColorCache();
+        mDraw.invoke(fr, s, (float) x, (float) y, 0xFF000000 | rgb, false);
+    }
+
+    static int width(Object fr, String s) throws Exception {
+        ensure(fr);
+        return (Integer) mWidth.invoke(fr, s);
+    }
+
+    /** Заголовок: КАПСОМ ванильными пиксельными глифами, разрядка +1 px. */
+    static void header(Object fr, String s, double x, double y, int rgb) throws Exception {
+        ensure(fr);
+        String u = s.toUpperCase(java.util.Locale.ROOT);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        Fonts.vanilla = true;
+        try {
+            for (int i = 0; i < u.length(); i++) {
+                String c = u.substring(i, i + 1);
+                resetColorCache();
+                mDraw.invoke(fr, c, (float) x, (float) y, 0xFF000000 | rgb, false);
+                x += (Integer) mWidth.invoke(fr, c) + 1;
+            }
+        } finally {
+            Fonts.vanilla = false;
+        }
+    }
+
+    static int headerWidth(Object fr, String s) throws Exception {
+        ensure(fr);
+        String u = s.toUpperCase(java.util.Locale.ROOT);
+        int w = 0;
+        Fonts.vanilla = true;
+        try {
+            for (int i = 0; i < u.length(); i++) w += (Integer) mWidth.invoke(fr, u.substring(i, i + 1)) + 1;
+        } finally {
+            Fonts.vanilla = false;
+        }
+        return Math.max(0, w - 1);
+    }
+
+    /** Перенос по словам под ширину maxW (длинное слово режется по буквам). */
+    static List<String> wrap(Object fr, String s, int maxW) throws Exception {
+        List<String> out = new ArrayList<String>();
+        for (String para : s.split("\n")) {
+            StringBuilder line = new StringBuilder();
+            for (String word : para.split(" ")) {
+                if (word.isEmpty()) continue;
+                String cand = line.length() == 0 ? word : line + " " + word;
+                if (width(fr, cand) <= maxW) {
+                    line.setLength(0);
+                    line.append(cand);
+                    continue;
+                }
+                if (line.length() > 0) out.add(line.toString());
+                line.setLength(0);
+                while (width(fr, word) > maxW && word.length() > 1) { // слово длиннее строки
+                    int k = word.length() - 1;
+                    while (k > 1 && width(fr, word.substring(0, k)) > maxW) k--;
+                    out.add(word.substring(0, k));
+                    word = word.substring(k);
+                }
+                line.append(word);
+            }
+            if (line.length() > 0 || para.isEmpty()) out.add(line.toString());
+        }
+        return out;
+    }
+
+    // ---------- список с выбором колесом ----------
+
+    /** Следующий доступный пункт в сторону dir (±1) по кругу; нет доступных — остаётся sel. */
+    static int step(int sel, int dir, boolean[] on) {
+        int n = on.length;
+        for (int k = 1; k <= n; k++) {
+            int i = ((sel + dir * k) % n + n) % n;
+            if (on[i]) return i;
+        }
+        return sel;
+    }
+
+    /** Первый доступный пункт (или 0). */
+    static int first(boolean[] on) {
+        for (int i = 0; i < on.length; i++) if (on[i]) return i;
+        return 0;
+    }
+
+    private Ui() {}
+}

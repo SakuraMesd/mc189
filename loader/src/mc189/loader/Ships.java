@@ -388,6 +388,7 @@ public final class Ships {
 
     /** Вшито в начало EntityPlayerSP.onUpdate: true — обновление игры пропустить. */
     public static boolean playerTick(Object player) {
+        if (Nav.menu != null || Nav.swallowL || Nav.swallowR) Nav.tick(); // меню навигации: окна, отпущенные кнопки
         Pilot p = pilot;
         if (p == null) return false;
         ensure();
@@ -578,11 +579,28 @@ public final class Ships {
 
     /** Вшито в начало Minecraft.clickMouse (ЛКМ): пилот не бьёт и не ломает. */
     public static boolean leftClick() {
+        if (Nav.leftClick()) return true; // меню навигации: выполнить пункт
         return pilot != null;
+    }
+
+    /** Вшито в начало InventoryPlayer.changeCurrentItem (колесо мыши): при открытом меню навигации — выбор пункта. */
+    public static boolean wheel(int d) {
+        return Nav.wheel(d);
+    }
+
+    /** Вшито в начало Minecraft.displayInGameMenu (Esc): закрыть меню навигации вместо паузы. */
+    public static boolean escape() {
+        return Nav.escape();
+    }
+
+    /** Вшито в начало Minecraft.sendClickBlockToController(held): при меню навигации зажатая ЛКМ не ломает. */
+    public static boolean blockClick(boolean held) {
+        return Nav.blockClick(held);
     }
 
     /** Вшито в начало Minecraft.rightClickMouse: ПКМ по кораблю (6 блоков) — посадка; true — клик съеден. */
     public static boolean rightClick() {
+        if (Nav.rightClick()) return true; // меню навигации по наведённой точке
         if (pilot != null) return true;
         if (ships.isEmpty()) return false;
         ensure();
@@ -830,7 +848,10 @@ public final class Ships {
             Object fr = fFont.get(mc());
             begin2d(w, h);
             try {
-                Nav.drawMarks(fr, w, h, Math.max(1f, Math.round(h / 300f)));
+                int sc = Ui.scale(h);
+                Nav.drawMarks(fr, w, h, sc);
+                Nav.drawMenu(fr, w, h, sc);
+                Nav.drawMsg(fr, w, h, sc);
             } finally {
                 end2d();
             }
@@ -841,18 +862,23 @@ public final class Ships {
                 t.printStackTrace();
             }
         } finally {
-            try { // шрифт привязал свою текстуру через кэш GlStateManager — вернуть значки игры тем же путём
-                if (mGsBind == null) {
-                    Class<?> gsm = Class.forName("bfl", false, Launch.classLoader);
-                    mGsBind = gsm.getDeclaredMethod("i", int.class);
-                    mGsColor = gsm.getDeclaredMethod("c", float.class, float.class, float.class, float.class);
-                    mGsBind.setAccessible(true);
-                    mGsColor.setAccessible(true);
-                }
-                mGsBind.invoke(null, prevTex);
-                mGsColor.invoke(null, 1f, 1f, 1f, 1f);
-            } catch (Throwable ignored) {
+            restoreGs(prevTex);
+        }
+    }
+
+    /** Шрифт привязал свою текстуру через кэш GlStateManager — вернуть прежнюю тем же путём (и белый цвет). */
+    static void restoreGs(int prevTex) {
+        try {
+            if (mGsBind == null) {
+                Class<?> gsm = Class.forName("bfl", false, Launch.classLoader);
+                mGsBind = gsm.getDeclaredMethod("i", int.class);
+                mGsColor = gsm.getDeclaredMethod("c", float.class, float.class, float.class, float.class);
+                mGsBind.setAccessible(true);
+                mGsColor.setAccessible(true);
             }
+            mGsBind.invoke(null, prevTex);
+            mGsColor.invoke(null, 1f, 1f, 1f, 1f);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -930,14 +956,16 @@ public final class Ships {
             }
         }
         // текст игры (свой шрифт Rostov подставляет Fonts); масштаб — как у интерфейса игры ×1…
-        float sc = Math.max(1f, Math.round(h / 300f));
+        int sc = Ui.scale(h);
         Object fr = fFont.get(mc);
+        int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         try {
             Nav.drawMarks(fr, w, h, sc);       // метки навигации (в космосе)
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
             Nav.drawPilot(p, fr, w, h, sc);    // скорость, корпус, щит, варп, цель, автопилот; зарядка, вспышка
+            Nav.drawMenu(fr, w, h, sc);        // меню действий по точке
         } finally {
             end2d();
+            restoreGs(prevTex);
         }
     }
 

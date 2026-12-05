@@ -98,8 +98,11 @@ public final class Fonts {
         }
     }
 
+    /** Пока true — текст рисуется ванильными глифами игры (пиксельные заголовки окон {@link Ui}); только поток отрисовки. */
+    public static boolean vanilla;
+
     static boolean ours(Object fr, char c) {
-        return c < MAX && init(fr) && HAS[c] && isMain(fr);
+        return !vanilla && c < MAX && init(fr) && HAS[c] && isMain(fr);
     }
 
     /** renderChar: рисует символ на (posX, posY), возвращает шаг; −1 — не наш символ, рисует игра. */

@@ -129,7 +129,7 @@ final class Verify {
         patched.add("nt");
         patched.add("bcy");
         patched.add("anm");
-        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk"));
+        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk", "wm"));
         int verr = 0;
         for (String c : patched) {
             try {
@@ -171,6 +171,8 @@ final class Verify {
         if (!miss.isEmpty() || !HookTransformer.injectedPayload || !HookTransformer.injectedClouds || HookTransformer.injectedSkins != 3) fail++;
         fail += ships();
         fail += shipsV2();
+        fail += navV2();
+        if (navShotOk == Boolean.FALSE) fail++;
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
@@ -268,6 +270,7 @@ final class Verify {
             if (bbOk != bbAll) return 1;
             fontShot(lcl, res);
             shipShot();
+            navShotOk = navShot(lcl, res);
             return ok == all ? 0 : 1;
         } catch (Throwable t) {
             Throwable c = t;
@@ -286,18 +289,8 @@ final class Verify {
         try {
             int W = 640, H = 200;
             new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 8, 0), null).makeCurrent();
-            Class<?> cTm = Class.forName("bmj", true, lcl), cFr = Class.forName("avn", true, lcl), cLoc = Class.forName("jy", true, lcl);
-            Class<?> cRm = Class.forName("bni", false, lcl), cGs = Class.forName("avh", true, lcl);
-            // FontRenderer читает ресурсы через Minecraft.getMinecraft().getResourceManager()
-            Class<?> cMc = Class.forName("ave", true, lcl);
-            java.lang.reflect.Field fInst = cMc.getDeclaredField("S"), fRm = cMc.getDeclaredField("ay");
-            fInst.setAccessible(true);
-            fRm.setAccessible(true);
-            if (fInst.get(null) != null) fRm.set(fInst.get(null), resManager);
-            Object tm = cTm.getConstructor(cRm).newInstance(resManager);
-            Object gs = cGs.getConstructor().newInstance();
-            Object fr = cFr.getConstructor(cGs, cLoc, cTm, boolean.class).newInstance(gs, cLoc.getConstructor(String.class).newInstance("textures/font/ascii.png"), tm, false);
-            cFr.getMethod("a", cRm).invoke(fr, resManager);
+            Object fr = newFont(lcl, resManager);
+            Class<?> cFr = Class.forName("avn", true, lcl);
             java.lang.reflect.Method draw = cFr.getMethod("a", String.class, float.class, float.class, int.class, boolean.class);
             java.lang.reflect.Method width = cFr.getMethod("a", String.class);
             org.lwjgl.opengl.GL11.glViewport(0, 0, W, H);
@@ -337,14 +330,31 @@ final class Verify {
         }
     }
 
+    /** FontRenderer игры в текущем GL-контексте (свой TextureManager — текстуры контекстов не общие). */
+    static Object newFont(ClassLoader lcl, Object resManager) throws Exception {
+        Class<?> cTm = Class.forName("bmj", true, lcl), cFr = Class.forName("avn", true, lcl), cLoc = Class.forName("jy", true, lcl);
+        Class<?> cRm = Class.forName("bni", false, lcl), cGs = Class.forName("avh", true, lcl);
+        // FontRenderer читает ресурсы через Minecraft.getMinecraft().getResourceManager()
+        Class<?> cMc = Class.forName("ave", true, lcl);
+        java.lang.reflect.Field fInst = cMc.getDeclaredField("S"), fRm = cMc.getDeclaredField("ay");
+        fInst.setAccessible(true);
+        fRm.setAccessible(true);
+        if (fInst.get(null) != null) fRm.set(fInst.get(null), resManager);
+        Object tm = cTm.getConstructor(cRm).newInstance(resManager);
+        Object gs = cGs.getConstructor().newInstance();
+        Object fr = cFr.getConstructor(cGs, cLoc, cTm, boolean.class).newInstance(gs, cLoc.getConstructor(String.class).newInstance("textures/font/ascii.png"), tm, false);
+        cFr.getMethod("a", cRm).invoke(fr, resManager);
+        return fr;
+    }
+
     /** Корабли: вставки в игру, сетка из ресурсов, полёт без GL (разгон, форсаж, стена, крен). */
     static int ships() {
         int fail = 0;
-        String[] want = {"render", "orient", "hand", "pick", "angles", "tick", "hud", "left", "right"};
+        String[] want = {"render", "orient", "hand", "pick", "angles", "tick", "hud", "left", "right", "wheel", "esc", "hold"};
         StringBuilder miss = new StringBuilder();
         for (String w : want) if (!HookTransformer.injectedShips.containsKey(w)) miss.append(" ").append(w);
         System.out.println("VERIFY: корабли, вставки в игру: " + HookTransformer.injectedShips.size() + "/" + want.length
-                + (miss.length() > 0 ? " НЕТ:" + miss : " — отрисовка, камера, рука, мышь, тик, HUD, клики"));
+                + (miss.length() > 0 ? " НЕТ:" + miss : " — отрисовка, камера, рука, мышь, тик, HUD, клики, колесо, Esc, зажатая ЛКМ"));
         if (miss.length() > 0) fail++;
         try {
             Ships.Kind k = Ships.kind("corabll");
@@ -440,12 +450,14 @@ final class Verify {
         o.write(b);
     }
 
-    static void putMark(java.io.ByteArrayOutputStream o, String id, String name, double x, double y, double z, float r, int color, int kind) throws Exception {
+    /** Запись MARKS; info == null — старая запись без описания (до NAV-V2). */
+    static void putMark(java.io.ByteArrayOutputStream o, String id, String name, double x, double y, double z, float r, int color, int kind, String info) throws Exception {
         putStr(o, id);
         putStr(o, name);
         java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(33);
         b.putDouble(x).putDouble(y).putDouble(z).putFloat(r).putInt(color).put((byte) kind);
         o.write(b.array());
+        if (info != null) putStr(o, info);
     }
 
     static int shipsV2() {
@@ -479,23 +491,36 @@ final class Verify {
                     && w1.equals("Варп: в бою") && w2.equals("Варп: 13 с");
             System.out.println("VERIFY: v2 STATUS: корпус " + Nav.hull + ", щит " + Nav.shield + ", «" + w1 + "» → «" + w2 + "»" + (okStatus ? " — верно" : " — НЕВЕРНО"));
             if (!okStatus) fail++;
-            // MARKS: u16 n, n × (string id, string название, f64 x,y,z, f32 радиус, i32 цвет, u8 вид)
+            // старая запись MARKS (без описания) — разбирается запасным путём
             java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
             o.write(11);
             o.write(0);
-            o.write(4);
-            putMark(o, "sun", "Солнце", -20000, 400, 15000, 1200, 0xFFD040, 0);
-            putMark(o, "planet0", "Зелёная", -200, 50, -900, 150, 0x40C040, 1);
-            putMark(o, "hub", "Станция", 350, 120, 480, 0, 0xFFFFFF, 2);
-            putMark(o, "ship5", "Мой корабль 5", 1e6, -3.5, 2.25, 0, 0x80C0FF, 3);
+            o.write(2);
+            putMark(o, "sun", "Солнце", -20000, 400, 15000, 1200, 0xFFD040, 0, null);
+            putMark(o, "hub", "Станция", 350, 120, 480, 0, 0xFFFFFF, 2, null);
+            Ships.onPayload(o.toByteArray());
+            boolean okOld = Nav.marks.size() == 2 && Nav.marks.get(1).id.equals("hub") && Nav.marks.get(1).info.isEmpty();
+            // MARKS (NAV-V2 §4): u16 n, n × (string id, string название, f64 x,y,z, f32 радиус, i32 цвет, u8 вид, string описание)
+            o = new java.io.ByteArrayOutputStream();
+            o.write(11);
+            o.write(0);
+            o.write(5);
+            putMark(o, "sun", "Солнце", -20000, 400, 15000, 1200, 0xFFD040, 0, "Звезда системы. Радиус 1200 км.");
+            putMark(o, "planet0", "Зелёная", -200, 50, -900, 150, 0x40C040, 1, "Планета: Зелёная. Радиус 150 км.");
+            putMark(o, "hub", "Станция", 350, 120, 480, 0, 0xFFFFFF, 2, "Станция-хаб: торговля, верфь, обучение.");
+            putMark(o, "ship5", "Мой корабль 5", 1e6, -3.5, 2.25, 0, 0x80C0FF, 3, "Корпус 350/400, щит 37/200");
+            putMark(o, "gate", "Врата", 9000, 64, 9000, 20, 0xA0FFA0, 4, "");
             Ships.onPayload(o.toByteArray());
             java.util.List<Nav.Mark> ms = Nav.marks;
-            Nav.Mark m1 = ms.size() == 4 ? ms.get(1) : null, m3 = ms.size() == 4 ? ms.get(3) : null;
+            Nav.Mark m1 = ms.size() == 5 ? ms.get(1) : null, m3 = ms.size() == 5 ? ms.get(3) : null;
             boolean okMarks = m1 != null && m1.id.equals("planet0") && m1.name.equals("Зелёная") && m1.x == -200 && m1.z == -900 && m1.radius == 150
                     && m1.color == 0x40C040 && m1.kind == 1 && m3.id.equals("ship5") && m3.name.equals("Мой корабль 5") && m3.x == 1e6 && m3.y == -3.5
-                    && m3.z == 2.25 && m3.kind == 3 && ms.get(0).kind == 0 && ms.get(2).radius == 0;
+                    && m3.z == 2.25 && m3.kind == 3 && ms.get(0).kind == 0 && ms.get(2).radius == 0
+                    && m1.info.equals("Планета: Зелёная. Радиус 150 км.") && ms.get(2).info.startsWith("Станция-хаб") && ms.get(4).kind == 4
+                    && ms.get(4).info.isEmpty() && okOld;
             System.out.println("VERIFY: v2 MARKS: меток " + ms.size() + (m1 != null ? ", [1] " + m1.id + " «" + m1.name + "» r " + m1.radius + " вид " + m1.kind
-                    + ", [3] " + m3.id + " «" + m3.name + "» вид " + m3.kind : "") + (okMarks ? " — верно" : " — НЕВЕРНО"));
+                    + " «" + m1.info + "», [3] " + m3.id + " «" + m3.name + "» вид " + m3.kind + ", [4] вид " + ms.get(4).kind : "")
+                    + ", старая запись без описания: " + (okOld ? "да" : "НЕТ") + (okMarks ? " — верно" : " — НЕВЕРНО"));
             if (!okMarks) fail++;
             // NAV и пакет NAV клиента
             o = new java.io.ByteArrayOutputStream();
@@ -652,5 +677,268 @@ final class Verify {
             System.out.println("VERIFY: корабль — картинку не сделать: " + c);
             c.printStackTrace(System.out);
         }
+    }
+
+    // ---------- навигация v2 (docs/NAV-V2.md): единицы, видимость, меню, картинка меню ----------
+
+    /** Картинка меню: null — не делали (с OptiFine), true/false — получилась ли. */
+    static Boolean navShotOk;
+
+    static Nav.Mark mark(String id, String name, double x, double y, double z, float r, int color, int kind, String info) {
+        Nav.Mark m = new Nav.Mark();
+        m.id = id;
+        m.name = name;
+        m.x = x;
+        m.y = y;
+        m.z = z;
+        m.radius = r;
+        m.color = color;
+        m.kind = kind;
+        m.info = info;
+        return m;
+    }
+
+    static String pk(byte[] b) {
+        if (b.length == 1) return "WARP";
+        return "NAV «" + new String(b, 2, b.length - 2, java.nio.charset.Charset.forName("UTF-8")) + "»";
+    }
+
+    static int navV2() {
+        int fail = 0;
+        Pilot keep = Ships.pilot;
+        boolean keepSpace = Space.active;
+        try {
+            Nav.reset();
+            // единицы: в космосе км / св. годы, на Земле — блоки
+            Space.active = true;
+            String u1 = Nav.dist(420), u2 = Nav.dist(39700), u3 = Nav.dist(999.4), u4 = Nav.dist(1000), sp = Nav.speedUnit();
+            String e1 = Nav.dist(420, false), e2 = Nav.dist(12300, false);
+            boolean okUnits = u1.equals("420 км") && u2.equals("39,7 св. лет") && u3.equals("999 км") && u4.equals("1,0 св. лет")
+                    && sp.equals("км/с") && e1.equals("420 б") && e2.equals("12.3 км");
+            System.out.println("VERIFY: nav2 единицы: «" + u1 + "», «" + u2 + "», «" + u3 + "», «" + u4 + "», скорость «" + sp + "»; Земля «" + e1 + "», «" + e2 + "»"
+                    + (okUnits ? " — верно" : " — НЕВЕРНО"));
+            if (!okUnits) fail++;
+            // видимость: круг 9% высоты вокруг центра, прямая видимость, выбранная — всегда
+            int W = 1920, H = 1080;
+            boolean c0 = Nav.inCircle(0, W / 2 + 50, H / 2 + 30, W, H), c1 = Nav.inCircle(0, W / 2 + 120, H / 2, W, H), c2 = Nav.inCircle(2, W / 2, H / 2, W, H);
+            boolean v0 = Nav.shown(false, c0, true), v1 = Nav.shown(false, c1, true), v2 = Nav.shown(false, c0, false), v3 = Nav.shown(true, c1, false);
+            Nav.Opaque wall = new Nav.Opaque() {
+                public boolean at(int x, int y, int z) {
+                    return x == 10 || x == 300;
+                }
+            };
+            boolean l0 = Nav.clear(0.5, 64.5, 0.5, 100, 70, 3, 256, wall), l1 = Nav.clear(0.5, 64.5, 0.5, 8, 65, 0, 256, wall);
+            boolean l2 = Nav.clear(20.5, 64.5, 0.5, 5000, 64.5, 0.5, 256, wall), l3 = Nav.clear(20.5, 64.5, 0.5, 200, 64.5, 0.5, 256, wall);
+            boolean okVis = c0 && !c1 && !c2 && v0 && !v1 && !v2 && v3 && !l0 && l1 && l2 && l3;
+            System.out.println("VERIFY: nav2 видимость: в круге " + c0 + ", за кругом " + c1 + ", за спиной " + c2 + "; видна в круге " + v0 + ", за кругом " + v1
+                    + ", за блоком " + v2 + ", выбранная за кругом и за блоком " + v3 + "; луч через стену " + l0 + ", до стены " + l1
+                    + ", стена дальше 256 " + l2 + ", без стен " + l3 + (okVis ? " — верно" : " — НЕВЕРНО"));
+            if (!okVis) fail++;
+            // меню: пешком варп/автопилот недоступны и колесом пропускаются; пункты → пакеты
+            Nav.Mark pm = mark("planet0", "Зелёная", -200, 50, -900, 150, 0x40C040, 1, "Планета: Зелёная. Радиус 150 км.");
+            Nav.Mark hub = mark("hub", "Станция", 350, 120, 480, 0, 0xFFFFFF, 2, "Станция-хаб: торговля, верфь, обучение.");
+            Nav.marks = java.util.Arrays.asList(pm, hub);
+            java.util.List<byte[]> sent = new java.util.ArrayList<byte[]>();
+            Nav.sink = sent;
+            Ships.pilot = null;
+            Nav.drawnNs = System.nanoTime() + 3_600_000_000_000L; // HUD «рисуется» — меню видно (без окна HUD нет)
+            Nav.openMenu(pm);
+            boolean[] on = Nav.menuOn(pm);
+            StringBuilder seq = new StringBuilder().append(Nav.menuSel);
+            Nav.menuSel = 1;
+            int[] wh = {-1, 1, 1, 1};
+            seq.append(" 1");
+            for (int d : wh) {
+                Nav.wheel(d);
+                seq.append(" ").append(Nav.menuSel);
+            }
+            boolean okWheel = on[0] && on[1] && !on[2] && !on[3] && on[4] && seq.toString().equals("0 1 4 1 0 4");
+            // «Проложить маршрут» → NAV planet0, меню закрыто; повторно «Снять маршрут» → NAV ""
+            Nav.menuSel = 0;
+            boolean ate = Nav.leftClick();
+            boolean r1 = ate && Nav.menu == null && "planet0".equals(Nav.navId) && Nav.swallowL && !Nav.blockClick(true);
+            Nav.swallowL = false;
+            Nav.openMenu(pm);
+            String lab = Nav.menuLabels(pm)[0];
+            Nav.activate();
+            boolean r2 = lab.equals("Снять маршрут") && "".equals(Nav.navId);
+            // «Информация» не закрывает меню; Esc — сначала её, потом меню
+            Nav.openMenu(pm);
+            Nav.menuSel = 1;
+            Nav.activate();
+            boolean i1 = Nav.menuInfo && Nav.menu == pm;
+            boolean esc1 = Nav.escape(), i2 = !Nav.menuInfo && Nav.menu == pm, esc2 = Nav.escape(), i3 = Nav.menu == null && !Nav.escape();
+            boolean okInfo = i1 && esc1 && i2 && esc2 && i3;
+            // пилот с варп-приводом: «Варп в сторону точки» → NAV hub + WARP; «Автопилот к точке» → NAV planet0 + автопилот
+            Pilot pp = new Pilot(5, Ships.kind("corabll"), 0, 50, 0, Quat.id());
+            Ships.pilot = pp;
+            Nav.stats = new double[] {38, 62, 1.1, 400, 200, 4, 40};
+            Nav.openMenu(hub);
+            boolean[] on2 = Nav.menuOn(hub);
+            Nav.menuSel = 2;
+            Nav.activate();
+            Nav.openMenu(pm);
+            Nav.menuSel = 3;
+            Nav.activate();
+            // ПКМ, когда взгляд ушёл с точки (наведённой нет) — меню закрывается
+            Nav.openMenu(pm);
+            Nav.hovered = null;
+            Nav.swallowR = false;
+            boolean rc = Nav.rightClick() && Nav.menu == null;
+            Nav.swallowR = false;
+            StringBuilder ps = new StringBuilder();
+            for (byte[] b : sent) ps.append(ps.length() > 0 ? ", " : "").append(pk(b));
+            boolean okPk = ps.toString().equals("NAV «planet0», NAV «», NAV «hub», WARP, NAV «planet0»") && pp.auto && on2[2] && on2[3];
+            boolean okMenu = okWheel && r1 && r2 && okInfo && okPk && rc;
+            // невидимое меню (F1 / HUD не рисуется) не ловит колесо и клики — закрывается
+            Nav.openMenu(pm);
+            Nav.drawnNs = System.nanoTime() - 1_000_000_000L;
+            boolean hiddenOk = !Nav.wheel(1) && Nav.menu == null;
+            Nav.drawnNs = System.nanoTime() + 3_600_000_000_000L;
+            if (!hiddenOk) fail++;
+            System.out.println("VERIFY: nav2 меню при скрытом HUD (F1) закрывается и не ловит колесо: " + hiddenOk);
+            System.out.println("VERIFY: nav2 меню: пешком колесо " + seq + " (варп/автопилот пропущены " + okWheel + "), маршрут вкл/выкл " + (r1 && r2)
+                    + ", «Информация» и Esc " + okInfo + ", ПКМ мимо закрывает " + rc + "; пакеты: " + ps + ", автопилот " + pp.auto
+                    + (okMenu ? " — верно" : " — НЕВЕРНО"));
+            if (!okMenu) fail++;
+        } catch (Throwable t) {
+            fail++;
+            System.out.println("VERIFY: навигация v2 — ошибка: " + t);
+            t.printStackTrace(System.out);
+        } finally {
+            Nav.sink = null;
+            Nav.swallowL = Nav.swallowR = false;
+            Ships.pilot = keep;
+            Space.active = keepSpace;
+            Nav.reset();
+        }
+        return fail;
+    }
+
+    /**
+     * Меню навигации настоящей отрисовкой (Ui + FontRenderer игры со шрифтами) над картинкой-фоном «космос с планетой»
+     * → game/nav-menu-test.png: наведённая планета, меню с открытой «Информацией», выбранная цель у края, HUD пилота.
+     */
+    static Boolean navShot(ClassLoader lcl, Object resManager) {
+        Pilot keep = Ships.pilot;
+        boolean keepSpace = Space.active;
+        try {
+            int W = 1280, H = 720;
+            new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 8, 0), null).makeCurrent();
+            Object fr = newFont(lcl, resManager);
+            org.lwjgl.opengl.GL11.glViewport(0, 0, W, H);
+            org.lwjgl.opengl.GL11.glMatrixMode(org.lwjgl.opengl.GL11.GL_PROJECTION);
+            org.lwjgl.opengl.GL11.glLoadIdentity();
+            org.lwjgl.opengl.GL11.glOrtho(0, W, H, 0, -1, 1);
+            org.lwjgl.opengl.GL11.glMatrixMode(org.lwjgl.opengl.GL11.GL_MODELVIEW);
+            org.lwjgl.opengl.GL11.glLoadIdentity();
+            org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_DEPTH_TEST);
+            org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_CULL_FACE);
+            org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_BLEND);
+            org.lwjgl.opengl.GL11.glBlendFunc(org.lwjgl.opengl.GL11.GL_SRC_ALPHA, org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA);
+            org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_ALPHA_TEST);
+            org.lwjgl.opengl.GL11.glAlphaFunc(org.lwjgl.opengl.GL11.GL_GREATER, 0.1f);
+            org.lwjgl.opengl.GL11.glDisable(org.lwjgl.opengl.GL11.GL_TEXTURE_2D);
+            // фон: космос (градиент, звёзды), планета по центру, солнце справа вверху
+            org.lwjgl.opengl.GL11.glBegin(org.lwjgl.opengl.GL11.GL_QUADS);
+            org.lwjgl.opengl.GL11.glColor4f(0.02f, 0.03f, 0.06f, 1f);
+            org.lwjgl.opengl.GL11.glVertex2d(0, 0);
+            org.lwjgl.opengl.GL11.glColor4f(0.06f, 0.08f, 0.16f, 1f);
+            org.lwjgl.opengl.GL11.glVertex2d(0, H);
+            org.lwjgl.opengl.GL11.glVertex2d(W, H);
+            org.lwjgl.opengl.GL11.glColor4f(0.02f, 0.03f, 0.06f, 1f);
+            org.lwjgl.opengl.GL11.glVertex2d(W, 0);
+            org.lwjgl.opengl.GL11.glEnd();
+            java.util.Random rnd = new java.util.Random(7);
+            for (int i = 0; i < 500; i++) {
+                float b = 0.4f + rnd.nextFloat() * 0.6f;
+                int sz = rnd.nextInt(9) == 0 ? 2 : 1;
+                Ui.rect(rnd.nextInt(W), rnd.nextInt(H), sz, sz, (int) (b * 255) << 24 | 0xFFFFFF);
+            }
+            disc(W * 0.741, H * 0.179, 60, 0x30FFD040);
+            disc(W * 0.741, H * 0.179, 34, 0xFFFFE6A0);
+            disc(W / 2.0 + 2, H / 2.0 + 2, 82, 0x403C8CFF);
+            disc(W / 2.0, H / 2.0, 72, 0xFF2E7D3A);
+            disc(W / 2.0 - 16, H / 2.0 - 18, 46, 0xFF3F9C4A);
+            disc(W / 2.0 - 26, H / 2.0 - 28, 20, 0xFF58B862);
+            // состояние: камера в нуле, взгляд −Z; планета прямо впереди (39,7 св. лет), станция — выбранная цель справа
+            Space.active = true;
+            Nav.reset();
+            float[] pr = new float[16];
+            double fy = 1 / Math.tan(Math.toRadians(70) / 2), near = 0.05, far = 4096;
+            pr[0] = (float) (fy / ((double) W / H));
+            pr[5] = (float) fy;
+            pr[10] = (float) ((far + near) / (near - far));
+            pr[11] = -1;
+            pr[14] = (float) (2 * far * near / (near - far));
+            System.arraycopy(pr, 0, Nav.PR, 0, 16);
+            java.util.Arrays.fill(Nav.MV, 0f);
+            Nav.MV[0] = Nav.MV[5] = Nav.MV[10] = Nav.MV[15] = 1f;
+            Nav.camX = Nav.camY = Nav.camZ = 0;
+            Nav.haveCam = true;
+            double ex = (0.2 * 2 - 1) / pr[0] * 3000, ey = 0.6 / pr[5] * 3000;
+            Nav.Mark pm = mark("planet0", "Зелёная", 0, 0, -(39700 + 150), 150, 0x40C040, 1,
+                    "Планета: Зелёная. Радиус 150 км. Леса, реки и мягкий климат — лучшее место для первой базы.");
+            Nav.marks = java.util.Arrays.asList(mark("sun", "Солнце", 0.6 * 40000, 0.45 * 40000, -40000, 1200, 0xFFD040, 0, "Звезда системы."),
+                    pm, mark("hub", "Станция", ex, ey, -3000, 0, 0xFFFFFF, 2, "Станция-хаб: торговля, верфь, обучение."));
+            Nav.navId = "hub";
+            Pilot p = new Pilot(5, Ships.kind("corabll"), 0, 0, 0, Quat.id());
+            Ships.pilot = p;
+            Nav.stats = new double[] {38, 62, 1.1, 400, 200, 4, 40};
+            Nav.hasStatus = true;
+            Nav.hull = 350;
+            Nav.shield = 120;
+            Nav.warpLeft = 0;
+            Nav.statusNs = System.nanoTime();
+            Nav.say("Маршрут: Станция", Ui.ACCENT);
+            Nav.openMenu(pm);
+            Nav.menuSel = 1;
+            Nav.menuInfo = true;
+            int sc = Ui.scale(H);
+            org.lwjgl.opengl.GL11.glLineWidth(Math.max(1.5f, H / 540f * 1.5f));
+            Nav.drawMarks(fr, W, H, sc);
+            Nav.drawPilot(p, fr, W, H, sc);
+            Nav.drawMenu(fr, W, H, sc);
+            Ui.flat();
+            Ui.rect(W / 2 - 1, H / 2 - 9, 2, 18, 0xE0FFFFFF); // ванильный крестик — для масштаба
+            Ui.rect(W / 2 - 9, H / 2 - 1, 18, 2, 0xE0FFFFFF);
+            boolean hovered = Nav.hovered == pm;
+            java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            int blue = 0, panel = 0;
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < W; x++) {
+                    int o = ((H - 1 - y) * W + x) * 4;
+                    int rgb = (buf.get(o) & 255) << 16 | (buf.get(o + 1) & 255) << 8 | (buf.get(o + 2) & 255);
+                    img.setRGB(x, y, rgb);
+                    if (rgb == (Ui.SEL & 0xFFFFFF)) blue++;
+                    if (x < W / 2 && Math.abs((rgb >> 16 & 255) - 0x1A) <= 3 && Math.abs((rgb >> 8 & 255) - 0x1E) <= 3 && Math.abs((rgb & 255) - 0x28) <= 4) panel++;
+                }
+            java.io.File out = new java.io.File(net.minecraft.launchwrapper.Launch.minecraftHome, "nav-menu-test.png");
+            javax.imageio.ImageIO.write(img, "png", out);
+            boolean ok = hovered && Nav.menu == pm && blue > 200 && panel > 2000;
+            System.out.println("VERIFY: nav2 меню нарисовано → " + out + ", наведена «" + (Nav.hovered == null ? "—" : Nav.hovered.name)
+                    + "», пикселей выбранного пункта " + blue + ", панели " + panel + (ok ? " — верно" : " — НЕВЕРНО"));
+            return ok;
+        } catch (Throwable t) {
+            Throwable c = t;
+            while (c.getCause() != null) c = c.getCause();
+            System.out.println("VERIFY: nav2 меню — картинку не сделать: " + c);
+            c.printStackTrace(System.out);
+            return false;
+        } finally {
+            Ships.pilot = keep;
+            Space.active = keepSpace;
+            Nav.reset();
+        }
+    }
+
+    static void disc(double x, double y, double r, int argb) {
+        Ui.color(argb);
+        org.lwjgl.opengl.GL11.glBegin(org.lwjgl.opengl.GL11.GL_TRIANGLE_FAN);
+        org.lwjgl.opengl.GL11.glVertex2d(x, y);
+        for (int i = 0; i <= 48; i++) org.lwjgl.opengl.GL11.glVertex2d(x + Math.cos(i * Math.PI / 24) * r, y + Math.sin(i * Math.PI / 24) * r);
+        org.lwjgl.opengl.GL11.glEnd();
     }
 }

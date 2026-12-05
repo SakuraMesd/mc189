@@ -179,6 +179,10 @@ async fn cleanup(addr: &str) -> Result<()> {
     }
     tokio::time::sleep(Duration::from_millis(500)).await;
     println!("уборка: брошенные тестом корабли {left:?} убраны");
+    // точка навигации шага 21 (если тест упал до /point remove)
+    t.send(Buf::packet(0x01).string("/point remove botw_nav").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    println!("уборка: точка навигации botw_nav убрана (если была)");
     Ok(())
 }
 
@@ -1139,10 +1143,12 @@ async fn main() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
-    // 21. корабли v2 (BotW — оператор, тест-бот без стартового корабля): /ship give → ангар; /ship call → SHOW и метка;
-    //     BOARD → START + STATS + STATUS; /ship hurt 150 → щит 0, корпус 350, в бою; WARP в бою → WARP_CANCEL;
-    //     /nav planet0 → NAV; через 10 с WARP → WARP_CHARGE → WARP_JUMP у planet0; /ship hurt 2000 → взрыв, END, HIDE;
-    //     /ship call сразу → «восстанавливается». Корабль удаляется в конце (и при сбое).
+    // 21. корабли v2 + навигация v2 (BotW — оператор, тест-бот без стартового корабля): /ship give → ангар;
+    //     /ship call → SHOW и метка; BOARD → START + STATS + STATUS; /ship hurt 150 → щит 0, корпус 350, в бою;
+    //     WARP в бою → WARP_CANCEL; /nav planet0 → NAV; через 10 с WARP → WARP_CHARGE → WARP_JUMP на 5000 в сторону planet0;
+    //     /ship hurt 2000 → взрыв, END, HIDE; /ship call сразу → «восстанавливается».
+    //     Точки (docs/NAV-V2.md): MARKS с описанием; /point add → точка в MARKS; /point info → описание; второй корабль:
+    //     /nav - и WARP → прыжок ≈5000 по носу; /point remove → точки нет. Корабли и точка убираются в конце (и при сбое).
     {
         /// MC189|Ship с одной из операций ops → (операция, данные после неё).
         async fn ship_ops(b: &mut Bot, st: &mut Stats, ops: &[u8]) -> Result<(u8, Vec<u8>)> {
@@ -1167,8 +1173,30 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        /// MARKS → (id, x, y, z, радиус, вид)
-        fn parse_marks(d: &[u8]) -> Result<Vec<(String, [f64; 3], f32, u8)>> {
+        /// Ждать WARP_JUMP (10) или WARP_CANCEL (9), продолжая слать позу (конец зарядки сервер проверяет на пакетах пилота).
+        async fn wait_jump(w: &mut Bot, pose: &[u8]) -> Result<(u8, Vec<u8>)> {
+            let done = std::cell::Cell::new(false);
+            let comp = w.comp;
+            let (rd, wr) = (&mut w.rd, &mut w.wr);
+            let reader = async {
+                let r = ship_ops_rd(rd, comp.is_some(), &[9, 10]).await;
+                done.set(true);
+                r
+            };
+            let writer = async {
+                while !done.get() {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    if done.get() || wr.write_all(&frame(pose, comp)).await.is_err() {
+                        break;
+                    }
+                }
+            };
+            let (res, ()) = tokio::join!(reader, writer);
+            res
+        }
+        /// MARKS → (id, x, y, z, радиус, вид, описание)
+        #[allow(clippy::type_complexity)]
+        fn parse_marks(d: &[u8]) -> Result<Vec<(String, [f64; 3], f32, u8, String)>> {
             let mut r = Reader::new(d);
             let n = r.u16()?;
             let mut v = Vec::new();
@@ -1177,10 +1205,27 @@ async fn main() -> Result<()> {
                 let _name = r.string(256)?;
                 let pos = [r.f64()?, r.f64()?, r.f64()?];
                 let (rad, _rgb, kind) = (r.f32()?, r.i32()?, r.u8()?);
-                v.push((id, pos, rad, kind));
+                let info = r.string(4096)?;
+                v.push((id, pos, rad, kind, info));
+            }
+            if !r.rest().is_empty() {
+                bail!("MARKS: лишние байты после {n} записей");
             }
             Ok(v)
         }
+        /// Нос корабля (+Z системы корабля) в мире.
+        fn nose(q: [f32; 4]) -> [f64; 3] {
+            let (x, y, z, w) = (q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64);
+            [2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y)]
+        }
+        /// Длина прыжка и косинус угла между ним и направлением want (≈5000 или меньше на шаги по 64 назад).
+        fn jump_check(from: [f64; 3], to: [f64; 3], want: [f64; 3]) -> (f64, f64) {
+            let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+            let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let wn = (want[0] * want[0] + want[1] * want[1] + want[2] * want[2]).sqrt();
+            (n, (d[0] * want[0] + d[1] * want[1] + d[2] * want[2]) / (n * wn).max(1e-9))
+        }
+        let ok_len = |n: f64| (5000.0 - 20.0 * 64.0 - 1.0..=5001.0).contains(&n);
         let mut w = Bot::login(&addr, "BotW").await?;
         let mut sw = Stats::default();
         let pl = w.wait_for(0x08, &mut sw).await?;
@@ -1198,19 +1243,23 @@ async fn main() -> Result<()> {
         if marks.iter().filter(|m| m.3 == 1).count() != 10 || !marks.iter().any(|m| m.0 == "sun") {
             bail!("MARKS: ждали солнце и 10 планет, пришло {:?}", marks.iter().map(|m| &m.0).collect::<Vec<_>>());
         }
-        println!("21) космос: меток {}, planet0 в ({:.0} {:.0} {:.0}) радиус {}", marks.len(), planet0.1[0], planet0.1[1], planet0.1[2], planet0.2);
+        if !marks.iter().any(|m| m.0 == "sun" && m.4.starts_with("Звезда системы")) || !planet0.4.starts_with("Планета: ") {
+            bail!("MARKS: нет описаний солнца/планеты: {:?} / {:?}", marks.iter().find(|m| m.0 == "sun").map(|m| &m.4), planet0.4);
+        }
+        println!("21) космос: меток {}, planet0 в ({:.0} {:.0} {:.0}) радиус {}, описание «{}»", marks.len(), planet0.1[0], planet0.1[1], planet0.1[2], planet0.2, planet0.4);
         w.send(Buf::packet(0x01).string("/ship give BotW").take()).await?;
         let t = chat_until(&mut w, &mut sw, "выдан корабль").await?;
         let sid: i32 = match t.find("id ") {
             Some(i) => t[i + 3..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse()?,
             None => bail!("ответ /ship give без id: {t}"),
         };
+        let sid2: std::cell::Cell<Option<i32>> = std::cell::Cell::new(None);
         let r21 = async {
             w.send(Buf::packet(0x01).string(&format!("/ship call {sid}")).take()).await?;
             let seen = ship_of(&mut w, &mut sw, 1, sid).await.context("SHOW после /ship call")?;
             let (_, md) = ship_ops(&mut w, &mut sw, &[11]).await.context("MARKS после вызова")?;
-            if !parse_marks(&md)?.iter().any(|m| m.0 == format!("ship{sid}") && m.3 == 3) {
-                bail!("после вызова в MARKS нет своего корабля ship{sid}");
+            if !parse_marks(&md)?.iter().any(|m| m.0 == format!("ship{sid}") && m.3 == 3 && m.4.starts_with("Корпус 400/400")) {
+                bail!("после вызова в MARKS нет своего корабля ship{sid} (с описанием «Корпус 400/400…»)");
             }
             println!("   /ship give → ангар (id {sid}); /ship call → SHOW в ({:.1} {:.1} {:.1}) и метка ship{sid}", seen.pos[0], seen.pos[1], seen.pos[2]);
             w.send(Buf::packet(0x17).string("MC189|ShipC").u8(2).i32(sid).take()).await?;
@@ -1264,36 +1313,20 @@ async fn main() -> Result<()> {
             }
             let secs = r.f32()?;
             let t0 = std::time::Instant::now();
-            // ждём прыжок, а позы шлём дальше (конец зарядки сервер проверяет на пакетах пилота)
-            let done = std::cell::Cell::new(false);
-            let comp = w.comp;
-            let (rd, wr) = (&mut w.rd, &mut w.wr);
-            let reader = async {
-                let r = ship_ops_rd(rd, comp.is_some(), &[9, 10]).await;
-                done.set(true);
-                r
-            };
-            let writer = async {
-                while !done.get() {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                    if done.get() || wr.write_all(&frame(&pose, comp)).await.is_err() {
-                        break;
-                    }
-                }
-            };
-            let (res, ()) = tokio::join!(reader, writer);
-            let (op, d) = res?;
+            let (op, d) = wait_jump(&mut w, &pose).await?;
             let mut r = Reader::new(&d);
             if op != 10 {
                 bail!("варп сорван: «{}»", r.string(256)?);
             }
             let jp = [r.f64()?, r.f64()?, r.f64()?];
-            let dist = ((jp[0] - planet0.1[0]).powi(2) + (jp[1] - planet0.1[1]).powi(2) + (jp[2] - planet0.1[2]).powi(2)).sqrt();
-            let want = planet0.2 as f64 + 400.0;
-            println!("   WARP → WARP_CHARGE {secs} с → WARP_JUMP через {:.1} с в ({:.0} {:.0} {:.0}), до центра planet0 {dist:.1} (ждали {want})",
+            let jq = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
+            let to_p = [planet0.1[0] - start.pos[0], planet0.1[1] - start.pos[1], planet0.1[2] - start.pos[2]];
+            let (len, cos) = jump_check(start.pos, jp, to_p);
+            let (_, ncos) = jump_check(start.pos, jp, nose(jq));
+            println!("   WARP к planet0 → WARP_CHARGE {secs} с → WARP_JUMP через {:.1} с в ({:.0} {:.0} {:.0}): прыжок {len:.1} блоков, cos к planet0 {cos:.5}",
                 t0.elapsed().as_secs_f64(), jp[0], jp[1], jp[2]);
-            if secs != 5.0 || (dist - want).abs() > 1.0 || t0.elapsed() < Duration::from_millis(4800) {
-                bail!("варп: зарядка {secs} с, расстояние {dist:.1}");
+            if secs != 5.0 || !ok_len(len) || cos < 0.9999 || ncos < 0.9999 || t0.elapsed() < Duration::from_millis(4800) {
+                bail!("варп: зарядка {secs} с, прыжок {len:.1} (ждали ≈5000), cos к цели {cos}, нос {ncos}");
             }
             w.send(Buf::packet(0x01).string("/ship hurt 2000").take()).await?;
             w.wait_for(0x27, &mut sw).await.context("взрыв 0x27")?;
@@ -1304,18 +1337,91 @@ async fn main() -> Result<()> {
             let t = chat_until(&mut w, &mut sw, "восстанавливается").await?;
             let why = t.find("Корабль").map_or(t.as_str(), |i| &t[i..]);
             println!("   /ship call сразу → отказ: {}", why.split('"').next().unwrap_or(why));
+
+            // точки навигации: /point add → в MARKS (вид 4, радиус 50), /point info → описание
+            w.send(Buf::packet(0x01).string("/point add botw_nav 50 4 Точка бота").take()).await?;
+            let m = loop {
+                let (_, md) = ship_ops(&mut w, &mut sw, &[11]).await.context("MARKS после /point add")?;
+                if let Some(m) = parse_marks(&md)?.into_iter().find(|m| m.0 == "botw_nav") {
+                    break m;
+                }
+            };
+            if m.3 != 4 || m.2 != 50.0 || !m.4.is_empty() {
+                bail!("/point add: вид {}, радиус {}, описание {:?} — ждали 4, 50, пусто", m.3, m.2, m.4);
+            }
+            w.send(Buf::packet(0x01).string("/point info botw_nav Описание точки бота").take()).await?;
+            loop {
+                let (_, md) = ship_ops(&mut w, &mut sw, &[11]).await.context("MARKS после /point info")?;
+                if parse_marks(&md)?.iter().any(|m| m.0 == "botw_nav" && m.4 == "Описание точки бота") {
+                    break;
+                }
+            }
+            println!("   /point add botw_nav → MARKS: вид 4, радиус 50 в ({:.0} {:.0} {:.0}); /point info → описание в MARKS", m.1[0], m.1[1], m.1[2]);
+
+            // второй корабль (у первого перезарядка): без цели WARP → ≈5000 по носу
+            w.send(Buf::packet(0x01).string("/ship give BotW").take()).await?;
+            let t = chat_until(&mut w, &mut sw, "выдан корабль").await?;
+            let s2: i32 = match t.find("id ") {
+                Some(i) => t[i + 3..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse()?,
+                None => bail!("ответ /ship give без id: {t}"),
+            };
+            sid2.set(Some(s2));
+            w.send(Buf::packet(0x01).string(&format!("/ship call {s2}")).take()).await?;
+            ship_of(&mut w, &mut sw, 1, s2).await.context("SHOW второго корабля")?;
+            w.send(Buf::packet(0x17).string("MC189|ShipC").u8(2).i32(s2).take()).await?;
+            let start2 = ship_msg(&mut w, &mut sw, 3).await.context("START второго корабля")?;
+            w.send(Buf::packet(0x01).string("/nav -").take()).await?;
+            loop {
+                let (_, d) = ship_ops(&mut w, &mut sw, &[12]).await?;
+                if Reader::new(&d).string(64)?.is_empty() {
+                    break;
+                }
+            }
+            let pose2 = pose_pkt(start2.pos, start2.q);
+            w.send(pose2.clone()).await?;
+            w.send(Buf::packet(0x17).string("MC189|ShipC").u8(4).take()).await?;
+            let (op, d) = ship_ops(&mut w, &mut sw, &[8, 9]).await?;
+            let mut r = Reader::new(&d);
+            if op != 8 {
+                bail!("варп без цели не начался: WARP_CANCEL «{}»", r.string(256)?);
+            }
+            let (op, d) = wait_jump(&mut w, &pose2).await?;
+            let mut r = Reader::new(&d);
+            if op != 10 {
+                bail!("варп без цели сорван: «{}»", r.string(256)?);
+            }
+            let jp = [r.f64()?, r.f64()?, r.f64()?];
+            let (len, cos) = jump_check(start2.pos, jp, nose(start2.q));
+            println!("   корабль {s2}: /nav - → NAV \"\"; WARP без цели → прыжок {len:.1} блоков по носу (cos {cos:.5}) в ({:.0} {:.0} {:.0})", jp[0], jp[1], jp[2]);
+            if !ok_len(len) || cos < 0.9999 {
+                bail!("варп без цели: прыжок {len:.1} (ждали ≈5000), cos к носу {cos}");
+            }
             Ok::<(), anyhow::Error>(())
         }
         .await;
         let _ = w.send(Buf::packet(0x17).string("MC189|ShipC").u8(3).take()).await;
-        w.send(Buf::packet(0x01).string(&format!("/ship remove {sid}")).take()).await?;
+        let mut rm: Vec<i32> = vec![sid];
+        rm.extend(sid2.get());
+        for id in &rm {
+            w.send(Buf::packet(0x01).string(&format!("/ship remove {id}")).take()).await?;
+            if r21.is_ok() {
+                chat_until(&mut w, &mut sw, &format!("Корабль {id} убран")).await?;
+            }
+        }
+        w.send(Buf::packet(0x01).string("/point remove botw_nav").take()).await?;
         if r21.is_ok() {
-            chat_until(&mut w, &mut sw, "убран").await?;
+            loop {
+                let (_, md) = ship_ops(&mut w, &mut sw, &[11]).await.context("MARKS после /point remove")?;
+                if !parse_marks(&md)?.iter().any(|m| m.0 == "botw_nav") {
+                    break;
+                }
+            }
+            println!("   /point remove botw_nav → в MARKS точки нет; корабли {rm:?} убраны");
         } else {
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
         r21?;
-        println!("21) корабли v2: ангар, вызов, STATS/STATUS, урон, щит, бой, NAV, варп к planet0, уничтожение — ок");
+        println!("21) корабли v2 + навигация v2: ангар, вызов, STATS/STATUS, урон, щит, бой, NAV, мини-варп к planet0 и по носу, /point, уничтожение — ок");
     }
 
     println!("ВСЁ ОК");

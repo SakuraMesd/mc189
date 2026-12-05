@@ -16,6 +16,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("save", "/save"),
     ("ship", "/ship — корабли: spawn, remove, tp (call, store, info, list — всем)"),
     ("ship.admin", "/ship hurt, fit, give, list all — урон, модули, выдача кораблей"),
+    ("navpoint", "/point — точки навигации: add, remove, move, info, color, list"),
     ("op", "/op, /deop"),
     ("group", "/group — группы и права"),
     ("edit", "редактор мира: //wand, //set, //copy, //paste…"),

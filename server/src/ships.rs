@@ -1,7 +1,8 @@
 //! Корабли (порт полёта из HokaOdyssey/vessels): хранятся по мирам в <папка мира>/ships.json, видны всем игрокам мира.
 //! Пилот летит клиентской физикой (поза 20 Гц), сервер только проверяет позу (как VesselMath.check) и рассылает её другим.
 //! Корабли v2 (docs/SHIPS-V2.md): корпус и модули (shipmods.rs), владелец и ангар, прочность и щит, урон и уничтожение,
-//! метки навигации, выбор цели и короткий варп.
+//! метки навигации, выбор цели и короткий варп. Навигация v2 (docs/NAV-V2.md): точки из navpoints.rs, мини-варп на 5000
+//! блоков, единицы (км / св. годы).
 //!
 //! Каналы (custom payload, big-endian, строки — как Buf::string):
 //!   сервер → клиент "MC189|Ship", первый байт — операция:
@@ -15,10 +16,11 @@
 //!     7 STATUS f32 hull, f32 shield, f32 warp_left, u8 in_combat — пилоту после START, раз в секунду, после урона
 //!     8 WARP_CHARGE f32 секунд   9 WARP_CANCEL string причина
 //!     10 WARP_JUMP f64 x,y,z, f32 q×4 — прыжок (встать в позу, скорость 0)
-//!     11 MARKS u16 n × (string id, string название, f64 x,y,z, f32 радиус, i32 RGB, u8 вид 0 солнце/1 планета/2 станция/3 корабль)
+//!     11 MARKS u16 n × (string id, string название, f64 x,y,z, f32 радиус, i32 RGB,
+//!              u8 вид 0 солнце/1 планета/2 станция/3 корабль/4 точка, string описание) — docs/NAV-V2.md §4
 //!     12 NAV   string id выбранной цели ("" — нет)
 //!   клиент → сервер "MC189|ShipC": 1 POSE f64 x,y,z, f32 qx,qy,qz,qw (20 Гц) | 2 BOARD i32 id | 3 EXIT |
-//!     4 WARP (начать зарядку; повторно — отменить) | 5 NAV string id ("" — снять)
+//!     4 WARP (начать зарядку мини-варпа: 5000 блоков к цели или по носу; повторно — отменить) | 5 NAV string id ("" — снять)
 //! Координаты — МИРОВЫЕ (Y мира, не окна клиента). Кватернион (x,y,z,w) поворачивает вектор системы корабля
 //! (нос +Z, верх +Y, левый борт +X) в мировую. Виды — loader/res/mc189_ships.txt (общий с клиентом).
 use crate::proto::*;
@@ -399,38 +401,56 @@ pub struct Mark {
     pub pos: [f64; 3],
     pub r: f64,
     pub rgb: u32,
-    /// 0 солнце, 1 планета, 2 станция, 3 корабль
+    /// 0 солнце, 1 планета, 2 станция, 3 корабль, 4 точка
     pub kind: u8,
+    /// описание (панель «Информация» у клиента)
+    pub info: String,
 }
 
-/// Названия планет по типу (порядок KINDS в space.rs).
-const PLANET_NAMES: [&str; 10] = ["Зелёная", "Пустынная", "Марс", "Ледяная", "Грибная", "Океан", "Вулканическая", "Энд", "Газовый гигант", "Кварцевая"];
-
-/// Метки игрока name в мире wid: солнце, планеты, станция-хаб, свои корабли в мире. Только в мире космоса.
+/// Метки игрока name в мире wid: точки навигации этого мира (navpoints.json) и, в космосе, свои корабли в мире.
 fn marks_for(st: &Ships, name: &str, wid: usize) -> Vec<Mark> {
-    let mut v = Vec::new();
+    let mut v: Vec<Mark> = crate::navpoints::points()
+        .lock()
+        .unwrap()
+        .list
+        .iter()
+        .filter(|p| p.world == wid)
+        .map(|p| Mark { id: p.id.clone(), name: p.title.clone(), pos: p.pos, r: p.radius, rgb: p.rgb, kind: p.kind, info: p.info.clone() })
+        .collect();
     if wid != SPACE {
         return v;
     }
-    let mut planet = 0;
-    for b in crate::space::bodies() {
-        let pos = [b.x as f64, b.y as f64, b.z as f64];
-        if b.kind == 0 {
-            v.push(Mark { id: "sun".into(), name: "Солнце".into(), pos, r: b.r as f64, rgb: b.rgb_a, kind: 0 });
-        } else {
-            let n = PLANET_NAMES.get(planet).copied().unwrap_or("Планета");
-            v.push(Mark { id: format!("planet{planet}"), name: n.into(), pos, r: b.r as f64, rgb: b.rgb_a, kind: 1 });
-            planet += 1;
-        }
-    }
-    let h = crate::hub();
-    if h.0 == SPACE {
-        v.push(Mark { id: "hub".into(), name: "Станция-хаб".into(), pos: [h.1, h.2, h.3], r: 0.0, rgb: 0x55FFFF, kind: 2 });
-    }
     for s in st.list.iter().filter(|s| s.wid == wid && s.state == State::World && s.owned_by(name)) {
-        v.push(Mark { id: format!("ship{}", s.id), name: format!("Мой корабль {}", s.id), pos: s.pos, r: 0.0, rgb: 0x55FF55, kind: 3 });
+        let sts = s.stats();
+        v.push(Mark {
+            id: format!("ship{}", s.id),
+            name: format!("Мой корабль {}", s.id),
+            pos: s.pos,
+            r: 0.0,
+            rgb: 0x55FF55,
+            kind: 3,
+            info: format!("Корпус {:.0}/{:.0}, щит {:.0}/{:.0}", s.hull.max(0.0), sts.hull_max, s.shield.max(0.0), sts.shield_max),
+        });
     }
     v
+}
+
+/// Расстояние для игрока: в космосе 1 блок = 1 км, от 1000 блоков — световые годы (1000 блоков = 1 св. год,
+/// одна цифра после запятой); на Земле — блоки.
+pub fn fmt_dist(d: f64, wid: usize) -> String {
+    if wid != SPACE {
+        return format!("{:.0} б", d);
+    }
+    if d < 1000.0 {
+        format!("{:.0} км", d)
+    } else {
+        format!("{} св. лет", format!("{:.1}", d / 1000.0).replace('.', ","))
+    }
+}
+
+/// Скорость для игрока: в космосе км/с, на Земле б/с.
+pub fn speed_unit(wid: usize) -> &'static str {
+    if wid == SPACE { "км/с" } else { "б/с" }
 }
 
 /// Найти метку по id, номеру (с 1) или названию (без учёта регистра; сначала точное, потом начало).
@@ -448,24 +468,146 @@ fn find_mark<'a>(marks: &'a [Mark], q: &str) -> Option<&'a Mark> {
         .or_else(|| marks.iter().find(|m| m.name.to_lowercase().starts_with(&ql)))
 }
 
-/// Отступ точки прибытия варпа от центра цели.
+/// Длина мини-варпа, блоки.
+const WARP_JUMP: f64 = 5000.0;
+/// Отрезок прыжка не входит в сферу «радиус тела + 400».
+const BODY_MARGIN: f64 = 400.0;
+/// Граница карты космоса для конца прыжка по X/Z и запас по высоте.
+const WARP_XZ: f64 = 199_000.0;
+const WARP_Y_PAD: f64 = 16.0;
+/// Место занято блоками — назад по пути шагами по 64, до 20 шагов.
+const WARP_BACK_STEP: f64 = 64.0;
+const WARP_BACK_TRIES: usize = 20;
+
+/// Стоп-радиус прыжка к цели: планета — радиус + 400, солнце — радиус + 1500, остальное — радиус + 80.
 fn warp_offset(m: &Mark) -> f64 {
     match m.kind {
         0 => m.r + 1500.0,
         1 => m.r + 400.0,
-        _ => 80.0,
+        _ => m.r + 80.0,
     }
 }
 
-/// Точка прибытия варпа: центр цели + направление (от цели к кораблю) × отступ; нос — на цель.
-fn warp_dest(from: [f64; 3], m: &Mark) -> ([f64; 3], [f64; 4]) {
-    let d = [from[0] - m.pos[0], from[1] - m.pos[1], from[2] - m.pos[2]];
-    let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let dir = if n > 1e-6 { [d[0] / n, d[1] / n, d[2] / n] } else { [1.0, 0.0, 0.0] };
-    let off = warp_offset(m);
-    let mut p = [m.pos[0] + dir[0] * off, m.pos[1] + dir[1] * off, m.pos[2] + dir[2] * off];
-    p[1] = p[1].clamp(MIN_Y as f64 + 16.0, MAX_Y as f64 - 16.0);
-    (p, look_q([-dir[0], -dir[1], -dir[2]]))
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn along(p: [f64; 3], d: [f64; 3], t: f64) -> [f64; 3] {
+    [p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t]
+}
+
+/// Отрезок мини-варпа (без проверки блоков): (направление, длина).
+/// Направление — на центр цели, нет цели — нос; длина 5000, к близкой цели — до стоп-радиуса; отрезок обрезается
+/// у входа в сферу (радиус + 400) любого тела bodies (центр, радиус) и у края карты. Err — прыгать некуда.
+fn warp_path(from: [f64; 3], nose: [f64; 3], target: Option<&Mark>, bodies: &[([f64; 3], f64)]) -> Result<([f64; 3], f64), &'static str> {
+    let mut len = WARP_JUMP;
+    let dir = match target {
+        Some(m) => {
+            let d = sub(m.pos, from);
+            let n = dot(d, d).sqrt();
+            let stop = warp_offset(m);
+            if n <= stop + 1.0 {
+                return Err("Цель рядом");
+            }
+            len = len.min(n - stop);
+            [d[0] / n, d[1] / n, d[2] / n]
+        }
+        None => {
+            let n = dot(nose, nose).sqrt();
+            if !(n > 1e-9) {
+                return Err("Некуда прыгнуть");
+            }
+            [nose[0] / n, nose[1] / n, nose[2] / n]
+        }
+    };
+    // тела: вход в сферу на отрезке. Начало уже внутри сферы (у самой планеты): от тела — можно (уйти с орбиты),
+    // к телу — нельзя (иначе прыжок прошёл бы сквозь планету)
+    for (c, r) in bodies {
+        let rr = r + BODY_MARGIN;
+        let oc = sub(from, *c);
+        let cc = dot(oc, oc) - rr * rr;
+        if cc <= 0.0 {
+            // летим к центру (или по касательной внутрь поверхности)? — путь пересекает само тело
+            let b = dot(oc, dir);
+            let cs = dot(oc, oc) - r * r;
+            if b < 0.0 && b * b - cs >= 0.0 {
+                return Err("Впереди планета — развернись");
+            }
+            continue;
+        }
+        let b = dot(oc, dir);
+        let disc = b * b - cc;
+        if disc < 0.0 {
+            continue;
+        }
+        let t = -b - disc.sqrt();
+        if t >= 0.0 && t < len {
+            len = t;
+        }
+    }
+    // край карты: |x|,|z| ≤ 199 000, Y — в мире с запасом 16
+    let lim = [(WARP_XZ, -WARP_XZ), (MAX_Y as f64 - WARP_Y_PAD, MIN_Y as f64 + WARP_Y_PAD), (WARP_XZ, -WARP_XZ)];
+    for k in 0..3 {
+        let (hi, lo) = lim[k];
+        if dir[k] > 1e-12 {
+            len = len.min(((hi - from[k]) / dir[k]).max(0.0));
+        } else if dir[k] < -1e-12 {
+            len = len.min(((lo - from[k]) / dir[k]).max(0.0));
+        }
+    }
+    if len < 1.0 {
+        return Err("Некуда прыгнуть");
+    }
+    Ok((dir, len))
+}
+
+/// Коробка корабля вида kind в позе (p, q) задевает непустой блок мира?
+fn box_hits_blocks(w: &World, kind: usize, p: [f64; 3], q: [f64; 4]) -> bool {
+    let h = kinds()[kind].half;
+    // габарит повёрнутой коробки по осям мира
+    let mut ext = [0.0f64; 3];
+    for (i, axis) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].iter().enumerate() {
+        let a = rot(q, *axis);
+        for k in 0..3 {
+            ext[k] += a[k].abs() * h[i];
+        }
+    }
+    let lo: Vec<i32> = (0..3).map(|k| (p[k] - ext[k]).floor() as i32).collect();
+    let hi: Vec<i32> = (0..3).map(|k| (p[k] + ext[k]).floor() as i32).collect();
+    let inv = conj(q);
+    // по кубам 16³: каждый куб генерируется один раз
+    for cx in lo[0] >> 4..=hi[0] >> 4 {
+        for cy in lo[1] >> 4..=hi[1] >> 4 {
+            for cz in lo[2] >> 4..=hi[2] >> 4 {
+                let Some(c) = w.cube(cx, cy, cz, &mut None) else { continue };
+                for x in lo[0].max(cx * 16)..=hi[0].min(cx * 16 + 15) {
+                    for y in lo[1].max(cy * 16)..=hi[1].min(cy * 16 + 15) {
+                        for z in lo[2].max(cz * 16)..=hi[2].min(cz * 16 + 15) {
+                            let b = c[(((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize];
+                            if b == AIR {
+                                continue;
+                            }
+                            // центр блока в системе корабля внутри коробки, расширенной на полблока
+                            let l = rot(inv, [x as f64 + 0.5 - p[0], y as f64 + 0.5 - p[1], z as f64 + 0.5 - p[2]]);
+                            if l[0].abs() <= h[0] + 0.5 && l[1].abs() <= h[1] + 0.5 && l[2].abs() <= h[2] + 0.5 {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Тела космоса (центр, радиус) для обрезки отрезка прыжка.
+fn space_bodies() -> Vec<([f64; 3], f64)> {
+    crate::space::bodies().iter().map(|b| ([b.x as f64, b.y as f64, b.z as f64], b.r as f64)).collect()
 }
 
 // ---- кватернионы (x, y, z, w) ----
@@ -580,7 +722,7 @@ fn marks_msg(marks: &[Mark]) -> Vec<u8> {
     let mut b = ship_pkt(11);
     b.u16(marks.len() as u16);
     for m in marks {
-        b.string(&m.id).string(&m.name).f64(m.pos[0]).f64(m.pos[1]).f64(m.pos[2]).f32(m.r as f32).i32(m.rgb as i32).u8(m.kind);
+        b.string(&m.id).string(&m.name).f64(m.pos[0]).f64(m.pos[1]).f64(m.pos[2]).f32(m.r as f32).i32(m.rgb as i32).u8(m.kind).string(&m.info);
     }
     b.take()
 }
@@ -700,6 +842,33 @@ impl Shared {
         let Some((wid, tx)) = who else { return };
         let msg = marks_msg(&marks_for(&self.ships.lock().unwrap(), name, wid));
         send(&tx, msg);
+    }
+
+    /// Метки заново всем игрокам мира wid (после правки точек навигации).
+    pub fn send_marks_world(&self, wid: usize) {
+        let who: Vec<(String, _)> = self.players.lock().unwrap().values().filter(|p| p.wid == wid).map(|p| (p.name.clone(), p.tx.clone())).collect();
+        let st = self.ships.lock().unwrap();
+        for (name, tx) in who {
+            send(&tx, marks_msg(&marks_for(&st, &name, wid)));
+        }
+    }
+
+    /// Точку id убрали — у выбравших её цель снимается (NAV "").
+    fn drop_nav_to(&self, id: &str) {
+        let eids: Vec<i32> = {
+            let mut st = self.ships.lock().unwrap();
+            let e: Vec<i32> = st.nav.iter().filter(|(_, t)| t.eq_ignore_ascii_case(id)).map(|(e, _)| *e).collect();
+            for x in &e {
+                st.nav.remove(x);
+            }
+            e
+        };
+        let ps = self.players.lock().unwrap();
+        for e in eids {
+            if let Some(p) = ps.get(&e) {
+                send(&p.tx, nav_msg(""));
+            }
+        }
     }
 
     /// Стартовый корабль: у игрока нет ни одного — выдать corabll в ангар (мир wid). Some(id) — выдан.
@@ -906,10 +1075,29 @@ impl Conn {
         }
         st.list[i].warp_charge = None;
         let target = st.nav.get(&self.eid).cloned().unwrap_or_default();
-        let marks = marks_for(st, &self.name, st.list[i].wid);
+        let wid = st.list[i].wid;
+        let marks = marks_for(st, &self.name, wid);
         let own = format!("ship{}", st.list[i].id);
-        let Some(m) = marks.iter().find(|m| m.id == target && m.id != own) else { return Warp::Cancel("Цель пропала") };
-        let (dest, q) = warp_dest(st.list[i].pos, m);
+        // цель пропала (убрали точку, корабль) — прыжок по носу
+        let m = marks.iter().find(|m| !target.is_empty() && m.id == target && m.id != own);
+        let (from, kind) = (st.list[i].pos, st.list[i].kind);
+        let nose = rot(st.list[i].q, [0.0, 0.0, 1.0]);
+        let bodies = if wid == SPACE { space_bodies() } else { Vec::new() };
+        let (dir, len) = match warp_path(from, nose, m, &bodies) {
+            Ok(v) => v,
+            Err(why) => return Warp::Cancel(why),
+        };
+        let q = look_q(dir);
+        // место прибытия занято блоками — назад по пути шагами по 64
+        let dest = {
+            let w = self.sh.worlds[wid].lock().unwrap();
+            (0..=WARP_BACK_TRIES)
+                .map(|k| len - k as f64 * WARP_BACK_STEP)
+                .take_while(|t| *t >= 1.0)
+                .map(|t| along(from, dir, t))
+                .find(|p| !box_hits_blocks(&w, kind, *p, q))
+        };
+        let Some(dest) = dest else { return Warp::Cancel("Некуда прыгнуть") };
         let s = &mut st.list[i];
         s.pos = dest;
         s.q = q;
@@ -921,8 +1109,9 @@ impl Conn {
         let yaw = (-f[0]).atan2(f[2]).to_degrees() as f32;
         let pitch = (-f[1].clamp(-1.0, 1.0).asin()).to_degrees() as f32;
         let w = Warp::Jump { wid: s.wid, jump: pose_msg(10, None, s), show: show_msg(s), feet: (sw[0], sw[1] - EYE, sw[2]), yaw, pitch };
-        let wid = s.wid;
-        println!("{}: варп корабля {} к {} ({:.0} {:.0} {:.0})", self.name, s.id, m.id, dest[0], dest[1], dest[2]);
+        let to = m.map_or("носу".to_string(), |m| m.id.clone());
+        let dist = dot(sub(dest, from), sub(dest, from)).sqrt();
+        println!("{}: мини-варп корабля {} по {to}: {dist:.0} блоков → ({:.0} {:.0} {:.0})", self.name, s.id, dest[0], dest[1], dest[2]);
         st.save_world(wid);
         w
     }
@@ -1011,20 +1200,156 @@ impl Conn {
             for (i, m) in marks.iter().enumerate() {
                 let d = ((m.pos[0] - x).powi(2) + (m.pos[1] - y).powi(2) + (m.pos[2] - z).powi(2)).sqrt();
                 let sel = if m.id == cur { "§e" } else { "§7" };
-                self.msg(&format!("{sel}{} {} ({}) — {:.1} км", i + 1, m.name, m.id, d / 1000.0));
+                self.msg(&format!("{sel}{} {} ({}) — {}", i + 1, m.name, m.id, fmt_dist(d, self.wid)));
             }
             return;
         }
         self.set_nav(&args.join(" "), true);
     }
 
-    /// WARP от клиента: начать зарядку короткого варпа к цели (если уже заряжается — отменить).
+    /// /point — точки навигации (право navpoint, проверяет main.rs):
+    /// add <id> [радиус] [вид 0-4] <название…> | remove <id> | move <id> | info <id> <текст…> | color <id> <RRGGBB> | list.
+    pub fn point_command(&mut self, args: &[&str]) {
+        use crate::navpoints::{default_rgb, parse_rgb, points, valid_id, NavPoint};
+        const KINDS: [&str; 5] = ["солнце", "планета", "станция", "корабль", "точка"];
+        let usage = "§c/point add <id> [радиус] [вид 0-4] <название…> | remove <id> | move <id> | info <id> <текст…> | color <id> <RRGGBB> | list";
+        let sub = args.first().copied().unwrap_or("");
+        if sub == "list" {
+            let lines: Vec<String> = points()
+                .lock()
+                .unwrap()
+                .list
+                .iter()
+                .map(|p| {
+                    format!("§7{} §f{}§7 — {}, мир {}, ({:.0} {:.0} {:.0}), радиус {:.0}, #{:06X}{}", p.id, p.title, KINDS[p.kind.min(4) as usize], p.world,
+                        p.pos[0], p.pos[1], p.pos[2], p.radius, p.rgb, if p.info.is_empty() { String::new() } else { format!(": {}", p.info) })
+                })
+                .collect();
+            self.msg(&format!("§7Точек навигации: {}", lines.len()));
+            for l in lines {
+                self.msg(&l);
+            }
+            return;
+        }
+        let Some(id) = args.get(1).copied() else { return self.msg(usage) };
+        let (x, y, z) = self.cur_pos();
+        let here = [x, y, z];
+        // итог: (сообщение, миры, где разослать метки)
+        let res: Result<(String, Vec<usize>), String> = match sub {
+            "add" => {
+                if !valid_id(id) {
+                    Err("§cid — латиница, цифры, _ (до 32), не ship<N>".into())
+                } else {
+                    let mut rest = &args[2..];
+                    let mut radius = 0.0;
+                    let mut kind = 4u8;
+                    if let Some(r) = rest.first().and_then(|a| a.parse::<f64>().ok()).filter(|r| r.is_finite() && *r >= 0.0) {
+                        radius = r;
+                        rest = &rest[1..];
+                        if let Some(k) = rest.first().and_then(|a| a.parse::<u8>().ok()).filter(|k| *k <= 4) {
+                            kind = k;
+                            rest = &rest[1..];
+                        }
+                    }
+                    let title = rest.join(" ");
+                    if title.is_empty() {
+                        Err(usage.into())
+                    } else if title.chars().count() > 64 {
+                        Err("§cНазвание — до 64 символов".into())
+                    } else {
+                        let mut np = points().lock().unwrap();
+                        if np.get(id).is_some() {
+                            Err(format!("§cТочка {id} уже есть"))
+                        } else {
+                            np.list.push(NavPoint { id: id.into(), title: title.clone(), world: self.wid, pos: here, radius, rgb: default_rgb(kind), kind, info: String::new() });
+                            np.save();
+                            Ok((format!("§aТочка {id} «{title}» ({}) добавлена: ({x:.0} {y:.0} {z:.0}), радиус {radius:.0}", KINDS[kind as usize]), vec![self.wid]))
+                        }
+                    }
+                }
+            }
+            "remove" | "rm" => {
+                let mut np = points().lock().unwrap();
+                match np.list.iter().position(|p| p.id.eq_ignore_ascii_case(id)) {
+                    None => Err(format!("§cНет точки {id}")),
+                    Some(i) => {
+                        let p = np.list.remove(i);
+                        np.save();
+                        Ok((format!("§aТочка {} убрана", p.id), vec![p.world]))
+                    }
+                }
+            }
+            "move" => {
+                let mut np = points().lock().unwrap();
+                let wid = self.wid;
+                let r = match np.get_mut(id) {
+                    None => Err(format!("§cНет точки {id}")),
+                    Some(p) => {
+                        let old = p.world;
+                        p.world = wid;
+                        p.pos = here;
+                        Ok((format!("§aТочка {} перенесена: ({x:.0} {y:.0} {z:.0})", p.id), if old == wid { vec![wid] } else { vec![old, wid] }))
+                    }
+                };
+                if r.is_ok() {
+                    np.save();
+                }
+                r
+            }
+            "info" => {
+                let text = args[2..].join(" ");
+                let mut np = points().lock().unwrap();
+                let r = match np.get_mut(id) {
+                    None => Err(format!("§cНет точки {id}")),
+                    Some(_) if text.chars().count() > 512 => Err("§cОписание — до 512 символов".into()),
+                    Some(p) => {
+                        p.info = text;
+                        Ok((format!("§aОписание точки {} обновлено", p.id), vec![p.world]))
+                    }
+                };
+                if r.is_ok() {
+                    np.save();
+                }
+                r
+            }
+            "color" => {
+                let rgb = args.get(2).and_then(|c| parse_rgb(c));
+                let mut np = points().lock().unwrap();
+                let r = match (np.get_mut(id), rgb) {
+                    (None, _) => Err(format!("§cНет точки {id}")),
+                    (_, None) => Err("§c/point color <id> <RRGGBB>".into()),
+                    (Some(p), Some(c)) => {
+                        p.rgb = c;
+                        Ok((format!("§aЦвет точки {}: #{c:06X}", p.id), vec![p.world]))
+                    }
+                };
+                if r.is_ok() {
+                    np.save();
+                }
+                r
+            }
+            _ => Err(usage.into()),
+        };
+        match res {
+            Err(m) => self.msg(&m),
+            Ok((m, worlds)) => {
+                if sub == "remove" || sub == "rm" {
+                    self.sh.drop_nav_to(id);
+                }
+                for w in worlds {
+                    self.sh.send_marks_world(w);
+                }
+                println!("{}: /point {}", self.name, args.join(" "));
+                self.msg(&m);
+            }
+        }
+    }
+
+    /// WARP от клиента: начать зарядку мини-варпа (к цели или по носу; если уже заряжается — отменить).
     fn ship_warp(&mut self) {
         let Some(id) = self.ship else { return self.send(warp_cancel_msg("Ты не в корабле")) };
         let res: Result<f64, String> = {
             let mut st = self.sh.ships.lock().unwrap();
-            let target = st.nav.get(&self.eid).cloned().unwrap_or_default();
-            let marks = marks_for(&st, &self.name, self.wid);
             match st.get_mut(id).filter(|s| s.pilot == Some(self.eid)) {
                 None => Err("Ты не в корабле".into()),
                 Some(s) if s.warp_charge.is_some() => {
@@ -1041,8 +1366,6 @@ impl Conn {
                         Err("В бою варп недоступен".into())
                     } else if s.warp_left() > 0.0 {
                         Err(format!("Перезарядка, ещё {:.0} с", s.warp_left().ceil()))
-                    } else if !marks.iter().any(|m| m.id == target && m.id != format!("ship{}", s.id)) {
-                        Err("Нет цели (N — выбрать)".into())
                     } else {
                         s.warp_charge = Some(Instant::now());
                         Ok(sts.warp_charge)
@@ -1444,7 +1767,7 @@ impl Conn {
                             s.owner.as_ref().map_or(String::from(", общий"), |o| format!(", владелец {o}"))),
                         format!("§7Прочность {:.0}/{:.0}, щит {:.0}/{:.0} (+{}/с){}", s.hull, sts.hull_max, s.shield, sts.shield_max, sts.shield_regen,
                             if s.in_combat() { " §cв бою" } else { "" }),
-                        format!("§7Скорость {}, форсаж {}, поворот ×{}; варп: {}", sts.speed, sts.boost, sts.turn_mul,
+                        format!("§7Скорость {}, форсаж {} {}, поворот ×{}; варп: {}", sts.speed, sts.boost, speed_unit(s.wid), sts.turn_mul,
                             if sts.warp_charge > 0.0 { format!("зарядка {} с, перезарядка {} с", sts.warp_charge, sts.warp_cooldown) } else { "нет".into() }),
                     ];
                     for (i, slot) in h.slots.iter().enumerate() {
@@ -1591,20 +1914,97 @@ mod tests {
         assert_eq!(stats_for(k, &m).speed, 30.0);
     }
 
+    fn mark(kind: u8, pos: [f64; 3], r: f64) -> Mark {
+        Mark { id: "t".into(), name: "Т".into(), pos, r, rgb: 0, kind, info: String::new() }
+    }
+
+    fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+        dot(sub(a, b), sub(a, b)).sqrt()
+    }
+
     #[test]
-    fn warp_destination() {
-        let m = Mark { id: "planet0".into(), name: "Зелёная".into(), pos: [-18000.0, -3000.0, 12000.0], r: 2500.0, rgb: 0, kind: 1 };
-        let (p, q) = warp_dest([0.5, 70.0, 0.5], &m);
-        let d = ((p[0] - m.pos[0]).powi(2) + (p[1] - m.pos[1]).powi(2) + (p[2] - m.pos[2]).powi(2)).sqrt();
-        assert!((d - 2900.0).abs() < 1e-6, "{d}");
-        // нос смотрит на центр цели
-        let f = rot(q, [0.0, 0.0, 1.0]);
-        let to = [(m.pos[0] - p[0]) / d, (m.pos[1] - p[1]) / d, (m.pos[2] - p[2]) / d];
-        assert!((f[0] - to[0]).abs() < 1e-9 && (f[1] - to[1]).abs() < 1e-9 && (f[2] - to[2]).abs() < 1e-9);
-        let sun = Mark { kind: 0, r: 6000.0, ..m };
-        let (p, _) = warp_dest([0.0, 0.0, 0.0], &sun);
-        let d = ((p[0] - sun.pos[0]).powi(2) + (p[1] - sun.pos[1]).powi(2) + (p[2] - sun.pos[2]).powi(2)).sqrt();
-        assert!((d - 7500.0).abs() < 1e-6);
+    fn warp_free_along_nose() {
+        // без цели — 5000 по носу (нос +X)
+        let from = [0.5, 70.0, 0.5];
+        let (dir, len) = warp_path(from, [1.0, 0.0, 0.0], None, &[]).unwrap();
+        assert_eq!(len, WARP_JUMP);
+        let end = along(from, dir, len);
+        assert!((end[0] - 5000.5).abs() < 1e-9 && (end[1] - 70.0).abs() < 1e-9 && (end[2] - 0.5).abs() < 1e-9);
+        // нос после прыжка — по направлению прыжка
+        let f = rot(look_q(dir), [0.0, 0.0, 1.0]);
+        assert!((f[0] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn warp_far_and_near_target() {
+        let from = [0.0, 0.0, 0.0];
+        // далёкая планета — 5000 в её сторону, нос не важен
+        let far = mark(1, [30000.0, 0.0, 40000.0], 2000.0);
+        let (dir, len) = warp_path(from, [0.0, 0.0, 1.0], Some(&far), &[]).unwrap();
+        assert_eq!(len, WARP_JUMP);
+        assert!((dir[0] - 0.6).abs() < 1e-9 && (dir[2] - 0.8).abs() < 1e-9);
+        // близкая станция — встать на радиус + 80 от центра
+        let near = mark(2, [0.0, 0.0, 3000.0], 20.0);
+        let (dir, len) = warp_path(from, [1.0, 0.0, 0.0], Some(&near), &[]).unwrap();
+        assert!((dist(along(from, dir, len), near.pos) - 100.0).abs() < 1e-6);
+        // близкая планета (ближе 5000 + стоп) — радиус + 400; солнце — радиус + 1500
+        let pl = mark(1, [6000.0, 0.0, 0.0], 2000.0);
+        let (dir, len) = warp_path(from, [0.0, 0.0, 1.0], Some(&pl), &[]).unwrap();
+        assert!((dist(along(from, dir, len), pl.pos) - 2400.0).abs() < 1e-6);
+        let sun = mark(0, [0.0, 9000.0, 0.0], 6000.0);
+        let (dir, len) = warp_path(from, [0.0, 0.0, 1.0], Some(&sun), &[]).unwrap();
+        assert!((dist(along(from, dir, len), sun.pos) - 7500.0).abs() < 1e-6);
+        // уже у цели — прыгать некуда
+        assert!(warp_path([0.0, 0.0, 2350.0], [0.0, 0.0, 1.0], Some(&mark(1, [0.0, 0.0, 0.0], 2000.0)), &[]).is_err());
+    }
+
+    #[test]
+    fn warp_stops_at_body_sphere() {
+        // по носу через планету: центр (0,0,3000), радиус 1000 → конец у сферы 1400, т. е. z = 1600
+        let from = [0.0, 0.0, 0.0];
+        let body = ([0.0, 0.0, 3000.0], 1000.0);
+        let (dir, len) = warp_path(from, [0.0, 0.0, 1.0], None, &[body]).unwrap();
+        let end = along(from, dir, len);
+        assert!((end[2] - 1600.0).abs() < 1e-6, "{end:?}");
+        // мимо планеты — полные 5000
+        let (_, len) = warp_path(from, [1.0, 0.0, 0.0], None, &[body]).unwrap();
+        assert_eq!(len, WARP_JUMP);
+        // старт внутри сферы (на орбите) — тело не мешает улететь
+        let (_, len) = warp_path([0.0, 0.0, 1800.0], [0.0, 0.0, -1.0], None, &[body]).unwrap();
+        assert_eq!(len, WARP_JUMP);
+        // старт внутри сферы носом в планету — сквозь неё нельзя (ревью 5 дек)
+        assert!(warp_path([0.0, 0.0, 1800.0], [0.0, 0.0, 1.0], None, &[body]).is_err());
+        // внутри сферы по касательной мимо самого тела — можно
+        assert!(warp_path([0.0, 1300.0, 3000.0], [1.0, 0.0, 0.0], None, &[body]).is_ok());
+        // край карты: от x = 198 000 по +X — только до 199 000
+        let (_, len) = warp_path([198_000.0, 0.0, 0.0], [1.0, 0.0, 0.0], None, &[]).unwrap();
+        assert!((len - 1000.0).abs() < 1e-6);
+        assert!(warp_path([199_000.0, 0.0, 0.0], [1.0, 0.0, 0.0], None, &[]).is_err());
+    }
+
+    #[test]
+    fn units() {
+        assert_eq!(fmt_dist(420.4, SPACE), "420 км");
+        assert_eq!(fmt_dist(39_712.0, SPACE), "39,7 св. лет");
+        assert_eq!(fmt_dist(1000.0, SPACE), "1,0 св. лет");
+        assert_eq!(fmt_dist(1234.0, crate::EARTH), "1234 б");
+        assert_eq!((speed_unit(SPACE), speed_unit(crate::EARTH)), ("км/с", "б/с"));
+    }
+
+    #[test]
+    fn box_against_blocks() {
+        let dir = std::env::temp_dir().join(format!("mc189-warp-box-{}", std::process::id()));
+        let mut w = World::new(dir.clone(), true);
+        let k = kind_index("corabll").unwrap();
+        let q = [0.0, 0.0, 0.0, 1.0];
+        let p = [100.5, 500.5, 100.5];
+        let free = !box_hits_blocks(&w, k, p, q);
+        w.set(100, 500, 105, crate::world::STONE); // внутри коробки (полудлина 6.6 по Z)
+        assert!(box_hits_blocks(&w, k, p, q));
+        w.set(100, 500, 105, AIR);
+        w.set(100, 500, 120, crate::world::STONE); // далеко за носом
+        assert_eq!(!box_hits_blocks(&w, k, p, q), free);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1617,8 +2017,11 @@ mod tests {
         assert_eq!(find_mark(&m, "planet0").unwrap().name, "Зелёная");
         assert_eq!(find_mark(&m, "марс").unwrap().id, "planet2");
         assert_eq!(find_mark(&m, "1").unwrap().id, "sun");
+        assert!(m[0].info.starts_with("Звезда системы"));
         let msg = marks_msg(&m);
         assert_eq!(msg[msg.iter().position(|&b| b == 11).unwrap() + 1..][..2], (m.len() as u16).to_be_bytes());
+        // запись заканчивается описанием: последняя запись (hub) — строка описания в самом конце пакета
+        assert!(msg.ends_with("Станция-хаб: торговля, верфь, обучение.".as_bytes()));
         assert_eq!(ship_perm(&["call"]), None);
         assert_eq!(ship_perm(&["list"]), None);
         assert_eq!(ship_perm(&["list", "all"]), Some("ship.admin"));
