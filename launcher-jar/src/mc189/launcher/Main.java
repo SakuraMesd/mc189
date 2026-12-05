@@ -28,7 +28,7 @@ public final class Main {
         int ram_mb = 2048;
         Integer java;
         String gc = "zgc";
-        boolean jfr;
+        boolean jfr, renderer;
         int vrd;
         /** ключ аккаунта (из пароля, см. Auth) и ник, для которого он посчитан */
         String key = "";
@@ -77,6 +77,7 @@ public final class Main {
         o.ramMb = c.ram_mb;
         o.gc = c.gc;
         o.jfr = c.jfr;
+        o.renderer = c.renderer;
         o.vrd = c.vrd;
         return o;
     }
@@ -133,7 +134,7 @@ public final class Main {
     JPasswordField pass;
     JSpinner ram;
     JRadioButton j25, j8, zgc, g1;
-    JCheckBox jfr;
+    JCheckBox jfr, renderer;
     JComboBox<String> vrd;
     JButton play;
     JLabel status, hint;
@@ -196,6 +197,8 @@ public final class Main {
         row(form, g, 9, "", slim);
         row(form, g, 10, "Плащ", Skin.row(frame, gameDir, true, skinMsg, null));
         row(form, g, 11, "", skinMsg);
+        renderer = new JCheckBox("свой (эксперимент; с OptiFine выключится)", cfg.renderer);
+        row(form, g, 12, "Рендерер", renderer);
 
         JPanel mid = new JPanel(new BorderLayout(0, 8));
         mid.add(form, BorderLayout.NORTH);
@@ -324,7 +327,7 @@ public final class Main {
         zgc.setEnabled(!busy && j);
         g1.setEnabled(!busy && j);
         jfr.setEnabled(!busy && j);
-        for (JComponent c : new JComponent[] {nick, pass, server, ram, j25, j8, vrd}) c.setEnabled(!busy);
+        for (JComponent c : new JComponent[] {nick, pass, server, ram, j25, j8, vrd, renderer}) c.setEnabled(!busy);
         play.setEnabled(!busy && ok);
         play.setText(busy ? "Подготовка…" : "ИГРАТЬ");
         hint.setText(!nickOk ? "Ник: 3–16 символов, латиница, цифры, _"
@@ -352,6 +355,7 @@ public final class Main {
         cfg.java = j8.isSelected() ? 8 : 25;
         cfg.gc = g1.isSelected() ? "g1" : "zgc";
         cfg.jfr = jfr.isSelected();
+        cfg.renderer = renderer.isSelected();
         cfg.vrd = VRD[vrd.getSelectedIndex()];
         char[] pw = pass.getPassword();
         if (pw.length > 0) {

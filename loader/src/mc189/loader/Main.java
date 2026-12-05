@@ -69,6 +69,7 @@ public final class Main {
                 System.err.println("[loader] твикер " + t + " не загрузился: " + e);
             }
         }
+        Render.decide(tweakNames); // свой рендерер: только без OptiFine
         for (ITweaker tw : tweakers) tw.acceptOptions(new ArrayList<String>(mcArgs), gameDir, assetsDir, profile);
         for (ITweaker tw : tweakers) tw.injectIntoClassLoader(lcl);
         for (ModInfo m : mods) for (String t : m.transformers) lcl.registerTransformer(t);

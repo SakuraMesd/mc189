@@ -304,6 +304,7 @@ public final class Perf {
         }
         sb.append("окно: ").append(Display.getWidth()).append('x').append(Display.getHeight()).append(Display.isFullscreen() ? " fullscreen" : " windowed").append('\n');
         sb.append("твикеры: ").append(net.minecraft.launchwrapper.Launch.blackboard.get("TweakClasses")).append('\n');
+        sb.append("рендерер: ").append(Render.mode()).append('\n');
         sb.append("моды: ").append(mc189.api.Loader.mods().size()).append('\n');
         appendOptions(sb, "options.txt", "renderDistance", "maxFps", "enableVsync", "fancyGraphics", "ao", "particles", "renderClouds", "mipmapLevels", "useVbo", "guiScale");
         appendOptions(sb, "optionsof.txt", "ofFastRender", "ofFastMath", "ofSmoothFps", "ofChunkUpdates", "ofSmartAnimations", "ofDynamicLights", "ofRenderRegions", "ofAaLevel", "ofAfLevel");

@@ -209,8 +209,10 @@ public class TallTransformer implements IClassTransformer {
     /** BlockModelRenderer (и у OptiFine): каждая грань блока при сборке чанка — через Light.addQuad (свет космоса). */
     static void patchQuads(ClassNode cn) {
         for (MethodNode m : cn.methods) {
-            // renderQuadsSmooth/Flat у OptiFine (и renderModel*Quads у игры): (IBlockAccess, IBlockState, BlockPos, …) — состояние в 2
-            if ((m.access & Opcodes.ACC_STATIC) != 0 || !m.desc.startsWith("(Ladq;Lalz;Lcj;")) continue;
+            // renderQuadsSmooth/Flat у OptiFine: (IBlockAccess, IBlockState, BlockPos, …) — состояние в 2;
+            // у игры без OptiFine renderModel*Quads: (IBlockAccess, Block, BlockPos, …) — сам блок в 2
+            boolean of = m.desc.startsWith("(Ladq;Lalz;Lcj;"), vanilla = m.desc.startsWith("(Ladq;Lafh;Lcj;");
+            if ((m.access & Opcodes.ACC_STATIC) != 0 || !(of || vanilla)) continue;
             for (AbstractInsnNode in : m.instructions.toArray()) {
                 if (in.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
                 MethodInsnNode mi = (MethodInsnNode) in;
@@ -218,8 +220,9 @@ public class TallTransformer implements IClassTransformer {
                 m.instructions.insertBefore(in, new VarInsnNode(Opcodes.ALOAD, 2));
                 m.instructions.insertBefore(in, new VarInsnNode(Opcodes.ALOAD, 1)); // мир (кэш чанков сборки) — свет ламп
                 m.instructions.insertBefore(in, new VarInsnNode(Opcodes.ALOAD, 3)); // позиция блока
-                m.instructions.set(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Light", "addQuad", "(Ljava/lang/Object;[ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false));
-                count(cn, m, "addVertexData → Light.addQuad");
+                m.instructions.set(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Light", of ? "addQuad" : "addQuadBlock",
+                        "(Ljava/lang/Object;[ILjava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", false));
+                count(cn, m, of ? "addVertexData → Light.addQuad" : "addVertexData → Light.addQuadBlock (без OptiFine)");
             }
         }
     }

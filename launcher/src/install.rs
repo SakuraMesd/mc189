@@ -600,6 +600,8 @@ pub struct LaunchOpts {
     pub jfr: bool,
     /// дальность по вертикали (0 — как по горизонтали)
     pub vrd: u32,
+    /// свой рендерер (docs/RENDERER.md)
+    pub renderer: bool,
 }
 
 pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
@@ -655,6 +657,9 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     }
     c.arg("-Dlog4j2.formatMsgNoLookups=true").arg("-Dfile.encoding=UTF-8");
     c.arg(format!("-Dmc189.vrd={}", o.vrd));
+    if o.renderer {
+        c.arg("-Dmc189.renderer=1");
+    }
     if inst.java_major >= 25 {
         c.arg("-Dstdout.encoding=UTF-8").arg("-Dstderr.encoding=UTF-8");
     }

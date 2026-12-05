@@ -146,6 +146,19 @@ public final class Light {
             ADD.invokeExact(wr, d);
             return;
         }
+        shadeQuad(wr, d, world, pos);
+    }
+
+    /** Без OptiFine: игра передаёт сам блок (Block), а не состояние. */
+    public static void addQuadBlock(Object wr, int[] d, Object block, Object world, Object pos) throws Throwable {
+        if (!Space.active || d.length != 28 || (int) LIGHT_VALUE.invokeExact(block) > 0) {
+            ADD.invokeExact(wr, d);
+            return;
+        }
+        shadeQuad(wr, d, world, pos);
+    }
+
+    static void shadeQuad(Object wr, int[] d, Object world, Object pos) throws Throwable {
         Scratch sc = scratch.get();
         int[] q = sc.q;
         System.arraycopy(d, 0, q, 0, 28);

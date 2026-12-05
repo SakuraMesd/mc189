@@ -587,7 +587,7 @@ public final class Install {
     static final class Opts {
         String nick, server, gc = "zgc";
         int ramMb = 2048, vrd;
-        boolean jfr;
+        boolean jfr, renderer;
     }
 
     static List<String> command(Paths paths, Installed in, Opts o) {
@@ -635,6 +635,7 @@ public final class Install {
         a.add("-Dlog4j2.formatMsgNoLookups=true");
         a.add("-Dfile.encoding=UTF-8");
         a.add("-Dmc189.vrd=" + o.vrd);
+        if (o.renderer) a.add("-Dmc189.renderer=1");
         if (in.javaMajor >= 25) { a.add("-Dstdout.encoding=UTF-8"); a.add("-Dstderr.encoding=UTF-8"); }
         a.add("-Djava.library.path=" + paths.natives().getPath());
         a.add("-cp");

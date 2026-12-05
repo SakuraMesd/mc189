@@ -31,6 +31,9 @@ struct Config {
     #[serde(default = "default_vrd")]
     vrd: u32,
     /// ключ аккаунта (из пароля, см. auth.rs) и ник, для которого он посчитан
+    /// свой рендерер (эксперимент)
+    #[serde(default)]
+    renderer: bool,
     #[serde(default)]
     key: String,
     #[serde(default)]
@@ -54,7 +57,7 @@ const DEFAULT_SERVER: &str = "2.152.87.39:25590";
 
 impl Default for Config {
     fn default() -> Self {
-        Self { nick: String::new(), server: DEFAULT_SERVER.into(), ram_mb: 2048, java: 25, gc: default_gc(), jfr: false, vrd: default_vrd(), key: String::new(), key_nick: String::new() }
+        Self { nick: String::new(), server: DEFAULT_SERVER.into(), ram_mb: 2048, java: 25, gc: default_gc(), jfr: false, vrd: default_vrd(), renderer: false, key: String::new(), key_nick: String::new() }
     }
 }
 
@@ -119,7 +122,7 @@ fn main() {
             Ok(inst) => {
                 let cfg = load_config();
                 let nick = if valid_nick(&cfg.nick) { cfg.nick.clone() } else { "Player".into() };
-                let c = install::command(&paths, &inst, &LaunchOpts { nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc.clone(), jfr: cfg.jfr, vrd: cfg.vrd });
+                let c = install::command(&paths, &inst, &LaunchOpts { nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc.clone(), jfr: cfg.jfr, vrd: cfg.vrd, renderer: cfg.renderer });
                 println!("OptiFine: {}", inst.optifine.as_ref().map(|p| p.display().to_string()).unwrap_or("нет".into()));
                 println!("{:?}", c);
                 if argv.iter().any(|a| a == "--verify") {
@@ -233,7 +236,7 @@ impl App {
         std::thread::spawn(move || {
             let paths = Paths::new();
             let r = install::install(&p, &paths, cfg.java).and_then(|inst| {
-                let mut c = install::command(&paths, &inst, &LaunchOpts { nick: cfg.nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc, jfr: cfg.jfr, vrd: cfg.vrd });
+                let mut c = install::command(&paths, &inst, &LaunchOpts { nick: cfg.nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc, jfr: cfg.jfr, vrd: cfg.vrd, renderer: cfg.renderer });
                 let log = paths.root.join("last-game.log");
                 if let Ok(f) = std::fs::File::create(&log) {
                     if let Ok(f2) = f.try_clone() {
@@ -342,6 +345,9 @@ impl eframe::App for App {
                     });
                     ui.end_row();
                 }
+                ui.label("Рендерер");
+                ui.add_enabled(!busy, egui::Checkbox::new(&mut self.cfg.renderer, "свой (эксперимент; с OptiFine выключится)"));
+                ui.end_row();
             });
             ui.add_space(12.0);
             let pass_ok = if self.pass.is_empty() { self.has_key() } else { self.pass.chars().count() >= auth::MIN_LEN };
