@@ -614,7 +614,9 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     for (rel, _) in LOADER_LIBS {
         cp.push(paths.libs().join(rel));
     }
-    if let Some(of) = &inst.optifine {
+    // свой рендерер заменяет OptiFine: при галочке «Рендерер: свой» OptiFine не подключаем, даже если он есть
+    let optifine = if o.renderer { None } else { inst.optifine.as_ref() };
+    if let Some(of) = optifine {
         cp.push(of.clone());
     }
     cp.extend(inst.classpath.iter().cloned());
@@ -685,7 +687,7 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     }
     // сразу на наш сервер
     c.arg("--server").arg(host).arg("--port").arg(port);
-    if inst.optifine.is_some() {
+    if optifine.is_some() {
         c.arg("--tweakClass").arg("optifine.OptiFineTweaker");
     }
     c

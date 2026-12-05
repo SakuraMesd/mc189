@@ -197,7 +197,7 @@ public final class Main {
         row(form, g, 9, "", slim);
         row(form, g, 10, "Плащ", Skin.row(frame, gameDir, true, skinMsg, null));
         row(form, g, 11, "", skinMsg);
-        renderer = new JCheckBox("свой (эксперимент; с OptiFine выключится)", cfg.renderer);
+        renderer = new JCheckBox("свой (эксперимент; OptiFine при нём не подключается)", cfg.renderer);
         row(form, g, 12, "Рендерер", renderer);
 
         JPanel mid = new JPanel(new BorderLayout(0, 8));
@@ -378,6 +378,7 @@ public final class Main {
                 Install.Paths paths = new Install.Paths();
                 try {
                     Install.Installed in = Install.install(prog, paths, cfg.java);
+                    if (cfg.renderer && in.optifine != null) prog.log("OptiFine не подключён: включён свой рендерер");
                     List<String> cmd = Install.command(paths, in, opts(cfg, cfg.nick));
                     File logf = new File(paths.root, "last-game.log");
                     paths.game().mkdirs();

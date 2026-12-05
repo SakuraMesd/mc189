@@ -600,7 +600,9 @@ public final class Install {
         cp.add(paths.loaderJar());
         if (in.modern != null) cp.add(in.modern);
         for (String[] l : LOADER_LIBS) cp.add(new File(paths.libs(), l[0]));
-        if (in.optifine != null) cp.add(in.optifine);
+        // свой рендерер заменяет OptiFine: при галочке «Рендерер: свой» OptiFine не подключаем, даже если он есть
+        File optifine = o.renderer ? null : in.optifine;
+        if (optifine != null) cp.add(optifine);
         cp.addAll(in.classpath);
         cp.add(in.clientJar);
         StringBuilder cps = new StringBuilder();
@@ -659,7 +661,7 @@ public final class Install {
         // сразу на наш сервер
         a.add("--server"); a.add(host);
         a.add("--port"); a.add(port);
-        if (in.optifine != null) { a.add("--tweakClass"); a.add("optifine.OptiFineTweaker"); }
+        if (optifine != null) { a.add("--tweakClass"); a.add("optifine.OptiFineTweaker"); }
         return a;
     }
 

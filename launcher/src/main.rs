@@ -236,6 +236,9 @@ impl App {
         std::thread::spawn(move || {
             let paths = Paths::new();
             let r = install::install(&p, &paths, cfg.java).and_then(|inst| {
+                if cfg.renderer && inst.optifine.is_some() {
+                    p.lock().unwrap().log.push("OptiFine не подключён: включён свой рендерер".into());
+                }
                 let mut c = install::command(&paths, &inst, &LaunchOpts { nick: cfg.nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc, jfr: cfg.jfr, vrd: cfg.vrd, renderer: cfg.renderer });
                 let log = paths.root.join("last-game.log");
                 if let Ok(f) = std::fs::File::create(&log) {
@@ -346,7 +349,7 @@ impl eframe::App for App {
                     ui.end_row();
                 }
                 ui.label("Рендерер");
-                ui.add_enabled(!busy, egui::Checkbox::new(&mut self.cfg.renderer, "свой (эксперимент; с OptiFine выключится)"));
+                ui.add_enabled(!busy, egui::Checkbox::new(&mut self.cfg.renderer, "свой (эксперимент; OptiFine при нём не подключается)"));
                 ui.end_row();
             });
             ui.add_space(12.0);
