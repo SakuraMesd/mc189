@@ -25,6 +25,10 @@ final class Pilot {
 
     final Ships.Kind kind;
     final int id;
+    /** Характеристики этого корабля: до STATS — из таблицы вида (как v1), потом — от сервера (корпус + модули). */
+    double topSpeed, topBoost, turnMul = 1;
+    /** Автопилот (клиентский): ведёт прицел на цель и тянет вперёд. */
+    boolean auto;
     double x, y, z, px, py, pz, vx, vy, vz;
     double[] q = Quat.id(), pq = Quat.id();
     double yawRate, pitchRate, rollRate;
@@ -37,11 +41,50 @@ final class Pilot {
     Pilot(int id, Ships.Kind kind, double x, double y, double z, double[] rot) {
         this.id = id;
         this.kind = kind;
+        this.topSpeed = kind.speed;
+        this.topBoost = kind.boost;
         this.x = px = x;
         this.y = py = y;
         this.z = pz = z;
         q = Quat.norm(rot);
         pq = q;
+    }
+
+    /** Характеристики от сервера (STATS): скорость, форсаж (б/с), множитель поворота. */
+    void apply(double speed, double boost, double turnMul) {
+        if (speed > 0 && speed < 1e4) topSpeed = speed;
+        if (boost > 0 && boost < 1e4) topBoost = boost;
+        if (turnMul > 0 && turnMul < 100) this.turnMul = turnMul;
+    }
+
+    /**
+     * Автопилот на этот тик: прицел — на цель (мировые координаты), тяга вперёд (форсаж дальше 2000 блоков), заранее
+     * тормозит реверсом, чтобы встать у «stop». Клавиши пилота уже отброшены вызывающим. true — прибыли (тяга 0, выключиться).
+     */
+    boolean steer(Input in, double tx, double ty, double tz, double stop) {
+        double dx = tx - x, dy = ty - y, dz = tz - z;
+        double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        in.fwd = in.back = in.left = in.right = in.up = in.down = in.sprint = false;
+        if (dist <= stop) return true;
+        // направление на цель в осях корабля: нос +Z, левый борт +X, верх +Y
+        double[] l = Quat.rotate(Quat.conj(q), dx, dy, dz);
+        double yaw = Math.toDegrees(Math.atan2(-l[0], l[2]));                  // вправо — плюс
+        double pitch = Math.toDegrees(Math.atan2(-l[1], Math.sqrt(l[0] * l[0] + l[2] * l[2]))); // вниз — плюс
+        offYaw = yaw;
+        offPitch = pitch;
+        clampAim();
+        // скорость вдоль направления на цель (б/с) и путь торможения реверсом (2×разгон, с запасом)
+        double vT = (vx * dx + vy * dy + vz * dz) / dist * 20;
+        double left = dist - stop;
+        double brakeDist = vT > 0 ? vT * vT / (2 * ACCEL * 2 * 0.8) + vT * 0.15 : 0;
+        boolean facing = l[2] > 0 && Math.abs(yaw) < 60 && Math.abs(pitch) < 60;
+        if (left <= brakeDist && vT > 0.5) {
+            in.back = true;                                                     // тормоз
+        } else if (facing) {
+            in.fwd = true;
+            in.sprint = left > 2000;
+        }
+        return false;
     }
 
     /** Доля пути к цели за тик, чтобы пройти 90% за t секунд. */
@@ -102,7 +145,7 @@ final class Pilot {
         tickNo++;
 
         // поворот носа к прицелу — в осях корабля
-        double turnMax = TURN_SPEED / 20.0, turnAcc = TURN_ACCEL / 400.0;
+        double turnMax = TURN_SPEED * turnMul / 20.0, turnAcc = TURN_ACCEL * turnMul / 400.0;
         yawRate = approach(yawRate, offYaw, SMOOTHING, turnMax, turnAcc);
         pitchRate = approach(pitchRate, offPitch, SMOOTHING, turnMax, turnAcc);
         int side = (in.right ? 1 : 0) - (in.left ? 1 : 0);
@@ -116,7 +159,7 @@ final class Pilot {
         int vert = (in.up ? 1 : 0) - (in.down ? 1 : 0);
         boost = in.fwd && in.sprint;
         throttle = fwd;
-        double max = kind.speed / 20.0, maxBoost = kind.boost / 20.0;
+        double max = topSpeed / 20.0, maxBoost = topBoost / 20.0;
         double[] f = Quat.rotate(nq, 0, 0, 1), r = Quat.rotate(nq, -1, 0, 0), u = Quat.rotate(nq, 0, 1, 0);
         double tF = fwd > 0 ? (boost ? maxBoost : max) : fwd < 0 ? -max * REVERSE : 0;
         double tU = vert * max * LIFT;

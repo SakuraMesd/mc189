@@ -31,6 +31,7 @@ import java.util.Map;
  * Каналы (big-endian, строки — varint-длина + UTF-8; позиции — МИРОВЫЕ, Y мира, не окна клиента):
  *   S→C MC189|Ship: 1 SHOW id,вид,x,y,z,q(x y z w),eid пилота | 2 HIDE id | 3 START id,x,y,z,q | 4 END | 5 CORRECT x,y,z,q
  *   C→S MC189|ShipC: 1 POSE x,y,z,q (20 Гц) | 2 BOARD id | 3 EXIT
+ * v2 (характеристики, варп, метки, автопилот; операции 6–12 и 4–5) — {@link Nav}, docs/SHIPS-V2.md.
  * Мировой Y → клиентский: минус Tall.wy (при сдвиге окна хранимые мировые координаты не меняются).
  */
 public final class Ships {
@@ -150,6 +151,7 @@ public final class Ships {
     static void reset() {
         ships.clear();
         pilot = null;
+        Nav.reset();
     }
 
     // ---------- сообщения сервера (главный поток) ----------
@@ -172,6 +174,7 @@ public final class Ships {
     static void onPayload(byte[] d) {
         if (d.length < 1) return;
         int op = d[0];
+        if (op >= 6 && Nav.onPayload(d)) return;
         if (op == 1) { // SHOW
             int id = Tall.i32(d, 1);
             int[] at = {5};
@@ -214,6 +217,7 @@ public final class Ships {
                 return;
             }
             Pilot p = new Pilot(id, s.kind, f64(d, 5), f64(d, 13), f64(d, 21), quat(d, 29));
+            Nav.startPilot(p);
             pilot = p;
             chaseView = false;
             chaseQ = null;
@@ -234,6 +238,7 @@ public final class Ships {
         Pilot p = pilot;
         if (p == null) return;
         pilot = null;
+        Nav.endPilot();
         Ship s = ships.get(p.id);
         if (s != null) { // корабль остаётся там, где стоял
             s.x = s.fx = p.x; s.y = s.fy = p.y; s.z = s.fz = p.z;
@@ -410,6 +415,9 @@ public final class Ships {
                 in.down = down(gs, fK_sneak);
                 in.sprint = down(gs, fK_sprint);
             }
+            Nav.pollKeys(p, free);
+            String am = Nav.autoTick(p, in);
+            if (am != null) Nav.say(am, 0xFFD060);
             p.tick(in, new WorldCollider(world));
             if (exitReq) {
                 exitReq = false;
@@ -455,6 +463,7 @@ public final class Ships {
         } catch (Throwable t) {
             return false;
         }
+        if (Nav.autoMouse(p, yaw * 0.15, pitch * 0.15)) return true; // автопилот: мелкое дрожание мыши не мешает
         p.mouse(yaw * 0.15, -pitch * 0.15); // setAngles игры: yaw += x·0.15, pitch −= y·0.15 (пикселей → градусы)
         return true;
     }
@@ -645,6 +654,7 @@ public final class Ships {
 
     /** Вшито в конец RenderGlobal.renderEntities(viewer, camera, partial): камера — матрица вида, мир — от ног наблюдателя. */
     public static void render(float pt) {
+        Nav.capture(pt); // матрицы камеры — для меток навигации в HUD
         if (renderFailed || (ships.isEmpty() && pilot == null)) return;
         ensure();
         if (failed) return;
@@ -788,7 +798,10 @@ public final class Ships {
      */
     public static boolean crosshair() {
         Pilot p = pilot;
-        if (p == null) return false;
+        if (p == null) {
+            if (Space.active && Nav.haveCam && !Nav.marks.isEmpty()) marksOnFoot();
+            return false;
+        }
         ensure();
         if (failed) return true;
         try {
@@ -803,19 +816,48 @@ public final class Ships {
         return true;
     }
 
-    static void drawHud(Pilot p) throws Exception {
-        int w = Display.getWidth(), h = Display.getHeight();
-        if (w <= 0 || h <= 0) return;
-        Object mc = mc();
-        float fov = fFov.getFloat(fGs.get(mc));
-        double focal = (h / 2.0) / Math.tan(Math.toRadians(fov) / 2);
-        double[] view = lastView != null ? lastView : p.q;
-        // направления в системе камеры (нос = +Z, лево = +X, верх = +Y)
-        double[] nose = Quat.rotate(Quat.conj(view), Quat.rotate(p.q, 0, 0, 1)[0], Quat.rotate(p.q, 0, 0, 1)[1], Quat.rotate(p.q, 0, 0, 1)[2]);
-        double[] aimLocal = Quat.rotate(Quat.rot(Quat.rot(Quat.id(), 1, -p.offYaw), 0, p.offPitch), 0, 0, 1);
-        double[] aimW = Quat.rotate(p.q, aimLocal[0], aimLocal[1], aimLocal[2]);
-        double[] aim = Quat.rotate(Quat.conj(view), aimW[0], aimW[1], aimW[2]);
+    static boolean footWarned;
+    static Method mGsBind, mGsColor;
 
+    /** Пешему в космосе — метки навигации поверх, ванильный крестик остаётся (после — вернуть текстуру значков игре). */
+    static void marksOnFoot() {
+        ensure();
+        if (failed) return;
+        int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        try {
+            int w = Display.getWidth(), h = Display.getHeight();
+            if (w <= 0 || h <= 0) return;
+            Object fr = fFont.get(mc());
+            begin2d(w, h);
+            try {
+                Nav.drawMarks(fr, w, h, Math.max(1f, Math.round(h / 300f)));
+            } finally {
+                end2d();
+            }
+        } catch (Throwable t) {
+            if (!footWarned) {
+                footWarned = true;
+                System.err.println("[ships] метки: " + t);
+                t.printStackTrace();
+            }
+        } finally {
+            try { // шрифт привязал свою текстуру через кэш GlStateManager — вернуть значки игры тем же путём
+                if (mGsBind == null) {
+                    Class<?> gsm = Class.forName("bfl", false, Launch.classLoader);
+                    mGsBind = gsm.getDeclaredMethod("i", int.class);
+                    mGsColor = gsm.getDeclaredMethod("c", float.class, float.class, float.class, float.class);
+                    mGsBind.setAccessible(true);
+                    mGsColor.setAccessible(true);
+                }
+                mGsBind.invoke(null, prevTex);
+                mGsColor.invoke(null, 1f, 1f, 1f, 1f);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** 2D в пикселях экрана (начало — верх-лево), без глубины/света/тумана, со смешиванием. */
+    static void begin2d(int w, int h) {
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         GL11.glMatrixMode(GL11.GL_PROJECTION);
         GL11.glPushMatrix();
@@ -834,6 +876,30 @@ public final class Ships {
         GL11.glEnable(GL11.GL_BLEND);
         GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glLineWidth(Math.max(1.5f, h / 540f * 1.5f));
+    }
+
+    static void end2d() {
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPopMatrix();
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPopMatrix();
+        GL11.glPopAttrib();
+    }
+
+    static void drawHud(Pilot p) throws Exception {
+        int w = Display.getWidth(), h = Display.getHeight();
+        if (w <= 0 || h <= 0) return;
+        Object mc = mc();
+        float fov = fFov.getFloat(fGs.get(mc));
+        double focal = (h / 2.0) / Math.tan(Math.toRadians(fov) / 2);
+        double[] view = lastView != null ? lastView : p.q;
+        // направления в системе камеры (нос = +Z, лево = +X, верх = +Y)
+        double[] nose = Quat.rotate(Quat.conj(view), Quat.rotate(p.q, 0, 0, 1)[0], Quat.rotate(p.q, 0, 0, 1)[1], Quat.rotate(p.q, 0, 0, 1)[2]);
+        double[] aimLocal = Quat.rotate(Quat.rot(Quat.rot(Quat.id(), 1, -p.offYaw), 0, p.offPitch), 0, 0, 1);
+        double[] aimW = Quat.rotate(p.q, aimLocal[0], aimLocal[1], aimLocal[2]);
+        double[] aim = Quat.rotate(Quat.conj(view), aimW[0], aimW[1], aimW[2]);
+
+        begin2d(w, h);
         double u = h / 54.0; // единица размера значков
         double cx = w / 2.0, cy = h / 2.0;
         if (nose[2] > 0.05) {
@@ -864,23 +930,15 @@ public final class Ships {
             }
         }
         // текст игры (свой шрифт Rostov подставляет Fonts); масштаб — как у интерфейса игры ×1…
-        GL11.glEnable(GL11.GL_TEXTURE_2D);
         float sc = Math.max(1f, Math.round(h / 300f));
         Object fr = fFont.get(mc);
-        GL11.glPushMatrix();
-        GL11.glScalef(sc, sc, 1f);
-        String l1 = "Скорость: " + Math.round(p.speed()) + " б/с" + (p.boost ? "  ФОРСАЖ" : "");
-        String l3 = "F — выйти";
-        float y0 = h / sc - 25f;
-        mDraw.invoke(fr, l1, 8f, y0, 0xFFFFFF);
-        mDraw.invoke(fr, l3, 8f, y0 + 11f, 0xFFD060);
-        GL11.glPopMatrix();
-
-        GL11.glMatrixMode(GL11.GL_PROJECTION);
-        GL11.glPopMatrix();
-        GL11.glMatrixMode(GL11.GL_MODELVIEW);
-        GL11.glPopMatrix();
-        GL11.glPopAttrib();
+        try {
+            Nav.drawMarks(fr, w, h, sc);       // метки навигации (в космосе)
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            Nav.drawPilot(p, fr, w, h, sc);    // скорость, корпус, щит, варп, цель, автопилот; зарядка, вспышка
+        } finally {
+            end2d();
+        }
     }
 
     private Ships() {}

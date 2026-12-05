@@ -13,6 +13,7 @@ mod edit;
 mod modules;
 mod perms;
 mod proto;
+mod shipmods;
 mod ships;
 mod space;
 mod survival;
@@ -904,6 +905,11 @@ impl Conn {
         self.msg("§7Команды: /help");
         modules::join(self.eid);
         self.ship_sync(None);
+        // корабли v2: стартовый корабль (не тест-ботам) и метки навигации
+        if !test && self.sh.ship_starter(&name, self.wid).is_some() {
+            self.msg("§aТебе выдан стартовый корабль. /ship call — вызвать");
+        }
+        self.send_marks();
         // что клиент успел прислать, пока шла проверка пароля (MC189|Hi, скин, настройки)
         for body in early {
             let mut r = Reader::new(&body);
@@ -1004,7 +1010,11 @@ impl Conn {
 
     fn leave(&self, name: &str, uuid: &[u8; 16]) {
         self.sh.ship_release(self.eid, "", false);
-        self.sh.ships.lock().unwrap().pending_tp.remove(&self.eid);
+        {
+            let mut st = self.sh.ships.lock().unwrap();
+            st.pending_tp.remove(&self.eid);
+            st.nav.remove(&self.eid);
+        }
         let gone = self.sh.players.lock().unwrap().remove(&self.eid);
         if let Some(p) = gone.as_ref().filter(|p| !is_test_bot(&p.name)) {
             accounts::save_profile(&p.name, &profile_of(p));
@@ -1031,8 +1041,11 @@ impl Conn {
                 }
             }
             if let Some((yaw, pitch)) = look {
-                p.yaw = yaw;
-                p.pitch = pitch;
+                // NaN/бесконечность от подделанного клиента не принимаем (корабль перед игроком, броски предметов)
+                if yaw.is_finite() && pitch.is_finite() {
+                    p.yaw = yaw % 360.0;
+                    p.pitch = pitch.clamp(-90.0, 90.0);
+                }
             }
             (p.x, p.y, p.z, p.yaw)
         };
@@ -1391,6 +1404,7 @@ impl Conn {
             }
         }
         self.ship_sync(Some(old_wid));
+        self.send_marks();
         self.send_drops();
         if nw == EARTH {
             self.msg("§aЗемля (только для проверок). В космос — /space");
@@ -1626,7 +1640,7 @@ impl Conn {
             "gm" | "gamemode" => Some("gamemode"),
             "y" | "bench" | "tp" => Some("tp"),
             "save" => Some("save"),
-            "ship" => Some("ship"),
+            "ship" => ships::ship_perm(&args[1..]),
             "op" | "deop" | "ops" => Some("op"),
             "group" | "perm" => Some("group"),
             _ => None,
@@ -1641,6 +1655,7 @@ impl Conn {
         }
         match first {
             "ship" => self.ship_command(&args[1..]),
+            "nav" => self.nav_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
                     let on = first == "op";
@@ -1661,8 +1676,8 @@ impl Conn {
                 }
             }
             "help" => {
-                let mut cmds = vec!["/spawn", "/list"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|list|tp"),
+                let mut cmds = vec!["/spawn", "/list", "/ship call|store|info|list", "/nav"];
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);

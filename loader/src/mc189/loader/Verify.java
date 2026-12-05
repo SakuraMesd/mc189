@@ -170,6 +170,7 @@ final class Verify {
         if (HookTransformer.injectedFont < 2) fail++;
         if (!miss.isEmpty() || !HookTransformer.injectedPayload || !HookTransformer.injectedClouds || HookTransformer.injectedSkins != 3) fail++;
         fail += ships();
+        fail += shipsV2();
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
@@ -417,6 +418,185 @@ final class Verify {
             fail++;
             System.out.println("VERIFY: корабли — ошибка: " + t);
             t.printStackTrace(System.out);
+        }
+        return fail;
+    }
+
+    // ---------- корабли v2 (docs/SHIPS-V2.md): разбор, автопилот, проекция меток ----------
+
+    static String fmt(double v) {
+        return String.format(java.util.Locale.ROOT, "%.1f", v);
+    }
+
+    /** Строка протокола: varint-длина + UTF-8 (как Buf::string сервера). */
+    static void putStr(java.io.ByteArrayOutputStream o, String s) throws Exception {
+        byte[] b = s.getBytes("UTF-8");
+        int v = b.length;
+        while ((v & ~0x7F) != 0) {
+            o.write((v & 0x7F) | 0x80);
+            v >>>= 7;
+        }
+        o.write(v);
+        o.write(b);
+    }
+
+    static void putMark(java.io.ByteArrayOutputStream o, String id, String name, double x, double y, double z, float r, int color, int kind) throws Exception {
+        putStr(o, id);
+        putStr(o, name);
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(33);
+        b.putDouble(x).putDouble(y).putDouble(z).putFloat(r).putInt(color).put((byte) kind);
+        o.write(b.array());
+    }
+
+    static int shipsV2() {
+        int fail = 0;
+        Pilot keep = Ships.pilot;
+        try {
+            Ships.Kind k = Ships.kind("corabll");
+            Nav.reset();
+            // STATS: 7 × f32 (двигатель II, щит II, варп II)
+            java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(1 + 28);
+            b.put((byte) 6).putFloat(38).putFloat(62).putFloat(1.1f).putFloat(400).putFloat(200).putFloat(4).putFloat(40);
+            Pilot p = new Pilot(7, k, 0, 50, 0, Quat.id());
+            Ships.pilot = p;
+            Ships.onPayload(b.array());
+            double[] st = Nav.stats;
+            boolean okStats = st != null && st[0] == 38 && st[1] == 62 && Math.abs(st[2] - 1.1) < 1e-6 && st[3] == 400 && st[4] == 200
+                    && st[5] == 4 && st[6] == 40 && p.topSpeed == 38 && p.topBoost == 62 && Math.abs(p.turnMul - 1.1) < 1e-6;
+            System.out.println("VERIFY: v2 STATS: скорость/форсаж/поворот пилота " + p.topSpeed + "/" + p.topBoost + "/" + fmt(p.turnMul)
+                    + ", корпус " + (st == null ? "?" : st[3] + ", щит " + st[4] + ", варп " + st[5] + "/" + st[6]) + (okStats ? " — верно" : " — НЕВЕРНО"));
+            if (!okStats) fail++;
+            // STATUS: f32 hull, f32 shield, f32 warp_left, u8 бой
+            b = java.nio.ByteBuffer.allocate(1 + 13);
+            b.put((byte) 7).putFloat(350).putFloat(0).putFloat(12.5f).put((byte) 1);
+            Ships.onPayload(b.array());
+            String w1 = Nav.warpLine();
+            b = java.nio.ByteBuffer.allocate(1 + 13);
+            b.put((byte) 7).putFloat(350).putFloat(37).putFloat(12.5f).put((byte) 0);
+            Ships.onPayload(b.array());
+            String w2 = Nav.warpLine();
+            boolean okStatus = Nav.hasStatus && Nav.hull == 350 && Nav.shield == 37 && !Nav.inCombat && Math.abs(Nav.warpLeft - 12.5) < 1e-6
+                    && w1.equals("Варп: в бою") && w2.equals("Варп: 13 с");
+            System.out.println("VERIFY: v2 STATUS: корпус " + Nav.hull + ", щит " + Nav.shield + ", «" + w1 + "» → «" + w2 + "»" + (okStatus ? " — верно" : " — НЕВЕРНО"));
+            if (!okStatus) fail++;
+            // MARKS: u16 n, n × (string id, string название, f64 x,y,z, f32 радиус, i32 цвет, u8 вид)
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            o.write(11);
+            o.write(0);
+            o.write(4);
+            putMark(o, "sun", "Солнце", -20000, 400, 15000, 1200, 0xFFD040, 0);
+            putMark(o, "planet0", "Зелёная", -200, 50, -900, 150, 0x40C040, 1);
+            putMark(o, "hub", "Станция", 350, 120, 480, 0, 0xFFFFFF, 2);
+            putMark(o, "ship5", "Мой корабль 5", 1e6, -3.5, 2.25, 0, 0x80C0FF, 3);
+            Ships.onPayload(o.toByteArray());
+            java.util.List<Nav.Mark> ms = Nav.marks;
+            Nav.Mark m1 = ms.size() == 4 ? ms.get(1) : null, m3 = ms.size() == 4 ? ms.get(3) : null;
+            boolean okMarks = m1 != null && m1.id.equals("planet0") && m1.name.equals("Зелёная") && m1.x == -200 && m1.z == -900 && m1.radius == 150
+                    && m1.color == 0x40C040 && m1.kind == 1 && m3.id.equals("ship5") && m3.name.equals("Мой корабль 5") && m3.x == 1e6 && m3.y == -3.5
+                    && m3.z == 2.25 && m3.kind == 3 && ms.get(0).kind == 0 && ms.get(2).radius == 0;
+            System.out.println("VERIFY: v2 MARKS: меток " + ms.size() + (m1 != null ? ", [1] " + m1.id + " «" + m1.name + "» r " + m1.radius + " вид " + m1.kind
+                    + ", [3] " + m3.id + " «" + m3.name + "» вид " + m3.kind : "") + (okMarks ? " — верно" : " — НЕВЕРНО"));
+            if (!okMarks) fail++;
+            // NAV и пакет NAV клиента
+            o = new java.io.ByteArrayOutputStream();
+            o.write(12);
+            putStr(o, "hub");
+            Ships.onPayload(o.toByteArray());
+            byte[] np = Nav.navPacket("planet0");
+            boolean okNav = "hub".equals(Nav.navId) && Nav.target() == ms.get(2) && np.length == 9 && np[0] == 5 && np[1] == 7 && np[2] == 'p';
+            System.out.println("VERIFY: v2 NAV: цель «" + Nav.navId + "», пакет NAV клиента " + np.length + " байт" + (okNav ? " — верно" : " — НЕВЕРНО"));
+            if (!okNav) fail++;
+            // автопилот: станция (стоп 60) впереди-сбоку и планета за спиной (стоп радиус+300), ≤ 30 с модельного времени
+            Pilot.Collider empty = new Pilot.Collider() {
+                public boolean solid(int bx, int by, int bz) {
+                    return false;
+                }
+            };
+            String[] goals = {"hub", "planet0"};
+            for (String g : goals) {
+                Nav.navId = g;
+                Nav.Mark t = Nav.target();
+                Pilot a = new Pilot(8, k, 0, 50, 0, Quat.id());
+                a.apply(38, 62, 1.1);
+                a.auto = true;
+                int arrived = -1;
+                String said = null;
+                for (int i = 0; i < 600; i++) {
+                    Pilot.Input in = new Pilot.Input();
+                    String sm = Nav.autoTick(a, in);
+                    if (sm != null && said == null) said = sm;
+                    if (!a.auto && arrived < 0) arrived = i;
+                    a.tick(in, empty);
+                }
+                double d = Math.sqrt(Ships.sq(t.x - a.x) + Ships.sq(t.y - a.y) + Ships.sq(t.z - a.z)), stop = Nav.stopDist(t);
+                boolean ok = arrived >= 0 && d <= stop + 1 && d >= stop - 60 && a.speed() < 3 && said != null && said.startsWith("Автопилот: прибыли");
+                System.out.println("VERIFY: v2 автопилот к «" + t.name + "»: выключился на " + (arrived < 0 ? "—" : fmt(arrived / 20.0) + " с")
+                        + ", через 30 с до центра " + fmt(d) + " (стоп " + fmt(stop) + "), скорость " + fmt(a.speed()) + " б/с" + (ok ? " — верно" : " — НЕВЕРНО"));
+                if (!ok) fail++;
+            }
+            // ручное управление выключает автопилот
+            Pilot a2 = new Pilot(9, k, 0, 50, 0, Quat.id());
+            a2.auto = true;
+            Pilot.Input wIn = new Pilot.Input();
+            wIn.fwd = true;
+            String off = Nav.autoTick(a2, wIn);
+            boolean okOff = !a2.auto && wIn.fwd && "Автопилот выключен".equals(off) && !Nav.autoMouse(a2, 5, 0);
+            Pilot a3 = new Pilot(10, k, 0, 50, 0, Quat.id());
+            a3.auto = true;
+            okOff &= Nav.autoMouse(a3, 0.3, 0.2) && a3.auto && !Nav.autoMouse(a3, 4, 0) && !a3.auto;
+            System.out.println("VERIFY: v2 автопилот: W и движение мыши выключают его, мелкое дрожание — нет" + (okOff ? " — верно" : " — НЕВЕРНО"));
+            if (!okOff) fail++;
+            // WARP_CHARGE / WARP_CANCEL / WARP_JUMP
+            b = java.nio.ByteBuffer.allocate(5);
+            b.put((byte) 8).putFloat(4);
+            Ships.onPayload(b.array());
+            String wc = Nav.warpLine();
+            o = new java.io.ByteArrayOutputStream();
+            o.write(9);
+            putStr(o, "Урон — варп сорван");
+            Ships.onPayload(o.toByteArray());
+            boolean cancelled = Nav.chargeNs == 0 && "Урон — варп сорван".equals(Nav.msg);
+            p.vx = 1;
+            p.auto = true;
+            b = java.nio.ByteBuffer.allocate(1 + 24 + 16);
+            b.put((byte) 10).putDouble(1234.5).putDouble(-77).putDouble(42).putFloat(0).putFloat(1).putFloat(0).putFloat(0);
+            Ships.onPayload(b.array());
+            boolean okWarp = wc.equals("Варп: зарядка 4 с") && cancelled && p.x == 1234.5 && p.y == -77 && p.z == 42 && p.vx == 0 && !p.auto
+                    && Math.abs(Quat.rotate(p.q, 0, 0, 1)[2] + 1) < 1e-6 && Nav.flashNs != 0;
+            System.out.println("VERIFY: v2 варп: «" + wc + "», отмена «" + Nav.msg + "», прыжок → " + p.x + "," + p.y + "," + p.z + " нос −Z, вспышка"
+                    + (okWarp ? " — верно" : " — НЕВЕРНО"));
+            if (!okWarp) fail++;
+            // проекция: камера как у orientCamera (вид·Ry(π))⁻¹ + перспектива игры; точка впереди → центр экрана
+            int W = 1920, H = 1080;
+            double[] vq = Quat.norm(new double[] {0.3, -0.5, 0.2, 0.8});
+            java.nio.FloatBuffer mb = org.lwjgl.BufferUtils.createFloatBuffer(16);
+            Quat.matrix(Quat.conj(Quat.rot(vq, 1, 180)), mb);
+            float[] mv = new float[16], pr = new float[16];
+            mb.get(mv);
+            double fy = 1 / Math.tan(Math.toRadians(70) / 2), near = 0.05, far = 4096;
+            pr[0] = (float) (fy / ((double) W / H));
+            pr[5] = (float) fy;
+            pr[10] = (float) ((far + near) / (near - far));
+            pr[11] = -1;
+            pr[14] = (float) (2 * far * near / (near - far));
+            double[] fw = Quat.rotate(vq, 0, 0, 1), lf = Quat.rotate(vq, 1, 0, 0);
+            double[] s0 = new double[2], s1 = new double[2], s2 = new double[2];
+            int c0 = Nav.project(mv, pr, fw[0] * 5000, fw[1] * 5000, fw[2] * 5000, W, H, s0);
+            int c1 = Nav.project(mv, pr, fw[0] * 100 + lf[0] * 20, fw[1] * 100 + lf[1] * 20, fw[2] * 100 + lf[2] * 20, W, H, s1);
+            int c2 = Nav.project(mv, pr, -fw[0] * 100 + lf[0] * 20, -fw[1] * 100 + lf[1] * 20, -fw[2] * 100 + lf[2] * 20, W, H, s2);
+            boolean okProj = c0 == 0 && Math.abs(s0[0] - W / 2.0) < 0.5 && Math.abs(s0[1] - H / 2.0) < 0.5
+                    && c1 == 0 && s1[0] < W / 2.0 - 50 && Math.abs(s1[1] - H / 2.0) < 1
+                    && c2 == 2 && s2[0] < W * 0.1;
+            System.out.println("VERIFY: v2 проекция меток: впереди → " + fmt(s0[0]) + "," + fmt(s0[1]) + " (центр " + W / 2 + "," + H / 2 + "), левее → x "
+                    + fmt(s1[0]) + ", за спиной слева → край x " + fmt(s2[0]) + " код " + c2 + (okProj ? " — верно" : " — НЕВЕРНО"));
+            if (!okProj) fail++;
+        } catch (Throwable t) {
+            fail++;
+            System.out.println("VERIFY: корабли v2 — ошибка: " + t);
+            t.printStackTrace(System.out);
+        } finally {
+            Ships.pilot = keep;
+            Nav.reset();
         }
         return fail;
     }
