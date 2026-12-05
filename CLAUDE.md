@@ -28,6 +28,8 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
   Боту нужны права: локально — perms.json с ops [bota, botb, botc, bott, botv, bote, botfix, botw, bots]; на боевом — перед тестом
   `tools/console.sh "op BotA" …` (BotA BotB BotC BotT BotV BotE BotFix BotW BotS), после — `deop` и `mc189-bot <адрес> --cleanup`. Не трогать операторов юзера.
   С 5 дек вход по паролю (accounts.json на сервере): боты регистрируются сами своим ключом; аккаунты юзера не трогать.
+  Пароль ботов на БОЕВОМ — секрет вне git: файл ~/.mc189-bot-pass (на ПК лежит; на Mac — скопировать с ПК), запуск:
+  `MC189_BOT_PASS=$(cat ~/.mc189-bot-pass) mc189-bot 2.152.87.39:25590` (и так же `--cleanup`). Локально — без переменной.
 - Клиент Minecraft самому не запускать: юзер играет сам. Проверка клиента без окна:
   `Launcher189.exe --prepare-only --verify` или `java -jar dist/MC189-Launcher.jar --prepare-only --verify`.
 - Небо/двойники можно рендерить без игры (LWJGL Pbuffer) — см. README «Мир космоса».

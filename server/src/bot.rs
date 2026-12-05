@@ -25,6 +25,12 @@ struct Bot {
     comp: Option<usize>,
 }
 
+/// Пароль аккаунтов ботов: MC189_BOT_PASS (для боевого сервера — секрет, только на машинах владельца, не в git);
+/// без переменной — "test" (локальный сервер с временным миром).
+fn bot_pass() -> String {
+    std::env::var("MC189_BOT_PASS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "test".into())
+}
+
 /// Ключ аккаунта бота (вместо пароля из лаунчера): sha256 от ника и соли.
 fn bot_key(name: &str, pass: &str) -> [u8; 32] {
     use sha2::Digest;
@@ -50,7 +56,7 @@ impl Bot {
     /// Вход + пароль (ответ на MC189|Hello). Пакеты до приветствия (Join Game, бренд) пропускаются.
     async fn login(addr: &str, name: &str) -> Result<Bot> {
         let mut b = Bot::login_raw(addr, name).await?;
-        b.auth(name, "test").await?;
+        b.auth(name, &bot_pass()).await?;
         Ok(b)
     }
 
