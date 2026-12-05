@@ -870,12 +870,10 @@ public final class Ships {
         GL11.glPushMatrix();
         GL11.glScalef(sc, sc, 1f);
         String l1 = "Скорость: " + Math.round(p.speed()) + " б/с" + (p.boost ? "  ФОРСАЖ" : "");
-        String l2 = "Высота: " + Math.round(p.y);
         String l3 = "F — выйти";
-        float y0 = h / sc - 36f;
+        float y0 = h / sc - 25f;
         mDraw.invoke(fr, l1, 8f, y0, 0xFFFFFF);
-        mDraw.invoke(fr, l2, 8f, y0 + 11f, 0xA0E8FF);
-        mDraw.invoke(fr, l3, 8f, y0 + 22f, 0xFFD060);
+        mDraw.invoke(fr, l3, 8f, y0 + 11f, 0xFFD060);
         GL11.glPopMatrix();
 
         GL11.glMatrixMode(GL11.GL_PROJECTION);
