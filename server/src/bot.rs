@@ -7,7 +7,7 @@ mod blocks;
 #[path = "proto.rs"]
 mod proto;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use proto::*;
 use std::time::Duration;
 use tokio::io::{AsyncWriteExt, BufReader};
@@ -87,9 +87,32 @@ impl Stats {
 async fn cleanup(addr: &str) -> Result<()> {
     let mut t = Bot::login(addr, "BotFix").await?;
     let mut st = Stats::default();
-    let pl = t.wait_for(0x08, &mut st).await?;
-    let mut r = Reader::new(&pl);
-    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    // первые 2 с после входа: позиция и корабли мира. Брошенные упавшим тестом стоят ровно там, где их ставит
+    // BotE (x 0.5, z ≈ 9.11), без пилота — их уберём в конце
+    let mut pos = None;
+    let mut left: Vec<i32> = Vec::new();
+    let t0 = tokio::time::Instant::now();
+    while t0.elapsed() < Duration::from_secs(2) || pos.is_none() {
+        let p = t.recv().await?;
+        let mut r = Reader::new(&p);
+        match r.varint()? {
+            0x08 if pos.is_none() => pos = Some((r.f64()?, r.f64()?, r.f64()?)),
+            0x3F => {
+                if r.string(64)? != "MC189|Ship" || r.u8()? != 1 {
+                    continue;
+                }
+                let id = r.i32()?;
+                let _kind = r.string(32)?;
+                let (sx, _sy, sz) = (r.f64()?, r.f64()?, r.f64()?);
+                let _q = (r.f32()?, r.f32()?, r.f32()?, r.f32()?);
+                if (sx - 0.5).abs() < 0.01 && (sz - 9.113).abs() < 0.05 && r.i32()? == -1 && !left.contains(&id) {
+                    left.push(id);
+                }
+            }
+            _ => {}
+        }
+    }
+    let (x, y, z) = pos.unwrap();
     t.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
     t.send(Buf::packet(0x01).string("/y 40").take()).await?;
     let pl = t.wait_for(0x08, &mut st).await?;
@@ -103,6 +126,11 @@ async fn cleanup(addr: &str) -> Result<()> {
     t.send(Buf::packet(0x08).position(0, -21 - wy, 0).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
     tokio::time::sleep(Duration::from_millis(800)).await;
     println!("уборка: (0,100,0) → воздух, (0,-20,0) → камень");
+    for id in &left {
+        t.send(Buf::packet(0x01).string(&format!("/ship remove {id}")).take()).await?;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    println!("уборка: брошенные тестом корабли {left:?} убраны");
     Ok(())
 }
 
@@ -840,6 +868,15 @@ async fn main() -> Result<()> {
             });
         }
     }
+    // то же, но только про корабль id (в мире могут стоять корабли игроков)
+    async fn ship_of(b: &mut Bot, st: &mut Stats, op: u8, id: i32) -> Result<ShipMsg> {
+        loop {
+            let m = ship_msg(b, st, op).await?;
+            if m.id == id || op == 4 || op == 5 {
+                return Ok(m);
+            }
+        }
+    }
     fn pose_pkt(p: [f64; 3], q: [f32; 4]) -> Vec<u8> {
         Buf::packet(0x17).string("MC189|ShipC").u8(1).f64(p[0]).f64(p[1]).f64(p[2]).f32(q[0]).f32(q[1]).f32(q[2]).f32(q[3]).take()
     }
@@ -847,19 +884,29 @@ async fn main() -> Result<()> {
     let mut sw = Stats::default();
     w.wait_for(0x08, &mut sw).await?;
     e.send(Buf::packet(0x01).string("/ship spawn corabll").take()).await?;
-    let ship = ship_msg(&mut e, &mut se, 1).await?;
-    let seen = ship_msg(&mut w, &mut sw, 1).await?;
-    if seen.id != ship.id || seen.pilot != -1 {
+    // номер своего корабля — из ответа сервера («… создан, id N»)
+    let sid: i32 = loop {
+        let c = e.wait_for(0x02, &mut se).await?;
+        let t = String::from_utf8_lossy(&c).to_string();
+        if let Some(i) = t.find("создан, id ") {
+            break t[i + "создан, id ".len()..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse()?;
+        }
+    };
+    let r18 = async {
+    // SHOW у BotE пришёл раньше ответа в чате (его съело ожидание чата) — корабль берём у BotW
+    let seen = ship_of(&mut w, &mut sw, 1, sid).await.context("SHOW у BotW")?;
+    let ship = ShipMsg { ..seen };
+    if seen.pilot != -1 {
         bail!("корабль: BotW увидел другой корабль/пилота");
     }
     println!("18) корабль {} создан в ({:.1} {:.1} {:.1}), q {:?}; BotW его видит", ship.id, ship.pos[0], ship.pos[1], ship.pos[2], ship.q);
     e.send(Buf::packet(0x17).string("MC189|ShipC").u8(2).i32(ship.id).take()).await?;
-    let start = ship_msg(&mut e, &mut se, 3).await?;
+    let start = ship_msg(&mut e, &mut se, 3).await.context("START")?;
     if start.id != ship.id || start.pos != ship.pos {
         bail!("корабль: START с другим кораблём или позой");
     }
     let boarded = loop {
-        let m = ship_msg(&mut w, &mut sw, 1).await?;
+        let m = ship_of(&mut w, &mut sw, 1, sid).await?;
         if m.pilot > 0 {
             break m;
         }
@@ -872,7 +919,7 @@ async fn main() -> Result<()> {
         e.send(pose_pkt(p, start.q)).await?;
     }
     let moved = loop {
-        let m = ship_msg(&mut w, &mut sw, 1).await?;
+        let m = ship_of(&mut w, &mut sw, 1, sid).await?;
         if (m.pos[2] - p[2]).abs() < 1e-6 {
             break m;
         }
@@ -895,16 +942,23 @@ async fn main() -> Result<()> {
     let (tx, ty, tz) = (r.f64()?, r.f64()?, r.f64()?);
     println!("   выход: END, телепорт пилота в ({tx:.1} {ty:.1} {tz:.1}) — рядом с кораблём (z корабля {:.1})", p[2]);
     loop {
-        let m = ship_msg(&mut w, &mut sw, 1).await?;
+        let m = ship_of(&mut w, &mut sw, 1, sid).await?;
         if m.pilot == -1 && (m.pos[2] - p[2]).abs() < 1e-6 {
             break;
         }
     }
-    e.send(Buf::packet(0x01).string("/ship remove").take()).await?;
-    let hid = ship_msg(&mut w, &mut sw, 2).await?;
-    if hid.id != ship.id {
-        bail!("корабль: HIDE с другим id");
+    Ok::<(), anyhow::Error>(())
     }
+    .await;
+    if let Err(err) = r18 {
+        // не оставлять свой корабль в мире: выйти и убрать
+        let _ = e.send(Buf::packet(0x17).string("MC189|ShipC").u8(3).take()).await;
+        let _ = e.send(Buf::packet(0x01).string(&format!("/ship remove {sid}")).take()).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        return Err(err);
+    }
+    e.send(Buf::packet(0x01).string(&format!("/ship remove {sid}")).take()).await?;
+    ship_of(&mut w, &mut sw, 2, sid).await?;
     println!("18) корабли: spawn, BOARD/START, POSE→SHOW, отказ → CORRECT, EXIT/END, remove → HIDE — ок");
     drop(w);
     drop(e);
