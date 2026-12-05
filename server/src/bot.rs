@@ -848,6 +848,8 @@ async fn main() -> Result<()> {
     chat_until(&mut n, &mut sn, "Нет прав").await?;
     n.send(Buf::packet(0x01).string("//set stone").take()).await?;
     chat_until(&mut n, &mut sn, "Нет прав").await?;
+    n.send(Buf::packet(0x01).string("/build").take()).await?;
+    chat_until(&mut n, &mut sn, "Нет прав").await?;
     drop(n);
     let mut e = Bot::login(&addr, "BotE").await?;
     let mut se = Stats::default();
@@ -1840,6 +1842,87 @@ async fn main() -> Result<()> {
         t.send(Buf::packet(0x01).string("/earth").take()).await?;
         wait_payload(&mut t, &mut st, "MC189|World").await?;
         println!("24) планеты v2: Гея — трава под ногами, чанки пришли; BotT вернулся на землю");
+    }
+
+    // 25. мир построек (BotT — оператор): /build → мир 1 у клиента (небо космоса), креатив, свой пустой инвентарь;
+    //     алмаз в мире построек; /build назад → прежний режим и инвентарь (камень), алмаза нет. Уборка: ячейка 36 пуста.
+    {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut t = Bot::login(&addr, "BotT").await?;
+        let mut st = Stats::default();
+        let pl = t.wait_for(0x08, &mut st).await?;
+        let mut r = Reader::new(&pl);
+        let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+        t.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+        t.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(0).take()).await?;
+        wait_payload(&mut t, &mut st, "MC189|Win").await?;
+        /// Окно 0 (0x30): id предметов по ячейкам (−1 — пусто).
+        fn slots(p: &[u8]) -> Result<Vec<i16>> {
+            let mut r = Reader::new(p);
+            r.varint()?;
+            r.u8()?;
+            let n = r.i16()?;
+            let mut v = Vec::new();
+            for _ in 0..n {
+                let id = r.i16()?;
+                if id >= 0 {
+                    r.u8()?;
+                    r.i16()?;
+                    r.u8()?; // NBT нет (0)
+                }
+                v.push(id);
+            }
+            Ok(v)
+        }
+        async fn window(t: &mut Bot, st: &mut Stats) -> Result<Vec<i16>> {
+            loop {
+                let p = t.recv().await?;
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x30 && r.u8()? == 0 {
+                    return slots(&p);
+                }
+                let _ = st;
+            }
+        }
+        let item = |id: i16| {
+            let mut b = Buf::default();
+            if id < 0 {
+                b.i16(-1);
+            } else {
+                b.i16(id).u8(5).i16(0).u8(0);
+            }
+            b.0
+        };
+        t.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        chat_until(&mut t, &mut st, "").await?;
+        t.send(Buf::packet(0x10).i16(36).bytes(&item(1)).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        t.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        t.send(Buf::packet(0x01).string("/build").take()).await?;
+        let w = wait_payload(&mut t, &mut st, "MC189|World").await?;
+        if w.len() < 4 || i32::from_be_bytes(w[0..4].try_into()?) != 1 {
+            bail!("/build: MC189|World {:?} — ждали 1 (небо космоса)", w);
+        }
+        let inv = window(&mut t, &mut st).await?;
+        if inv.iter().any(|&i| i >= 0) {
+            bail!("/build: инвентарь мира построек не пуст: {inv:?}");
+        }
+        chat_until(&mut t, &mut st, "Мир построек").await?;
+        t.send(Buf::packet(0x10).i16(37).bytes(&item(264)).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        println!("25) /build → мир построек: небо космоса, креатив, пустой инвентарь; алмаз в ячейке 37");
+        t.send(Buf::packet(0x01).string("/build").take()).await?;
+        wait_payload(&mut t, &mut st, "MC189|World").await?;
+        let inv = window(&mut t, &mut st).await?;
+        if inv.get(36) != Some(&1) || inv.get(37) != Some(&-1) {
+            bail!("/build назад: ячейки 36/37 = {:?}/{:?}, ждали камень и пусто", inv.get(36), inv.get(37));
+        }
+        // уборка: камень из ячейки 36
+        t.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        t.send(Buf::packet(0x10).i16(36).bytes(&item(-1)).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        println!("25) мир построек: вход и выход, инвентари раздельно — ок; уборка сделана");
     }
 
     println!("ВСЁ ОК");

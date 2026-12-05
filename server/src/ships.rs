@@ -1834,7 +1834,7 @@ impl Conn {
                                 kinds()[s.kind].name,
                                 s.owner.as_deref().unwrap_or("-"),
                                 s.state.title(),
-                                if s.wid == SPACE { "космос" } else { "земля" },
+                                crate::world_name(s.wid),
                                 s.pos[0],
                                 s.pos[1],
                                 s.pos[2],
@@ -1887,7 +1887,11 @@ pub struct Viewer {
 }
 
 fn world_title(wid: usize) -> &'static str {
-    if wid == SPACE { "Космос" } else { "Земля" }
+    match crate::world_name(wid) {
+        "космос" => "Космос",
+        "мир построек" => "Мир построек",
+        _ => "Земля",
+    }
 }
 
 /// Первая буква заглавная («двигатель» → «Двигатель»).

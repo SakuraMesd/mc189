@@ -48,6 +48,35 @@ fn space_platform(c: &mut Vec<BlockState>, x0: i32, y0: i32, z0: i32) {
 const SPACE_PLATFORM_Y: i32 = 64;
 const SPACE_PLATFORM: BlockState = block(155, 0); // кварц
 
+/// Мир построек (только операторы): бесконечный плоский пол, вокруг — небо космоса.
+/// Пол: бедрок y=60, камень 61..63, сверху (y=64) кварц с сеткой по границам чанков (светло-серая глина).
+pub const BUILD_SPAWN: (f64, f64, f64) = (0.5, 65.0, 0.5);
+const BUILD_FLOOR: std::ops::RangeInclusive<i32> = 60..=64;
+
+fn build_cube(cy: i32) -> Option<Cube> {
+    let y0 = cy * 16;
+    if y0 > *BUILD_FLOOR.end() || y0 + 15 < *BUILD_FLOOR.start() {
+        return None;
+    }
+    let mut c = vec![AIR; 4096];
+    for ly in 0..16 {
+        let y = y0 + ly;
+        for z in 0..16 {
+            for x in 0..16 {
+                let b = match y {
+                    60 => BEDROCK,
+                    61..=63 => STONE,
+                    64 if x == 0 || z == 0 => block(159, 8),
+                    64 => block(155, 0),
+                    _ => continue,
+                };
+                c[(ly as usize) << 8 | (z as usize) << 4 | x as usize] = b;
+            }
+        }
+    }
+    Some(c)
+}
+
 /// Зона замеров: холмы, деревья, стекло, вода — одинаковая у всех, править нельзя.
 pub const BENCH_CX: std::ops::Range<i32> = 600..648; // блоки 9600..10368
 pub const BENCH_CZ: std::ops::Range<i32> = -24..24; // блоки -384..384
@@ -245,6 +274,8 @@ pub struct World {
     dirty: HashSet<(i32, i32, i32)>,
     /// мир космоса: пустота вместо земли
     pub space: bool,
+    /// мир построек: плоский пол (build_cube)
+    pub build: bool,
     dir: PathBuf,
 }
 
@@ -256,9 +287,24 @@ impl World {
 
     pub fn new(dir: PathBuf, space: bool) -> Self {
         std::fs::create_dir_all(&dir).ok();
-        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), dir, space };
+        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), dir, space, build: false };
         w.load_all();
         w
+    }
+
+    /// Мир построек (плоский пол, только операторы).
+    pub fn new_build(dir: PathBuf) -> Self {
+        let mut w = Self::new(dir, false);
+        w.build = true;
+        w
+    }
+
+    /// Куб генератора этого мира.
+    fn gen(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
+        if self.build {
+            return build_cube(cy);
+        }
+        gen_cube(self.space, cx, cy, cz, col)
     }
 
     /// Читает изменённые кубы c.X.Y.Z.bin; старые столбцы c.X.Z.bin (до кубов) режет на кубы 0..15.
@@ -308,7 +354,7 @@ impl World {
         }
         match self.cubes.get(&(cx, cy, cz)) {
             Some(c) => c.iter().all(|&b| opaque(b >> 4)),
-            None => if self.space { crate::space::full(cx, cy, cz) } else { y0 + 15 < 0 }, // недра планет / камень земли
+            None => if self.build { false } else if self.space { crate::space::full(cx, cy, cz) } else { y0 + 15 < 0 }, // недра планет / камень земли
         }
     }
 
@@ -331,7 +377,7 @@ impl World {
     fn cube_or_gen(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
         match self.cubes.get(&(cx, cy, cz)) {
             Some(c) => Some(c.clone()),
-            None => gen_cube(self.space, cx, cy, cz, col),
+            None => self.gen(cx, cy, cz, col),
         }
     }
 
@@ -374,7 +420,7 @@ impl World {
         let k = (x >> 4, y >> 4, z >> 4);
         match self.cubes.get(&k) {
             Some(c) => c[idx(x, y, z)],
-            None => gen_cube(self.space, k.0, k.1, k.2, &mut None).map_or(AIR, |c| c[idx(x, y, z)]),
+            None => self.gen(k.0, k.1, k.2, &mut None).map_or(AIR, |c| c[idx(x, y, z)]),
         }
     }
 
@@ -384,7 +430,7 @@ impl World {
         }
         let k = (x >> 4, y >> 4, z >> 4);
         if !self.cubes.contains_key(&k) {
-            let c = gen_cube(self.space, k.0, k.1, k.2, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
+            let c = self.gen(k.0, k.1, k.2, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
             self.cubes.insert(k, c);
         }
         self.cubes.get_mut(&k).unwrap()[idx(x, y, z)] = b;

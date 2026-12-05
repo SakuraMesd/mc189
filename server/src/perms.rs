@@ -10,6 +10,7 @@ use std::path::PathBuf;
 pub const KNOWN: &[(&str, &str)] = &[
     ("world", "/space"),
     ("earth", "/earth — мир «Земля» (только для проверок)"),
+    ("build", "/build — мир построек (креатив, свой инвентарь)"),
     ("setspawn", "/setspawn — точка появления (станция-хаб)"),
     ("gamemode", "/gm"),
     ("tp", "/tp, /y, /bench"),

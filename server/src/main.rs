@@ -7,6 +7,7 @@
 
 mod accounts;
 mod blocks;
+mod build;
 mod drops;
 mod inventory;
 mod edit;
@@ -76,11 +77,26 @@ struct Player {
     vd: i32,
     /// навыки: опыт, посещённые точки, счётчики (skills.rs)
     skills: skills::Data,
+    /// мир построек: куда вернуться и с чем; свой креативный инвентарь (build.rs)
+    back: Option<accounts::Back>,
+    build_inv: Option<inventory::Inv>,
     tx: UnboundedSender<Out>,
 }
 
 const EARTH: usize = 0;
 const SPACE: usize = 1;
+/// мир построек (build.rs): плоский пол, небо космоса, только операторы
+pub const BUILD: usize = 2;
+
+/// Номер мира для клиента (MC189|World): мир построек клиент рисует как космос (небо, свет солнца).
+fn client_world(wid: usize) -> i32 {
+    if wid == BUILD { SPACE as i32 } else { wid as i32 }
+}
+
+/// Небо космоса (время стоит) — в космосе и в мире построек.
+fn space_sky(wid: usize) -> bool {
+    wid == SPACE || wid == BUILD
+}
 
 /// Высота окна у клиента высокого мира (128 секций).
 const TALL_H: i32 = 2048;
@@ -148,12 +164,25 @@ fn profile_of(p: &Player) -> accounts::Profile {
         inv: p.inv.clone(),
         skills: p.skills.xp.clone(),
         visited: p.skills.visited.clone(),
+        back: p.back.clone(),
+        build_inv: p.build_inv.clone(),
     }
 }
 
 /// Станция-хаб: точка появления новичков, после смерти и при падении из мира.
 fn hub() -> (usize, f64, f64, f64, f32) {
-    accounts::hub((SPACE, SPACE_SPAWN.0, SPACE_SPAWN.1, SPACE_SPAWN.2))
+    let h = accounts::hub((SPACE, SPACE_SPAWN.0, SPACE_SPAWN.1, SPACE_SPAWN.2));
+    // хаб в мире построек (старый spawn.json, правка руками) — не пускать туда всех: станция по умолчанию
+    if h.0 == BUILD { (SPACE, SPACE_SPAWN.0, SPACE_SPAWN.1, SPACE_SPAWN.2, 0.0) } else { h }
+}
+
+/// Название мира для сообщений.
+pub fn world_name(wid: usize) -> &'static str {
+    match wid {
+        SPACE => "космос",
+        BUILD => "мир построек",
+        _ => "земля",
+    }
 }
 
 impl Shared {
@@ -334,16 +363,17 @@ async fn main() -> Result<()> {
         worlds: vec![
             Mutex::new(World::new(dir.clone().into(), false)),
             Mutex::new(World::new(format!("{dir}_space").into(), true)),
+            Mutex::new(World::new_build(format!("{dir}_build").into())),
         ],
         players: Mutex::new(HashMap::new()),
         next_eid: AtomicI32::new(1),
         ticks: AtomicI64::new(6000),
         motd,
         perms: Mutex::new(perms::Perms::load()),
-        ships: Mutex::new(ships::Ships::load(vec![dir.clone().into(), format!("{dir}_space").into()])),
+        ships: Mutex::new(ships::Ships::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
         accounts: Mutex::new(accounts::Accounts::load()),
         drops: Mutex::new(HashMap::new()),
-        placed: Mutex::new(skills::Placed::load(vec![dir.clone().into(), format!("{dir}_space").into()])),
+        placed: Mutex::new(skills::Placed::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
     });
     ships::spawn_ticker(sh.clone());
     ui::spawn_ticker(sh.clone()); // окна интерфейса: обновление открытого ангара раз в секунду
@@ -367,7 +397,7 @@ async fn main() -> Result<()> {
                 // в космосе время стоит (отрицательное — без смены суток), на земле идёт
                 let earth = Buf::packet(0x03).i64(ticks).i64(ticks % 24000).take();
                 let space = Buf::packet(0x03).i64(ticks).i64(-6000).take();
-                sh.broadcast_with(None, |p| Some(if p.wid == SPACE { space.clone() } else { earth.clone() }));
+                sh.broadcast_with(None, |p| Some(if space_sky(p.wid) { space.clone() } else { earth.clone() }));
                 n += 1;
                 sh.expire_drops();
                 if n % 30 == 0 {
@@ -837,7 +867,26 @@ impl Conn {
     async fn play(&mut self, rd: &mut BufReader<tokio::net::tcp::OwnedReadHalf>, name: String, uuid: [u8; 16]) -> Result<()> {
         // где появиться: сохранённое место или станция-хаб (новичок)
         let test = is_test_bot(&name);
-        let prof = if test { None } else { accounts::load_profile(&name).filter(|p| p.wid < self.sh.worlds.len()) };
+        let mut prof = if test { None } else { accounts::load_profile(&name).filter(|p| p.wid < self.sh.worlds.len()) };
+        // «куда вернуться» вне мира построек — устаревшее (падение сервера посреди перехода): не держать
+        if let Some(p) = prof.as_mut().filter(|p| p.wid != BUILD) {
+            p.back = None;
+        }
+        // вышел из игры в мире построек, а права build уже нет — вернуть туда, откуда пришёл, с его вещами
+        if let Some(p) = prof.as_mut().filter(|p| p.wid == BUILD && !self.sh.perms.lock().unwrap().has(&name, "build")) {
+            let creative = std::mem::take(&mut p.inv);
+            match p.back.take().filter(|b| b.wid != BUILD && b.wid < self.sh.worlds.len()) {
+                Some(b) => {
+                    (p.wid, p.x, p.y, p.z, p.yaw, p.pitch) = (b.wid, b.x, b.y, b.z, b.yaw, b.pitch);
+                    (p.gamemode, p.health, p.inv) = (b.gamemode, b.health, b.inv);
+                }
+                None => {
+                    let (w, x, y, z, yaw) = hub();
+                    (p.wid, p.x, p.y, p.z, p.yaw, p.pitch, p.gamemode) = (w, x, y, z, yaw, 0.0, 0);
+                }
+            }
+            p.build_inv = Some(creative);
+        }
         let (wid, sx, sy, sz, yaw0, pitch0) = match &prof {
             Some(p) => (p.wid, p.x, p.y, p.z, p.yaw, p.pitch),
             None if test => (EARTH, SPAWN.0, SPAWN.1, SPAWN.2, 0.0, 0.0),
@@ -878,6 +927,8 @@ impl Conn {
             parts: 0x7F,
             vd: self.vd,
             skills: prof.as_ref().map_or_else(skills::Data::default, |p| skills::Data::new(p.skills.clone(), p.visited.clone())),
+            back: prof.as_ref().and_then(|p| p.back.clone()),
+            build_inv: prof.as_ref().and_then(|p| p.build_inv.clone()),
             tx: self.tx.clone(),
         };
         // здоровье — не больше максимума по выносливости
@@ -911,7 +962,7 @@ impl Conn {
         self.send(Buf::packet(0x05).position(sx as i32, sy as i32 - self.wy, sz as i32).take());
         self.send(abilities(self.gamemode));
         let t = self.sh.ticks.load(Ordering::Relaxed);
-        self.send(Buf::packet(0x03).i64(t).i64(if wid == SPACE { -6000 } else { t % 24000 }).take());
+        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(wid) { -6000 } else { t % 24000 }).take());
         self.update_view(sx, sz, false);
 
         // другие игроки ↔ я
@@ -1103,6 +1154,11 @@ impl Conn {
         }
         if y < (MIN_Y - 64) as f64 {
             return self.go_hub();
+        }
+        if self.wid == BUILD && y < 0.0 && self.ship.is_none() {
+            // мир построек: под полом пустота — обратно на пол
+            let (bx, by, bz) = BUILD_SPAWN;
+            return self.teleport_world(bx, by, bz, 0.0, 0.0);
         }
         let me = self.eid;
         {
@@ -1363,8 +1419,8 @@ impl Conn {
             }
         };
         let (x, y, z) = self.cur_pos();
-        self.send(Buf::packet(0x3F).string("MC189|World").i32(self.wid as i32).take());
-        if self.wid == SPACE {
+        self.send(Buf::packet(0x3F).string("MC189|World").i32(client_world(self.wid)).take());
+        if space_sky(self.wid) {
             self.send(bodies_msg());
         }
         println!("клиент высокого мира: eid {}, дальность {}, по вертикали {}", self.eid, self.vd, self.vvd());
@@ -1384,6 +1440,9 @@ impl Conn {
     fn switch_world(&mut self, nw: usize) {
         if nw == self.wid {
             return self.msg("§7Ты уже здесь");
+        }
+        if nw == BUILD && !self.can("build") {
+            return self.msg("§cВ мир построек — только с правом build");
         }
         self.ship_drop();
         let old_wid = self.wid;
@@ -1414,19 +1473,26 @@ impl Conn {
         self.sent_hi = -1;
         self.wid = nw;
         self.rocks_at = None;
-        if let Some(p) = self.sh.players.lock().unwrap().get_mut(&me) {
-            p.wid = nw;
-        }
+        // мир и (для мира построек) инвентарь/режим — одним замком: автосохранение не увидит смесь
+        let sh = self.sh.clone();
+        let gm = match sh.players.lock().unwrap().get_mut(&me) {
+            Some(p) => {
+                let gm = self.build_swap(p, nw);
+                p.wid = nw;
+                gm
+            }
+            None => None,
+        };
         if self.tall {
-            self.send(Buf::packet(0x3F).string("MC189|World").i32(nw as i32).take());
-            if nw == SPACE {
+            self.send(Buf::packet(0x3F).string("MC189|World").i32(client_world(nw)).take());
+            if space_sky(nw) {
                 self.send(bodies_msg());
             }
         }
         let t = self.sh.ticks.load(Ordering::Relaxed);
-        self.send(Buf::packet(0x03).i64(t).i64(if nw == SPACE { -6000 } else { t % 24000 }).take());
+        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(nw) { -6000 } else { t % 24000 }).take());
         let h = hub();
-        let (x, y, z) = if nw == h.0 { (h.1, h.2, h.3) } else if nw == SPACE { SPACE_SPAWN } else { SPAWN };
+        let (x, y, z) = if nw == h.0 { (h.1, h.2, h.3) } else if nw == SPACE { SPACE_SPAWN } else if nw == BUILD { BUILD_SPAWN } else { SPAWN };
         self.teleport_world_ex(x, y, z, if nw == h.0 { h.4 } else { 0.0 }, 0.0, true);
         // игроки нового мира ↔ я
         {
@@ -1450,6 +1516,9 @@ impl Conn {
         self.ship_sync(Some(old_wid));
         self.send_marks();
         self.send_drops();
+        if let Some(gm) = gm {
+            self.send_build_state(gm, nw == BUILD);
+        }
         if nw == EARTH {
             self.msg("§aЗемля (только для проверок). В космос — /space");
         }
@@ -1690,6 +1759,7 @@ impl Conn {
         let need = match first {
             "space" => Some("world"),
             "earth" => Some("earth"),
+            "build" => Some("build"),
             "setspawn" => Some("setspawn"),
             "gm" | "gamemode" => Some("gamemode"),
             "y" | "bench" | "tp" => Some("tp"),
@@ -1735,7 +1805,7 @@ impl Conn {
             }
             "help" => {
                 let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -1748,6 +1818,7 @@ impl Conn {
             }
             "space" => self.switch_world(SPACE),
             "earth" => self.switch_world(EARTH),
+            "build" => self.build_command(),
             "y" => match args.get(1).and_then(|s| s.parse::<i32>().ok()) {
                 Some(h) if (MIN_Y..=MAX_Y).contains(&h) => {
                     let (x, _, z) = self.cur_pos();
@@ -1780,10 +1851,13 @@ impl Conn {
             },
             "spawn" => self.go_hub(),
             "setspawn" => {
+                if self.wid == BUILD {
+                    return self.msg("§cСтанцию-хаб нельзя ставить в мире построек");
+                }
                 let (x, y, z) = self.cur_pos();
                 let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
                 accounts::set_hub(self.wid, x, y, z, yaw);
-                self.msg(&format!("§aТочка появления (станция-хаб): {} {x:.1} {y:.1} {z:.1}", if self.wid == SPACE { "космос" } else { "земля" }));
+                self.msg(&format!("§aТочка появления (станция-хаб): {} {x:.1} {y:.1} {z:.1}", world_name(self.wid)));
             }
             "list" => {
                 let names: Vec<String> = self.sh.players.lock().unwrap().values().map(|p| p.name.clone()).collect();
