@@ -1,0 +1,290 @@
+{
+ "items": [
+  {
+   "key": "raw_platinum",
+   "id": 5000,
+   "name": "Сырая платина",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_platinum.bbmodel",
+   "desc": "Плавится в платиновый слиток (этап 5в)."
+  },
+  {
+   "key": "raw_silver",
+   "id": 5001,
+   "name": "Сырое серебро",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_silver.bbmodel",
+   "desc": "Плавится в серебряный слиток (этап 5в)."
+  },
+  {
+   "key": "raw_space_iron",
+   "id": 5002,
+   "name": "Сырое космическое железо",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_space_iron.bbmodel",
+   "desc": "Плавится в железный слиток (этап 5в)."
+  },
+  {
+   "key": "raw_uranium",
+   "id": 5003,
+   "name": "Сырой уран",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_uranium.bbmodel",
+   "desc": "Радиоактивная руда. Плавится в этап 5в."
+  },
+  {
+   "key": "space_coal",
+   "id": 5004,
+   "name": "Космический уголь",
+   "kind": "material",
+   "stack": 64,
+   "model": "space_coal.bbmodel",
+   "desc": "Топливо и сырьё для сплавов."
+  },
+  {
+   "key": "raw_brass",
+   "id": 5005,
+   "name": "Сырая латунь",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_brass.bbmodel",
+   "desc": "Плавится в латунный слиток (этап 5в)."
+  },
+  {
+   "key": "raw_copper",
+   "id": 5006,
+   "name": "Сырая медь",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_copper.bbmodel",
+   "desc": "Плавится в медный слиток (этап 5в)."
+  },
+  {
+   "key": "raw_gold",
+   "id": 5007,
+   "name": "Сырое золото",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_gold.bbmodel",
+   "desc": "Плавится в золотой слиток (этап 5в)."
+  },
+  {
+   "key": "raw_tungsten",
+   "id": 5008,
+   "name": "Сырой вольфрам",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_tungsten.bbmodel",
+   "desc": "Плавится в вольфрамовый слиток (этап 5в)."
+  },
+  {
+   "key": "raw_cobalt",
+   "id": 5009,
+   "name": "Сырой кобальт",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_cobalt.bbmodel",
+   "desc": "Плавится в кобальтовый слиток (этап 5в)."
+  },
+  {
+   "key": "flint_chunk",
+   "id": 5010,
+   "name": "Кремнёвый обломок",
+   "kind": "material",
+   "stack": 64,
+   "model": "flint_chunk.bbmodel",
+   "desc": "Кремний для электроники."
+  },
+  {
+   "key": "raw_titanium",
+   "id": 5011,
+   "name": "Сырой титан",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_titanium.bbmodel",
+   "desc": "Плавится в титановый слиток (этап 5в)."
+  },
+  {
+   "key": "solar_quartz",
+   "id": 5012,
+   "name": "Солнечный кварц",
+   "kind": "material",
+   "stack": 64,
+   "model": "solar_quartz.bbmodel",
+   "desc": "Светящийся кристалл пустынных планет."
+  },
+  {
+   "key": "cryo_ice",
+   "id": 5013,
+   "name": "Криолёд",
+   "kind": "material",
+   "stack": 64,
+   "model": "cryo_ice.bbmodel",
+   "desc": "Вечно холодный лёд."
+  },
+  {
+   "key": "obsidian_shale",
+   "id": 5014,
+   "name": "Обсидиановый сланец",
+   "kind": "material",
+   "stack": 64,
+   "model": "obsidian_shale.bbmodel",
+   "desc": "Хрупкий вулканический сланец."
+  },
+  {
+   "key": "plasma_crystal",
+   "id": 5015,
+   "name": "Плазменный кристалл",
+   "kind": "material",
+   "stack": 64,
+   "model": "plasma_crystal.bbmodel",
+   "desc": "Нестабильный кристалл, заряженный энергией."
+  },
+  {
+   "key": "raw_rare_earth",
+   "id": 5016,
+   "name": "Сырая редкоземельная руда",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_rare_earth.bbmodel",
+   "desc": "Плавится в этап 5в."
+  },
+  {
+   "key": "raw_nickel",
+   "id": 5017,
+   "name": "Сырой никель",
+   "kind": "material",
+   "stack": 64,
+   "model": "raw_nickel.bbmodel",
+   "desc": "Плавится в никелевый слиток (этап 5в)."
+  },
+  {
+   "key": "tech_scrap",
+   "id": 5018,
+   "name": "Лом техники",
+   "kind": "material",
+   "stack": 64,
+   "model": "tech_scrap.bbmodel",
+   "desc": "Обломки старых машин ИИ."
+  },
+  {
+   "key": "nanochip",
+   "id": 5019,
+   "name": "Наночип",
+   "kind": "material",
+   "stack": 64,
+   "model": "nanochip.bbmodel",
+   "desc": "Микросхема из узла наночипов."
+  },
+  {
+   "key": "ai_core",
+   "id": 5020,
+   "name": "Ядро ИИ",
+   "kind": "material",
+   "stack": 64,
+   "model": "ai_core.bbmodel",
+   "desc": "Редкий вычислительный модуль ИИ."
+  },
+  {
+   "key": "ai_plating",
+   "id": 5021,
+   "name": "Обшивка ИИ",
+   "kind": "material",
+   "stack": 64,
+   "model": "ai_plating.bbmodel",
+   "desc": "Лёгкая броня машин ИИ."
+  },
+  {
+   "key": "ai_conduit",
+   "id": 5022,
+   "name": "Кабель ИИ",
+   "kind": "material",
+   "stack": 64,
+   "model": "ai_conduit.bbmodel",
+   "desc": "Кабель с энергетической жилой."
+  },
+  {
+   "key": "biomass",
+   "id": 5023,
+   "name": "Биомасса",
+   "kind": "material",
+   "stack": 64,
+   "model": "biomass.bbmodel",
+   "desc": "Органическое сырьё."
+  },
+  {
+   "key": "healing_herb",
+   "id": 5024,
+   "name": "Лечебная трава",
+   "kind": "material",
+   "stack": 64,
+   "model": "healing_herb.bbmodel",
+   "desc": "Целебная трава планет."
+  },
+  {
+   "key": "toxic_mushroom",
+   "id": 5025,
+   "name": "Ядовитый гриб",
+   "kind": "material",
+   "stack": 64,
+   "model": "toxic_mushroom.bbmodel",
+   "desc": "Ядовит. Нужен для зелий."
+  },
+  {
+   "key": "laser_drill",
+   "id": 5100,
+   "name": "Лазерный бур",
+   "kind": "tool",
+   "tool": "drill",
+   "durability": 1200,
+   "speed": 14.0,
+   "stack": 1,
+   "model": "laser_drill.bbmodel",
+   "desc": "Быстро добывает камень и руды. Редкость задаёт свойства."
+  },
+  {
+   "key": "hammer_pick",
+   "id": 5101,
+   "name": "Кирка-молот",
+   "kind": "tool",
+   "tool": "hammer",
+   "durability": 1800,
+   "speed": 7.0,
+   "stack": 1,
+   "model": "hammer_pick.bbmodel",
+   "desc": "Ломает область 3×3. Медленнее бура."
+  }
+ ],
+ "ores": {
+  "206": "raw_platinum",
+  "207": "raw_silver",
+  "208": "raw_space_iron",
+  "209": "raw_uranium",
+  "210": "space_coal",
+  "211": "raw_brass",
+  "212": "raw_copper",
+  "213": "raw_gold",
+  "214": "raw_tungsten",
+  "215": "raw_cobalt",
+  "216": "flint_chunk",
+  "1028": "raw_titanium",
+  "1029": "solar_quartz",
+  "1030": "cryo_ice",
+  "1031": "obsidian_shale",
+  "1032": "plasma_crystal",
+  "1033": "raw_rare_earth",
+  "1034": "raw_nickel",
+  "1035": "tech_scrap",
+  "1036": "nanochip",
+  "1037": "ai_core",
+  "1038": "ai_plating",
+  "1039": "ai_conduit",
+  "1040": "biomass",
+  "1041": "healing_herb",
+  "1042": "toxic_mushroom"
+ }
+}

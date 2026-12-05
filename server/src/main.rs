@@ -6,10 +6,13 @@
 //!   MC189_MOTD  — описание в списке серверов
 
 mod accounts;
+mod bbmesh;
 mod blocks;
 mod build;
 mod drops;
 mod inventory;
+mod items;
+mod mining;
 mod edit;
 mod modules;
 mod navpoints;
@@ -80,6 +83,8 @@ struct Player {
     /// мир построек: куда вернуться и с чем; свой креативный инвентарь (build.rs)
     back: Option<accounts::Back>,
     build_inv: Option<inventory::Inv>,
+    /// клиент принимает свои предметы (прислал MC189|ItemsHave) — ему же /item reload
+    items: bool,
     tx: UnboundedSender<Out>,
 }
 
@@ -354,9 +359,30 @@ async fn main() -> Result<()> {
         space::preview(std::path::Path::new(&dir))?;
         return Ok(());
     }
+    // пакет MC189|Items в файл (zlib, ровно как уходит клиенту) — для проверки загрузчика:
+    // --items-bundle <файл>, затем MC189_ITEMS_BUNDLE=<файл> MC189-Launcher.jar --prepare-only --verify --no-optifine
+    if let Some(i) = std::env::args().position(|a| a == "--items-bundle") {
+        let file = std::env::args().nth(i + 1).unwrap_or_else(|| "items-bundle.bin".into());
+        let reg = items::get();
+        for e in &reg.errors {
+            eprintln!("items: {e}");
+        }
+        std::fs::write(&file, &reg.bundle)?;
+        println!("{file}: предметов {}, ошибок {}, {} байт zlib, хэш {}", reg.defs.len(), reg.errors.len(), reg.bundle.len(), reg.hash_hex());
+        return Ok(());
+    }
     // панель (Pterodactyl) даёт порт в SERVER_PORT
     let addr = std::env::var("MC189_ADDR").unwrap_or_else(|_| format!("0.0.0.0:{}", std::env::var("SERVER_PORT").unwrap_or_else(|_| "25565".into())));
     let started = std::time::Instant::now();
+    // свои предметы (docs/ITEMS-V1.md): реестр, размер стопки для инвентаря
+    let _ = inventory::CUSTOM_STACK.set(items::stack_of);
+    {
+        let reg = items::get();
+        println!("свои предметы: {} (пакет {} байт, хэш {})", reg.defs.len(), reg.bundle.len(), &reg.hash_hex()[..12]);
+        for e in &reg.errors {
+            println!("  предметы: {e}");
+        }
+    }
     let dir = std::env::var("MC189_WORLD").unwrap_or_else(|_| "world".into());
     let motd = std::env::var("MC189_MOTD").unwrap_or_else(|_| "§bСервер 1.8.9 на Rust".into());
     let sh = Arc::new(Shared {
@@ -929,6 +955,7 @@ impl Conn {
             skills: prof.as_ref().map_or_else(skills::Data::default, |p| skills::Data::new(p.skills.clone(), p.visited.clone())),
             back: prof.as_ref().and_then(|p| p.back.clone()),
             build_inv: prof.as_ref().and_then(|p| p.build_inv.clone()),
+            items: false,
             tx: self.tx.clone(),
         };
         // здоровье — не больше максимума по выносливости
@@ -998,6 +1025,19 @@ impl Conn {
         self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
         self.msg("§7Команды: /help");
         modules::join(self.eid);
+        // свои предметы (5000+, docs/ITEMS-V1.md): старый лаунчер их не знает — игра у него упала бы на таком слоте.
+        // Новый клиент присылает MC189|ItemsHave сразу после входа; кто не прислал за 20 с — просим обновить лаунчер.
+        if !is_test_bot(&name) {
+            let (sh, eid, tx) = (self.sh.clone(), self.eid, self.tx.clone());
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                let old = sh.players.lock().unwrap().get(&eid).is_some_and(|p| !p.items);
+                if old {
+                    kick(&tx, "§eОбнови лаунчер: на сервере появились свои предметы.
+§7Скачай новую версию лаунчера и зайди снова.");
+                }
+            });
+        }
         self.ship_sync(None);
         // корабли v2: стартовый корабль (не тест-ботам) и метки навигации
         if !test && self.sh.ship_starter(&name, self.wid).is_some() {
@@ -1530,7 +1570,7 @@ impl Conn {
     }
 
     /// Установка блока / правый клик (0x08). item — что в руке (в выживании — по серверу).
-    fn on_place(&mut self, r: &mut Reader, x: i32, y: i32, z: i32, face: u8, item: Option<(i16, u8, i16)>) -> Result<()> {
+    fn on_place(&mut self, r: &mut Reader, x: i32, y: i32, z: i32, face: u8, item: Option<inventory::Item>) -> Result<()> {
         if item.is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
             self.wand_click(false, x, y, z);
             self.resync_block(x, y, z);
@@ -1588,8 +1628,8 @@ impl Conn {
         // точка клика внутри клетки (0..15 → 0..1)
         let _hx = r.u8().unwrap_or(8);
         let hy = r.u8().unwrap_or(8) as f32 / 16.0;
-        let own = item.and_then(|(id, _, _)| blocks::get(id as u16));
-        let placeable = matches!(item, Some((id, _, _)) if (1..256).contains(&id)) || own.is_some();
+        let own = item.and_then(|(id, _, _, _)| blocks::get(id as u16));
+        let placeable = matches!(item, Some((id, _, _, _)) if (1..256).contains(&id)) || own.is_some();
         let (clicked, target) = {
             let w = self.sh.worlds[self.wid].lock().unwrap();
             (w.get(x, y, z), w.get(tx, ty, tz) >> 4)
@@ -1598,7 +1638,7 @@ impl Conn {
         let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
         // дверь: клик по верху блока кладёт обе половинки сразу (как ItemDoor игры); по другим граням не кладётся
         if own.is_some_and(|d| d.kind == blocks::Kind::Door) {
-            let (id, _, _) = item.unwrap();
+            let (id, _, _, _) = item.unwrap();
             let ok = face == 1 && self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
                 let w = self.sh.worlds[self.wid].lock().unwrap();
                 let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
@@ -1627,7 +1667,7 @@ impl Conn {
         }
         // двухэтажное растение: обе половинки сразу, клик по любой грани (нужны две свободные клетки)
         if own.is_some_and(|d| d.kind == blocks::Kind::Tall) {
-            let (id, _, _) = item.unwrap();
+            let (id, _, _, _) = item.unwrap();
             let ok = self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
                 let w = self.sh.worlds[self.wid].lock().unwrap();
                 let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
@@ -1647,13 +1687,13 @@ impl Conn {
         }
         // полублок на такую же половинку — двойной (кликнули по верху нижней или по низу верхней)
         let joins = own.is_some_and(|d| d.kind == blocks::Kind::Slab)
-            && item.is_some_and(|(id, _, _)| clicked >> 4 == id as u16)
+            && item.is_some_and(|(id, _, _, _)| clicked >> 4 == id as u16)
             && ((face == 1 && clicked & 15 == 0) || (face == 0 && clicked & 15 == 1));
         if joins && self.gamemode < 2 {
             self.place_counted(x, y, z, block(clicked >> 4, 2));
             self.resync_block(tx, ty, tz); // клиент уже нарисовал половинку рядом
         } else if placeable && replaceable && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty) {
-            let (id, _, dmg) = item.unwrap();
+            let (id, _, dmg, _) = item.unwrap();
             let meta = match own {
                 Some(d) => blocks::place_meta(d.kind, face, hy, yaw),
                 None => (dmg & 15) as u16,
@@ -1768,6 +1808,7 @@ impl Conn {
             "point" => Some("navpoint"),
             "op" | "deop" | "ops" => Some("op"),
             "group" | "perm" => Some("group"),
+            "item" | "items" => items::item_perm(&args[1..]),
             _ => None,
         };
         if let Some(p) = need {
@@ -1783,6 +1824,7 @@ impl Conn {
             "nav" => self.nav_command(&args[1..]),
             "hangar" => self.ui_open("hangar"),
             "skills" => self.skills_command(&args[1..]),
+            "item" | "items" => self.item_command(&args[1..]),
             "point" => self.point_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
@@ -1804,8 +1846,8 @@ impl Conn {
                 }
             }
             "help" => {
-                let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]", "/item list|info"];
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -1980,6 +2022,7 @@ impl Conn {
             0x07 => {
                 let status = r.i8()?;
                 let (x, y, z) = r.position()?;
+                let face = r.i8().unwrap_or(1);
                 let y = y + self.client_wy;
                 // топорик редактора: ЛКМ — точка 1, блок не ломаем
                 if status == 3 || status == 4 {
@@ -2031,8 +2074,10 @@ impl Conn {
                         let placed = self.sh.placed.lock().unwrap().is_placed(self.wid, x, y, z);
                         self.set_block(x, y, z, AIR);
                         if self.survival() && old != AIR && self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) == AIR {
-                            self.block_drops(x, y, z, old);
-                            self.skills_on_break(x, y, z, old, placed); // опыт навыков и двойная добыча
+                            self.mined(x, y, z, old, placed); // добыча, опыт навыков, двойная добыча (mining.rs)
+                            if !instant_break(old) {
+                                self.tool_after_break(x, y, z, old, face); // прочность, кирка-молот 3×3
+                            }
                         }
                         if let Some(oy) = other {
                             let w = self.sh.worlds[self.wid].lock().unwrap().get(x, oy, z);
@@ -2147,6 +2192,7 @@ impl Conn {
                     "MC189|Skin" => self.on_skin(r.rest()),
                     "MC189|ShipC" => self.on_ship_packet(r.rest())?,
                     "MC189|UiC" => self.on_ui_packet(r.rest())?,
+                    "MC189|ItemsHave" => self.on_items_have(r.rest()),
                     "MC189|Ack" => {
                         let w = r.i32()?;
                         if self.pending_y.is_none() {

@@ -15,6 +15,7 @@ path = "src/bot.rs"
 tokio = { version = "=1.43.0", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal", "io-std"] }
 flate2 = "1"
 serde_json = "1"
+serde = "1" # порядок граней в .bbmodel (bbmesh.rs) — уже есть в Cargo.lock через serde_json
 md5 = "0.7"
 anyhow = "1"
 libloading = "0.8"

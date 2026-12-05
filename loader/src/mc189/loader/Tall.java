@@ -196,8 +196,11 @@ public final class Tall {
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 byte[] skin = Skins.mine();
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
+                Items.hello(handler); // свои предметы: хэш пакета из кэша (docs/ITEMS-V1.md §7)
             } else if (ch.equals("MC189|Ship")) {
                 Ships.onPayload(d);
+            } else if (ch.equals("MC189|Items") || ch.equals("MC189|ItemsP")) {
+                Items.onPayload(ch, d);
             } else if (ch.equals("MC189|Ui")) {
                 Screens.onPayload(d);
             } else if (ch.equals("MC189|Skin")) {

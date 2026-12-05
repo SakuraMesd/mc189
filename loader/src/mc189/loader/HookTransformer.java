@@ -48,12 +48,13 @@ public class HookTransformer implements IClassTransformer {
         boolean clouds = "anm".equals(transformedName);
         boolean skins = "bdc".equals(transformedName);
         boolean bakery = "bot".equals(transformedName);
+        boolean renderItem = "bjh".equals(transformedName);
         boolean font = "avn".equals(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !font && !shipCls && !resizable) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -65,6 +66,8 @@ public class HookTransformer implements IClassTransformer {
             if (clouds) changed |= patchClouds(cn);
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
+            if (renderItem) changed |= patchItemOverlay(cn);
+            if (mc) changed |= patchRefresh(cn);
             if (font) changed |= patchFont(cn);
             if (shipCls) changed |= patchShips(cn);
             if (mc) changed |= patchShipClicks(cn);
@@ -188,7 +191,40 @@ public class HookTransformer implements IClassTransformer {
         return changed;
     }
 
-    static volatile boolean injectedBakery;
+    static volatile boolean injectedBakery, injectedItemOverlay, injectedRefresh;
+
+    /** RenderItem.renderItemOverlayIntoGUI(FontRenderer, ItemStack, x, y, String): перед return — Mc189Item.overlay(stack, x, y). */
+    private boolean patchItemOverlay(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lavn;Lzx;IILjava/lang/String;)V")) continue;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() != Opcodes.RETURN) continue;
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 2));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 3));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 4));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Item", "overlay", "(Lzx;II)V", false));
+                m.instructions.insertBefore(in, l);
+                injectedItemOverlay = changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /** Minecraft.refreshResources e()V: в начало — Items.beforeRefresh(this) (пак предметов, кэш до первой загрузки). */
+    private boolean patchRefresh(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("e") || !m.desc.equals("()V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            InsnList l = new InsnList();
+            l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Items", "beforeRefresh", "(Ljava/lang/Object;)V", false));
+            m.instructions.insert(l);
+            injectedRefresh = true;
+            return true;
+        }
+        return false;
+    }
     static volatile int injectedFont;
 
     /**

@@ -233,6 +233,7 @@ public final class Blocks {
         } catch (Throwable t) {
             System.err.println("[blocks] предметы: " + t);
         }
+        Items.registerItems(); // пул своих предметов 5000..5999
     }
 
     /** Вшито в конец RenderItem.registerItems: модели предметов-блоков в руке и в инвентаре. */
@@ -251,6 +252,7 @@ public final class Blocks {
         } catch (Throwable t) {
             System.err.println("[blocks] модели предметов: " + t);
         }
+        Items.registerModels(renderItem);
     }
 
     /** Вшито в конец Locale.loadLocaleDataFiles: названия блоков. */

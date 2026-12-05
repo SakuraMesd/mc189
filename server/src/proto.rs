@@ -83,7 +83,11 @@ impl<'a> Reader<'a> {
     pub fn position(&mut self) -> Result<(i32, i32, i32)> {
         Ok(unpack_pos(self.i64()?))
     }
-    fn skip_nbt_payload(&mut self, ty: u8) -> Result<()> {
+    /// Пропустить значение NBT типа ty; depth — вложенность (защита от переполнения стека и «пустых» гигантских списков).
+    fn skip_nbt_payload(&mut self, ty: u8, depth: u32) -> Result<()> {
+        if depth > 64 {
+            bail!("NBT слишком глубокий");
+        }
         match ty {
             0 => {}
             1 => {
@@ -109,8 +113,12 @@ impl<'a> Reader<'a> {
             9 => {
                 let inner = self.u8()?;
                 let n = self.i32()?.max(0);
+                // каждый элемент — хотя бы байт; список END с элементами — мусор (иначе миллиарды пустых итераций)
+                if (inner == 0 && n > 0) || n as usize > self.remaining() {
+                    bail!("NBT: неверный список");
+                }
                 for _ in 0..n {
-                    self.skip_nbt_payload(inner)?;
+                    self.skip_nbt_payload(inner, depth + 1)?;
                 }
             }
             10 => {
@@ -121,7 +129,7 @@ impl<'a> Reader<'a> {
                     }
                     let n = self.u16()? as usize;
                     self.bytes(n)?;
-                    self.skip_nbt_payload(t)?;
+                    self.skip_nbt_payload(t, depth + 1)?;
                 }
             }
             11 => {
@@ -135,8 +143,9 @@ impl<'a> Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    /// Слот предмета: (id, количество, урон). NBT (тип, имя, содержимое) пропускаем.
-    pub fn slot(&mut self) -> Result<Option<(i16, u8, i16)>> {
+    /// Слот предмета: (id, количество, урон, x). Из NBT берётся только mc189.x (свои предметы 5000..5999,
+    /// docs/ITEMS-V1.md §4) — остальное пропускаем.
+    pub fn slot(&mut self) -> Result<Option<(i16, u8, i16, u64)>> {
         let id = self.i16()?;
         if id < 0 {
             return Ok(None);
@@ -144,12 +153,47 @@ impl<'a> Reader<'a> {
         let count = self.u8()?;
         let damage = self.i16()?;
         let tag = self.u8()?;
+        let mut x = 0u64;
         if tag != 0 {
             let n = self.u16()? as usize;
             self.bytes(n)?;
-            self.skip_nbt_payload(tag)?;
+            if tag == 10 {
+                if let Some(v) = self.nbt_mc189_x(0, false)? {
+                    x = v as u64;
+                }
+            } else {
+                self.skip_nbt_payload(tag, 0)?;
+            }
         }
-        Ok(Some((id, count, damage)))
+        if !(5000..=5999).contains(&id) {
+            x = 0;
+        }
+        Ok(Some((id, count, damage, x)))
+    }
+
+    /// Содержимое составного тега: ищет long "x" внутри "mc189" (на верхнем уровне), остальное пропускает.
+    fn nbt_mc189_x(&mut self, level: u32, in_mc189: bool) -> Result<Option<i64>> {
+        if level > 32 {
+            bail!("NBT слишком глубокий");
+        }
+        let mut found = None;
+        loop {
+            let t = self.u8()?;
+            if t == 0 {
+                break;
+            }
+            let n = self.u16()? as usize;
+            let name = self.bytes(n)?;
+            if in_mc189 && t == 4 && name == b"x" {
+                found = Some(self.i64()?);
+            } else if t == 10 {
+                let r = self.nbt_mc189_x(level + 1, level == 0 && name == b"mc189")?;
+                found = found.or(r);
+            } else {
+                self.skip_nbt_payload(t, level + 1)?;
+            }
+        }
+        Ok(found)
     }
 }
 

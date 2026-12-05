@@ -4,7 +4,6 @@
 use crate::drops::{self, Drop};
 use crate::inventory::{self, Inv, Item, HOTBAR};
 use crate::proto::Buf;
-use crate::world::BlockState;
 use crate::{send, Conn, Player, Shared};
 use std::time::{Duration, Instant};
 
@@ -12,10 +11,12 @@ pub const MAX_HEALTH: f32 = 20.0;
 /// Восстановление: +1 (полсердца) раз в 4 с.
 const REGEN_EVERY: Duration = Duration::from_secs(4);
 
+/// Слот предмета; у своих предметов (5000..5999) — NBT с именем, описанием и mc189 (items.rs).
 pub fn write_slot(b: &mut Buf, it: Option<Item>) {
     match it {
-        Some((id, n, d)) if id > 0 && n > 0 => {
-            b.i16(id).u8(n).i16(d).u8(0);
+        Some(it) if it.0 > 0 && it.1 > 0 => {
+            b.i16(it.0).u8(it.1).i16(it.2);
+            crate::items::write_tag(b, it);
         }
         _ => {
             b.i16(-1);
@@ -210,6 +211,11 @@ impl Conn {
             self.inv_changed(); // в выживании так нельзя — вернуть как было
             return;
         }
+        // x (редкость, свойства) — только у своих инструментов; у материалов и прочего — 0, иначе не сложатся в стопку
+        let item = item.map(|i| {
+            let tool = crate::items::get().def(i.0).is_some_and(|d| d.tool.is_some());
+            if tool { i } else { (i.0, i.1, i.2, 0) }
+        });
         if slot == -1 {
             if let Some(it) = item {
                 self.throw_items(vec![it]);
@@ -229,9 +235,9 @@ impl Conn {
         self.inv_changed();
     }
 
-    /// Блок сломан в выживании — выпадает добыча.
-    pub fn block_drops(&self, x: i32, y: i32, z: i32, old: BlockState) {
-        for it in drops::drops(old) {
+    /// Добыча из блока (x, y, z) — на землю.
+    pub fn spawn_block_drops(&self, x: i32, y: i32, z: i32, items: Vec<Item>) {
+        for it in items {
             let v = ((rnd() - 0.5) * 0.2, 0.2, (rnd() - 0.5) * 0.2);
             self.sh.spawn_drop(self.wid, (x as f64 + 0.5, y as f64 + 0.25, z as f64 + 0.5), v, it, None);
         }

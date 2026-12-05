@@ -285,7 +285,7 @@ impl Conn {
                 let mut item = crate::proto::Buf::default();
                 item.i16(WAND).u8(1).i16(0).u8(0);
                 self.send(crate::proto::Buf::packet(0x2F).i8(0).i16(slot).bytes(&item.0).take());
-                self.inv.s[crate::inventory::HOTBAR + self.held] = Some((WAND, 1, 0));
+                self.inv.s[crate::inventory::HOTBAR + self.held] = Some((WAND, 1, 0, 0));
                 self.inv_changed();
                 self.msg("§dТопорик: ЛКМ по блоку — точка 1, ПКМ — точка 2");
             }

@@ -6,8 +6,12 @@
 //! предметы (0x10) — их сервер просто записывает.
 use serde_json::{json, Value};
 
-/// (id, количество, урон/вариант)
-pub type Item = (i16, u8, i16);
+/// (id, количество, урон/вариант, x). x == 0 — обычный предмет; у своих предметов с редкостью (5000..5999) —
+/// упакованные редкость и свойства (items.rs, docs/ITEMS-V1.md §1, §3), урон — потраченная прочность.
+pub type Item = (i16, u8, i16, u64);
+
+/// Размер стопки своих предметов (5000..5999) из реестра — ставит сервер при запуске (у бота нет: 64).
+pub static CUSTOM_STACK: std::sync::OnceLock<fn(i16) -> Option<u8>> = std::sync::OnceLock::new();
 
 pub const SLOTS: usize = 45;
 pub const HOTBAR: usize = 36;
@@ -19,13 +23,15 @@ pub fn max_stack(id: i16) -> u8 {
         _ if is_equipment(id) => 1,
         326 | 327 | 335 | 282 | 355 | 358 | 373 | 386 | 387 | 403 | 329 | 342 | 343 | 333 | 407 | 408 | 417..=419 => 1,
         2256..=2267 => 1,
+        5100..=5199 => 1, // свои инструменты
+        5000..=5999 => CUSTOM_STACK.get().and_then(|f| f(id)).unwrap_or(64).clamp(1, 64),
         _ => 64,
     }
 }
 
 /// Снаряжение (инструменты, оружие, броня) — при смерти остаётся у игрока; остальное — добыча, выпадает.
 pub fn is_equipment(id: i16) -> bool {
-    matches!(id, 256..=259 | 261 | 267..=279 | 283..=286 | 290..=294 | 298..=317 | 346 | 359 | 398)
+    matches!(id, 256..=259 | 261 | 267..=279 | 283..=286 | 290..=294 | 298..=317 | 346 | 359 | 398 | 5100..=5199)
 }
 
 /// В какую ячейку брони (5..8) можно надеть предмет.
@@ -37,8 +43,9 @@ pub fn armor_slot(id: i16) -> Option<usize> {
     }
 }
 
-fn same(a: Item, b: Item) -> bool {
-    a.0 == b.0 && a.2 == b.2
+/// Складываются только при равных id, урона и x.
+pub fn same(a: Item, b: Item) -> bool {
+    a.0 == b.0 && a.2 == b.2 && a.3 == b.3
 }
 
 fn fits(slot: usize, it: Item) -> bool {
@@ -87,8 +94,8 @@ impl Inv {
     pub fn take(&mut self, slot: usize, n: u8) -> Option<Item> {
         let it = self.s[slot]?;
         let k = n.min(it.1);
-        self.s[slot] = if it.1 > k { Some((it.0, it.1 - k, it.2)) } else { None };
-        Some((it.0, k, it.2))
+        self.s[slot] = if it.1 > k { Some((it.0, it.1 - k, it.2, it.3)) } else { None };
+        Some((it.0, k, it.2, it.3))
     }
 
     /// Положить в рюкзак/хотбар (сначала в такие же стопки, потом в пустые; хотбар первым, как у игры).
@@ -108,7 +115,7 @@ impl Inv {
             if let Some(s) = self.s[i] {
                 if same(s, it) && s.1 < max {
                     let k = left.min(max - s.1);
-                    self.s[i] = Some((s.0, s.1 + k, s.2));
+                    self.s[i] = Some((s.0, s.1 + k, s.2, s.3));
                     left -= k;
                 }
             }
@@ -119,7 +126,7 @@ impl Inv {
             }
             if self.s[i].is_none() && fits(i, it) {
                 let k = left.min(limit(i, it.0));
-                self.s[i] = Some((it.0, k, it.2));
+                self.s[i] = Some((it.0, k, it.2, it.3));
                 left -= k;
             }
         }
@@ -142,8 +149,8 @@ impl Inv {
                     // клик мимо окна: выбросить с курсора всё (левой) или одну (правой)
                     if let Some(c) = self.cursor {
                         let k = if button == 1 { 1 } else { c.1 };
-                        out.dropped.push((c.0, k, c.2));
-                        self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2)) } else { None };
+                        out.dropped.push((c.0, k, c.2, c.3));
+                        self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2, c.3)) } else { None };
                     }
                     return Ok(out);
                 };
@@ -161,15 +168,15 @@ impl Inv {
                             return Ok(out);
                         }
                         let k = if button == 1 { 1 } else { c.1.min(limit(i, c.0)) };
-                        self.s[i] = Some((c.0, k, c.2));
-                        self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2)) } else { None };
+                        self.s[i] = Some((c.0, k, c.2, c.3));
+                        self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2, c.3)) } else { None };
                     }
                     (Some(c), Some(s)) => {
                         if same(c, s) {
                             let room = limit(i, s.0).saturating_sub(s.1);
                             let k = if button == 1 { 1.min(room).min(c.1) } else { room.min(c.1) };
-                            self.s[i] = Some((s.0, s.1 + k, s.2));
-                            self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2)) } else { None };
+                            self.s[i] = Some((s.0, s.1 + k, s.2, s.3));
+                            self.cursor = if c.1 > k { Some((c.0, c.1 - k, c.2, c.3)) } else { None };
                         } else if fits(i, c) && c.1 <= limit(i, c.0) {
                             self.s[i] = Some(c);
                             self.cursor = Some(s);
@@ -190,7 +197,7 @@ impl Inv {
                 if (9..SLOTS).contains(&i) {
                     if let Some(a) = armor_slot(it.0) {
                         if self.s[a].is_none() {
-                            self.s[a] = Some((it.0, 1, it.2));
+                            self.s[a] = Some((it.0, 1, it.2, it.3));
                             rest.1 -= 1;
                         }
                     }
@@ -205,7 +212,7 @@ impl Inv {
                     };
                     let left = self.add_into(rest, &order);
                     if left > 0 {
-                        self.s[i] = Some((it.0, left, it.2));
+                        self.s[i] = Some((it.0, left, it.2, it.3));
                     }
                 }
             }
@@ -262,11 +269,11 @@ impl Inv {
                             let have = self.s[i].map_or(0, |s| s.1);
                             let k = per.min(left).min(limit(i, c.0).saturating_sub(have));
                             if k > 0 {
-                                self.s[i] = Some((c.0, have + k, c.2));
+                                self.s[i] = Some((c.0, have + k, c.2, c.3));
                                 left -= k;
                             }
                         }
-                        self.cursor = if left > 0 { Some((c.0, left, c.2)) } else { None };
+                        self.cursor = if left > 0 { Some((c.0, left, c.2, c.3)) } else { None };
                     }
                     _ => return Err("неизвестная кнопка растягивания"),
                 }
@@ -288,7 +295,7 @@ impl Inv {
                         }
                     }
                 }
-                self.cursor = Some((c.0, have, c.2));
+                self.cursor = Some((c.0, have, c.2, c.3));
             }
             _ => return Err("неизвестный режим клика"),
         }
@@ -308,7 +315,7 @@ impl Inv {
         for it in back {
             let left = self.add(it);
             if left > 0 {
-                dropped.push((it.0, left, it.2));
+                dropped.push((it.0, left, it.2, it.3));
             }
         }
         dropped
@@ -336,7 +343,7 @@ impl Inv {
             .s
             .iter()
             .enumerate()
-            .filter_map(|(i, s)| s.map(|(id, n, d)| json!([i, id, n, d])))
+            .filter_map(|(i, s)| s.map(|(id, n, d, x)| if x == 0 { json!([i, id, n, d]) } else { json!([i, id, n, d, x.to_string()]) }))
             .collect();
         Value::Array(v)
     }
@@ -345,8 +352,10 @@ impl Inv {
         let mut inv = Inv::default();
         for e in v.as_array().into_iter().flatten() {
             let (Some(i), Some(id), Some(n), Some(d)) = (e[0].as_u64(), e[1].as_i64(), e[2].as_u64(), e[3].as_i64()) else { continue };
+            // x — строкой (u64 в десятичном виде, JSON не теряет точность); нет поля — 0 (старые профили)
+            let x = e.get(4).and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v.as_u64())).unwrap_or(0);
             if (i as usize) < SLOTS && id > 0 && n > 0 {
-                inv.s[i as usize] = Some((id as i16, n.min(64) as u8, d as i16));
+                inv.s[i as usize] = Some((id as i16, n.min(64) as u8, d as i16, x));
             }
         }
         inv
@@ -357,17 +366,17 @@ impl Inv {
 mod tests {
     use super::*;
 
-    const STONE: Item = (1, 64, 0);
+    const STONE: Item = (1, 64, 0, 0);
 
     #[test]
     fn add_stacks_hotbar_first() {
         let mut v = Inv::default();
-        assert_eq!(v.add((4, 70, 0)), 0);
-        assert_eq!(v.s[36], Some((4, 64, 0)));
-        assert_eq!(v.s[37], Some((4, 6, 0)));
-        assert_eq!(v.add((4, 10, 0)), 0);
-        assert_eq!(v.s[37], Some((4, 16, 0)));
-        assert_eq!(v.add((276, 3, 0)), 0); // мечи по одному
+        assert_eq!(v.add((4, 70, 0, 0)), 0);
+        assert_eq!(v.s[36], Some((4, 64, 0, 0)));
+        assert_eq!(v.s[37], Some((4, 6, 0, 0)));
+        assert_eq!(v.add((4, 10, 0, 0)), 0);
+        assert_eq!(v.s[37], Some((4, 16, 0, 0)));
+        assert_eq!(v.add((276, 3, 0, 0)), 0); // мечи по одному
         assert_eq!(v.s[38..41].iter().filter(|s| s.is_some()).count(), 3);
     }
 
@@ -376,35 +385,35 @@ mod tests {
         let mut v = Inv::default();
         v.s[36] = Some(STONE);
         v.click(36, 1, 0).unwrap(); // правой — половина
-        assert_eq!(v.cursor, Some((1, 32, 0)));
-        assert_eq!(v.s[36], Some((1, 32, 0)));
+        assert_eq!(v.cursor, Some((1, 32, 0, 0)));
+        assert_eq!(v.s[36], Some((1, 32, 0, 0)));
         v.click(9, 1, 0).unwrap(); // правой в пустую — одну
-        assert_eq!(v.s[9], Some((1, 1, 0)));
+        assert_eq!(v.s[9], Some((1, 1, 0, 0)));
         v.click(9, 0, 0).unwrap(); // левой в такую же — всё
-        assert_eq!(v.s[9], Some((1, 32, 0)));
+        assert_eq!(v.s[9], Some((1, 32, 0, 0)));
         assert_eq!(v.cursor, None);
-        v.s[10] = Some((3, 5, 0));
+        v.s[10] = Some((3, 5, 0, 0));
         v.click(9, 0, 0).unwrap();
         v.click(10, 0, 0).unwrap(); // разные — обмен
-        assert_eq!(v.s[10], Some((1, 32, 0)));
-        assert_eq!(v.cursor, Some((3, 5, 0)));
+        assert_eq!(v.s[10], Some((1, 32, 0, 0)));
+        assert_eq!(v.cursor, Some((3, 5, 0, 0)));
         let c = v.click(-999, 0, 0).unwrap(); // мимо окна — выбросить
-        assert_eq!(c.dropped, vec![(3, 5, 0)]);
+        assert_eq!(c.dropped, vec![(3, 5, 0, 0)]);
         assert_eq!(v.cursor, None);
     }
 
     #[test]
     fn armor_only_in_its_slot() {
         let mut v = Inv::default();
-        v.s[9] = Some((310, 1, 0)); // алмазный шлем
+        v.s[9] = Some((310, 1, 0, 0)); // алмазный шлем
         v.click(9, 0, 0).unwrap();
         v.click(6, 0, 0).unwrap(); // нагрудник — нельзя
         assert_eq!(v.s[6], None);
         v.click(5, 0, 0).unwrap();
-        assert_eq!(v.s[5], Some((310, 1, 0)));
-        v.s[20] = Some((311, 1, 0));
+        assert_eq!(v.s[5], Some((310, 1, 0, 0)));
+        v.s[20] = Some((311, 1, 0, 0));
         v.click(20, 0, 1).unwrap(); // Shift — сразу на себя
-        assert_eq!(v.s[6], Some((311, 1, 0)));
+        assert_eq!(v.s[6], Some((311, 1, 0, 0)));
     }
 
     #[test]
@@ -416,30 +425,58 @@ mod tests {
         v.click(9, 3, 2).unwrap(); // цифра 4
         assert_eq!(v.s[39], Some(STONE));
         let c = v.click(39, 0, 4).unwrap();
-        assert_eq!(c.dropped, vec![(1, 1, 0)]);
-        assert_eq!(v.s[39], Some((1, 63, 0)));
+        assert_eq!(c.dropped, vec![(1, 1, 0, 0)]);
+        assert_eq!(v.s[39], Some((1, 63, 0, 0)));
         v.click(39, 0, 0).unwrap(); // на курсор 63
         v.click(-999, 0, 5).unwrap();
         for s in [9, 10, 11] {
             v.click(s, 1, 5).unwrap();
         }
         v.click(-999, 2, 5).unwrap();
-        assert_eq!((v.s[9], v.s[10], v.s[11], v.cursor), (Some((1, 21, 0)), Some((1, 21, 0)), Some((1, 21, 0)), None));
+        assert_eq!((v.s[9], v.s[10], v.s[11], v.cursor), (Some((1, 21, 0, 0)), Some((1, 21, 0, 0)), Some((1, 21, 0, 0)), None));
         v.click(9, 0, 0).unwrap();
         v.click(9, 0, 6).unwrap(); // двойной — собрать
-        assert_eq!(v.cursor, Some((1, 63, 0)));
+        assert_eq!(v.cursor, Some((1, 63, 0, 0)));
     }
 
     #[test]
     fn death_keeps_equipment() {
         let mut v = Inv::default();
-        v.s[36] = Some((278, 1, 5)); // алмазная кирка
-        v.s[9] = Some((4, 30, 0));
-        v.s[6] = Some((311, 1, 0));
+        v.s[36] = Some((278, 1, 5, 0)); // алмазная кирка
+        v.s[9] = Some((4, 30, 0, 0));
+        v.s[6] = Some((311, 1, 0, 0));
         let loot = v.death_loot();
-        assert_eq!(loot, vec![(4, 30, 0)]);
+        assert_eq!(loot, vec![(4, 30, 0, 0)]);
         assert!(v.s[36].is_some() && v.s[6].is_some());
         let j = v.to_json();
         assert_eq!(Inv::from_json(&j).s, v.s);
+    }
+
+    #[test]
+    fn x_in_profile_and_stacks() {
+        // старый профиль без x — читается, x = 0
+        let old: Value = serde_json::from_str("[[36, 4, 10, 0], [9, 278, 1, 7]]").unwrap();
+        let v = Inv::from_json(&old);
+        assert_eq!(v.s[36], Some((4, 10, 0, 0)));
+        assert_eq!(v.s[9], Some((278, 1, 7, 0)));
+        // x — строкой, без потери точности
+        let mut v = Inv::default();
+        let big = (1u64 << 63) | 0x1234_5678_9ABC;
+        v.s[36] = Some((5100, 1, 3, big));
+        v.s[37] = Some((5000, 5, 0, 0));
+        let j = v.to_json();
+        assert_eq!(j[0][4], Value::String(big.to_string()));
+        assert_eq!(j[1].as_array().unwrap().len(), 4);
+        assert_eq!(Inv::from_json(&j).s, v.s);
+        // разные x не складываются
+        let mut v = Inv::default();
+        v.add((5000, 1, 0, 1));
+        v.add((5000, 1, 0, 2));
+        assert!(v.s[36].is_some() && v.s[37].is_some());
+        v.add((5000, 1, 0, 1));
+        assert_eq!(v.s[36], Some((5000, 2, 0, 1)));
+        // инструменты — по одному, остаются при смерти
+        assert_eq!(max_stack(5100), 1);
+        assert!(is_equipment(5101));
     }
 }

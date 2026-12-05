@@ -7,8 +7,8 @@ use crate::world::BlockState;
 pub fn drops(b: BlockState) -> Vec<Item> {
     let id = (b >> 4) as i16;
     let meta = (b & 15) as i16;
-    let one = |id: i16, d: i16| vec![(id, 1, d)];
-    let n = |id: i16, k: u8, d: i16| vec![(id, k, d)];
+    let one = |id: i16, d: i16| vec![(id, 1, d, 0)];
+    let n = |id: i16, k: u8, d: i16| vec![(id, k, d, 0)];
     match id {
         0 | 7 | 8..=11 | 34 | 36 | 51 | 52 | 90 | 119 | 120 | 137 | 166 | 210 | 211 => vec![], // воздух, бедрок, жидкости, огонь, порталы…
         1 => one(if meta == 0 { 4 } else { 1 }, meta),          // камень → булыжник, гранит и т.п. — сами
@@ -101,13 +101,13 @@ mod tests {
 
     #[test]
     fn vanilla_drops() {
-        assert_eq!(drops(1 << 4), vec![(4, 1, 0)]);
-        assert_eq!(drops((1 << 4) | 1), vec![(1, 1, 1)]);
-        assert_eq!(drops(2 << 4), vec![(3, 1, 0)]);
-        assert_eq!(drops((17 << 4) | 9), vec![(17, 1, 1)]);
-        assert_eq!(drops((35 << 4) | 14), vec![(35, 1, 14)]);
-        assert_eq!(drops((53 << 4) | 3), vec![(53, 1, 0)]);
+        assert_eq!(drops(1 << 4), vec![(4, 1, 0, 0)]);
+        assert_eq!(drops((1 << 4) | 1), vec![(1, 1, 1, 0)]);
+        assert_eq!(drops(2 << 4), vec![(3, 1, 0, 0)]);
+        assert_eq!(drops((17 << 4) | 9), vec![(17, 1, 1, 0)]);
+        assert_eq!(drops((35 << 4) | 14), vec![(35, 1, 14, 0)]);
+        assert_eq!(drops((53 << 4) | 3), vec![(53, 1, 0, 0)]);
         assert!(drops(18 << 4).is_empty());
-        assert_eq!(drops((43 << 4) | 3), vec![(44, 2, 3)]);
+        assert_eq!(drops((43 << 4) | 3), vec![(44, 2, 3, 0)]);
     }
 }
