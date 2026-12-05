@@ -738,8 +738,8 @@ async fn main() -> Result<()> {
     let bd = wait_payload(&mut t, &mut st, "MC189|Bodies").await?;
     let nb = u16::from_be_bytes(bd[0..2].try_into()?);
     println!("   тел (солнце + планеты): {nb}");
-    if nb != 11 {
-        bail!("ожидалось 11 тел");
+    if nb != 10 {
+        bail!("ожидалось 10 тел (солнце + 9 планет v2)");
     }
     let tm = t.wait_for(0x03, &mut st).await?;
     let mut r = Reader::new(&tm);
@@ -1250,8 +1250,8 @@ async fn main() -> Result<()> {
         let (_, md) = ship_ops(&mut w, &mut sw, &[11]).await.context("MARKS после /space")?;
         let marks = parse_marks(&md)?;
         let Some(planet0) = marks.iter().find(|m| m.0 == "planet0").cloned() else { bail!("в MARKS нет planet0") };
-        if marks.iter().filter(|m| m.3 == 1).count() != 10 || !marks.iter().any(|m| m.0 == "sun") {
-            bail!("MARKS: ждали солнце и 10 планет, пришло {:?}", marks.iter().map(|m| &m.0).collect::<Vec<_>>());
+        if marks.iter().filter(|m| m.3 == 1).count() != 9 || !marks.iter().any(|m| m.0 == "sun") {
+            bail!("MARKS: ждали солнце и 9 планет, пришло {:?}", marks.iter().map(|m| &m.0).collect::<Vec<_>>());
         }
         if !marks.iter().any(|m| m.0 == "sun" && m.4.starts_with("Звезда системы")) || !planet0.4.starts_with("Планета: ") {
             bail!("MARKS: нет описаний солнца/планеты: {:?} / {:?}", marks.iter().find(|m| m.0 == "sun").map(|m| &m.4), planet0.4);
@@ -1757,6 +1757,89 @@ async fn main() -> Result<()> {
         chat_until(&mut s, &mut ss, "навыки сброшены").await?;
         r23?;
         println!("23) навыки: опыт за естественный блок, без опыта за поставленный, уровень/спешка, здоровье 22, окно — ок; уборка сделана");
+    }
+
+    // 24. планеты v2 (docs/PLANETS-V2.md §6, BotT — оператор): /nav planet0 → цель «Гея»; /tp planet0 — на поверхность
+    //     верхней грани → столбцы приходят, блок под ногами — трава/земля. Мир не меняется — уборка не нужна.
+    {
+        drop(t); // прежнее соединение BotT (шаги 11–15) больше не нужно
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let mut t = Bot::login(&addr, "BotT").await?;
+        let mut st = Stats::default();
+        t.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x7F).take()).await?;
+        let pl = t.wait_for(0x08, &mut st).await?;
+        let mut r = Reader::new(&pl);
+        let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+        t.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+        t.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(0).take()).await?;
+        wait_payload(&mut t, &mut st, "MC189|Win").await?;
+        t.send(Buf::packet(0x01).string("/space").take()).await?;
+        wait_payload(&mut t, &mut st, "MC189|World").await?;
+        t.send(Buf::packet(0x01).string("/nav planet0").take()).await?;
+        let c = chat_until(&mut t, &mut st, "Цель").await?;
+        if !c.contains("Гея") {
+            bail!("/nav planet0: {c}");
+        }
+        println!("24) /nav planet0 → цель «Гея»");
+        t.send(Buf::packet(0x01).string("/tp planet0").take()).await?;
+        // ждём: окно (MC189|Win), позицию (0x08), затем столбец под ногами с нужной секцией
+        let (mut wy, mut pos, mut tpmsg) = (None::<i32>, None::<(f64, f64, f64)>, String::new());
+        let mut cols: std::collections::HashMap<(i32, i32), Vec<(i32, Vec<u8>)>> = std::collections::HashMap::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let under = loop {
+            if std::time::Instant::now() > deadline {
+                bail!("после /tp planet0 нет столбца под ногами (позиция {pos:?}, окно {wy:?}, столбцов {})", cols.len());
+            }
+            let p = t.recv().await?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x02 => {
+                    let m = r.string(32767)?;
+                    if m.contains("Телепорт") {
+                        tpmsg = m;
+                    }
+                }
+                0x08 if wy.is_some() => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    pos = Some((x, y + wy.unwrap() as f64, z));
+                    t.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x3F => {
+                    let ch = r.string(64)?;
+                    let d = r.rest();
+                    if ch == "MC189|Win" && !tpmsg.is_empty() {
+                        wy = Some(i32::from_be_bytes(d[0..4].try_into()?));
+                    } else if ch == "MC189|Col" || ch == "MC189|Sec" {
+                        let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+                        let Some(w) = wy else { continue };
+                        let mut at = 9;
+                        let e = cols.entry((cx, cz)).or_default();
+                        for _ in 0..d[8] {
+                            e.push((d[at] as i32 + (w >> 4), d[at + 1..at + 8193].to_vec()));
+                            at += 8193;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some((x, y, z)) = pos {
+                let (bx, by, bz) = (x.floor() as i32, y.floor() as i32 - 1, z.floor() as i32);
+                if let Some(secs) = cols.get(&(bx >> 4, bz >> 4)) {
+                    if let Some((_, data)) = secs.iter().rev().find(|(cy, _)| *cy == by >> 4) {
+                        let i = ((((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15)) * 2) as usize;
+                        break (u16::from_le_bytes([data[i], data[i + 1]]), (bx, by, bz), cols.len());
+                    }
+                }
+            }
+        };
+        let (state, at, n) = under;
+        println!("   {} → мировые {:?}; столбцов пришло {n}; блок под ногами {:?} = {}:{}", tpmsg.trim_matches('"'), pos.unwrap(), at, state >> 4, state & 15);
+        if state >> 4 != 2 && state >> 4 != 3 {
+            bail!("под ногами на Гее не трава/земля: {}:{}", state >> 4, state & 15);
+        }
+        t.send(Buf::packet(0x01).string("/earth").take()).await?;
+        wait_payload(&mut t, &mut st, "MC189|World").await?;
+        println!("24) планеты v2: Гея — трава под ногами, чанки пришли; BotT вернулся на землю");
     }
 
     println!("ВСЁ ОК");

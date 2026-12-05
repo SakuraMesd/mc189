@@ -3,6 +3,11 @@
 python make_space_blocks.py <папка res> <превью.png>
 Блоки регистрирует загрузчик (Blocks.java) с id 200..216, имена minecraft:mc189_*."""
 import json, math, os, random, sys
+
+# ВНИМАНИЕ (5 дек): скрипт переписывает loader/res/mc189_blocks.txt целиком (только блоки 200–216) и стёр бы все
+# остальные свои блоки, на id которых стоят миры. Запуск — только с --force и только если понимаешь, что делаешь.
+if "--force" not in sys.argv:
+    sys.exit("make_space_blocks.py: переписал бы mc189_blocks.txt целиком — отказ (нужен --force)")
 from PIL import Image, ImageDraw, ImageFont
 
 RES, PREVIEW = sys.argv[1], sys.argv[2]

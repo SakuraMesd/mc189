@@ -18,6 +18,8 @@ mod shipmods;
 mod ships;
 mod skills;
 mod space;
+#[cfg(test)]
+mod space_guard;
 mod survival;
 mod ui;
 mod world;
@@ -315,6 +317,12 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|a| a == "--space-info") {
         space::info();
+        return Ok(());
+    }
+    // превью планет без игры (docs/PLANETS-V2.md §5): --planet-preview <папка>
+    if let Some(i) = std::env::args().position(|a| a == "--planet-preview") {
+        let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "planet-preview".into());
+        space::preview(std::path::Path::new(&dir))?;
         return Ok(());
     }
     // панель (Pterodactyl) даёт порт в SERVER_PORT
@@ -1782,7 +1790,30 @@ impl Conn {
                 self.msg(&format!("§7Онлайн ({}): {}", names.len(), names.join(", ")));
             }
             "tp" => {
-                let Some(target) = args.get(1) else { return self.msg("§c/tp <ник>") };
+                let Some(target) = args.get(1) else { return self.msg("§c/tp <ник> | <x> <y> <z> | <точка навигации>") };
+                // /tp x y z — в текущем мире
+                if let [Some(x), Some(y), Some(z)] = [1, 2, 3].map(|i| args.get(i).and_then(|s| s.parse::<f64>().ok()).filter(|v| v.is_finite())) {
+                    if !(MIN_Y as f64..=MAX_Y as f64).contains(&y) {
+                        return self.msg(&format!("§cВысота от {MIN_Y} до {MAX_Y}"));
+                    }
+                    return self.teleport_world(x, y, z, 0.0, 0.0);
+                }
+                // /tp <точка навигации> — к ней; к планете — на поверхность верхней грани (место посадки)
+                let np = navpoints::points().lock().unwrap().get(target).cloned();
+                if let Some(p) = np.filter(|_| !self.sh.players.lock().unwrap().values().any(|p| p.name.eq_ignore_ascii_case(target))) {
+                    if p.world != self.wid {
+                        self.switch_world(p.world);
+                    }
+                    let body = (p.kind == 1 && p.world == SPACE)
+                        .then(|| space::planets().find(|b| (b.x as f64 - p.pos[0]).abs() < 1.0 && (b.y as f64 - p.pos[1]).abs() < 1.0 && (b.z as f64 - p.pos[2]).abs() < 1.0))
+                        .flatten();
+                    let (x, y, z) = match body {
+                        Some(b) => space::landing(b),
+                        None => (p.pos[0], p.pos[1], p.pos[2]),
+                    };
+                    self.msg(&format!("§aТелепорт: {} ({x:.0} {y:.0} {z:.0})", p.title));
+                    return self.teleport_world(x, y, z, 0.0, 0.0);
+                }
                 let pos = self
                     .sh
                     .players

@@ -650,3 +650,18 @@
 1025;weathered_lightning_rod;Состаренный громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
 1026;white_candle;Белая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
 1027;yellow_candle;Жёлтая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+1028;mc189_titanium_ore;Титановая руда;0;0;cube;solid;;rock
+1029;mc189_solar_quartz_ore;Солнечный кварц;7;0;cube;solid;;rock
+1030;mc189_cryo_ice;Криолёд;0;0;cube;translucent;;rock
+1031;mc189_obsidian_shale;Обсидиановый сланец;0;0;cube;solid;;rock
+1032;mc189_plasma_crystal_ore;Плазменные кристаллы;9;0;cube;solid;;rock
+1033;mc189_rare_earth_ore;Редкоземельная руда;0;0;cube;solid;;rock
+1034;mc189_nickel_ore;Никелевая руда;0;0;cube;solid;;rock
+1035;mc189_ai_scrap;Лом техники;0;1;cube;solid;;metal
+1036;mc189_nanochip_node;Узел наночипов;5;1;cube;solid;;metal
+1037;mc189_ai_core;Ядро ИИ;12;1;cube;solid;;metal
+1038;mc189_ai_plating;Обшивка ИИ;0;1;cube;solid;;metal
+1039;mc189_ai_conduit;Кабель-канал ИИ;10;1;cube;solid;;metal
+1040;mc189_biomass;Биомасса;0;0;plant;cutout;;plant
+1041;mc189_healing_herb;Лечебная трава;0;0;plant;cutout;;plant
+1042;mc189_toxic_mushroom;Ядовитый гриб;4;0;plant;cutout;;plant

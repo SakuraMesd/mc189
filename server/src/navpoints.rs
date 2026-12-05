@@ -1,7 +1,7 @@
 //! Точки навигации (docs/NAV-V2.md §1): солнце, планеты, станции и свои точки админов.
 //! Файл navpoints.json рядом с сервером (MC189_NAVPOINTS): массив
 //! {"id","title","world","x","y","z","radius","color","kind","info"}; kind: 0 солнце, 1 планета, 2 станция, 4 точка.
-//! Нет файла — создаётся из прежних меток v2 (sun, planet0..planet9, hub). Правят операторы: /point (право navpoint).
+//! Нет файла — создаётся: sun, planet0..planet8 (планеты v2), hub. Старые planet0..planet9 переносятся один раз. Правят операторы: /point (право navpoint).
 //! Свои корабли игрока (kind 3) сюда не входят — их добавляет ships.rs динамически.
 use crate::SPACE;
 use serde_json::{json, Value};
@@ -21,9 +21,6 @@ pub struct NavPoint {
     pub info: String,
 }
 
-/// Названия планет по типу (порядок KINDS в space.rs).
-pub const PLANET_NAMES: [&str; 10] = ["Зелёная", "Пустынная", "Марс", "Ледяная", "Грибная", "Океан", "Вулканическая", "Энд", "Газовый гигант", "Кварцевая"];
-
 /// Цвет по умолчанию для нового вида точки.
 pub fn default_rgb(kind: u8) -> u32 {
     match kind {
@@ -34,25 +31,37 @@ pub fn default_rgb(kind: u8) -> u32 {
     }
 }
 
-/// Точки, как были метки в v2: солнце, 10 планет, станция-хаб (если хаб в космосе).
+/// Опасность планеты по рангу (ближе к точке появления — безопаснее).
+fn danger(rank: usize) -> &'static str {
+    match rank {
+        0 | 1 => "низкая",
+        2..=4 => "средняя",
+        5..=7 => "высокая",
+        _ => "очень высокая",
+    }
+}
+
+/// Точка планеты v2 (docs/PLANETS-V2.md §4): planet<ранг>, название, тип, ресурсы.
+fn planet_point(rank: usize, b: &crate::space::Body) -> NavPoint {
+    let t = b.ptype.expect("планета");
+    NavPoint {
+        id: format!("planet{rank}"), title: b.name.into(), world: SPACE, pos: [b.x as f64, b.y as f64, b.z as f64], radius: b.r as f64,
+        rgb: b.rgb_a, kind: 1,
+        info: format!("Планета: {}. Радиус {} км. Ресурсы: {}. Опасность: {}.", t.title(), b.r, t.resources(), danger(rank)),
+    }
+}
+
+/// Точки по умолчанию: солнце, планеты (по рангу), станция-хаб (если хаб в космосе).
 pub fn defaults(hub: (usize, f64, f64, f64)) -> Vec<NavPoint> {
     let mut v = Vec::new();
-    let mut planet = 0;
-    for b in crate::space::bodies() {
-        let pos = [b.x as f64, b.y as f64, b.z as f64];
-        if b.kind == 0 {
-            v.push(NavPoint {
-                id: "sun".into(), title: "Солнце".into(), world: SPACE, pos, radius: b.r as f64, rgb: b.rgb_a, kind: 0,
-                info: format!("Звезда системы. Радиус {} км.", b.r),
-            });
-        } else {
-            let n = PLANET_NAMES.get(planet).copied().unwrap_or("Планета");
-            v.push(NavPoint {
-                id: format!("planet{planet}"), title: n.into(), world: SPACE, pos, radius: b.r as f64, rgb: b.rgb_a, kind: 1,
-                info: format!("Планета: {n}. Радиус {} км.", b.r),
-            });
-            planet += 1;
-        }
+    for b in crate::space::bodies().iter().filter(|b| b.kind == 0) {
+        v.push(NavPoint {
+            id: "sun".into(), title: "Солнце".into(), world: SPACE, pos: [b.x as f64, b.y as f64, b.z as f64], radius: b.r as f64, rgb: b.rgb_a, kind: 0,
+            info: format!("Звезда системы. Радиус {} км.", b.r),
+        });
+    }
+    for (rank, b) in crate::space::planets().enumerate() {
+        v.push(planet_point(rank, b));
     }
     if hub.0 == SPACE {
         v.push(NavPoint {
@@ -61,6 +70,41 @@ pub fn defaults(hub: (usize, f64, f64, f64)) -> Vec<NavPoint> {
         });
     }
     v
+}
+
+/// Перенос точек на планеты v2 (один раз): точки planet0..planet9 с прежними координатами и прежним названием
+/// заменяются новыми planet0..planet8 (на месте первой заменённой), лишние старые убираются; точки админов,
+/// hub и свои — не трогаются. Повторно не срабатывает: у новых точек другие названия. true — список изменён.
+pub fn migrate_planets_v2(list: &mut Vec<NavPoint>) -> bool {
+    let old = crate::space::legacy_planets();
+    let is_old = |p: &NavPoint| {
+        old.iter().enumerate().any(|(i, o)| {
+            p.id.eq_ignore_ascii_case(&format!("planet{i}"))
+                && p.world == SPACE
+                && (p.pos[0] - o.0 as f64).abs() < 1.0
+                && (p.pos[1] - o.1 as f64).abs() < 1.0
+                && (p.pos[2] - o.2 as f64).abs() < 1.0
+                && p.title == crate::space::LEGACY_NAMES[i]
+        })
+    };
+    let Some(at) = list.iter().position(is_old) else { return false };
+    let before = list.len();
+    list.retain(|p| !is_old(p));
+    let removed = before - list.len();
+    let mut add = Vec::new();
+    for (rank, b) in crate::space::planets().enumerate() {
+        let p = planet_point(rank, b);
+        if list.iter().any(|q| q.id.eq_ignore_ascii_case(&p.id)) {
+            println!("точки навигации: {} занята своей точкой — планета {} без точки", p.id, b.name);
+            continue;
+        }
+        add.push(p);
+    }
+    let at = at.min(list.len());
+    let added = add.len();
+    list.splice(at..at, add);
+    println!("точки навигации: планеты v2 — убрано старых {removed}, добавлено {added}");
+    true
 }
 
 /// id точки: латиница, цифры, _ — до 32 символов; ship<N> занято метками кораблей.
@@ -141,9 +185,14 @@ impl NavPoints {
             },
         };
         match parsed {
-            Ok(list) => {
+            Ok(mut list) => {
                 println!("точки навигации: {} ({})", list.len(), path.display());
-                NavPoints { path: Some(path), list }
+                let migrated = migrate_planets_v2(&mut list);
+                let p = NavPoints { path: Some(path), list };
+                if migrated {
+                    p.save();
+                }
+                p
             }
             Err(why) if !why.is_empty() => {
                 let bad = path.with_extension(format!("bad-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)));
@@ -197,14 +246,58 @@ mod tests {
         let v = defaults((SPACE, 0.5, 65.0, 0.5));
         assert_eq!(v[0].id, "sun");
         assert!(v[0].info.starts_with("Звезда системы. Радиус 6000 км."));
-        assert_eq!(v.iter().filter(|p| p.kind == 1).count(), 10);
-        assert_eq!(v[1].info, format!("Планета: Зелёная. Радиус {} км.", v[1].radius));
+        assert_eq!(v.iter().filter(|p| p.kind == 1).count(), 9);
+        assert_eq!(v[1].id, "planet0");
+        assert_eq!(v[1].title, "Гея");
+        assert!(v[1].info.starts_with(&format!("Планета: живая. Радиус {} км. Ресурсы: ", v[1].radius)), "{}", v[1].info);
+        assert_eq!(v[9].title, "Нексус");
         assert_eq!(v.last().unwrap().id, "hub");
         assert!(!defaults((crate::EARTH, 0.0, 0.0, 0.0)).iter().any(|p| p.id == "hub"));
         // запись → чтение без потерь
         for p in &v {
             assert_eq!(from_json(&to_json(p)).as_ref(), Some(p));
         }
+    }
+
+    /// Прежние точки (как создавались до планет v2) + свои точки админов.
+    fn legacy_list() -> Vec<NavPoint> {
+        let mut v = vec![NavPoint { id: "sun".into(), title: "Солнце".into(), world: SPACE, pos: [0.0, 8000.0, 45000.0], radius: 6000.0, rgb: 0xFFE07A, kind: 0, info: "Звезда".into() }];
+        for (i, o) in crate::space::legacy_planets().iter().enumerate() {
+            let n = crate::space::LEGACY_NAMES[i];
+            v.push(NavPoint { id: format!("planet{i}"), title: n.into(), world: SPACE, pos: [o.0 as f64, o.1 as f64, o.2 as f64], radius: o.3 as f64, rgb: 0x6A9F3C, kind: 1, info: format!("Планета: {n}. Радиус {} км.", o.3) });
+        }
+        v.push(NavPoint { id: "hub".into(), title: "Станция-хаб".into(), world: SPACE, pos: [0.5, 65.0, 0.5], radius: 0.0, rgb: 0x55FFFF, kind: 2, info: String::new() });
+        v.push(NavPoint { id: "base".into(), title: "Моя база".into(), world: SPACE, pos: [10.0, 70.0, 10.0], radius: 0.0, rgb: 0xFFFFFF, kind: 4, info: String::new() });
+        v
+    }
+
+    #[test]
+    fn migrate_v2() {
+        let mut v = legacy_list();
+        assert!(migrate_planets_v2(&mut v));
+        let planets: Vec<&NavPoint> = v.iter().filter(|p| p.kind == 1).collect();
+        assert_eq!(planets.len(), 9);
+        assert_eq!(v[1].id, "planet0");
+        assert_eq!(v[1].title, "Гея");
+        assert!(!v.iter().any(|p| p.id == "planet9"));
+        for (rank, b) in crate::space::planets().enumerate() {
+            let p = v.iter().find(|p| p.id == format!("planet{rank}")).unwrap();
+            assert_eq!((p.title.as_str(), p.pos, p.radius), (b.name, [b.x as f64, b.y as f64, b.z as f64], b.r as f64));
+            assert!(p.info.starts_with(&format!("Планета: {}. Радиус {} км.", b.ptype.unwrap().title(), b.r)));
+        }
+        assert!(v.iter().any(|p| p.id == "hub") && v.iter().any(|p| p.id == "base" && p.title == "Моя база") && v[0].id == "sun");
+        assert_eq!(v.len(), 1 + 9 + 2);
+        // второй раз — ничего
+        let again = v.clone();
+        assert!(!migrate_planets_v2(&mut v));
+        assert_eq!(v, again);
+        // точка, которую админ переименовал (planet3), не трогается, и новая planet3 не добавляется
+        let mut v = legacy_list();
+        v[4].title = "Колония".into();
+        assert!(migrate_planets_v2(&mut v));
+        assert!(v.iter().any(|p| p.id == "planet3" && p.title == "Колония"));
+        assert_eq!(v.iter().filter(|p| p.id == "planet3").count(), 1);
+        assert_eq!(v.iter().filter(|p| p.kind == 1).count(), 9); // 8 новых + переименованная
     }
 
     #[test]

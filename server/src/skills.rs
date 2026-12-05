@@ -170,7 +170,19 @@ fn custom_xp() -> &'static HashMap<u16, (&'static str, u32)> {
             let Some(id) = p.first().and_then(|s| s.parse::<u16>().ok()) else { continue };
             let (name, title) = (p.get(1).copied().unwrap_or(""), p.get(2).copied().unwrap_or("").to_lowercase());
             let kind = p.get(5).copied().unwrap_or("cube");
-            if name.contains("meteorite") {
+            // руды и растения планет v2 (docs/PLANETS-V2.md §3): обычные 20, средние 35, редкие 60, ядро ИИ 120
+            let v2 = match name {
+                "mc189_iron_ore" | "mc189_copper_ore" | "mc189_flint_ore" | "mc189_nickel_ore" | "mc189_ai_scrap" => Some(("mining", 20)),
+                "mc189_titanium_ore" | "mc189_cobalt_ore" | "mc189_silver_ore" | "mc189_tungsten_ore" | "mc189_cryo_ice" | "mc189_obsidian_shale" => Some(("mining", 35)),
+                "mc189_uranium_ore" | "mc189_platinum_ore" | "mc189_rare_earth_ore" | "mc189_solar_quartz_ore" | "mc189_plasma_crystal_ore" | "mc189_nanochip_node" => Some(("mining", 60)),
+                "mc189_ai_core" => Some(("mining", 120)),
+                "mc189_biomass" => Some(("gathering", 4)),
+                "mc189_healing_herb" | "mc189_toxic_mushroom" => Some(("gathering", 6)),
+                _ => None,
+            };
+            if let Some(e) = v2 {
+                m.insert(id, e);
+            } else if name.contains("meteorite") {
                 m.insert(id, ("mining", 60));
             } else if name.contains("ore") || title.contains("руда") {
                 m.insert(id, ("mining", 40));
@@ -914,7 +926,21 @@ mod tests {
         assert_eq!(block_xp(17 << 4 | 2), Some(("gathering", 6)));
         assert_eq!(block_xp(59 << 4 | 3), None); // незрелая пшеница
         assert_eq!(block_xp(59 << 4 | 7), Some(("gathering", 4)));
-        assert_eq!(block_xp(206 << 4), Some(("mining", 40))); // платиновая руда
+        assert_eq!(block_xp(206 << 4), Some(("mining", 60))); // платиновая руда (редкая, планеты v2)
+        assert_eq!(block_xp(211 << 4), Some(("mining", 40))); // латунная — как была
+        let id = |n: &str| crate::blocks::id_by_name(n).expect(n) << 4;
+        for (n, want) in [
+            ("mc189_iron_ore", ("mining", 20)), ("mc189_copper_ore", ("mining", 20)), ("mc189_flint_ore", ("mining", 20)),
+            ("mc189_nickel_ore", ("mining", 20)), ("mc189_ai_scrap", ("mining", 20)), ("mc189_titanium_ore", ("mining", 35)),
+            ("mc189_cobalt_ore", ("mining", 35)), ("mc189_silver_ore", ("mining", 35)), ("mc189_tungsten_ore", ("mining", 35)),
+            ("mc189_cryo_ice", ("mining", 35)), ("mc189_obsidian_shale", ("mining", 35)), ("mc189_uranium_ore", ("mining", 60)),
+            ("mc189_rare_earth_ore", ("mining", 60)), ("mc189_solar_quartz_ore", ("mining", 60)), ("mc189_plasma_crystal_ore", ("mining", 60)),
+            ("mc189_nanochip_node", ("mining", 60)), ("mc189_ai_core", ("mining", 120)), ("mc189_biomass", ("gathering", 4)),
+            ("mc189_healing_herb", ("gathering", 6)), ("mc189_toxic_mushroom", ("gathering", 6)),
+        ] {
+            assert_eq!(block_xp(id(n)), Some(want), "{n}");
+        }
+        assert!(is_ore(id("mc189_ai_core")) && is_ore(id("mc189_cryo_ice")) && !is_ore(id("mc189_biomass")));
         assert_eq!(block_xp(204 << 4), Some(("mining", 60))); // метеорит
         assert_eq!(block_xp(0), None);
         assert_eq!(block_xp(20 << 4), None); // стекло

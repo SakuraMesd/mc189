@@ -2164,9 +2164,9 @@ mod tests {
         assert!(marks_for(&st, "x", crate::EARTH).is_empty());
         let m = marks_for(&st, "x", SPACE);
         assert_eq!(m[0].id, "sun");
-        assert_eq!(m.iter().filter(|m| m.kind == 1).count(), 10);
-        assert_eq!(find_mark(&m, "planet0").unwrap().name, "Зелёная");
-        assert_eq!(find_mark(&m, "марс").unwrap().id, "planet2");
+        assert_eq!(m.iter().filter(|m| m.kind == 1).count(), 9);
+        assert_eq!(find_mark(&m, "planet0").unwrap().name, "Гея");
+        assert_eq!(find_mark(&m, "сахра").unwrap().id, "planet2");
         assert_eq!(find_mark(&m, "1").unwrap().id, "sun");
         assert!(m[0].info.starts_with("Звезда системы"));
         let msg = marks_msg(&m);
