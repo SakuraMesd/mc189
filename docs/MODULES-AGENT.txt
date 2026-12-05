@@ -68,7 +68,7 @@
   Cargo.toml (корень)     — workspace: members = server, launcher, module-api, modules/* — новая папка в modules/
                             подхватывается сама.
 
-3. ЧТО УМЕЕТ API (module-api, ABI = 1)
+3. ЧТО УМЕЕТ API (module-api, ABI = 2)
 --------------------------------------
 Обработчики (трейт Module, все необязательны). Зовутся из РАЗНЫХ потоков одновременно — своё состояние держи в
 Mutex / RwLock / атомиках. Паника в обработчике перехватывается (сервер не падает), но действие не выполнится.
@@ -80,6 +80,10 @@ Mutex / RwLock / атомиках. Паника в обработчике пер
   chat(s, player, msg) -> bool      — true = не показывать сообщение в чате.
   block_break(s, player, world, x, y, z, old) -> bool  — true = запретить ломать (блок вернётся игроку).
   block_place(s, player, world, x, y, z, block) -> bool — true = запретить ставить.
+  use_item(s, player, kind, slot, item) -> bool   — (ABI 2) предмет в руке: use_kind::RIGHT (ПКМ в воздух/по блоку;
+                                    зажатую кнопку клиент повторяет раз в 4 тика), use_kind::DROP (Q). true — действие
+                                    забрал модуль: блок не ставится, предмет не выбрасывается.
+  plugin_message(s, player, channel, data) -> bool — (ABI 2) пакет 0x17 со своим каналом (не из ядра), напр. "MC189|Gun".
 
 Функции сервера (Server):
   log(msg)                          — строка в консоль сервера, с префиксом [id модуля].
@@ -92,6 +96,19 @@ Mutex / RwLock / атомиках. Паника в обработчике пер
   get_block(world, x, y, z) -> u32  — блок: id << 4 | meta (как в 1.8.9; 0 — воздух).
   set_block(world, x, y, z, block)  — поставить блок, все увидят сразу (без проверки прав и защиты — осторожно).
   register_command(name, help)      — команда /name в /help (звать в enable).
+  --- ABI 2 ---
+  player_info(player) -> Option<PlayerInfo> — режим игры, присел ли, ячейка в руке (0..8), здоровье и максимум.
+  has_perm(player, perm) -> bool    — право из perms.json (у операторов — все).
+  action_bar(player, msg)           — строка над хотбаром.
+  get_slot(player, slot) -> Option<Item>   — ячейка окна игрока 0..44 (хотбар 36..44); Item { id, count, damage }.
+  set_slot(player, slot, expect, item) -> bool — записать ячейку, если там сейчас предмет с id expect
+                                    (None — не проверять, Some(-1) — пусто). Игрок увидит после своего следующего пакета.
+  damage_player(player, amount, why) — урон (20 — полное здоровье), только в выживании; why — причина смерти в чате.
+  play_sound(world, x, y, z, name, volume, pitch, range) — звук всем в радиусе (имена звуков 1.8.9 или ресурс-пака).
+  raycast(world, from, dir, max, except) -> Hit — луч по блокам (трава, вода, факелы и т.п. пропускаются) и игрокам
+                                    (коробка 0.6×1.8, Hit.head — верхние 0.45); kind 0 ничего / 1 блок / 2 игрок.
+  Урон и запись ячеек ядро кладёт в очередь игрока: применяются после его следующего пакета (≤ 50 мс у клиента).
+  Пример — modules/tacz189 (оружие).
 
 Важные подробности:
 - Player — это id сущности, он МЕНЯЕТСЯ при каждом входе. Для хранения данных между входами используй НИК.
