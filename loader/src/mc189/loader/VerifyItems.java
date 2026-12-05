@@ -17,6 +17,9 @@ import java.util.Map;
  */
 final class VerifyItems {
     static Boolean shotOk;
+    /** GL-контекст, RenderItem/ModelManager/TextureManager и шрифт картинки предметов — для картинки окна (VerifyCreative) */
+    static Object pbuffer, font;
+    static Object[] renderer;
     static final int MAT = 5000, TOOL = 5100, UNKNOWN = 5050;
     static int matQuads, toolQuads;
 
@@ -71,7 +74,7 @@ final class VerifyItems {
             boolean got = Items.received == before + 1;
             p("MC189|ItemsP 2 части (" + z.length + " байт zlib, " + text.length() + " символов): после 1-й ждёт " + waited + ", после 2-й принят " + got
                     + ", хэш верный " + Items.hashOk + ", описаний " + Items.defs.size());
-            if (!waited || !got || !Items.hashOk || Items.defs.size() != 2 || !hex.equals(Items.hash)) fail++;
+            if (!waited || !got || !Items.hashOk || Items.defs.size() != 4 || !hex.equals(Items.hash)) fail++;
             boolean haveOk = Items.hex(Items.have()).equals(hex);
             p("MC189|ItemsHave = хэш пакета: " + haveOk);
             if (!haveOk) fail++;
@@ -99,6 +102,34 @@ final class VerifyItems {
             }
             p("повороты display 1.9+ → 1.8.9 (Rx·Ry·Rz → Ry·Rx·Rz), 200 случайных: погрешность " + String.format(java.util.Locale.ROOT, "%.1e", err));
             if (err > 1e-3) fail++;
+            // поза в руке из .bbmodel: X = h8·h9⁻¹·d; d = ванильный handheld 1.9 → ровно поза 1.8.9; углы раскладываются верно
+            double herr = 0;
+            float[][][][] pairs = {{Items.HANDHELD9_THIRD, Items.half(Items.TOOL_THIRD)}, {Items.HANDHELD9_FIRST, Items.half(Items.TOOL_FIRST)}};
+            for (float[][][] pr : pairs) {
+                float[][] x = Items.hand(pr[0], pr[0], pr[1]);
+                double[][] a = Items.mul(Items.mul(Items.rot(2, x[0][1]), Items.rot(1, x[0][0])), Items.rot(3, x[0][2]));
+                double[][] b = Items.mul(Items.mul(Items.rot(2, pr[1][0][1]), Items.rot(1, pr[1][0][0])), Items.rot(3, pr[1][0][2]));
+                for (int i = 0; i < 3; i++) {
+                    herr = Math.max(herr, Math.abs(x[1][i] - pr[1][1][i]) + Math.abs(x[2][i] - pr[1][2][i]));
+                    for (int j = 0; j < 3; j++) herr = Math.max(herr, Math.abs(a[i][j] - b[i][j]));
+                }
+                for (int rn = 0; rn < 100; rn++) {
+                    float[][] d = {{rnd.nextInt(360) - 180, rnd.nextInt(360) - 180, rnd.nextInt(360) - 180}, {0, 0, 0}, {1, 1, 1}};
+                    float[][] y = Items.hand(d, pr[0], pr[1]);
+                    double[][] r9 = Items.mul(Items.mul(Items.rot(1, pr[0][0][0]), Items.rot(2, pr[0][0][1])), Items.rot(3, pr[0][0][2]));
+                    double[][] r9t = new double[3][3];
+                    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) r9t[i][j] = r9[j][i];
+                    double[][] want = Items.mul(Items.mul(b, r9t), Items.mul(Items.mul(Items.rot(1, d[0][0]), Items.rot(2, d[0][1])), Items.rot(3, d[0][2])));
+                    double[][] gotM = Items.mul(Items.mul(Items.rot(2, y[0][1]), Items.rot(1, y[0][0])), Items.rot(3, y[0][2]));
+                    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) herr = Math.max(herr, Math.abs(want[i][j] - gotM[i][j]));
+                }
+            }
+            String akJson = new String((byte[]) files.get("models/item/mc189_item_5200.json"), Items.UTF8);
+            boolean akHand = akJson.contains("\"thirdperson\"") && !akJson.contains("[10.0,-45.0,170.0]"); // не поза блока
+            p("поза в руке из display .bbmodel (h8·h9⁻¹·d): ванильный handheld → поза 1.8.9 и 200 случайных, погрешность "
+                    + String.format(java.util.Locale.ROOT, "%.1e", herr) + "; АК-47 (material, display как у tacz_ak47.bbmodel): "
+                    + akJson.substring(akJson.indexOf("\"display\"")) + (akHand ? " — верно" : " — НЕВЕРНО"));
+            if (herr > 1e-3 || !akHand) fail++;
 
             Class<?> zx = Class.forName("zx", false, lcl);
             Method stack = t.getMethod("stack", int.class, int.class, int.class, int.class, long.class, float.class, int.class, String.class, String.class, String[].class);
@@ -129,6 +160,8 @@ final class VerifyItems {
                     + ", доски " + sWood + ", материал по камню " + sMat + "; canHarvest камень/обсидиан/208 " + hStone + "/" + hObs + "/" + hOur + ", материал " + hMat);
             if (sStone != 17.5f || sOre != 17.5f || sDirt != 17.5f || sSand != 17.5f || sWood != 1f || sMat != 1f || !hStone || !hObs || hMat
                     || (ore != null && (sOur != 17.5f || !hOur))) fail++;
+
+            fail += VerifyCreative.run(lcl); // вкладка TaCZ: предметы 5200/5201 с "tab":"tacz", страницы окна
 
             // следующий запуск: всё из кэша, без сети
             Items.defs.clear();
@@ -228,6 +261,37 @@ final class VerifyItems {
         disp.add("gui", tr(0, 0, -45, 0, 0, 0, 1f));
         tool.add("mesh", mesh(new String[] {"items/test_drill_0", "items/test_drill_1"}, tq, disp));
         items.add(tool);
+        // оружие TaCZ: "tab":"tacz" → своя вкладка на 2-й странице творческого инвентаря (VerifyCreative)
+        JsonObject ak = new JsonObject();
+        ak.addProperty("id", 5200);
+        ak.addProperty("key", "ak47");
+        ak.addProperty("name", "АК-47");
+        ak.addProperty("stack", 1);
+        ak.addProperty("kind", "material");
+        ak.addProperty("tab", "tacz");
+        JsonArray aq = new JsonArray();
+        box(aq, 1, 0.05f, 0.45f, 0.45f, 0.95f, 0.6f, 0.55f);  // ствол и ствольная коробка
+        box(aq, 0, 0.0f, 0.4f, 0.44f, 0.3f, 0.58f, 0.56f);    // приклад
+        box(aq, 1, 0.5f, 0.2f, 0.46f, 0.6f, 0.45f, 0.54f);    // магазин
+        JsonObject akd = new JsonObject(); // как в server/items/models/tacz_ak47.bbmodel
+        akd.add("thirdperson_righthand", tr(0, -90, 0, 0, 2.5f, 1.5f, 0.85f));
+        akd.add("firstperson_righthand", tr(0, -90, 5, 1.13f, 3.2f, 1.13f, 0.68f));
+        akd.add("gui", tr(0, 180, 0, 0, 0, 0, 1f));
+        akd.add("ground", tr(0, 0, 0, 0, 2, 0, 0.5f));
+        ak.add("mesh", mesh(new String[] {"items/test_drill_0", "items/test_drill_1"}, aq, akd));
+        items.add(ak);
+        JsonObject ammo = new JsonObject();
+        ammo.addProperty("id", 5201);
+        ammo.addProperty("key", "ammo_762x39");
+        ammo.addProperty("name", "Патрон 7.62×39");
+        ammo.addProperty("stack", 64);
+        ammo.addProperty("kind", "material");
+        ammo.addProperty("tab", "tacz");
+        JsonArray pq = new JsonArray();
+        box(pq, 0, 0.42f, 0.1f, 0.42f, 0.58f, 0.75f, 0.58f);
+        box(pq, 1, 0.45f, 0.75f, 0.45f, 0.55f, 0.9f, 0.55f);
+        ammo.add("mesh", mesh(new String[] {"items/test_ore_0", "items/test_drill_1"}, pq, null));
+        items.add(ammo);
         o.add("items", items);
         tex.addProperty("items/test_ore_0", png(0xFFC07A3A, 0xFFE8A060));
         tex.addProperty("items/test_drill_0", png(0xFF5A4030, 0xFF7A5A40));
@@ -336,7 +400,7 @@ final class VerifyItems {
             Object u = get.invoke(baked, loc.newInstance("minecraft:mc189_item_" + UNKNOWN, "inventory"));
             int qm = quads(m), qt = quads(t), qu = quads(u);
             boolean ok = m != null && t != null && u != null && m.getClass().getName().equals("Mc189BakedModel") && t.getClass().getName().equals("Mc189BakedModel")
-                    && !u.getClass().getName().equals("Mc189BakedModel") && qm == matQuads && qt == toolQuads && qu > 0 && Items.baked == 2;
+                    && !u.getClass().getName().equals("Mc189BakedModel") && qm == matQuads && qt == toolQuads && qu > 0 && Items.baked == 4;
             p("модели в реестре: материал " + cls(m) + " " + qm + "/" + matQuads + " граней, инструмент " + cls(t) + " " + qt + "/" + toolQuads
                     + ", неизвестный " + cls(u) + " (кубик, " + qu + " граней), из сетки " + Items.baked + (ok ? " — верно" : " — НЕВЕРНО"));
             return ok ? 0 : 1;
@@ -366,10 +430,13 @@ final class VerifyItems {
         if (real) return realShot(lcl, res);
         try {
             final int S = 4, N = 6, W = (4 + N * 20) * S, H = 24 * S;
-            new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 24, 0), null).makeCurrent();
+            pbuffer = new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 24, 0), null);
+            ((org.lwjgl.opengl.Pbuffer) pbuffer).makeCurrent();
             Class<?> t = t(lcl), zx = Class.forName("zx", false, lcl);
             Object[] r = (Object[]) t.getMethod("renderer", Class.forName("bni", false, lcl)).invoke(null, res);
             Object fr = Verify.newFont(lcl, res);
+            renderer = r;
+            font = fr;
             Method stack = t.getMethod("stack", int.class, int.class, int.class, int.class, long.class, float.class, int.class, String.class, String.class, String[].class);
             Method plain = t.getMethod("plain", int.class, int.class, int.class);
             Object[] stacks = {
@@ -468,9 +535,12 @@ final class VerifyItems {
                 } else list.add(stack.invoke(null, e.getKey(), 64, 0, -1, 0L, 0f, 0, "material", "§f" + nm, new String[0]));
             }
             // один GL-контекст на обе картинки (атлас текстур живёт в нём)
-            new org.lwjgl.opengl.Pbuffer(2400, 600, new org.lwjgl.opengl.PixelFormat(8, 24, 0), null).makeCurrent();
+            pbuffer = new org.lwjgl.opengl.Pbuffer(2400, 600, new org.lwjgl.opengl.PixelFormat(8, 24, 0), null);
+            ((org.lwjgl.opengl.Pbuffer) pbuffer).makeCurrent();
             Object[] r = (Object[]) t.getMethod("renderer", Class.forName("bni", false, lcl)).invoke(null, res);
             Object fr = Verify.newFont(lcl, res);
+            renderer = r;
+            font = fr;
             boolean a = grid(t, zx, r[0], fr, list, 10, 4, "items-real.png");
             java.util.List<Object> big = new java.util.ArrayList<Object>();
             for (Object o : list) if (big.size() < 8) big.add(o);

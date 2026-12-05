@@ -47,7 +47,7 @@ public class Mc189ItemTest {
         return s.b(afh.c(block));
     }
 
-    /** RenderItem со своим TextureManager и ModelManager в текущем GL-контексте: {RenderItem, ModelManager}. */
+    /** RenderItem со своим TextureManager и ModelManager в текущем GL-контексте: {RenderItem, ModelManager, TextureManager}. */
     public static Object[] renderer(bni res) {
         bqs.a(); // initializeTextures: без окна не вызывался — иначе glClientActiveTexture(0) и падение в Tessellator
         bmh tex = new bmh("textures");
@@ -56,7 +56,7 @@ public class Mc189ItemTest {
         bou mm = new bou(tex);
         mm.a(res); // onResourceManagerReload: выпечка всех моделей (с нашими) и сборка атласа
         bjh ri = new bjh(tm, mm);
-        return new Object[] {ri, mm};
+        return new Object[] {ri, mm, tm};
     }
 
     /** Модель, которую игра возьмёт для слота (ItemModelMesher.getItemModel). */
@@ -68,7 +68,23 @@ public class Mc189ItemTest {
     public static void draw(Object riObj, Object frObj, zx[] stacks, int[] xs, int[] ys) {
         bjh ri = (bjh) riObj;
         avn fr = (avn) frObj;
-        // кэш GlStateManager остался от прошлых контекстов — привести к состоянию свежего
+        reset();
+        bfl.w();
+        bfl.j();
+        bfl.d();
+        bfl.B();
+        avc.c(); // enableGUIStandardItemLighting
+        for (int i = 0; i < stacks.length; i++) {
+            if (stacks[i] == null) continue;
+            ri.b(stacks[i], xs[i], ys[i]);
+            ri.a(fr, stacks[i], xs[i], ys[i], null);
+        }
+        avc.a(); // disableStandardItemLighting
+        bfl.C();
+    }
+
+    /** Кэш GlStateManager остался от прошлых контекстов — привести к состоянию свежего. */
+    public static void reset() {
         bfl.e(); bfl.f();
         bfl.j(); bfl.i();
         bfl.w(); bfl.x();
@@ -85,17 +101,5 @@ public class Mc189ItemTest {
         bfl.a(false); bfl.a(true);
         bfl.i(1); bfl.i(0);
         bfl.c(0f, 0f, 0f, 0f); bfl.c(1f, 1f, 1f, 1f);
-        bfl.w();
-        bfl.j();
-        bfl.d();
-        bfl.B();
-        avc.c(); // enableGUIStandardItemLighting
-        for (int i = 0; i < stacks.length; i++) {
-            if (stacks[i] == null) continue;
-            ri.b(stacks[i], xs[i], ys[i]);
-            ri.a(fr, stacks[i], xs[i], ys[i], null);
-        }
-        avc.a(); // disableStandardItemLighting
-        bfl.C();
     }
 }

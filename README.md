@@ -388,6 +388,9 @@
   `mc189-server --items-bundle bundle.bin` (пишет ровно то, что уходит клиенту), затем
   `MC189_ITEMS_BUNDLE=bundle.bin java -jar dist/MC189-Launcher.jar --prepare-only --verify --no-optifine` — все предметы
   в слотах: `game/items-real.png` (инструменты по редкостям 0..5 с износом) и крупно `game/items-real-big.png`.
+- Вкладка «TaCZ» (предметы с `"tab":"tacz"`) — на 2-й странице творческого инвентаря: массив CreativeTabs 12→13
+  (вставка в `yz.<clinit>`), страницы и кнопки «<» «>» как в Forge — вставки в GuiContainerCreative (`Mc189Creative`);
+  поиск и инвентарь на всех страницах. `--verify` — строки «вкладка TaCZ», без OptiFine картинка `game/creative-tacz-test.png`.
 - Окно 1.8.9 рисует объёмную модель по 10 точек на блок (1.9+: 16), поэтому `display.gui` из .bbmodel масштабируется ×1.6.
 
 ## Планеты v2 (спецификация — `docs/PLANETS-V2.md`)

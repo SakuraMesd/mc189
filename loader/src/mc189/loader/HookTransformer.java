@@ -50,11 +50,12 @@ public class HookTransformer implements IClassTransformer {
         boolean bakery = "bot".equals(transformedName);
         boolean renderItem = "bjh".equals(transformedName);
         boolean font = "avn".equals(transformedName);
+        boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -72,6 +73,8 @@ public class HookTransformer implements IClassTransformer {
             if (shipCls) changed |= patchShips(cn);
             if (mc) changed |= patchShipClicks(cn);
             if (resizable) changed |= patchResizable(cn);
+            if (tabs) changed |= patchTabs(cn);
+            if (creative) changed |= patchCreative(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -400,6 +403,112 @@ public class HookTransformer implements IClassTransformer {
             guard(m, "Ships", left ? "leftClick" : "rightClick", "()Z", new InsnList(), new Object[] {cn.name});
             injectedShips.put(left ? "left" : "right", true);
             changed = true;
+        }
+        return changed;
+    }
+
+    /** вставки вкладки TaCZ и страниц творческого инвентаря (имя → да): ждём tabs, init, drawTab, overTab, hoverTab, initGui, action, drawPage */
+    static final Map<String, Boolean> injectedCreative = new ConcurrentHashMap<String, Boolean>();
+
+    /**
+     * CreativeTabs (yz) <clinit>: массив вкладок 12 → 13 («bipush 12; anewarray yz; putstatic a»), в конце —
+     * Mc189Tab.init() (вкладка TaCZ с индексом 12). Ванильные вкладки 0..11 не меняются.
+     */
+    private boolean patchTabs(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("<clinit>")) continue;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() == Opcodes.ANEWARRAY && ((TypeInsnNode) in).desc.equals(cn.name)
+                        && in.getNext() instanceof FieldInsnNode && in.getNext().getOpcode() == Opcodes.PUTSTATIC
+                        && ((FieldInsnNode) in.getNext()).name.equals("a")) {
+                    AbstractInsnNode size = in.getPrevious();
+                    if (size instanceof IntInsnNode && size.getOpcode() == Opcodes.BIPUSH && ((IntInsnNode) size).operand == 12) {
+                        ((IntInsnNode) size).operand = 13;
+                        injectedCreative.put("tabs", true);
+                        changed = true;
+                    }
+                }
+            }
+            if (!changed) break;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() != Opcodes.RETURN) continue;
+                m.instructions.insertBefore(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Tab", "init", "()V", false));
+                injectedCreative.put("init", true);
+            }
+        }
+        if (!changed) System.err.println("[loader] не нашёл массив вкладок в " + cn.name + ".<clinit>");
+        return changed;
+    }
+
+    /** Вставка «if (Mc189Creative.hook(args)) return [false];» в начало метода. */
+    private static void creativeGuard(MethodNode m, String hook, String hookDesc, InsnList args, Object[] locals, boolean retFalse) {
+        LabelNode go = new LabelNode();
+        InsnList l = new InsnList();
+        l.add(args);
+        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Creative", hook, hookDesc, false));
+        l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+        if (retFalse) {
+            l.add(new InsnNode(Opcodes.ICONST_0));
+            l.add(new InsnNode(Opcodes.IRETURN));
+        } else l.add(new InsnNode(Opcodes.RETURN));
+        l.add(go);
+        l.add(new FrameNode(Opcodes.F_NEW, locals.length, locals, 0, new Object[0]));
+        m.instructions.insert(l);
+    }
+
+    /**
+     * GuiContainerCreative (ayu): страницы вкладок (loader/src-mc/Mc189Creative.java). drawTab a(Lyz;)V,
+     * isMouseOverTab a(Lyz;II)Z, renderCreativeInventoryHoveringText b(Lyz;II)Z — скрытая вкладка не рисуется,
+     * не кликается, без подсказки; initGui b()V — кнопки; actionPerformed a(Lavs;)V — листание; drawScreen a(IIF)V —
+     * после super.drawScreen надпись страницы.
+     */
+    private boolean patchCreative(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if ((m.access & Opcodes.ACC_STATIC) != 0) continue;
+            if (m.name.equals("a") && m.desc.equals("(Lyz;)V")) {
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                creativeGuard(m, "hidden", "(Lyz;)Z", a, new Object[] {cn.name, "yz"}, false);
+                injectedCreative.put("drawTab", true);
+                changed = true;
+            } else if ((m.name.equals("a") || m.name.equals("b")) && m.desc.equals("(Lyz;II)Z")) {
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                creativeGuard(m, "hidden", "(Lyz;)Z", a, new Object[] {cn.name, "yz", Opcodes.INTEGER, Opcodes.INTEGER}, true);
+                injectedCreative.put(m.name.equals("a") ? "overTab" : "hoverTab", true);
+                changed = true;
+            } else if (m.name.equals("b") && m.desc.equals("()V")) {
+                for (AbstractInsnNode in : m.instructions.toArray()) {
+                    if (in.getOpcode() != Opcodes.RETURN) continue;
+                    InsnList l = new InsnList();
+                    l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Creative", "init", "(Layu;)V", false));
+                    m.instructions.insertBefore(in, l);
+                    injectedCreative.put("initGui", true);
+                    changed = true;
+                }
+            } else if (m.name.equals("a") && m.desc.equals("(Lavs;)V")) {
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                a.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                creativeGuard(m, "action", "(Layu;Lavs;)Z", a, new Object[] {cn.name, "avs"}, false);
+                injectedCreative.put("action", true);
+                changed = true;
+            } else if (m.name.equals("a") && m.desc.equals("(IIF)V")) {
+                for (AbstractInsnNode in : m.instructions.toArray()) {
+                    if (in.getOpcode() != Opcodes.INVOKESPECIAL) continue;
+                    MethodInsnNode mi = (MethodInsnNode) in;
+                    if (!mi.owner.equals(cn.superName) || !mi.name.equals("a") || !mi.desc.equals("(IIF)V")) continue;
+                    InsnList l = new InsnList();
+                    l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Creative", "drawPage", "(Layu;)V", false));
+                    m.instructions.insert(in, l);
+                    injectedCreative.put("drawPage", true);
+                    changed = true;
+                }
+            }
         }
         return changed;
     }

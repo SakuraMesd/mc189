@@ -393,7 +393,7 @@ public final class Items {
         Class<?> item = Class.forName("zw", false, cl()), tabs = Class.forName("yz", true, cl());
         Method describe = pool[0].getClass().getMethod("describe", String.class, int.class, String.class, String.class);
         Method tab = Blocks.m(item, "a", tabs);
-        Object tools = Blocks.f(tabs, "i"), mats = Blocks.f(tabs, "l");
+        Object tools = Blocks.f(tabs, "i"), mats = Blocks.f(tabs, "l"), tacz = taczTab();
         for (int i = 0; i < COUNT; i++) {
             JsonObject d = defs.get(FIRST + i);
             if (d == null) {
@@ -405,7 +405,18 @@ public final class Items {
             boolean isTool = kind.equals("tool") || tool != null;
             int stack = isTool ? 1 : d.has("stack") ? d.get("stack").getAsInt() : 64;
             describe.invoke(pool[i], str(d, "name", "mc189_item_" + (FIRST + i)), stack, kind, tool);
-            tab.invoke(pool[i], isTool ? tools : mats);
+            // "tab":"tacz" — своя вкладка TaCZ (страница 2 творческого инвентаря, loader/src-mc/Mc189Tab.java)
+            Object t = "tacz".equals(str(d, "tab", null)) && tacz != null ? tacz : isTool ? tools : mats;
+            tab.invoke(pool[i], t);
+        }
+    }
+
+    /** вкладка TaCZ (Mc189Tab.TACZ) или null, если массив вкладок не расширен */
+    static Object taczTab() {
+        try {
+            return Class.forName("Mc189Tab", true, cl()).getField("TACZ").get(null);
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -509,21 +520,64 @@ public final class Items {
         JsonObject out = new JsonObject();
         if (src != null && src.isJsonObject()) {
             JsonObject s = src.getAsJsonObject();
-            // руки (1-е/3-е лицо) из .bbmodel НЕ берём: в 1.9+ у поз в руке другие точки отсчёта, простым переводом
-            // поворотов их не получить (разница до 180°) — в руке всегда позы игры (ниже)
             String[][] keys = {{"head", "head"}, {"gui", "gui"}, {"ground", "ground"}, {"fixed", "fixed"}};
             for (String[] k : keys) {
                 if (out.has(k[1]) || !s.has(k[0]) || !s.get(k[0]).isJsonObject()) continue;
                 float[][] v = read(s.getAsJsonObject(k[0]));
                 out.add(k[1], tr(convert(v, k[1].equals("gui"))));
             }
+            // руки (правая, 1-е/3-е лицо): в 1.9+ у поз в руке другие точки отсчёта, простым переводом поворотов
+            // их не получить — переводим относительно ванильного handheld: X = H8 · H9⁻¹ · D (hand)
+            if (s.has("thirdperson_righthand") && s.get("thirdperson_righthand").isJsonObject())
+                out.add("thirdperson", tr(hand(read(s.getAsJsonObject("thirdperson_righthand")), HANDHELD9_THIRD, half(TOOL_THIRD))));
+            if (s.has("firstperson_righthand") && s.get("firstperson_righthand").isJsonObject())
+                out.add("firstperson", tr(hand(read(s.getAsJsonObject("firstperson_righthand")), HANDHELD9_FIRST, half(TOOL_FIRST))));
         }
         // модель объёмная (isGui3d): ItemRenderer 1.8.9 для таких в руке сам масштабирует ×2 — у поз инструмента
         // (ванильный handheld.json рассчитан на плоский предмет) масштаб и сдвиг делим пополам
-        out.add("thirdperson", tr(tool ? half(TOOL_THIRD) : BLOCK_THIRD));
-        out.add("firstperson", tr(tool ? half(TOOL_FIRST) : BLOCK_FIRST));
+        if (!out.has("thirdperson")) out.add("thirdperson", tr(tool ? half(TOOL_THIRD) : BLOCK_THIRD));
+        if (!out.has("firstperson")) out.add("firstperson", tr(tool ? half(TOOL_FIRST) : BLOCK_FIRST));
         if (tool && !out.has("gui")) out.add("gui", tr(TOOL_GUI));
         return out;
+    }
+
+    /** ванильный item/handheld.json 1.9+ (правая рука) — пара к TOOL_THIRD / TOOL_FIRST 1.8.9 */
+    static final float[][] HANDHELD9_THIRD = {{0, -90, 55}, {0, 4, 0.5f}, {0.85f, 0.85f, 0.85f}};
+    static final float[][] HANDHELD9_FIRST = {{0, -90, 25}, {1.13f, 3.2f, 1.13f}, {0.68f, 0.68f, 0.68f}};
+
+    /**
+     * Поза в руке из .bbmodel (правила 1.9+, d) → 1.8.9. Отрисовка руки у версий разная (P8, P9), но ванильный
+     * инструмент выглядит одинаково: P8·h8 ≈ P9·h9. Значит, нужна поза X = h8 · h9⁻¹ · d, где поза — аффинное
+     * v → t + R·S·v (сдвиг в пикселях, R 1.9: Rx·Ry·Rz, 1.8.9: Ry·Rx·Rz). При d = h9 выходит ровно h8.
+     */
+    static float[][] hand(float[][] d, float[][] h9, float[][] h8) {
+        double[][] r8 = mul(mul(rot(2, h8[0][1]), rot(1, h8[0][0])), rot(3, h8[0][2]));
+        double[][] r9 = mul(mul(rot(1, h9[0][0]), rot(2, h9[0][1])), rot(3, h9[0][2]));
+        double[][] rd = mul(mul(rot(1, d[0][0]), rot(2, d[0][1])), rot(3, d[0][2]));
+        double[][] r9t = new double[3][3];
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) r9t[i][j] = r9[j][i];
+        double[][] a = mul(r8, r9t); // поворот h8·h9⁻¹
+        double k = h8[2][0] / h9[2][0]; // масштабы ванильных поз равные по осям
+        double[][] q = mul(a, rd);
+        double[] dt = {d[1][0] - h9[1][0], d[1][1] - h9[1][1], d[1][2] - h9[1][2]};
+        float[] t = new float[3];
+        for (int i = 0; i < 3; i++) t[i] = (float) (h8[1][i] + k * (a[i][0] * dt[0] + a[i][1] * dt[1] + a[i][2] * dt[2]));
+        float[] e = euler18(q);
+        return new float[][] {e, t, {(float) (d[2][0] * k), (float) (d[2][1] * k), (float) (d[2][2] * k)}};
+    }
+
+    /** матрица поворота → углы 1.8.9 (Ry·Rx·Rz) {x, y, z} */
+    static float[] euler18(double[][] m) {
+        double b = Math.asin(Math.max(-1, Math.min(1, -m[1][2])));
+        double a, c;
+        if (Math.abs(Math.cos(b)) > 1e-6) {
+            a = Math.atan2(m[0][2], m[2][2]);
+            c = Math.atan2(m[1][0], m[1][1]);
+        } else {
+            a = Math.atan2(-m[2][0], m[0][0]);
+            c = 0;
+        }
+        return new float[] {deg(b), deg(a), deg(c)};
     }
 
     /** поза с масштабом и сдвигом вдвое меньше (поворот тот же) */
