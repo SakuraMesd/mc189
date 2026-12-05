@@ -2,7 +2,8 @@
  * По мотивам Celeritas (https://github.com/GTNewHorizons/Celeritas, ветка nh-main,
  * org.embeddedt.embeddium.impl.render.chunk.RenderSection) — форк Embeddium/Sodium.
  * Copyright (C) JellySquid (Sodium), embeddedt (Embeddium), Celeritas/GTNH contributors.
- * изменено для MC189 1.8.9: секция в кольце вокруг камеры (высокий мир, окно 0..2047), по VBO на слой,
+ * изменено для MC189 1.8.9: секция в кольце вокруг камеры (высокий мир, окно 0..2047), R2 — кусок общего буфера
+ * региона (RegionArena.Slice) на слой и группы граней по сторонам,
  * версии «грязи»/позиции для отбрасывания устаревших сборок, Java 8.
  *
  * This file is part of the mc189-render module and is licensed under the GNU Lesser General Public License,
@@ -27,9 +28,14 @@ public final class RenderSection {
     int posVersion;
     boolean building, sorting;
 
-    /** VBO и число вершин по слоям (SOLID, CUTOUT_MIPPED, CUTOUT, TRANSLUCENT) */
-    final int[] vbo = new int[RenderSectionManager.LAYERS];
+    /** кусок буфера региона и число вершин по слоям (SOLID, CUTOUT_MIPPED, CUTOUT, TRANSLUCENT) */
+    final RegionArena.Slice[] slice = new RegionArena.Slice[RenderSectionManager.LAYERS];
     public final int[] count = new int[RenderSectionManager.LAYERS];
+    /** группы сторон по слоям (FaceGroups: 8 начал в квадах; null — без групп) и крайние плоскости групп */
+    final int[][] groups = new int[RenderSectionManager.LAYERS][];
+    final float[][] planes = new float[RenderSectionManager.LAYERS][];
+    /** регион, в аренах которого лежат куски (null — кусков нет) */
+    RenderRegion region;
     /** состояние прозрачного слоя для пересортировки (WorldRenderer.State игры) */
     Object translucentState;
     /** данные стороны игры: заглушка для renderInfos, блоки с содержимым */
@@ -38,9 +44,19 @@ public final class RenderSection {
     // обход видимости
     int visitFrame = -1, incoming;
 
-    /** VBO слоя (0 — нет) */
-    public int vbo(int layer) {
-        return vbo[layer];
+    /** Кусок буфера региона для слоя (null — нет). */
+    public RegionArena.Slice slice(int layer) {
+        return slice[layer];
+    }
+
+    /** Арена региона для слоя (null — нет куска). */
+    public RegionArena arena(int layer) {
+        return region == null || slice[layer] == null ? null : region.arenas[layer];
+    }
+
+    /** Начала групп сторон слоя (в квадах) или null. */
+    public int[] groups(int layer) {
+        return groups[layer];
     }
 
     public boolean isDirty() {

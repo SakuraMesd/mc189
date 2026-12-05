@@ -14,15 +14,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Проверка своего рендерера R1 без окна игры (вызывает Verify.bakeModels, без OptiFine):
+ * Проверка своего рендерера (R1 + R2) без окна игры (вызывает Verify.bakeModels, без OptiFine):
  *  1. модели и текстуры игры (ModelManager), BlockRendererDispatcher — как в игре;
  *  2. ненастоящий мир (WorldClient без конструктора + свой поставщик чанков) с небольшой сценой: земля, вода, стекло,
  *     цветное стекло, лёд, дерево с листвой, цветы, факел, модель Blockbench;
- *  3. сборка секции: RenderChunk.rebuildChunk игры против Mc189Mesher (одиночные блоки и вся сцена, байт в байт,
- *     сцена — из VBO своего конвейера после загрузки);
- *  4. картинка: свой конвейер (менеджер секций, потоки сборки, обход видимости, VBO) → game/render-r1-test.png,
- *     те же сетки игры через WorldVertexBufferUploader → game/render-vanilla-test.png, попиксельное сравнение;
- *  5. сдвиг окна высокого мира (данные чанков и камера −16 блоков, менеджер shift) без пересборки — та же картинка.
+ *  0. R2: ArenaSelfTest (общий буфер региона: куски, освобождение, уплотнение, рост);
+ *  3. сборка секции: RenderChunk.rebuildChunk игры против Mc189Mesher (одиночные блоки и вся сцена, байт в байт —
+ *     сетки игры разложены по группам сторон FaceGroups; сцена — из арен регионов, сетки игры сдвинуты к региону);
+ *  4. картинка: свой конвейер (менеджер секций, потоки сборки, обход видимости, регионы, glMultiDrawArrays) →
+ *     game/render-r2-test.png (и без отбрасывания граней — render-r2-nocull-test.png), те же сетки игры через
+ *     WorldVertexBufferUploader → game/render-vanilla-test.png, попиксельное сравнение; вызовов — по одному на регион и слой;
+ *  5. сдвиг окна высокого мира (данные чанков и камера −16 блоков, менеджер shift) без пересборки — та же картинка;
+ *  6. камера сверху: нижние группы граней не рисуются, картинка с отбрасыванием = без него.
  */
 public final class Mc189RenderVerify {
     static final int W = 640, H = 400;
@@ -50,7 +53,7 @@ public final class Mc189RenderVerify {
     }
 
     static void p(String s) {
-        System.out.println("VERIFY: рендерер R1: " + s);
+        System.out.println("VERIFY: рендерер R2: " + s);
     }
 
     // ---------------------------------------------------------------- мир
@@ -195,6 +198,33 @@ public final class Mc189RenderVerify {
             out[l] = d;
         }
         return out;
+    }
+
+    /** Сетка игры, разложенная по группам сторон как у Mc189Mesher (R2; прозрачный — как есть). */
+    static byte[][] grouped(byte[][] a) {
+        byte[][] out = new byte[4][];
+        for (int l = 0; l < 4; l++) {
+            if (a[l] == null) continue;
+            if (l == 3) {
+                out[l] = a[l];
+                continue;
+            }
+            ByteBuffer b = ByteBuffer.allocateDirect(a[l].length).order(java.nio.ByteOrder.nativeOrder());
+            b.put(a[l]);
+            b.flip();
+            mc189.render.FaceGroups.sort(b, a[l].length / 28, new int[mc189.render.FaceGroups.COUNT + 1], new float[6]);
+            out[l] = new byte[a[l].length];
+            b.get(out[l]);
+        }
+        return out;
+    }
+
+    /** Позиции вершин + сдвиг (как при загрузке в арену региона). */
+    static byte[] shifted(byte[] d, int[] off) {
+        ByteBuffer b = ByteBuffer.wrap(d.clone()).order(java.nio.ByteOrder.nativeOrder());
+        for (int o = 0; o < d.length; o += 28)
+            for (int k = 0; k < 3; k++) b.putFloat(o + 4 * k, b.getFloat(o + 4 * k) + off[k]);
+        return b.array();
     }
 
     static String cmp(byte[][] a, byte[][] b) {
@@ -374,6 +404,11 @@ public final class Mc189RenderVerify {
     }
 
     static int drawOurs(TestRender r, int tex) {
+        return drawOurs(r, tex, true);
+    }
+
+    static int drawOurs(TestRender r, int tex, boolean cull) {
+        r.mgr.faceCull = cull;
         beginFrame(tex);
         int draws = mc189.loader.Perf.draws, n = 0;
         for (int l = 0; l < 4; l++) {
@@ -381,7 +416,21 @@ public final class Mc189RenderVerify {
             n += r.mgr.render(l, feetX, feetY, feetZ, feetX, feetY + EYE, feetZ);
             layerState(l, false);
         }
+        r.mgr.faceCull = true;
         return mc189.loader.Perf.draws - draws;
+    }
+
+    /** Пар (регион, слой) с геометрией среди видимых — столько должно быть вызовов отрисовки без отбрасывания граней. */
+    static int regionLayers(TestRender r) {
+        java.util.HashSet<String> set = new java.util.HashSet<String>();
+        for (RenderSection s : r.mgr.visible) {
+            int[] off = r.mgr.regionOffset(s);
+            for (int l = 0; l < 4; l++) {
+                if (s.count[l] == 0) continue;
+                set.add(l + ":" + (s.x >> 3) + "," + ((s.y * 16 - off[1]) >> 4) + "," + (s.z >> 3));
+            }
+        }
+        return set.size();
     }
 
     // ---------------------------------------------------------------- проверка
@@ -395,6 +444,13 @@ public final class Mc189RenderVerify {
             pb = new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 24, 0), null);
             pb.makeCurrent();
             bqs.a(); // OpenGlHelper.initializeTextures: номера текстурных блоков, VBO
+            // 0. R2: общий буфер региона (агент A) — в том же контексте GL
+            List<String> at = mc189.render.ArenaSelfTest.run();
+            boolean arenaOk = !at.isEmpty() && "OK".equals(at.get(0));
+            StringBuilder ab = new StringBuilder();
+            for (int i = 1; i < at.size(); i++) ab.append(i > 1 ? "; " : "").append(at.get(i));
+            p("арена региона (ArenaSelfTest): " + (arenaOk ? "совпадает" : "ОШИБКА " + at.get(0)) + " | " + ab);
+            if (!arenaOk) fail++;
             ave mc = ave.A();
             bni res = (bni) resObj;
             // как Minecraft при старте: разделы .mcmeta текстур (анимация воды и т.п.) и карты цвета травы/листвы
@@ -449,7 +505,7 @@ public final class Mc189RenderVerify {
                 put(ox + 7, oy + 7, oz + 7, s);
                 put(ox + 8, oy + 7, oz + 7, st("stone")); // сосед — грань прячется
                 recount();
-                byte[][] a = vanilla(ox, oy, oz, cx, cy, cz), b = ours(ox, oy, oz, cx, cy, cz);
+                byte[][] a = grouped(vanilla(ox, oy, oz, cx, cy, cz)), b = ours(ox, oy, oz, cx, cy, cz);
                 String d = cmp(a, b);
                 if (!d.isEmpty() || layers(a).equals("пусто")) singleBad++;
                 single.append(" ").append(names[i].equals("bb") ? bbName : names[i]).append("[").append(layers(a)).append(d.isEmpty() ? " =" : d).append("]");
@@ -504,7 +560,7 @@ public final class Mc189RenderVerify {
             for (int sx = -2; sx <= 2; sx++)
                 for (int sy = 2; sy <= 5; sy++)
                     for (int sz = -2; sz <= 2; sz++) {
-                        byte[][] a = vanilla(sx << 4, sy << 4, sz << 4, ex, ey, ez);
+                        byte[][] a = grouped(vanilla(sx << 4, sy << 4, sz << 4, ex, ey, ez));
                         if (layers(a).equals("пусто")) continue;
                         boolean inFr = fr.b(sx * 16 - 1, sy * 16 - 1, sz * 16 - 1, sx * 16 + 17, sy * 16 + 17, sz * 16 + 17);
                         vanillaSecs.add(new int[] {sx, sy, sz});
@@ -519,29 +575,45 @@ public final class Mc189RenderVerify {
                         }
                         secAll++;
                         byte[][] b = new byte[4][];
+                        int[] off = r.mgr.regionOffset(s);
+                        byte[][] as = new byte[4][];
                         for (int l = 0; l < 4; l++) {
+                            if (a[l] != null) as[l] = shifted(a[l], off);
                             if (s.count[l] == 0) continue;
-                            ByteBuffer bb = BufferUtils.createByteBuffer(s.count[l] * 28);
-                            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, s.vbo(l));
-                            GL15.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, 0, bb);
+                            mc189.render.RegionArena.Slice sl = s.slice(l);
+                            ByteBuffer bb = BufferUtils.createByteBuffer(sl.vertexCount * 28);
+                            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, s.arena(l).vbo());
+                            GL15.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, (long) sl.firstVertex * 28, bb);
                             b[l] = new byte[bb.remaining()];
                             bb.get(b[l]);
                         }
                         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
-                        String d = cmp(a, b);
+                        String d = cmp(as, b);
                         if (d.isEmpty()) secOk++;
                         else {
                             secBad++;
                             bad.append(" ").append(sx).append(",").append(sy).append(",").append(sz).append(d);
                         }
                     }
-            p("сетки сцены в VBO против игры: секций " + secAll + "/" + inFrustumGeo + " в пирамиде, совпало " + secOk
+            p("сетки сцены в аренах регионов (сдвиг к региону) против игры: секций " + secAll + "/" + inFrustumGeo + " в пирамиде, совпало " + secOk
                     + (secBad + missing == 0 ? "" : " ОШИБКИ:" + bad));
             if (secBad + missing > 0 || secAll == 0) fail++;
 
-            // 3. картинка своим конвейером
+            // 3. картинка своим конвейером: без отбрасывания граней — вызовов ровно по одному на регион и слой
+            long[] cul0 = r.mgr.statCulledQuads.clone();
+            int expDraws = regionLayers(r);
+            int draws0 = drawOurs(r, atlas, false);
+            BufferedImage noCull = grab("render-r2-nocull-test.png");
             int draws = drawOurs(r, atlas);
-            BufferedImage ours = grab("render-r1-test.png");
+            BufferedImage ours = grab("render-r2-test.png");
+            long culled = 0;
+            for (int i = 0; i < 6; i++) culled += r.mgr.statCulledQuads[i] - cul0[i];
+            int[] dc = diff(noCull, ours);
+            boolean drawsOk = draws0 == expDraws && draws <= draws0 && draws0 > 0;
+            p("вызовов отрисовки: " + draws0 + " (регион×слой с геометрией: " + expDraws + ", регионов " + r.mgr.regionCount()
+                    + ", секций с геометрией " + geo + "), с отбрасыванием граней " + draws + ", пропущено квадов " + culled
+                    + ", картинка с отбрасыванием ↔ без: " + dc[0] + " пикс." + (drawsOk && dc[0] == 0 ? " — верно" : " ОШИБКА"));
+            if (!drawsOk || dc[0] != 0) fail++;
             // пересортировки, начатые прозрачным слоем, — дождаться
             for (int i = 0; i < 200 && !r.mgr.idle(); i++) {
                 Thread.sleep(3);
@@ -593,8 +665,8 @@ public final class Mc189RenderVerify {
             BufferedImage van = grab("render-vanilla-test.png");
             int[] df = diff(ours, van);
             double share = df[0] * 100.0 / (W * H);
-            boolean imgOk = df[0] <= W * H / 500 && df[1] > W * H / 3;
-            p("картинка: свой конвейер game/render-r1-test.png (вызовов отрисовки " + draws + "), игра game/render-vanilla-test.png ("
+            boolean imgOk = df[0] <= W * H / 1000 && df[1] > W * H / 3;
+            p("картинка: свой конвейер game/render-r2-test.png (вызовов отрисовки " + draws + "), игра game/render-vanilla-test.png ("
                     + vdraws + "): отличается пикселей " + df[0] + " (" + String.format(java.util.Locale.ROOT, "%.3f", share)
                     + "%), не небо " + df[1] + (imgOk ? " — совпадает" : " ОШИБКА"));
             if (!imgOk) fail++;
@@ -623,13 +695,40 @@ public final class Mc189RenderVerify {
             settle(r, fr);
             int rebuilt = r.mgr.statBuilds + r.mgr.statSync - builtBefore, rebuiltGeo = 0;
             drawOurs(r, atlas);
-            BufferedImage shifted = grab("render-r1-shift-test.png");
+            BufferedImage shifted = grab("render-r2-shift-test.png");
             int[] ds = diff(ours, shifted);
-            boolean shiftOk = lost == 0 && ds[0] <= W * H / 500;
+            boolean shiftOk = lost == 0 && ds[0] <= W * H / 1000;
             p("сдвиг окна на 1 секцию: секций с геометрией сохранено " + kept + ", потеряно " + lost + ", собрано заново " + rebuilt
-                    + " (новые пустые с краёв кольца), картинка отличается на " + ds[0] + " пикс. (game/render-r1-shift-test.png)"
+                    + " (новые пустые с краёв кольца), картинка отличается на " + ds[0] + " пикс. (game/render-r2-shift-test.png)"
                     + (shiftOk ? " — без пересборки" : " ОШИБКА"));
             if (!shiftOk) fail++;
+
+            // 6. камера сверху (смотрит вниз): нижние группы (−Y) не рисуются, верхние — все; картинка та же
+            feetX = 9.5;
+            feetY = 70.0;
+            feetZ = 9.5;
+            float py = pitch, yy = yaw;
+            pitch = 90F;
+            yaw = 0F;
+            beginFrame(atlas);
+            fr = frustum();
+            settle(r, fr);
+            long[] c0 = r.mgr.statCulledQuads.clone();
+            int topDraws = drawOurs(r, atlas);
+            BufferedImage top = grab("render-r2-top-test.png");
+            long down = r.mgr.statCulledQuads[mc189.render.FaceGroups.DOWN] - c0[mc189.render.FaceGroups.DOWN];
+            long upQ = r.mgr.statCulledQuads[mc189.render.FaceGroups.UP] - c0[mc189.render.FaceGroups.UP];
+            long side = 0;
+            for (int i = 2; i < 6; i++) side += r.mgr.statCulledQuads[i] - c0[i];
+            drawOurs(r, atlas, false);
+            BufferedImage topAll = grab("render-r2-top-nocull-test.png");
+            int[] dt = diff(topAll, top);
+            boolean topOk = down > 0 && upQ == 0 && dt[0] == 0 && dt[1] > W * H / 3;
+            p("камера сверху: пропущено квадов −Y " + down + ", +Y " + upQ + ", боковых " + side + ", вызовов " + topDraws
+                    + ", картинка с отбрасыванием ↔ без: " + dt[0] + " пикс. (game/render-r2-top-test.png)" + (topOk ? " — верно" : " ОШИБКА"));
+            if (!topOk) fail++;
+            pitch = py;
+            yaw = yy;
             p("готово за " + (System.currentTimeMillis() - t0) + " мс");
         } catch (Throwable t) {
             fail++;

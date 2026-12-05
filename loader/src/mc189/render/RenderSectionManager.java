@@ -6,6 +6,8 @@
  * сдвиг окна Tall.shift без пересборки), отсечение пустых столбцов, сборка в пуле потоков через игру (Backend),
  * загрузка в главном потоке с бюджетом времени, по одному VBO на секцию и слой (формат BLOCK игры, 28 байт),
  * отрисовка фиксированным конвейером как VboRenderList 1.8.9; пересортировка прозрачного как у игры; Java 8.
+ * R2: секции лежат кусками в общих буферах регионов 8×4×8 (RegionArena, вершины от угла региона), на регион и слой —
+ * один glMultiDrawArrays; группы граней, отвёрнутые от камеры, не рисуются (FaceGroups).
  *
  * This file is part of the mc189-render module and is licensed under the GNU Lesser General Public License,
  * version 3, as published by the Free Software Foundation (see LICENSE-LGPL-3.0.txt and LICENSE-GPL-3.0.txt
@@ -14,11 +16,20 @@
  */
 package mc189.render;
 
+import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
@@ -64,6 +75,26 @@ public final class RenderSectionManager {
     // счётчики (F7/F6)
     public int statBuilds, statSync, statSorts, statDiscarded, statUploads, statDraws;
     public long statUploadBytes;
+    /** квадов в пропущенных (отвёрнутых) группах по сторонам FaceGroups — всего с начала */
+    public final long[] statCulledQuads = new long[6];
+
+    // R2: регионы
+    final HashMap<Long, RenderRegion> regions = new HashMap<Long, RenderRegion>();
+    /** сумма сдвигов окна высокого мира (Y секции + yBase — постоянный) */
+    int yBase;
+    final ArrayList<RenderRegion> compactQueue = new ArrayList<RenderRegion>();
+    final ArrayList<RenderRegion> drawOrder = new ArrayList<RenderRegion>();
+    int drawStamp;
+    IntBuffer firsts = BufferUtils.createIntBuffer(4096), counts = BufferUtils.createIntBuffer(4096);
+    final FloatBuffer mvBuf = BufferUtils.createFloatBuffer(16);
+    final double[] camTmp = new double[3];
+    /** пропускать отвёрнутые группы граней (выключается для проверок) */
+    public boolean faceCull = true;
+    static final Comparator<RenderRegion> FAR_FIRST = new Comparator<RenderRegion>() {
+        public int compare(RenderRegion a, RenderRegion b) {
+            return Double.compare(b.dist, a.dist);
+        }
+    };
 
     final OcclusionCuller.Graph graph = new OcclusionCuller.Graph() {
         public RenderSection get(int x, int y, int z) {
@@ -183,10 +214,14 @@ public final class RenderSectionManager {
         }
     }
 
-    /** Убрать геометрию (VBO остаются для новой), секция снова «грязная»; начатые сборки — в мусор. */
+    /** Убрать геометрию (куски в аренах регионов освобождаются), секция снова «грязная»; начатые сборки — в мусор. */
     void reset(RenderSection s) {
         boolean had = s.built || s.hasGeometry();
-        for (int l = 0; l < LAYERS; l++) s.count[l] = 0;
+        for (int l = 0; l < LAYERS; l++) {
+            freeSlice(s, l);
+            s.count[l] = 0;
+        }
+        releaseRegion(s);
         s.translucentState = null;
         s.visibility = VisibilityEncoding.NULL;
         s.built = false;
@@ -201,6 +236,7 @@ public final class RenderSectionManager {
      */
     public void shift(int k) {
         if (k == 0 || !positioned) return;
+        yBase += k; // регионы держатся за постоянный Y: куски секций остаются на местах, меняется только начало региона в окне
         epoch++; // результаты сборок, начатых до сдвига, — по старым координатам
         for (RenderSection s : ring) {
             if (s.building || s.sorting) s.dirtyVersion++;
@@ -391,6 +427,7 @@ public final class RenderSectionManager {
             n++;
             if (System.nanoTime() > limit) break;
         }
+        compactPending();
     }
 
     /** Все задачи завершены и загружены (для проверок). */
@@ -431,17 +468,17 @@ public final class RenderSectionManager {
             if (r.sortOnly && l != TRANSLUCENT) continue;
             if (r.sortOnly && r.error != null) continue; // пересортировка не удалась — оставить прежнюю геометрию
             int n = r.error == null ? r.vertices[l] : 0;
+            freeSlice(s, l);
             if (n > 0 && r.data[l] != null) {
-                if (s.vbo[l] == 0) s.vbo[l] = GL15.glGenBuffers();
-                GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, s.vbo[l]);
-                GL15.glBufferData(GL15.GL_ARRAY_BUFFER, r.data[l], GL15.GL_STATIC_DRAW);
-                statUploadBytes += r.data[l].remaining();
+                upload(s, l, r.data[l], n);
                 s.count[l] = n;
+                s.groups[l] = r.groups[l];
+                s.planes[l] = r.planes[l];
             } else {
                 s.count[l] = 0;
             }
         }
-        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+        releaseRegion(s);
         if (r.sortOnly) {
             if (r.error == null) s.translucentState = r.translucentState;
             statSorts++;
@@ -459,12 +496,120 @@ public final class RenderSectionManager {
         statBuilds++;
     }
 
+    // ---------------------------------------------------------------- регионы и арены
+
+    /** Регион секции (по её нынешним координатам), создаётся при первой нужде. */
+    RenderRegion regionFor(RenderSection s) {
+        int x = s.x >> 3, y = (s.y + yBase) >> 2, z = s.z >> 3;
+        Long key = RenderRegion.key(x, y, z);
+        RenderRegion g = regions.get(key);
+        if (g == null) {
+            g = new RenderRegion(x, y, z);
+            regions.put(key, g);
+        }
+        return g;
+    }
+
+    /** Начало региона в блоках окна (Y — с учётом сдвигов окна). */
+    double originX(RenderRegion g) {
+        return g.x * (16.0 * RenderRegion.SX);
+    }
+
+    double originY(RenderRegion g) {
+        return g.y * (16.0 * RenderRegion.SY) - yBase * 16.0;
+    }
+
+    double originZ(RenderRegion g) {
+        return g.z * (16.0 * RenderRegion.SZ);
+    }
+
+    /** Сдвиг вершин секции к началу её региона (блоки): {x, y, z}. */
+    public int[] regionOffset(RenderSection s) {
+        return new int[] {(s.x & 7) << 4, ((s.y + yBase) & 3) << 4, (s.z & 7) << 4};
+    }
+
+    /** Данные слоя секции → сдвиг к началу региона (прямо в буфере сборки) → кусок в арене региона. */
+    void upload(RenderSection s, int l, ByteBuffer data, int n) {
+        RenderRegion g = s.region;
+        if (g == null) s.region = g = regionFor(s);
+        int bytes = n * RegionArena.VERTEX_BYTES;
+        ByteBuffer d = data.duplicate().order(ByteOrder.nativeOrder());
+        d.limit(d.position() + bytes);
+        float dx = (s.x & 7) << 4, dy = ((s.y + yBase) & 3) << 4, dz = (s.z & 7) << 4;
+        if (dx != 0 || dy != 0 || dz != 0) {
+            for (int o = d.position(), end = d.limit(); o < end; o += RegionArena.VERTEX_BYTES) {
+                d.putFloat(o, d.getFloat(o) + dx);
+                d.putFloat(o + 4, d.getFloat(o + 4) + dy);
+                d.putFloat(o + 8, d.getFloat(o + 8) + dz);
+            }
+        }
+        RegionArena a = g.arenas[l];
+        if (a == null) g.arenas[l] = a = new RegionArena(Math.max(128 * 1024, bytes * 4));
+        s.slice[l] = a.upload(d);
+        g.live[l]++;
+        statUploadBytes += bytes;
+    }
+
+    /** Освободить кусок слоя секции (место в арене — свободным; пустая арена удаляется). */
+    void freeSlice(RenderSection s, int l) {
+        RegionArena.Slice sl = s.slice[l];
+        s.groups[l] = null;
+        s.planes[l] = null;
+        if (sl == null) return;
+        s.slice[l] = null;
+        RenderRegion g = s.region;
+        RegionArena a = g.arenas[l];
+        a.free(sl);
+        if (--g.live[l] == 0) {
+            a.destroy();
+            g.arenas[l] = null;
+            g.compact[l] = false;
+        } else {
+            g.compact[l] = true;
+            if (!g.queued) {
+                g.queued = true;
+                compactQueue.add(g);
+            }
+        }
+    }
+
+    /** У секции не осталось кусков — отвязать от региона; пустой регион — удалить. */
+    void releaseRegion(RenderSection s) {
+        RenderRegion g = s.region;
+        if (g == null) return;
+        for (RegionArena.Slice sl : s.slice) if (sl != null) return;
+        s.region = null;
+        if (g.liveTotal() == 0) {
+            regions.remove(g.key);
+            g.dead = true;
+        }
+    }
+
+    /** Уплотнить арены, в которых освобождали (сама арена решает, нужно ли: дыр больше половины). */
+    void compactPending() {
+        for (int i = 0, n = compactQueue.size(); i < n; i++) {
+            RenderRegion g = compactQueue.get(i);
+            g.queued = false;
+            if (g.dead) continue;
+            for (int l = 0; l < LAYERS; l++) {
+                if (g.compact[l] && g.arenas[l] != null) g.arenas[l].compactIfNeeded();
+                g.compact[l] = false;
+            }
+        }
+        compactQueue.clear();
+    }
+
+    public int regionCount() {
+        return regions.size();
+    }
+
     // ---------------------------------------------------------------- отрисовка
 
     /**
-     * Слой: по VBO на секцию, сдвиг «угол секции − камера» (камера — ноги сущности, как у игры; глаз в матрице),
-     * масштаб 1.000001 от центра секции (как RenderChunk игры — без щелей). Прозрачный — от дальних к ближним,
-     * перед ним — пересортировка ближних, если камера сдвинулась больше чем на блок.
+     * Слой: видимые секции по регионам, на регион — один glMultiDrawArrays(GL_QUADS) по кускам секций в его арене, со
+     * сдвигом «начало региона − камера» (камера — ноги сущности, как у игры; глаз в матрице; разность — в double).
+     * Непрозрачные: регионы и секции в порядке обхода видимости; группы граней, повёрнутые от камеры, пропускаются.
+     * Прозрачный: регионы дальние→ближние, внутри — секции дальние→ближние; перед ним — пересортировка ближних.
      */
     public int render(int layer, double camX, double camY, double camZ, double eyeX, double eyeY, double eyeZ) {
         if (layer == TRANSLUCENT) {
@@ -473,21 +618,101 @@ public final class RenderSectionManager {
             backend.profiler(Backend.PROF_END, null);
         }
         backend.profiler(Backend.PROF_START, "filterempty");
+        compactPending();
+        // настоящая точка камеры (вид от 3-го лица, покачивание) — из матрицы вида: −Rᵀ·t относительно ног
+        double vx = eyeX, vy = eyeY, vz = eyeZ;
+        boolean cull = faceCull && layer != TRANSLUCENT;
+        if (cull) {
+            mvBuf.clear();
+            GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, mvBuf);
+            double[] c = camTmp;
+            boolean ok = true;
+            for (int i = 0; i < 3; i++) {
+                double m0 = mvBuf.get(i * 4), m1 = mvBuf.get(i * 4 + 1), m2 = mvBuf.get(i * 4 + 2);
+                double len2 = m0 * m0 + m1 * m1 + m2 * m2;
+                if (!(len2 > 1.0E-12)) ok = false;
+                c[i] = -(m0 * mvBuf.get(12) + m1 * mvBuf.get(13) + m2 * mvBuf.get(14)) / len2;
+            }
+            if (ok && !Double.isNaN(c[0] + c[1] + c[2])) {
+                vx = camX + c[0];
+                vy = camY + c[1];
+                vz = camZ + c[2];
+            }
+        }
+        // секции → регионы (порядок — первое появление в обходе)
+        int stamp = ++drawStamp;
+        drawOrder.clear();
+        for (int k = 0, n = visible.size(); k < n; k++) {
+            RenderSection s = visible.get(k);
+            if (s.count[layer] == 0 || s.slice[layer] == null) continue;
+            RenderRegion g = s.region;
+            if (g.stamp != stamp) {
+                g.stamp = stamp;
+                g.batch.clear();
+                drawOrder.add(g);
+            }
+            g.batch.add(s);
+        }
+        if (layer == TRANSLUCENT) {
+            for (int i = 0, n = drawOrder.size(); i < n; i++) {
+                RenderRegion g = drawOrder.get(i);
+                double dx = originX(g) + 64 - eyeX, dy = originY(g) + 32 - eyeY, dz = originZ(g) + 64 - eyeZ;
+                g.dist = dx * dx + dy * dy + dz * dz;
+            }
+            Collections.sort(drawOrder, FAR_FIRST);
+        }
         backend.profiler(Backend.PROF_END_START, "render_" + layerName(layer));
         backend.beginLayer(layer);
         int drawn = 0;
-        final float f = 1.000001F, c = 8.0F * f - 8.0F;
-        int n = visible.size();
-        for (int k = 0; k < n; k++) {
-            RenderSection s = visible.get(layer == TRANSLUCENT ? n - 1 - k : k);
-            int cnt = s.count[layer];
-            if (cnt == 0) continue;
-            GL11.glPushMatrix();
-            GL11.glTranslatef((float) ((s.x << 4) - camX) + c, (float) ((s.y << 4) - camY) + c, (float) ((s.z << 4) - camZ) + c);
-            GL11.glScalef(f, f, f);
-            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, s.vbo[layer]);
+        for (int i = 0, nr = drawOrder.size(); i < nr; i++) {
+            RenderRegion g = drawOrder.get(i);
+            ArrayList<RenderSection> b = g.batch;
+            int nb = b.size();
+            ensureDrawBuffers(nb * FaceGroups.COUNT);
+            firsts.clear();
+            counts.clear();
+            double ox = originX(g), oy = originY(g), oz = originZ(g);
+            for (int j = 0; j < nb; j++) {
+                RenderSection s = b.get(layer == TRANSLUCENT ? nb - 1 - j : j);
+                RegionArena.Slice sl = s.slice[layer];
+                int[] gr = s.groups[layer];
+                if (!cull || gr == null) {
+                    firsts.put(sl.firstVertex);
+                    counts.put(sl.vertexCount);
+                    continue;
+                }
+                // камера в координатах секции; соседние видимые группы — одним куском
+                double cx = vx - (s.x << 4), cy = vy - (s.y << 4), cz = vz - (s.z << 4);
+                float[] pl = s.planes[layer];
+                int runA = -1, runB = 0;
+                for (int f = 0; f < FaceGroups.COUNT; f++) {
+                    int a = gr[f], e = gr[f + 1];
+                    if (a == e) continue;
+                    if (FaceGroups.visible(f, pl, cx, cy, cz)) {
+                        if (runA < 0) runA = a;
+                        runB = e;
+                    } else {
+                        statCulledQuads[f] += e - a;
+                        if (runA >= 0) {
+                            firsts.put(sl.firstVertex + runA * 4);
+                            counts.put((runB - runA) * 4);
+                            runA = -1;
+                        }
+                    }
+                }
+                if (runA >= 0) {
+                    firsts.put(sl.firstVertex + runA * 4);
+                    counts.put((runB - runA) * 4);
+                }
+            }
+            if (firsts.position() == 0) continue;
+            firsts.flip();
+            counts.flip();
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, g.arenas[layer].vbo());
             backend.setupPointers();
-            GL11.glDrawArrays(GL11.GL_QUADS, 0, cnt);
+            GL11.glPushMatrix();
+            GL11.glTranslatef((float) (ox - camX), (float) (oy - camY), (float) (oz - camZ));
+            GL14.glMultiDrawArrays(GL11.GL_QUADS, firsts, counts);
             GL11.glPopMatrix();
             drawn++;
         }
@@ -497,6 +722,14 @@ public final class RenderSectionManager {
         statDraws += drawn;
         mc189.loader.Perf.draws += drawn;
         return drawn;
+    }
+
+    /** Буферы firsts/counts — переиспользуются, растут по нужде (без мусора каждый кадр). */
+    void ensureDrawBuffers(int n) {
+        if (firsts.capacity() >= n) return;
+        int c = Math.max(n, firsts.capacity() * 2);
+        firsts = BufferUtils.createIntBuffer(c);
+        counts = BufferUtils.createIntBuffer(c);
     }
 
     static String layerName(int layer) {
@@ -567,12 +800,23 @@ public final class RenderSectionManager {
         results.clear();
         for (RenderSection s : ring) {
             for (int l = 0; l < LAYERS; l++) {
-                if (s.vbo[l] != 0) GL15.glDeleteBuffers(s.vbo[l]);
-                s.vbo[l] = 0;
+                s.slice[l] = null;
+                s.groups[l] = null;
+                s.planes[l] = null;
                 s.count[l] = 0;
             }
+            s.region = null;
             if (s.extra != null) backend.clearExtras(s);
         }
+        for (RenderRegion g : regions.values()) {
+            for (int l = 0; l < LAYERS; l++) {
+                if (g.arenas[l] != null) g.arenas[l].destroy();
+                g.arenas[l] = null;
+            }
+            g.dead = true;
+        }
+        regions.clear();
+        compactQueue.clear();
         visible.clear();
         freeContexts.clear();
     }
@@ -580,8 +824,8 @@ public final class RenderSectionManager {
     public String status() {
         int geo = 0;
         for (RenderSection s : visible) if (s.hasGeometry()) geo++;
-        return String.format(java.util.Locale.ROOT, "R1 VIS %d/%d GEO %d  FLIGHT %d Q %d  BUILT %d SYNC %d SORT %d DROP %d  T%d",
-                visible.size(), ring.length, geo, inFlight, builder == null ? 0 : builder.queued(), statBuilds, statSync, statSorts,
+        return String.format(java.util.Locale.ROOT, "R2 VIS %d/%d GEO %d REG %d  FLIGHT %d Q %d  BUILT %d SYNC %d SORT %d DROP %d  T%d",
+                visible.size(), ring.length, geo, regions.size(), inFlight, builder == null ? 0 : builder.queued(), statBuilds, statSync, statSorts,
                 statDiscarded, builder == null ? 0 : builder.threads());
     }
 

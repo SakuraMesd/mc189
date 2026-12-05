@@ -46,7 +46,7 @@ public final class Render {
         if (optifine) return "OptiFine";
         if (!active) return "игра (ванильный)";
         Listener l = listener;
-        return "свой (R1)" + (l != null ? ", " + l.report() : "");
+        return "свой (R2)" + (l != null ? ", " + l.report() : "");
     }
 
     /** Строка для оверлея F7 или null. */

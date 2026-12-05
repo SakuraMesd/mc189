@@ -2,7 +2,7 @@
  * Сборка секции для своего рендерера (docs/RENDERER.md, R1) — ровно как RenderChunk.rebuildChunk 1.8.9 (bht.b):
  * блоки секции по порядку BlockPos.getAllInBoxMutable, BlockRendererDispatcher.renderBlock (bgd) в WorldRenderer слоя
  * (вершины от угла секции: setTranslation −угол), VisGraph по непрозрачным, блоки с отрисовщиком (TESR) — в список,
- * прозрачный слой сортируется от камеры. Вставки в BlockModelRenderer (Light.addQuadBlock) работают как у игры.
+ * прозрачный слой сортируется от камеры. R2: квады остальных слоёв раскладываются по сторонам (FaceGroups). Вставки в BlockModelRenderer (Light.addQuadBlock) работают как у игры.
  * Потокобезопасно в той же мере, что сборка игры (она тоже идёт в потоках ChunkRenderWorker).
  *
  * Имена 1.8.9: bff RegionRenderCache, adq IBlockAccess, bfd WorldRenderer, bms.a DefaultVertexFormats.BLOCK,
@@ -62,6 +62,7 @@ public final class Mc189Mesher {
                 if (used[j]) {
                     r.data[j] = wr.f();
                     r.vertices[j] = wr.h();
+                    if (LAYERS[j] != adf.d) group(r, j);
                 }
             }
         } catch (RuntimeException | Error e) {
@@ -84,6 +85,13 @@ public final class Mc189Mesher {
         });
         r.extras = ex;
         return r;
+    }
+
+    /** R2: квады непрозрачного слоя — по группам сторон (FaceGroups), на месте в буфере контекста. */
+    static void group(mc189.render.BuildResult r, int j) {
+        r.groups[j] = new int[mc189.render.FaceGroups.COUNT + 1];
+        r.planes[j] = new float[6];
+        mc189.render.FaceGroups.sort(r.data[j], r.vertices[j], r.groups[j], r.planes[j]);
     }
 
     static void loop(adq cache, cj from, cj to, bgd disp, bhw vis, Extras ex, Ctx ctx, boolean[] started, boolean[] used, int ox, int oy, int oz) {

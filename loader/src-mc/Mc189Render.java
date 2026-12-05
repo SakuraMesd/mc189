@@ -12,7 +12,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * Свой рендерер, этап R1 (docs/RENDERER.md): сюда ведут вставки TallTransformer.patchRenderer в RenderGlobal (bfr),
+ * Свой рендерер, этапы R1–R2 (docs/RENDERER.md, RENDERER-R2.md): сюда ведут вставки TallTransformer.patchRenderer в RenderGlobal (bfr),
  * только когда включён Render.active (галочка в лаунчере, без OptiFine). Менеджер секций и обход видимости — в
  * mc189.render (перенос из Celeritas, LGPL-3.0); здесь — связь с игрой 1.8.9: снимок мира (RegionRenderCache),
  * сборка (Mc189Mesher), состояние GL слоя как у RenderGlobal/VboRenderList, список renderInfos для renderEntities
@@ -182,7 +182,7 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
         };
         infos = new ArrayList<Object>();
         if (rg != null) F_INFOS.set(rg, infos);
-        System.out.println("[render] R1: секций " + mgr.sectionCount() + " (" + mgr.rx + "×" + mgr.ry + "×" + mgr.rz + "), потоков сборки " + mgr.threads());
+        System.out.println("[render] R2: секций " + mgr.sectionCount() + " (" + mgr.rx + "×" + mgr.ry + "×" + mgr.rz + "), потоков сборки " + mgr.threads());
     }
 
     void release() {
@@ -347,7 +347,7 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
     }
 
     public String status() {
-        return mgr == null ? "R1 NO WORLD" : mgr.status();
+        return mgr == null ? "R2 NO WORLD" : mgr.status();
     }
 
     public String report() {
