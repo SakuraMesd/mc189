@@ -130,7 +130,7 @@ final class Verify {
         patched.add("nt");
         patched.add("bcy");
         patched.add("anm");
-        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk", "wm"));
+        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk", "wm", "yz", "ayu"));
         int verr = 0;
         for (String c : patched) {
             try {
@@ -180,6 +180,7 @@ final class Verify {
         fail += VerifyUi.run(lcl);
         if (VerifyUi.shotOk == Boolean.FALSE) fail++;
         if (VerifyItems.shotOk == Boolean.FALSE) fail++;
+        if (VerifyCreative.shotOk == Boolean.FALSE) fail++;
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
@@ -282,6 +283,7 @@ final class Verify {
             navShotOk = navShot(lcl, res);
             VerifyUi.shotOk = VerifyUi.shots(lcl, res);
             VerifyItems.shotOk = VerifyItems.shot(lcl, res);
+            VerifyCreative.shotOk = VerifyCreative.shot(lcl, VerifyItems.pbuffer, VerifyItems.renderer, VerifyItems.font);
             return (ok == all ? 0 : 1) + itemFail;
         } catch (Throwable t) {
             Throwable c = t;
