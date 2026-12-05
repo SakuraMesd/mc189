@@ -166,6 +166,9 @@ final class Verify {
             System.out.println("VERIFY: TallView НЕ собрался: " + t);
         }
         System.out.println("VERIFY: скины из лаунчера (методов NetworkPlayerInfo): " + HookTransformer.injectedSkins + " из 3");
+        System.out.println("VERIFY: Display.setResizable → Hooks (Mac + Java 9+ не падает): вызовов " + HookTransformer.injectedResizable
+                + (Hooks.SKIP_RESIZABLE ? " (здесь пропускается)" : ""));
+        if (HookTransformer.injectedResizable < 1) fail++;
         System.out.println("VERIFY: свой шрифт вшит в FontRenderer (методов): " + HookTransformer.injectedFont + " (без OptiFine 2, с ним 3)");
         if (HookTransformer.injectedFont < 2) fail++;
         if (!miss.isEmpty() || !HookTransformer.injectedPayload || !HookTransformer.injectedClouds || HookTransformer.injectedSkins != 3) fail++;

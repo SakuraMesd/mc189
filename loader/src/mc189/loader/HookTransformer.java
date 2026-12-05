@@ -31,6 +31,9 @@ public class HookTransformer implements IClassTransformer {
     static final Map<String, Integer> glSites = new ConcurrentHashMap<String, Integer>();
 
     private static final byte[] GL11_BYTES = "org/lwjgl/opengl/GL11".getBytes(Charset.forName("UTF-8"));
+    private static final byte[] RESIZABLE_BYTES = "setResizable".getBytes(Charset.forName("UTF-8"));
+    /** сколько вызовов Display.setResizable направлено через Hooks.setResizable (проверка без окна) */
+    public static volatile int injectedResizable;
     private static final byte[] PROF_BYTES = PROFILER_MARK.getBytes(Charset.forName("UTF-8"));
 
     @Override
@@ -48,7 +51,9 @@ public class HookTransformer implements IClassTransformer {
         boolean font = "avn".equals(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !font && !shipCls) return bytes;
+        // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
+        boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !font && !shipCls && !resizable) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -63,6 +68,7 @@ public class HookTransformer implements IClassTransformer {
             if (font) changed |= patchFont(cn);
             if (shipCls) changed |= patchShips(cn);
             if (mc) changed |= patchShipClicks(cn);
+            if (resizable) changed |= patchResizable(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -398,6 +404,29 @@ public class HookTransformer implements IClassTransformer {
             if (in instanceof LdcInsnNode && s.equals(((LdcInsnNode) in).cst)) return true;
         }
         return false;
+    }
+
+    /**
+     * Display.setResizable(Z) → Hooks.setResizable(Z): на macOS 11+ с Java 9+ LWJGL 2 меняет окно не из главного потока,
+     * и AppKit роняет игру («NSWindow drag regions should only be invalidated on the Main Thread»). Там вызов пропускаем.
+     */
+    static boolean patchResizable(ClassNode cn) {
+        boolean ch = false;
+        for (MethodNode m : cn.methods) {
+            if (m.instructions == null) continue;
+            for (AbstractInsnNode n = m.instructions.getFirst(); n != null; n = n.getNext()) {
+                if (n.getOpcode() == Opcodes.INVOKESTATIC && n instanceof MethodInsnNode) {
+                    MethodInsnNode mi = (MethodInsnNode) n;
+                    if ("org/lwjgl/opengl/Display".equals(mi.owner) && "setResizable".equals(mi.name) && "(Z)V".equals(mi.desc)) {
+                        mi.owner = "mc189/loader/Hooks";
+                        mi.itf = false;
+                        injectedResizable++;
+                        ch = true;
+                    }
+                }
+            }
+        }
+        return ch;
     }
 
     static boolean contains(byte[] hay, byte[] needle) {

@@ -6,6 +6,20 @@ import java.util.List;
 
 /** Сюда ведут вызовы, вшитые в код Minecraft (HookTransformer). */
 public final class Hooks {
+    /** Mac + Java новее 8: растягиваемость окна не трогаем (иначе AppKit роняет игру), см. HookTransformer.patchResizable. */
+    static final boolean SKIP_RESIZABLE;
+
+    static {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String v = System.getProperty("java.specification.version", "1.8");
+        SKIP_RESIZABLE = (os.contains("mac") || os.contains("darwin")) && !v.startsWith("1.");
+    }
+
+    public static void setResizable(boolean b) {
+        if (SKIP_RESIZABLE) return;
+        org.lwjgl.opengl.Display.setResizable(b);
+    }
+
     static final List<Mod> MODS = new ArrayList<Mod>();
     private static boolean started;
 
