@@ -49,7 +49,7 @@ impl Str {
     }
 }
 
-/// Положение игрока: мир (0 — Земля, 1 — космос) и мировые координаты.
+/// Положение игрока: мир (0 — Земля, 1 — космос, 2 — мир построек) и мировые координаты.
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Pos {
@@ -161,7 +161,7 @@ impl Server {
         let id = (self.h().find_player)(self.h().ctx, Str::new(name));
         (id >= 0).then_some(id)
     }
-    /// Блок (id << 4 | meta) в мире world (0 — Земля, 1 — космос).
+    /// Блок (id << 4 | meta) в мире world (0 — Земля, 1 — космос, 2 — мир построек).
     pub fn get_block(&self, world: u32, x: i32, y: i32, z: i32) -> u32 {
         (self.h().get_block)(self.h().ctx, world, x, y, z)
     }

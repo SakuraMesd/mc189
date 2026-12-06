@@ -111,6 +111,7 @@ final class Verify {
                 fail++;
                 System.out.println("VERIFY: свет блоков — таблица не строится: " + t);
             }
+            fail += VerifyItems.run(lcl); // свои предметы: пакет, кэш, подсказка, скорость копания (до выпечки моделей)
             fail += bakeModels(lcl, byId, fromMeta, props, pname, vname);
         } catch (Throwable t) {
             fail++;
@@ -179,6 +180,7 @@ final class Verify {
         if (navShotOk == Boolean.FALSE) fail++;
         fail += VerifyUi.run(lcl);
         if (VerifyUi.shotOk == Boolean.FALSE) fail++;
+        if (VerifyItems.shotOk == Boolean.FALSE) fail++;
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
@@ -272,6 +274,7 @@ final class Verify {
             Class<?> mrl = Class.forName("bov", true, lcl), reg = Class.forName("db", true, lcl);
             Object res = rm.getConstructor(ms).newInstance(ms.getConstructor().newInstance());
             rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, pack.getConstructor(java.util.Map.class).newInstance(new java.util.HashMap<String, java.io.File>()));
+            rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, Items.pack()); // свои предметы (VerifyItems)
             Object tex = tm.getConstructor(String.class).newInstance("textures");
             Object man = mm.getConstructor(tm).newInstance(tex);
             Object shapes = mm.getMethod("c").invoke(man);
@@ -322,13 +325,15 @@ final class Verify {
             }
             System.out.println("VERIFY: модели Blockbench в реестре: " + bbOk + "/" + bbAll + ", четырёхугольников " + quads + " (на краю клетки, прячутся за соседом: " + edge + ")");
             if (bbOk != bbAll) return 1;
+            int itemFail = VerifyItems.models(baked, get, loc);
             fontShot(lcl, res);
             shipShot();
             navShotOk = navShot(lcl, res);
             VerifyUi.shotOk = VerifyUi.shots(lcl, res);
+            VerifyItems.shotOk = VerifyItems.shot(lcl, res);
             // свой рендерер: сборка как у игры (байт в байт) и картинка мира своим конвейером против игры
             int rfail = (Integer) Class.forName("Mc189RenderVerify", true, lcl).getMethod("run", Object.class).invoke(null, res);
-            return ok == all && rfail == 0 ? 0 : 1;
+            return (ok == all && rfail == 0 ? 0 : 1) + itemFail;
         } catch (Throwable t) {
             Throwable c = t;
             while (c.getCause() != null) c = c.getCause();

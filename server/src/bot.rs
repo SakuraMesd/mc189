@@ -25,6 +25,12 @@ struct Bot {
     comp: Option<usize>,
 }
 
+/// Пароль аккаунтов ботов: MC189_BOT_PASS (для боевого сервера — секрет, только на машинах владельца, не в git);
+/// без переменной — "test" (локальный сервер с временным миром).
+fn bot_pass() -> String {
+    std::env::var("MC189_BOT_PASS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "test".into())
+}
+
 /// Ключ аккаунта бота (вместо пароля из лаунчера): sha256 от ника и соли.
 fn bot_key(name: &str, pass: &str) -> [u8; 32] {
     use sha2::Digest;
@@ -50,7 +56,7 @@ impl Bot {
     /// Вход + пароль (ответ на MC189|Hello). Пакеты до приветствия (Join Game, бренд) пропускаются.
     async fn login(addr: &str, name: &str) -> Result<Bot> {
         let mut b = Bot::login_raw(addr, name).await?;
-        b.auth(name, "test").await?;
+        b.auth(name, &bot_pass()).await?;
         Ok(b)
     }
 
@@ -848,6 +854,8 @@ async fn main() -> Result<()> {
     chat_until(&mut n, &mut sn, "Нет прав").await?;
     n.send(Buf::packet(0x01).string("//set stone").take()).await?;
     chat_until(&mut n, &mut sn, "Нет прав").await?;
+    n.send(Buf::packet(0x01).string("/build").take()).await?;
+    chat_until(&mut n, &mut sn, "Нет прав").await?;
     drop(n);
     let mut e = Bot::login(&addr, "BotE").await?;
     let mut se = Stats::default();
@@ -1073,7 +1081,7 @@ async fn main() -> Result<()> {
             let h = b.wait_for(0x06, st).await?;
             Ok(Reader::new(&h).f32()?)
         }
-        async fn window(b: &mut Bot, st: &mut Stats) -> Result<Vec<Option<(i16, u8, i16)>>> {
+        async fn window(b: &mut Bot, st: &mut Stats) -> Result<Vec<Option<(i16, u8, i16, u64)>>> {
             let w = b.wait_for(0x30, st).await?;
             let mut r = Reader::new(&w);
             let (_win, n) = (r.u8()?, r.i16()?);
@@ -1102,7 +1110,7 @@ async fn main() -> Result<()> {
         s.send(Buf::packet(0x04).f64(bx as f64 + 0.5).f64(y0).f64(bz as f64 + 0.5).bool(true).take()).await?;
         s.wait_for(0x0D, &mut ss).await.context("не подобрал")?;
         let w = window(&mut s, &mut ss).await?;
-        if w[36] != Some((4, 1, 0)) {
+        if w[36] != Some((4, 1, 0, 0)) {
             bail!("после подбора в хотбаре не булыжник: {:?}", w[36]);
         }
         println!("20) выживание: камень сломан → выпал булыжник → подобран в хотбар");
@@ -1112,7 +1120,7 @@ async fn main() -> Result<()> {
         for _ in 0..2 {
             w = window(&mut s, &mut ss).await?;
         }
-        if w[9] != Some((4, 1, 0)) || w[36].is_some() {
+        if w[9] != Some((4, 1, 0, 0)) || w[36].is_some() {
             bail!("клик в инвентаре: ячейка 9 = {:?}, 36 = {:?}", w[9], w[36]);
         }
         s.send(Buf::packet(0x0E).u8(0).i16(9).u8(0).i16(3).u8(2).i16(-1).take()).await?; // цифра 1 → обратно в хотбар
@@ -1840,6 +1848,349 @@ async fn main() -> Result<()> {
         t.send(Buf::packet(0x01).string("/earth").take()).await?;
         wait_payload(&mut t, &mut st, "MC189|World").await?;
         println!("24) планеты v2: Гея — трава под ногами, чанки пришли; BotT вернулся на землю");
+    }
+
+    // 25. мир построек (BotT — оператор): /build → мир 1 у клиента (небо космоса), креатив, свой пустой инвентарь;
+    //     алмаз в мире построек; /build назад → прежний режим и инвентарь (камень), алмаза нет. Уборка: ячейка 36 пуста.
+    {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut t = Bot::login(&addr, "BotT").await?;
+        let mut st = Stats::default();
+        let pl = t.wait_for(0x08, &mut st).await?;
+        let mut r = Reader::new(&pl);
+        let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+        t.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+        t.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(0).take()).await?;
+        wait_payload(&mut t, &mut st, "MC189|Win").await?;
+        /// Окно 0 (0x30): id предметов по ячейкам (−1 — пусто).
+        fn slots(p: &[u8]) -> Result<Vec<i16>> {
+            let mut r = Reader::new(p);
+            r.varint()?;
+            r.u8()?;
+            let n = r.i16()?;
+            let mut v = Vec::new();
+            for _ in 0..n {
+                let id = r.i16()?;
+                if id >= 0 {
+                    r.u8()?;
+                    r.i16()?;
+                    r.u8()?; // NBT нет (0)
+                }
+                v.push(id);
+            }
+            Ok(v)
+        }
+        async fn window(t: &mut Bot, st: &mut Stats) -> Result<Vec<i16>> {
+            loop {
+                let p = t.recv().await?;
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x30 && r.u8()? == 0 {
+                    return slots(&p);
+                }
+                let _ = st;
+            }
+        }
+        let item = |id: i16| {
+            let mut b = Buf::default();
+            if id < 0 {
+                b.i16(-1);
+            } else {
+                b.i16(id).u8(5).i16(0).u8(0);
+            }
+            b.0
+        };
+        t.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        chat_until(&mut t, &mut st, "").await?;
+        t.send(Buf::packet(0x10).i16(36).bytes(&item(1)).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        t.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        t.send(Buf::packet(0x01).string("/build").take()).await?;
+        let w = wait_payload(&mut t, &mut st, "MC189|World").await?;
+        if w.len() < 4 || i32::from_be_bytes(w[0..4].try_into()?) != 1 {
+            bail!("/build: MC189|World {:?} — ждали 1 (небо космоса)", w);
+        }
+        let inv = window(&mut t, &mut st).await?;
+        if inv.iter().any(|&i| i >= 0) {
+            bail!("/build: инвентарь мира построек не пуст: {inv:?}");
+        }
+        chat_until(&mut t, &mut st, "Мир построек").await?;
+        t.send(Buf::packet(0x10).i16(37).bytes(&item(264)).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        println!("25) /build → мир построек: небо космоса, креатив, пустой инвентарь; алмаз в ячейке 37");
+        t.send(Buf::packet(0x01).string("/build").take()).await?;
+        wait_payload(&mut t, &mut st, "MC189|World").await?;
+        let inv = window(&mut t, &mut st).await?;
+        if inv.get(36) != Some(&1) || inv.get(37) != Some(&-1) {
+            bail!("/build назад: ячейки 36/37 = {:?}/{:?}, ждали камень и пусто", inv.get(36), inv.get(37));
+        }
+        // уборка: камень из ячейки 36
+        t.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        t.send(Buf::packet(0x10).i16(36).bytes(&item(-1)).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        println!("25) мир построек: вход и выход, инвентари раздельно — ок; уборка сделана");
+    }
+
+    // 26. свои предметы (docs/ITEMS-V1.md, BotS — оператор): MC189|ItemsHave (нули) → MC189|Items, хэш верный;
+    //     тот же хэш → ничего не шлёт; /item give laser_drill 1 3 → слот с NBT (r=3, в Lore 3 свойства);
+    //     руда титана (поставлена в творческом) сломана буром в выживании → сырой титан в инвентаре, прочность −1
+    //     (0 — если спасла бережливость). Уборка: блок сломан, инвентарь бота очищен, /gm 1.
+    {
+        /// NBT → JSON (числа как есть, long — числом).
+        fn nbt(r: &mut Reader, ty: u8, depth: u32) -> Result<serde_json::Value> {
+            use serde_json::Value as V;
+            if depth > 32 {
+                bail!("NBT слишком глубокий");
+            }
+            Ok(match ty {
+                1 => V::from(r.i8()?),
+                2 => V::from(r.i16()?),
+                3 => V::from(r.i32()?),
+                4 => V::from(r.i64()?),
+                5 => V::from(r.f32()?),
+                6 => V::from(r.f64()?),
+                7 => {
+                    let n = r.i32()?.max(0) as usize;
+                    V::from(r.bytes(n)?.to_vec())
+                }
+                8 => {
+                    let n = r.u16()? as usize;
+                    V::from(String::from_utf8_lossy(r.bytes(n)?).to_string())
+                }
+                9 => {
+                    let t = r.u8()?;
+                    let n = r.i32()?.max(0);
+                    V::Array((0..n).map(|_| nbt(r, t, depth + 1)).collect::<Result<_>>()?)
+                }
+                10 => {
+                    let mut m = serde_json::Map::new();
+                    loop {
+                        let t = r.u8()?;
+                        if t == 0 {
+                            break;
+                        }
+                        let n = r.u16()? as usize;
+                        let k = String::from_utf8_lossy(r.bytes(n)?).to_string();
+                        m.insert(k, nbt(r, t, depth + 1)?);
+                    }
+                    V::Object(m)
+                }
+                11 => {
+                    let n = r.i32()?.max(0);
+                    V::Array((0..n).map(|_| r.i32().map(V::from)).collect::<Result<_>>()?)
+                }
+                _ => bail!("NBT тип {ty}"),
+            })
+        }
+        type Slot = Option<(i16, u8, i16, serde_json::Value)>;
+        fn slot_nbt(r: &mut Reader) -> Result<Slot> {
+            let id = r.i16()?;
+            if id < 0 {
+                return Ok(None);
+            }
+            let (n, d, t) = (r.u8()?, r.i16()?, r.u8()?);
+            let tag = if t == 0 {
+                serde_json::Value::Null
+            } else {
+                let k = r.u16()? as usize;
+                r.bytes(k)?;
+                nbt(r, t, 0)?
+            };
+            Ok(Some((id, n, d, tag)))
+        }
+        async fn window26(b: &mut Bot) -> Result<Vec<Slot>> {
+            loop {
+                let p = b.recv().await?;
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x30 && r.u8()? == 0 {
+                    let n = r.i16()?;
+                    return (0..n).map(|_| slot_nbt(&mut r)).collect();
+                }
+            }
+        }
+        /// MC189|Items (или части MC189|ItemsP) → текст JSON; false в .1 — за ms ничего не пришло.
+        async fn items_bundle(b: &mut Bot, ms: u64) -> Result<Option<String>> {
+            let t0 = tokio::time::Instant::now();
+            let mut parts: Vec<Option<Vec<u8>>> = Vec::new();
+            loop {
+                let left = Duration::from_millis(ms).saturating_sub(t0.elapsed());
+                let Ok(p) = tokio::time::timeout(left, b.recv()).await else { return Ok(None) };
+                let p = p?;
+                let mut r = Reader::new(&p);
+                if r.varint()? != 0x3F {
+                    continue;
+                }
+                let z = match r.string(64)?.as_str() {
+                    "MC189|Items" => r.rest().to_vec(),
+                    "MC189|ItemsP" => {
+                        let (i, n) = (r.u16()? as usize, r.u16()? as usize);
+                        parts.resize(n, None);
+                        parts[i] = Some(r.rest().to_vec());
+                        if parts.iter().any(|p| p.is_none()) {
+                            continue;
+                        }
+                        parts.iter().flatten().flatten().copied().collect()
+                    }
+                    _ => continue,
+                };
+                let mut text = String::new();
+                std::io::Read::read_to_string(&mut flate2::read::ZlibDecoder::new(&z[..]), &mut text)?;
+                return Ok(Some(text));
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut s = Bot::login(&addr, "BotS").await?;
+        let mut ss = Stats::default();
+        let pl = s.wait_for(0x08, &mut ss).await?;
+        let mut r = Reader::new(&pl);
+        let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+        s.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+        // пакет предметов
+        s.send(Buf::packet(0x17).string("MC189|ItemsHave").bytes(&[0u8; 32]).take()).await?;
+        let text = items_bundle(&mut s, 5000).await?.context("MC189|ItemsHave → нет MC189|Items")?;
+        let v: serde_json::Value = serde_json::from_str(&text).context("MC189|Items: не JSON")?;
+        let hash = v["hash"].as_str().unwrap_or("").to_string();
+        let rest = text.strip_prefix(&format!("{{\"hash\":\"{hash}\",")).context("MC189|Items: нет hash в начале")?;
+        use sha2::Digest;
+        let got: [u8; 32] = sha2::Sha256::digest(format!("{{{rest}").as_bytes()).into();
+        let got_hex: String = got.iter().map(|b| format!("{b:02x}")).collect();
+        if got_hex != hash {
+            bail!("MC189|Items: хэш {hash}, а у содержимого {got_hex}");
+        }
+        let find = |key: &str| v["items"].as_array().and_then(|a| a.iter().find(|i| i["key"] == key).cloned());
+        let drill = find("laser_drill").context("в MC189|Items нет laser_drill")?;
+        let raw = find("raw_titanium").context("в MC189|Items нет raw_titanium")?;
+        let (drill_id, raw_id) = (drill["id"].as_i64().unwrap_or(0) as i16, raw["id"].as_i64().unwrap_or(0) as i16);
+        let nt = v["textures"].as_object().map_or(0, |t| t.len());
+        println!("26) MC189|Items: предметов {}, текстур {nt}, {} байт JSON, хэш верный ({}…)", v["items"].as_array().map_or(0, |a| a.len()), text.len(), &hash[..12]);
+        let mut hb = [0u8; 32];
+        for i in 0..32 {
+            hb[i] = u8::from_str_radix(&hash[2 * i..2 * i + 2], 16)?;
+        }
+        s.send(Buf::packet(0x17).string("MC189|ItemsHave").bytes(&hb).take()).await?;
+        if items_bundle(&mut s, 1000).await?.is_some() {
+            bail!("MC189|ItemsHave с верным хэшем — сервер всё равно прислал MC189|Items");
+        }
+        println!("   тот же хэш → сервер ничего не шлёт");
+        // бур редкости 3
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        chat_until(&mut s, &mut ss, "").await?;
+        s.send(Buf::packet(0x01).string("/item give laser_drill 1 3").take()).await?;
+        let mut w = window26(&mut s).await?;
+        for _ in 0..5 {
+            if w[36].as_ref().is_some_and(|i| i.0 == drill_id) {
+                break;
+            }
+            w = window26(&mut s).await?;
+        }
+        let Some((_, _, d0, tag)) = w[36].clone().filter(|i| i.0 == drill_id) else { bail!("/item give: в ячейке 36 не бур: {:?}", w[36]) };
+        let lore: Vec<String> = tag["display"]["Lore"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(String::from)).collect();
+        let props = lore.iter().filter(|l| l.starts_with("§7")).count();
+        if tag["mc189"]["r"] != 3 || props != 3 || tag["mc189"]["kind"] != "drill" || d0 != 0 {
+            bail!("/item give laser_drill 1 3: NBT {tag}");
+        }
+        let dmax = tag["mc189"]["dmax"].as_i64().unwrap_or(0);
+        let saver = lore.iter().any(|l| l.contains("Бережливость"));
+        let magnet = lore.iter().any(|l| l.contains("Магнит"));
+        println!("   бур: {} — {}, dmax {dmax}, spd {}", tag["display"]["Name"], lore.join(" | "), tag["mc189"]["spd"]);
+        // руда титана рядом, бур в руке, выживание
+        let gy = y0 as i32 - 1;
+        let ore = (x0.floor() as i32 + 2, gy + 1, z0.floor() as i32 - 2);
+        let mut ob = Buf::default();
+        ob.i16(1028).u8(1).i16(0).u8(0);
+        s.send(Buf::packet(0x10).i16(37).bytes(&ob.0).take()).await?;
+        s.send(Buf::packet(0x09).i16(1).take()).await?;
+        s.send(Buf::packet(0x08).position(ore.0, ore.1 - 1, ore.2).u8(1).bytes(&ob.0).u8(8).u8(16).u8(8).take()).await?;
+        s.send(Buf::packet(0x10).i16(37).i16(-1).take()).await?;
+        s.send(Buf::packet(0x09).i16(0).take()).await?;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x07).i8(0).position(ore.0, ore.1, ore.2).i8(1).take()).await?;
+        s.send(Buf::packet(0x07).i8(2).position(ore.0, ore.1, ore.2).i8(1).take()).await?;
+        let mut got_raw = 0u32;
+        let mut dmg = None;
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_secs(if saver { 4 } else { 6 }) && (got_raw == 0 || dmg.as_ref().map_or(true, |d: &(i16, Option<serde_json::Value>)| d.0 < 1)) {
+            if !magnet {
+                // подойти к выпавшему
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                s.send(Buf::packet(0x04).f64(ore.0 as f64 + 0.5).f64(y0).f64(ore.2 as f64 + 0.5).bool(true).take()).await?;
+            }
+            let Ok(w) = tokio::time::timeout(Duration::from_millis(1500), window26(&mut s)).await else { continue };
+            let w = w?;
+            got_raw = w.iter().flatten().filter(|i| i.0 == raw_id).map(|i| i.1 as u32).sum();
+            dmg = w[36].as_ref().filter(|i| i.0 == drill_id).map(|i| (i.2, i.3["display"]["Lore"].as_array().and_then(|l| l.last().cloned())));
+        }
+        let (d1, last) = dmg.clone().context("после ломания руды бура нет в ячейке 36")?;
+        if got_raw == 0 {
+            bail!("руда титана сломана буром — сырого титана ({raw_id}) в инвентаре нет");
+        }
+        if !(d1 == 1 || (saver && d1 == 0)) {
+            bail!("прочность бура: урон {d1}, ждали 1 (бережливость: {saver})");
+        }
+        let want = format!("Прочность {} / {dmax}", dmax - d1 as i64);
+        if !last.as_ref().and_then(|l| l.as_str()).is_some_and(|l| l.contains(&want)) {
+            bail!("описание бура после ломания: {last:?}, ждали «{want}»");
+        }
+        println!("26) руда титана → сырой титан ×{got_raw} в инвентаре{}; бур: урон {d1} («{want}»)", if magnet { " (магнит)" } else { "" });
+        // уборка: инвентарь бота очистить
+        async fn clear_inv(s: &mut Bot) -> Result<()> {
+            s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            for i in 9..45i16 {
+                s.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(())
+        }
+        clear_inv(&mut s).await?;
+        // кирка-молот (редкость 0 — без свойств): 3×3 камня в воздухе, удар сверху по центру → все 9 сломаны,
+        // 9 булыжников, урон 9. Уборка: что осталось — сломать в творческом.
+        let hammer_id = find("hammer_pick").and_then(|h| h["id"].as_i64()).map(|i| i as i16);
+        if let Some(hammer_id) = hammer_id {
+            s.send(Buf::packet(0x01).string("/item give hammer_pick 1 0").take()).await?;
+            let mut stone = Buf::default();
+            stone.i16(1).u8(64).i16(0).u8(0);
+            s.send(Buf::packet(0x10).i16(37).bytes(&stone.0).take()).await?;
+            s.send(Buf::packet(0x09).i16(1).take()).await?;
+            let cells: Vec<(i32, i32, i32)> = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (ore.0 + dx, ore.1, ore.2 + dz))).collect();
+            for c in &cells {
+                s.send(Buf::packet(0x08).position(c.0, c.1 - 1, c.2).u8(1).bytes(&stone.0).u8(8).u8(16).u8(8).take()).await?;
+            }
+            s.send(Buf::packet(0x10).i16(37).i16(-1).take()).await?;
+            s.send(Buf::packet(0x09).i16(0).take()).await?;
+            s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let res: Result<(u32, i16)> = async {
+                s.send(Buf::packet(0x07).i8(0).position(ore.0, ore.1, ore.2).i8(1).take()).await?;
+                s.send(Buf::packet(0x07).i8(2).position(ore.0, ore.1, ore.2).i8(1).take()).await?;
+                let (mut cobble, mut hd) = (0u32, 0i16);
+                let t0 = tokio::time::Instant::now();
+                while t0.elapsed() < Duration::from_secs(6) && (cobble < 9 || hd < 9) {
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    s.send(Buf::packet(0x04).f64(ore.0 as f64 + 0.5).f64(y0).f64(ore.2 as f64 + 0.5).bool(true).take()).await?;
+                    let Ok(w) = tokio::time::timeout(Duration::from_millis(1500), window26(&mut s)).await else { continue };
+                    let w = w?;
+                    cobble = w.iter().flatten().filter(|i| i.0 == 4).map(|i| i.1 as u32).sum();
+                    hd = w[36].as_ref().filter(|i| i.0 == hammer_id).map_or(0, |i| i.2);
+                }
+                Ok((cobble, hd))
+            }
+            .await;
+            // уборка: оставшиеся камни (если молот не сломал) — в творческом
+            s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            for c in &cells {
+                s.send(Buf::packet(0x07).i8(0).position(c.0, c.1, c.2).i8(1).take()).await?;
+            }
+            let (cobble, hd) = res?;
+            if cobble != 9 || hd != 9 {
+                bail!("кирка-молот по центру 3×3 камня: булыжников {cobble}, урон {hd} — ждали 9 и 9");
+            }
+            println!("26) кирка-молот: удар по центру 3×3 → 9 блоков сломано, 9 булыжников, урон 9");
+            clear_inv(&mut s).await?;
+        }
+        println!("26) свои предметы — ок; уборка сделана");
     }
 
     println!("ВСЁ ОК");

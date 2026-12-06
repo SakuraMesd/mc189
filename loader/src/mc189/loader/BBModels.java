@@ -99,6 +99,7 @@ public final class BBModels {
             System.err.println("[bb] модели не встали: " + t);
             t.printStackTrace();
         }
+        Items.inject(registry, bakery); // свои предметы с сервера
     }
 
     /** Четырёхугольники: поворот r×90° по часовой вокруг центра клетки, fit — {масштаб, сдвиг x, y, z} для предмета. */

@@ -10,6 +10,7 @@ use std::path::PathBuf;
 pub const KNOWN: &[(&str, &str)] = &[
     ("world", "/space"),
     ("earth", "/earth — мир «Земля» (только для проверок)"),
+    ("build", "/build — мир построек (креатив, свой инвентарь)"),
     ("setspawn", "/setspawn — точка появления (станция-хаб)"),
     ("gamemode", "/gm"),
     ("tp", "/tp, /y, /bench"),
@@ -22,6 +23,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("group", "/group — группы и права"),
     ("edit", "редактор мира: //wand, //set, //copy, //paste…"),
     ("edit.schem", "//schem — сохранить/загрузить/удалить схемы"),
+    ("item.admin", "/item give <ключ> [кол-во] [редкость 0..5], /item reload — свои предметы"),
 ];
 
 pub struct Perms {

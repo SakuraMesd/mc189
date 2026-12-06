@@ -116,6 +116,47 @@ pub struct Profile {
     pub skills: BTreeMap<String, u64>,
     /// посещённые точки навигации (опыт навигации — один раз на точку)
     pub visited: Vec<String>,
+    /// мир построек: куда и с чем вернуться (место, режим, здоровье, инвентарь до входа)
+    pub back: Option<Back>,
+    /// мир построек: свой инвентарь (креатив не смешивается с выживанием)
+    pub build_inv: Option<crate::inventory::Inv>,
+}
+
+/// Состояние игрока до входа в мир построек.
+#[derive(Clone, Debug)]
+pub struct Back {
+    pub wid: usize,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub gamemode: u8,
+    pub health: f32,
+    pub inv: crate::inventory::Inv,
+}
+
+impl Back {
+    fn to_json(&self) -> Value {
+        json!({"world": self.wid, "x": self.x, "y": self.y, "z": self.z, "yaw": self.yaw, "pitch": self.pitch,
+            "gamemode": self.gamemode, "health": self.health, "inventory": self.inv.to_json()})
+    }
+
+    fn from_json(v: &Value) -> Option<Back> {
+        let f = |k: &str| v[k].as_f64();
+        let b = Back {
+            wid: v["world"].as_u64()? as usize,
+            x: f("x")?,
+            y: f("y")?,
+            z: f("z")?,
+            yaw: f("yaw").unwrap_or(0.0) as f32,
+            pitch: f("pitch").unwrap_or(0.0) as f32,
+            gamemode: v["gamemode"].as_u64().unwrap_or(0).min(3) as u8,
+            health: (v["health"].as_f64().unwrap_or(20.0) as f32).clamp(1.0, 28.0),
+            inv: crate::inventory::Inv::from_json(&v["inventory"]),
+        };
+        (b.x.is_finite() && b.y.is_finite() && b.z.is_finite()).then_some(b)
+    }
 }
 
 fn players_dir() -> PathBuf {
@@ -143,6 +184,8 @@ pub fn load_profile(name: &str) -> Option<Profile> {
         inv: crate::inventory::Inv::from_json(&v["inventory"]),
         skills: skills_of(&v),
         visited: visited_of(&v),
+        back: Back::from_json(&v["back"]),
+        build_inv: v.get("build_inventory").filter(|x| !x.is_null()).map(crate::inventory::Inv::from_json),
     };
     (p.x.is_finite() && p.y.is_finite() && p.z.is_finite()).then_some(p)
 }
@@ -154,6 +197,7 @@ pub fn save_profile(name: &str, p: &Profile) {
         "name": name, "world": p.wid, "x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw, "pitch": p.pitch,
         "gamemode": p.gamemode, "credits": p.credits, "health": p.health, "inventory": p.inv.to_json(),
         "skills": p.skills, "visited": p.visited,
+        "back": p.back.as_ref().map(Back::to_json), "build_inventory": p.build_inv.as_ref().map(|i| i.to_json()),
     });
     write_profile(name, &v);
 }

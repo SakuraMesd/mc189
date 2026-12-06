@@ -778,19 +778,6 @@ impl Conn {
         max_health(self.skill_level("endurance"))
     }
 
-    /// Блок сломан в выживании (old — что было; placed — его ставил игрок): опыт и двойная добыча.
-    pub fn skills_on_break(&mut self, x: i32, y: i32, z: i32, old: u16, placed: bool) {
-        if placed {
-            return;
-        }
-        let Some((id, xp)) = block_xp(old) else { return };
-        self.sh.add_xp(self.eid, id, xp as u64);
-        let lucky = (id == "gathering" || is_ore(old)) && rnd() < double_chance(self.skill_level(id));
-        if lucky {
-            self.block_drops(x, y, z, old);
-        }
-    }
-
     /// /skills …
     pub fn skills_command(&mut self, args: &[&str]) {
         let admin = self.can("skills.admin");
@@ -885,12 +872,6 @@ impl Conn {
 
 fn ids() -> String {
     SKILLS.iter().map(|s| s.id).collect::<Vec<_>>().join(", ")
-}
-
-fn rnd() -> f64 {
-    let mut b = [0u8; 4];
-    let _ = getrandom::getrandom(&mut b);
-    u32::from_le_bytes(b) as f64 / (u32::MAX as f64 + 1.0)
 }
 
 #[cfg(test)]

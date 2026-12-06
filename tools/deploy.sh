@@ -11,6 +11,8 @@ if [ -n "$(git status --porcelain -- server module-api modules Cargo.toml Cargo.
 fi
 BR=$(git rev-parse --abbrev-ref HEAD); REV=$(git rev-parse HEAD)
 git push -q origin "HEAD:refs/heads/$BR"
+# зеркало на GitHub (агенты веб-версии Claude) — если настроено, ошибки не мешают выкладке
+if git remote | grep -qx github; then git push -q github "HEAD:refs/heads/$BR" || echo "!! GitHub: не отправилось (выкладка идёт дальше)"; fi
 echo "Выкладываю $BR $(git log -1 --format='%h %s')"
 ssh honoka-ru "set -e; [ -d /opt/mc189/build/.git ] || git clone -q /srv/git/mc189.git /opt/mc189/build; \
   git -C /opt/mc189/build fetch -q origin '+refs/heads/*:refs/remotes/origin/*'; \

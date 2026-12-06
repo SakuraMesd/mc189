@@ -6,7 +6,7 @@
 ## Что это
 Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`loader/`, Java --release 8), сервер на Rust (`server/`),
 модули сервера (`module-api/`, `modules/*`), лаунчеры: `launcher/` (Windows .exe, Rust) и `launcher-jar/` (jar для Mac/всех).
-Описание каждой части — README.md.
+Описание каждой части — README.md. Как делать модули сервера агенту в веб-версии Claude (через GitHub) — docs/MODULES-AGENT.txt.
 
 ## Git и параллельная работа
 - Репозиторий: `honoka-ru:/srv/git/mc189.git` (ssh-хост honoka-ru = root@2.152.87.39). Основная ветка `main`.
@@ -26,8 +26,10 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Тестовый сервер — локально на порту 25599 с временным миром, гасить по PID с порта, не по имени.
 - Тест-бот `mc189-bot <адрес>` (`MC189_BOT_MODULES=1` — проверить модуль hello). На боевом — только если тест сам убирает за собой.
   Боту нужны права: локально — perms.json с ops [bota, botb, botc, bott, botv, bote, botfix, botw, bots]; на боевом — перед тестом
-  `tools/console.sh "op BotA" …` (BotA BotB BotC BotT BotV BotE BotFix BotW BotS), после — `deop` и `mc189-bot <адрес> --cleanup`. Не трогать операторов юзера.
+  `tools/console.sh "op BotA" …` (BotA BotB BotC BotT BotV BotE BotFix BotW BotS), после — `mc189-bot <адрес> --cleanup` (BotFix ещё оператор: уборке нужен /y), потом `deop`. Не трогать операторов юзера.
   С 5 дек вход по паролю (accounts.json на сервере): боты регистрируются сами своим ключом; аккаунты юзера не трогать.
+  Пароль ботов на БОЕВОМ — секрет вне git: файл ~/.mc189-bot-pass (на ПК лежит; на Mac — скопировать с ПК), запуск:
+  `MC189_BOT_PASS=$(cat ~/.mc189-bot-pass) mc189-bot 2.152.87.39:25590` (и так же `--cleanup`). Локально — без переменной.
 - Клиент Minecraft самому не запускать: юзер играет сам. Проверка клиента без окна:
   `Launcher189.exe --prepare-only --verify` или `java -jar dist/MC189-Launcher.jar --prepare-only --verify`.
 - Небо/двойники можно рендерить без игры (LWJGL Pbuffer) — см. README «Мир космоса».
@@ -38,3 +40,10 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Раздавать OptiFine (лицензия): лаунчер берёт jar, скачанный игроком с optifine.net.
 - Класть в git/лаунчер файлы Mojang (client.jar, текстуры): их качает лаунчер или build-loader у себя.
 - Тратить токены на многоагентные проверки (Workflow) без прямой просьбы.
+
+## Агент в веб-версии Claude (облако, GitHub SakuraMesd/mc189)
+- Если ты работаешь в облачной машине с копией с GitHub: у тебя НЕТ доступа к серверам проекта (ssh honoka-ru, панель,
+  tools/deploy.sh, tools/console.sh) — не пытайся. Работа: ветка `web/<тема>` → pull request в main. Модули — по
+  docs/MODULES-AGENT.txt (там же сборка и проверка локальным сервером и ботом в облаке).
+- GitHub — зеркало: основной репозиторий остаётся honoka-ru. Синхронизация на ПК: после слияния PR —
+  `git pull github main && git push origin main`; после своих коммитов в main — `git push github main`.

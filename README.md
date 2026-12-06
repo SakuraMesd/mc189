@@ -376,6 +376,20 @@
 - Окно навыков: K или `/skills`; `/skills top <навык>`; оператору (`skills.admin`) — `set|addxp|reset|<ник>`,
   `/skills unplace x y z`. Бот шаг 23.
 
+## Свои предметы v1 (спецификация — `docs/ITEMS-V1.md`)
+- Сервер: `server/src/items.rs` (реестр, редкость/свойства в `x`, NBT, `/item list|info|give|reload`, право `item.admin`),
+  `mining.rs` (сырьё из руд, удача, бур/кирка-молот 3×3, прочность, магнит), `bbmesh.rs` (порт `tools/bbmodel_to_blocks.py`).
+  Содержимое `server/items/` (items.json + models/*.bbmodel) встраивается при сборке; папка `items/` на томе (или
+  `MC189_ITEMS`) перекрывает его, затем `/item reload`. Заглушки моделей: `python tools/make_item_models.py [--preview лист.png]`.
+- Клиент: пул `Mc189Item` 5000..5999, пакет `MC189|Items`/`MC189|ItemsP` (после `MC189|ItemsHave` с хэшем кэша), кэш
+  `<игра>/mc189-cache/items/`, текстуры и модели-описания — ресурс-пак `Mc189ItemPack`, модели из сетки — `Items.inject`,
+  рамка редкости и полоска прочности — в `RenderItem.renderItemOverlayIntoGUI`.
+- `--verify` проверяет поддельный пакет (картинка `game/items-test.png`). Проверка настоящего пакета сервера:
+  `mc189-server --items-bundle bundle.bin` (пишет ровно то, что уходит клиенту), затем
+  `MC189_ITEMS_BUNDLE=bundle.bin java -jar dist/MC189-Launcher.jar --prepare-only --verify --no-optifine` — все предметы
+  в слотах: `game/items-real.png` (инструменты по редкостям 0..5 с износом) и крупно `game/items-real-big.png`.
+- Окно 1.8.9 рисует объёмную модель по 10 точек на блок (1.9+: 16), поэтому `display.gui` из .bbmodel масштабируется ×1.6.
+
 ## Планеты v2 (спецификация — `docs/PLANETS-V2.md`)
 - 9 планет по ТЗ (ближние безопасные, дальние опасные): Гея, Верда (живые), Сахра, Кварта (пустынные), Криос
   (ледяная), Игнис (вулканическая), Токсис, Миазма (кислотные), Нексус (ИИ). Рельеф, пещеры, слои, свои руды

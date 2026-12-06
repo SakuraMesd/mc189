@@ -1509,6 +1509,7 @@ dependencies = [
  "libloading",
  "mc189-module-api",
  "md5",
+ "serde",
  "serde_json",
  "sha2",
  "tokio",
