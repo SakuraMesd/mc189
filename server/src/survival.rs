@@ -147,6 +147,9 @@ impl Conn {
         if self.table.is_some() {
             self.table_sync();
         }
+        if self.furnace.is_some() {
+            self.furnace_sync();
+        }
     }
 
     /// Копия инвентаря в общий список игроков; equip — разослать другим, что в руке и надето.
@@ -191,6 +194,9 @@ impl Conn {
         if self.table.as_ref().is_some_and(|t| t.win == window) {
             return self.table_click(slot, button, action, mode);
         }
+        if self.furnace.is_some() && window == crate::furnace::WIN {
+            return self.furnace_click(slot, button, action, mode);
+        }
         if window != 0 {
             self.send(Buf::packet(0x32).u8(window).i16(action).bool(false).take());
             return;
@@ -215,6 +221,9 @@ impl Conn {
     pub fn on_close(&mut self, window: u8) {
         if self.table.as_ref().is_some_and(|t| t.win == window) {
             return self.close_table(false);
+        }
+        if self.furnace.is_some() && window == crate::furnace::WIN {
+            return self.close_furnace(false);
         }
         if window == 0 {
             let d = self.inv.close();

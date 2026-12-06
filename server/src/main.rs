@@ -11,6 +11,7 @@ mod blocks;
 mod build;
 mod craft;
 mod drops;
+mod furnace;
 mod inventory;
 mod items;
 mod mining;
@@ -133,6 +134,8 @@ struct Shared {
     drops: Mutex<HashMap<i32, drops::Drop>>,
     /// позиции поставленных игроками блоков (за них нет опыта навыков) — skills.rs
     placed: Mutex<skills::Placed>,
+    /// печи (furnace.rs): содержимое и ход плавки по координатам
+    furn: Mutex<furnace::Furnaces>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -401,7 +404,9 @@ async fn main() -> Result<()> {
         accounts: Mutex::new(accounts::Accounts::load()),
         drops: Mutex::new(HashMap::new()),
         placed: Mutex::new(skills::Placed::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
+        furn: Mutex::new(furnace::Furnaces::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
     });
+    furnace::spawn_ticker(sh.clone());
     ships::spawn_ticker(sh.clone());
     ui::spawn_ticker(sh.clone()); // окна интерфейса: обновление открытого ангара раз в секунду
     skills::spawn_ticker(sh.clone()); // навыки: строки опыта, посещение точек навигации
@@ -431,6 +436,7 @@ async fn main() -> Result<()> {
                     sh.save_profiles();
                     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
                     skills::Placed::save_shared(&sh.placed);
+                    furnace::save_shared(&sh.furn, false);
                     if c > 0 {
                         println!("сохранено чанков: {c}");
                     }
@@ -479,6 +485,7 @@ fn stop(sh: &Shared) -> ! {
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
     sh.ships.lock().unwrap().save_all();
     skills::Placed::save_shared(&sh.placed);
+    furnace::save_shared(&sh.furn, true);
     println!("остановка: сохранено чанков {c}");
     modules::shutdown();
     std::process::exit(0);
@@ -756,6 +763,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         center: (i32::MAX, 0),
         inv: inventory::Inv::default(),
         table: None,
+        furnace: None,
         craft_x: 0,
         health: survival::MAX_HEALTH,
         dead: false,
@@ -800,6 +808,8 @@ struct Conn {
     inv: inventory::Inv,
     /// открытый верстак 3×3 (craft.rs) и бросок редкости результата 2×2
     table: Option<craft::Table>,
+    /// открытая печь (furnace.rs)
+    furnace: Option<furnace::Key>,
     craft_x: u64,
     health: f32,
     dead: bool,
@@ -1590,6 +1600,10 @@ impl Conn {
             self.open_table();
             return Ok(());
         }
+        if !sneak && matches!(hit >> 4, 61 | 62) && self.gamemode < 3 && !self.dead {
+            self.open_furnace(x, y, z);
+            return Ok(());
+        }
         if let Some(d) = blocks::get(hit >> 4) {
             if !sneak && matches!(d.kind, blocks::Kind::Gate | blocks::Kind::Trapdoor) && self.gamemode < 3 {
                 if let Some(m) = blocks::toggle_meta(d.kind, hit & 15, yaw0) {
@@ -1747,6 +1761,9 @@ impl Conn {
             return;
         }
         if apply_block(&self.sh, self.wid, x, y, z, b, Some(self.eid)).is_some() {
+            if b == AIR && matches!(old >> 4, 61 | 62) {
+                self.furnace_broken(x, y, z);
+            }
             // защита от фарма навыков: поставленное игроком запоминаем, сломанное — забываем (переключение двери — не в счёт)
             let mut pl = self.sh.placed.lock().unwrap();
             if b == AIR {

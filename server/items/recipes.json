@@ -1,12 +1,223 @@
 {
  "recipes": [
-  {"id": "machine_frame", "type": "shaped", "pattern": ["II", "II"], "key": {"I": "space_iron_ingot"}, "result": "machine_frame", "count": 1},
-  {"id": "circuit_board", "type": "shapeless", "ingredients": ["nanochip", "copper_ingot", "gold_ingot"], "result": "circuit_board", "count": 1},
-  {"id": "laser_emitter", "type": "shaped", "pattern": [" Q ", "GPG", " C "], "key": {"Q": "solar_quartz", "P": "plasma_crystal", "G": "gold_ingot", "C": "copper_ingot"}, "result": "laser_emitter", "count": 1},
-  {"id": "heavy_head", "type": "shaped", "pattern": ["TNT", "NCN", "TNT"], "key": {"T": "tungsten_ingot", "N": "nickel_ingot", "C": "cobalt_ingot"}, "result": "heavy_head", "count": 1},
-  {"id": "laser_drill", "type": "shaped", "pattern": ["TET", "TFT", " C "], "key": {"T": "titanium_ingot", "E": "laser_emitter", "F": "machine_frame", "C": "circuit_board"}, "result": "laser_drill", "count": 1},
-  {"id": "hammer_pick", "type": "shaped", "pattern": ["HFH", " T ", " T "], "key": {"H": "heavy_head", "F": "machine_frame", "T": "titanium_ingot"}, "result": "hammer_pick", "count": 1}
+  {
+   "id": "machine_frame",
+   "type": "shaped",
+   "pattern": [
+    "II",
+    "II"
+   ],
+   "key": {
+    "I": "space_iron_ingot"
+   },
+   "result": "machine_frame",
+   "count": 1
+  },
+  {
+   "id": "circuit_board",
+   "type": "shapeless",
+   "ingredients": [
+    "nanochip",
+    "copper_ingot",
+    "gold_ingot"
+   ],
+   "result": "circuit_board",
+   "count": 1
+  },
+  {
+   "id": "laser_emitter",
+   "type": "shaped",
+   "pattern": [
+    " Q ",
+    "GPG",
+    " C "
+   ],
+   "key": {
+    "Q": "solar_quartz",
+    "P": "plasma_crystal",
+    "G": "gold_ingot",
+    "C": "copper_ingot"
+   },
+   "result": "laser_emitter",
+   "count": 1
+  },
+  {
+   "id": "heavy_head",
+   "type": "shaped",
+   "pattern": [
+    "TNT",
+    "NCN",
+    "TNT"
+   ],
+   "key": {
+    "T": "tungsten_ingot",
+    "N": "nickel_ingot",
+    "C": "cobalt_ingot"
+   },
+   "result": "heavy_head",
+   "count": 1
+  },
+  {
+   "id": "laser_drill",
+   "type": "shaped",
+   "pattern": [
+    "TET",
+    "TFT",
+    " C "
+   ],
+   "key": {
+    "T": "titanium_ingot",
+    "E": "laser_emitter",
+    "F": "machine_frame",
+    "C": "circuit_board"
+   },
+   "result": "laser_drill",
+   "count": 1
+  },
+  {
+   "id": "hammer_pick",
+   "type": "shaped",
+   "pattern": [
+    "HFH",
+    " T ",
+    " T "
+   ],
+   "key": {
+    "H": "heavy_head",
+    "F": "machine_frame",
+    "T": "titanium_ingot"
+   },
+   "result": "hammer_pick",
+   "count": 1
+  }
  ],
- "smelt": [],
- "repair": []
+ "smelt": [
+  {
+   "id": "platinum",
+   "in": "raw_platinum",
+   "out": "platinum_ingot",
+   "count": 1,
+   "time": 8
+  },
+  {
+   "id": "silver",
+   "in": "raw_silver",
+   "out": "silver_ingot",
+   "count": 1,
+   "time": 6
+  },
+  {
+   "id": "space_iron",
+   "in": "raw_space_iron",
+   "out": "space_iron_ingot",
+   "count": 1,
+   "time": 6
+  },
+  {
+   "id": "uranium",
+   "in": "raw_uranium",
+   "out": "uranium_ingot",
+   "count": 1,
+   "time": 8
+  },
+  {
+   "id": "brass",
+   "in": "raw_brass",
+   "out": "brass_ingot",
+   "count": 1,
+   "time": 6
+  },
+  {
+   "id": "copper",
+   "in": "raw_copper",
+   "out": "copper_ingot",
+   "count": 1,
+   "time": 6
+  },
+  {
+   "id": "gold",
+   "in": "raw_gold",
+   "out": "gold_ingot",
+   "count": 1,
+   "time": 6
+  },
+  {
+   "id": "tungsten",
+   "in": "raw_tungsten",
+   "out": "tungsten_ingot",
+   "count": 1,
+   "time": 8
+  },
+  {
+   "id": "cobalt",
+   "in": "raw_cobalt",
+   "out": "cobalt_ingot",
+   "count": 1,
+   "time": 8
+  },
+  {
+   "id": "titanium",
+   "in": "raw_titanium",
+   "out": "titanium_ingot",
+   "count": 1,
+   "time": 8
+  },
+  {
+   "id": "rare_earth",
+   "in": "raw_rare_earth",
+   "out": "rare_earth_ingot",
+   "count": 1,
+   "time": 8
+  },
+  {
+   "id": "nickel",
+   "in": "raw_nickel",
+   "out": "nickel_ingot",
+   "count": 1,
+   "time": 6
+  }
+ ],
+ "repair": [],
+ "fuel": [
+  {
+   "id": "space_coal",
+   "item": "space_coal",
+   "time": 80
+  },
+  {
+   "id": "coal",
+   "item": 263,
+   "time": 80
+  },
+  {
+   "id": "coal_block",
+   "item": 173,
+   "time": 800
+  },
+  {
+   "id": "planks",
+   "item": 5,
+   "time": 15
+  },
+  {
+   "id": "log",
+   "item": 17,
+   "time": 15
+  },
+  {
+   "id": "log2",
+   "item": 162,
+   "time": 15
+  },
+  {
+   "id": "stick",
+   "item": 280,
+   "time": 5
+  },
+  {
+   "id": "sapling",
+   "item": 6,
+   "time": 5
+  }
+ ]
 }

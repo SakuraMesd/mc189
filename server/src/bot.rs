@@ -2295,6 +2295,65 @@ async fn main() -> Result<()> {
             bail!("закрытие верстака: кобальта в рюкзаке {cobalt} (ждали 2), курсор {:?}", ic(&cur));
         }
         println!("27) закрытие верстака вернуло вещи из сетки и курсора в рюкзак");
+        // --- печь (блок 61): сырой титан + уголь → титановый слиток
+        clear_inv(&mut s).await?;
+        s.send(Buf::packet(0x07).i8(0).position(tb.0, tb.1, tb.2).i8(1).take()).await?; // верстак долой
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut fur = Buf::default();
+        fur.i16(61).u8(1).i16(0).u8(0);
+        s.send(Buf::packet(0x08).position(tb.0, tb.1 - 1, tb.2).u8(1).bytes(&fur.0).u8(8).u8(16).u8(8).take()).await?;
+        s.send(creative_set(9, 5011, 1)).await?;
+        s.send(creative_set(10, 263, 1)).await?;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x08).position(tb.0, tb.1, tb.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        let (w, _) = read_win(&mut s, 3).await.context("ПКМ по блоку 61 — окно печи не открылось")?;
+        if w.len() != 39 {
+            bail!("окно печи: {} ячеек, ждали 39", w.len());
+        }
+        click_read(&mut s, 3, 3, 0, 0).await?; // сырьё на курсор
+        click_read(&mut s, 3, 0, 0, 0).await?; // на вход
+        click_read(&mut s, 3, 4, 0, 0).await?; // уголь на курсор
+        let (w, cur) = click_read(&mut s, 3, 1, 0, 0).await?; // в топливо
+        if ic(&w[0]) != Some((5011, 1)) || ic(&w[1]) != Some((263, 1)) || cur.is_some() {
+            bail!("печь: вход {:?}, топливо {:?}, курсор {:?}", ic(&w[0]), ic(&w[1]), ic(&cur));
+        }
+        // ждём слиток в выходе (печь сама присылает ячейки и свойства), заодно смотрим смену блока на горящий
+        let t0 = tokio::time::Instant::now();
+        let (mut ingot, mut lit) = (false, false);
+        while t0.elapsed() < Duration::from_secs(25) && !ingot {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(500), s.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x2F => {
+                    if r.i8()? == 3 && r.i16()? == 2 {
+                        ingot = ic(&slot_nbt(&mut r)?) == Some((5039, 1));
+                    }
+                }
+                0x23 => {
+                    let _ = r.position()?;
+                    lit |= r.varint()? >> 4 == 62;
+                }
+                _ => {}
+            }
+        }
+        if !ingot {
+            bail!("печь: за 25 с слиток (5039) в выходе не появился");
+        }
+        println!("28) печь: сырой титан + уголь → титановый слиток за {:.0} с, блок горел: {}", t0.elapsed().as_secs_f32(), if lit { "да" } else { "не замечено" });
+        click_read(&mut s, 3, 3, 0, 0).await?; // (пустая ячейка рюкзака — ничего не делает)
+        let (w, cur) = click_read(&mut s, 3, 2, 0, 0).await?; // забрать слиток
+        if ic(&cur) != Some((5039, 1)) || w[2].is_some() || w[1].is_some() {
+            bail!("печь: курсор {:?}, выход {:?}, топливо {:?} (ждали слиток на курсоре, уголь сгорел)", ic(&cur), ic(&w[2]), ic(&w[1]));
+        }
+        s.send(Buf::packet(0x0D).u8(3).take()).await?; // закрыть: курсор — в рюкзак
+        let (w, cur) = read_win(&mut s, 0).await?;
+        let got: u32 = w.iter().flatten().filter(|i| i.0 == 5039).map(|i| i.1 as u32).sum();
+        if got != 1 || cur.is_some() {
+            bail!("закрытие печи: слитков в рюкзаке {got} (ждали 1), курсор {:?}", ic(&cur));
+        }
+        println!("28) слиток забран из выхода, закрытие вернуло курсор в рюкзак");
         // уборка
         clear_inv(&mut s).await?;
         s.send(Buf::packet(0x07).i8(0).position(tb.0, tb.1, tb.2).i8(1).take()).await?;

@@ -24,11 +24,24 @@ pub struct Recipe {
     pub tool: bool,
 }
 
+/// Рецепт переплавки: на вход — по одной штуке, на выход — count штук, time секунд на штуку.
+#[derive(Clone, Debug)]
+pub struct Smelt {
+    #[allow(dead_code)]
+    pub id: String,
+    pub input: i16,
+    pub out: i16,
+    pub count: u8,
+    pub time: f32,
+}
+
 #[derive(Default)]
 pub struct Recipes {
     pub list: Vec<Recipe>,
-    /// разделы для следующих этапов (переплавка, ремонт) — пока хранятся как есть
-    pub smelt: Vec<Value>,
+    /// переплавка в печи (furnace.rs) и топливо
+    pub smelt: Vec<Smelt>,
+    pub fuel: Vec<(i16, f32)>,
+    /// раздел для следующего этапа (ремонт) — пока хранится как есть
     pub repair: Vec<Value>,
 }
 
@@ -37,7 +50,7 @@ pub fn merge(base: &mut Value, over: Value) {
     if !base.is_object() {
         *base = serde_json::json!({});
     }
-    for sec in ["recipes", "smelt", "repair"] {
+    for sec in ["recipes", "smelt", "fuel", "repair"] {
         let mut v: Vec<Value> = base[sec].as_array().cloned().unwrap_or_default();
         for it in over[sec].as_array().into_iter().flatten() {
             let id = it["id"].as_str().unwrap_or("");
@@ -102,7 +115,27 @@ pub fn build(j: &Value, reg: &Registry, errors: &mut Vec<String>) -> Recipes {
             Err(m) => errors.push(format!("рецепт {}: {m}", e["id"].as_str().unwrap_or("?"))),
         }
     }
-    out.smelt = j["smelt"].as_array().cloned().unwrap_or_default();
+    for e in j["smelt"].as_array().into_iter().flatten() {
+        let r = (|| -> Result<Smelt, String> {
+            let (input, out_id) = (ing(&e["in"], reg)?, ing(&e["out"], reg)?);
+            let time = e["time"].as_f64().unwrap_or(8.0) as f32;
+            if time <= 0.0 {
+                return Err("time должно быть больше 0".into());
+            }
+            Ok(Smelt { id: e["id"].as_str().unwrap_or("").into(), input, out: out_id, count: e["count"].as_u64().unwrap_or(1).clamp(1, 64) as u8, time })
+        })();
+        match r {
+            Ok(r) => out.smelt.push(r),
+            Err(m) => errors.push(format!("переплавка {}: {m}", e["id"].as_str().unwrap_or("?"))),
+        }
+    }
+    for e in j["fuel"].as_array().into_iter().flatten() {
+        match (ing(&e["item"], reg), e["time"].as_f64()) {
+            (Ok(i), Some(t)) if t > 0.0 => out.fuel.push((i, t as f32)),
+            (Err(m), _) => errors.push(format!("топливо {}: {m}", e["id"].as_str().unwrap_or("?"))),
+            _ => errors.push(format!("топливо {}: нужно time > 0", e["id"].as_str().unwrap_or("?"))),
+        }
+    }
     out.repair = j["repair"].as_array().cloned().unwrap_or_default();
     out
 }
@@ -122,6 +155,13 @@ fn bbox(w: usize, h: usize, c: &[Option<i16>]) -> Option<(usize, usize, Vec<Opti
 }
 
 impl Recipes {
+    pub fn smelt_for(&self, id: i16) -> Option<&Smelt> {
+        self.smelt.iter().find(|r| r.input == id)
+    }
+    /// Сколько секунд горит единица топлива.
+    pub fn fuel_time(&self, id: i16) -> Option<f32> {
+        self.fuel.iter().find(|f| f.0 == id).map(|f| f.1)
+    }
     /// Рецепт для сетки w×h (по строкам). Количество в ячейках не важно (тратится по одному).
     pub fn find(&self, w: usize, h: usize, cells: &[Option<Item>]) -> Option<&Recipe> {
         let ids: Vec<Option<i16>> = cells.iter().map(|c| c.filter(|i| i.1 > 0).map(|i| i.0)).collect();
@@ -346,6 +386,7 @@ impl crate::Conn {
 
     /// Закрыть верстак: ячейки и курсор — в рюкзак (что не влезло — на землю). server — закрыть и у клиента.
     pub fn close_table(&mut self, server: bool) {
+        self.close_furnace(server); // печь закрывается вместе с верстаком: смерть, выход, открытие другого окна
         let Some(t) = self.table.take() else { return };
         if server {
             self.send(Buf::packet(0x2E).u8(t.win).take());
