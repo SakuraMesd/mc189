@@ -287,17 +287,25 @@ public final class Mc189RenderVerify {
     static double feetX, feetY, feetZ;
     static float yaw = -20F, pitch = 28F;
 
+    /** вид: 0 — от первого лица; 1 — от третьего (на 4 блока назад) с креном; 2 — как пилот корабля (Ships: крен, сдвиг −d, без высоты глаз) */
+    static int camMode;
+    static float roll;
+    static double pdx, pdy, pdz, far = 256;
+
     static void camera() {
         GL11.glViewport(0, 0, W, H);
         GL11.glMatrixMode(GL11.GL_PROJECTION);
         GL11.glLoadIdentity();
-        double near = 0.05, far = 256, top = near * Math.tan(Math.toRadians(70) / 2), right = top * W / H;
+        double near = 0.05, top = near * Math.tan(Math.toRadians(70) / 2), right = top * W / H;
         GL11.glFrustum(-right, right, -top, top, near, far);
         GL11.glMatrixMode(GL11.GL_MODELVIEW);
         GL11.glLoadIdentity();
+        if (camMode == 1) GL11.glTranslatef(0, 0, -4F);
+        if (camMode != 0) GL11.glRotatef(roll, 0, 0, 1);
         GL11.glRotatef(pitch, 1, 0, 0);
         GL11.glRotatef(yaw + 180.0F, 0, 1, 0);
-        GL11.glTranslatef(0, -EYE, 0);
+        if (camMode == 2) GL11.glTranslated(-pdx, -pdy, -pdz);
+        else GL11.glTranslatef(0, -EYE, 0);
     }
 
     static void beginFrame(int tex) {
@@ -390,9 +398,13 @@ public final class Mc189RenderVerify {
 
     /** Обход + сборка + загрузка, пока видимые не собраны. */
     static int settle(TestRender r, bic fr) throws Exception {
+        return settle(r, fr, 400);
+    }
+
+    static int settle(TestRender r, bic fr, int maxIt) throws Exception {
         r.camera = fr;
         int it = 0;
-        for (; it < 400; it++) {
+        for (; it < maxIt; it++) {
             r.mgr.setupTerrain(feetX, feetY + EYE, feetZ, yaw, pitch, r.frustum, true, false);
             r.mgr.updateChunks(Long.MAX_VALUE);
             // загруженное могло открыть новые секции — обход ещё раз (в игре — в следующем кадре)
@@ -729,6 +741,12 @@ public final class Mc189RenderVerify {
             if (!topOk) fail++;
             pitch = py;
             yaw = yy;
+            r.release();
+            r = null;
+
+            // 7. астероиды (как в космосе): большие глыбы на 60/150/230 блоков, отрицательные и огромные координаты,
+            //    вид от первого/третьего лица и пилота (крен), много пересборок (рост/уплотнение арен), пересортировка
+            fail += rocks(atlas);
             p("готово за " + (System.currentTimeMillis() - t0) + " мс");
         } catch (Throwable t) {
             fail++;
@@ -742,6 +760,277 @@ public final class Mc189RenderVerify {
                 if (pb != null) pb.destroy();
             } catch (Throwable ignored) {
             }
+        }
+        return fail;
+    }
+
+    // ---------------------------------------------------------------- астероиды
+
+    /** секции с блоками астероидов */
+    static final java.util.LinkedHashSet<Long> rockSecs = new java.util.LinkedHashSet<Long>();
+
+    static long sk(int x, int y, int z) {
+        return ((long) (x & 0xFFFFFF) << 40) | ((long) (y & 0xFFFF) << 24) | (z & 0xFFFFFF);
+    }
+
+    /** Неровная глыба: шар + бугры − воронки; камень, булыжник, руда; сверху — пятна цветного стекла (прозрачный слой). */
+    static void rock(int cx, int cy, int cz, int rad, long seed) {
+        java.util.Random rnd = new java.util.Random(seed);
+        double[][] bumps = new double[8][4];
+        for (int i = 0; i < bumps.length; i++) {
+            double a = rnd.nextDouble() * Math.PI * 2, b = Math.acos(2 * rnd.nextDouble() - 1);
+            double d = rad * (0.55 + 0.3 * rnd.nextDouble());
+            bumps[i] = new double[] {Math.sin(b) * Math.cos(a) * d, Math.cos(b) * d, Math.sin(b) * Math.sin(a) * d,
+                    rad * (0.35 + 0.25 * rnd.nextDouble()) * (i < 6 ? 1 : -1)};
+        }
+        alz stone = st("stone"), cob = st("cobblestone"), ore = st("coal_ore"), sg = st("stained_glass");
+        afh air = afh.b("air");
+        int e = (int) (rad * 1.6);
+        for (int dx = -e; dx <= e; dx++)
+            for (int dy = -e; dy <= e; dy++)
+                for (int dz = -e; dz <= e; dz++) {
+                    boolean in = dx * dx + dy * dy + dz * dz <= rad * rad;
+                    for (double[] b : bumps) {
+                        double qx = dx - b[0], qy = dy - b[1], qz = dz - b[2], r2 = b[3] * b[3];
+                        if (qx * qx + qy * qy + qz * qz <= r2) in = b[3] > 0;
+                    }
+                    if (!in) continue;
+                    int x = cx + dx, y = cy + dy, z = cz + dz;
+                    if (y < 1 || y > 250) continue;
+                    long h = (x * 73856093L) ^ (y * 19349663L) ^ (z * 83492791L);
+                    int k = (int) ((h >>> 3) & 15);
+                    put(x, y, z, k < 9 ? stone : k < 14 ? cob : ore);
+                    rockSecs.add(sk(x >> 4, y >> 4, z >> 4));
+                }
+        // стекло сверху
+        for (int dx = -rad / 3; dx <= rad / 3; dx += 2)
+            for (int dz = -rad / 3; dz <= rad / 3; dz += 3) {
+                int x = cx + dx, z = cz + dz, top = -1;
+                for (int y = Math.min(250, cy + e); y > cy; y--) {
+                    if (world.p(new cj(x, y, z)).c() != air) { top = y; break; }
+                }
+                if (top > 0 && top < 250) {
+                    put(x, top + 1, z, sg);
+                    rockSecs.add(sk(x >> 4, (top + 1) >> 4, z >> 4));
+                }
+            }
+    }
+
+    static int rx(long k) { return (int) (k << 0 >> 40); }
+    static int ry(long k) { return (int) ((k >>> 24) & 0xFFFF); }
+    static int rz(long k) { return (int) (k << 40 >> 40); }
+
+    /** Направить взгляд (yaw/pitch игры) из глаза на точку. */
+    static void aim(double ex, double ey, double ez, double tx, double ty, double tz) {
+        double dx = tx - ex, dy = ty - ey, dz = tz - ez;
+        yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+        pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+    }
+
+    /** Картинка игры (WorldVertexBufferUploader, порядок и сдвиг как у RenderGlobal) по секциям астероидов в пирамиде. */
+    static BufferedImage vanillaRocks(bic fr, int atlas, String file, int[] info) throws Exception {
+        beginFrame(atlas);
+        final double fx = feetX, fy = feetY, fz = feetZ;
+        float ex = (float) feetX, ey = (float) (feetY + EYE), ez = (float) feetZ;
+        List<int[]> order = new ArrayList<int[]>();
+        Map<Long, byte[][]> mesh = new HashMap<Long, byte[][]>();
+        for (long k : rockSecs) {
+            int sx = rx(k), sy = ry(k), sz = rz(k);
+            if (!fr.b(sx * 16 - 1, sy * 16 - 1, sz * 16 - 1, sx * 16 + 17, sy * 16 + 17, sz * 16 + 17)) continue;
+            byte[][] a = vanilla(sx << 4, sy << 4, sz << 4, ex, ey, ez);
+            if (layers(a).equals("пусто")) continue;
+            mesh.put(k, a);
+            order.add(new int[] {sx, sy, sz});
+        }
+        java.util.Collections.sort(order, new java.util.Comparator<int[]>() {
+            public int compare(int[] a, int[] b) {
+                return Double.compare(d2(a), d2(b));
+            }
+
+            double d2(int[] s) {
+                double dx = s[0] * 16 + 8 - fx, dy = s[1] * 16 + 8 - fy, dz = s[2] * 16 + 8 - fz;
+                return dx * dx + dy * dy + dz * dz;
+            }
+        });
+        bfe up = new bfe();
+        for (int l = 0; l < 4; l++) {
+            layerState(l, true);
+            lightmap(true);
+            for (int k = 0; k < order.size(); k++) {
+                int[] s = order.get(l == 3 ? order.size() - 1 - k : k);
+                byte[] d = mesh.get(sk(s[0], s[1], s[2]))[l];
+                if (d == null) continue;
+                bfd wr = new bfd(d.length / 4 + 64);
+                wr.a(7, bms.a);
+                java.nio.IntBuffer ib = ByteBuffer.wrap(d).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();
+                int[] ints = new int[ib.remaining()];
+                ib.get(ints);
+                wr.a(ints);
+                wr.e();
+                float f = 1.000001F, c = 8.0F * f - 8.0F;
+                GL11.glPushMatrix();
+                GL11.glTranslatef((float) (s[0] * 16 - fx) + c, (float) (s[1] * 16 - fy) + c, (float) (s[2] * 16 - fz) + c);
+                GL11.glScalef(f, f, f);
+                up.a(wr);
+                GL11.glPopMatrix();
+            }
+            lightmap(false);
+            layerState(l, false);
+        }
+        info[0] = order.size();
+        return grab(file);
+    }
+
+    /** Одна точка обзора: свой конвейер (с отбрасыванием и без) против игры. */
+    static int rockView(TestRender r, int atlas, String name, String tag, int mode) throws Exception {
+        camMode = mode;
+        beginFrame(atlas);
+        bic fr = frustum();
+        settle(r, fr, 3000);
+        int missing = 0;
+        StringBuilder miss = new StringBuilder();
+        for (long k : rockSecs) {
+            int sx = rx(k), sy = ry(k), sz = rz(k);
+            if (!fr.b(sx * 16 - 1, sy * 16 - 1, sz * 16 - 1, sx * 16 + 17, sy * 16 + 17, sz * 16 + 17)) continue;
+            double dx = sx * 16 + 8 - feetX, dz = sz * 16 + 8 - feetZ;
+            if (Math.abs(dx) > (r.mgr.rd - 1) * 16 || Math.abs(dz) > (r.mgr.rd - 1) * 16) continue;
+            RenderSection s = r.mgr.get(sx, sy, sz);
+            if (s == null || !r.mgr.visible.contains(s) || !s.built) {
+                if (missing++ < 4) miss.append(" ").append(sx).append(",").append(sy).append(",").append(sz);
+            }
+        }
+        drawOurs(r, atlas);
+        BufferedImage ours = grab("render-r2-rock-" + tag + ".png");
+        drawOurs(r, atlas, false);
+        BufferedImage noCull = grab("render-r2-rock-" + tag + "-nocull.png");
+        int[] info = new int[1];
+        BufferedImage van = vanillaRocks(fr, atlas, "render-r2-rock-" + tag + "-vanilla.png", info);
+        int[] d1 = diff(van, ours), d2 = diff(van, noCull);
+        int tol = Math.max(20, d1[1] / 200);
+        boolean ok = d1[1] > 1500 && d1[0] <= tol && d2[0] <= tol;
+        p("астероид " + name + ": камера " + String.format(java.util.Locale.ROOT, "%.1f %.1f %.1f yaw %.1f pitch %.1f", feetX, feetY, feetZ, yaw, pitch)
+                + (mode == 0 ? "" : mode == 1 ? " (3-е лицо, крен " + roll + ")" : " (пилот, крен " + roll + ")")
+                + ", секций игры " + info[0] + ", пикс. астероида " + d1[1] + ", отличие от игры: с отбрасыванием " + d1[0] + ", без " + d2[0]
+                + (missing > 0 ? ", вне обхода (закрыты) секций " + missing : "") + " (game/render-r2-rock-" + tag + ".png)" + (ok ? " — совпадает" : " ОШИБКА"));
+        camMode = 0;
+        return ok ? 0 : 1;
+    }
+
+    static int rocks(int atlas) throws Exception {
+        int fail = 0;
+        double farOld = far;
+        far = 640;
+        // начало у отрицательных координат (на границе регионов), второе — у x=+150000
+        double[][] origins = {{-3072.5, 131.0, -2047.5}, {150000.5, 131.0, 4096.5}};
+        double[][] targets = new double[3][];
+        int[] dist = {60, 150, 230};
+        float[] dirDeg = {30, 150, 260};
+        for (double[] o : origins)
+            for (int i = 0; i < 3; i++) {
+                double a = Math.toRadians(dirDeg[i]);
+                int tx = (int) Math.floor(o[0] + Math.cos(a) * dist[i]), tz = (int) Math.floor(o[2] + Math.sin(a) * dist[i]);
+                int ty = 118 + 12 * i;
+                rock(tx, ty, tz, 34 - 2 * i, 189 + i);
+                if (o == origins[0]) targets[i] = new double[] {tx, ty, tz};
+            }
+        recount();
+        p("астероиды: секций с блоками " + rockSecs.size());
+        TestRender r = new TestRender(fakeRg);
+        try {
+            r.reload(world, 17);
+            int[] modes = {0, 1, 2};
+            for (int oi = 0; oi < origins.length; oi++) {
+                double[] o = origins[oi];
+                for (int i = 0; i < 3; i++) {
+                    double a = Math.toRadians(dirDeg[i]);
+                    double tx = Math.floor(o[0] + Math.cos(a) * dist[i]) + 0.5, ty = 118 + 12 * i, tz = Math.floor(o[2] + Math.sin(a) * dist[i]) + 0.5;
+                    for (int mode : modes) {
+                        feetX = o[0];
+                        feetY = o[1];
+                        feetZ = o[2];
+                        roll = mode == 0 ? 0 : 25F + 10 * i;
+                        pdx = -6.3;
+                        pdy = 3.7;
+                        pdz = 8.9;
+                        double ex = feetX + (mode == 2 ? pdx : 0), ey = feetY + (mode == 2 ? pdy : EYE), ez = feetZ + (mode == 2 ? pdz : 0);
+                        aim(ex, ey, ez, tx, ty, tz);
+                        fail += rockView(r, atlas, dist[i] + " бл." + (oi == 0 ? " (x<0)" : " (x=+150000)"), oi + "-" + dist[i] + "-" + mode, mode);
+                    }
+                }
+            }
+            // много пересборок: арены растут и уплотняются, куски переезжают
+            double[] o = origins[0];
+            feetX = o[0];
+            feetY = o[1];
+            feetZ = o[2];
+            aim(feetX, feetY + EYE, feetZ, targets[1][0] + 0.5, targets[1][1], targets[1][2] + 0.5);
+            long upl = r.mgr.statUploads;
+            for (int k = 0; k < 6; k++) {
+                if ((k & 1) == 0) r.mgr.markAllDirty();
+                else r.mgr.markBlocks((int) targets[1][0] - 20, 90, (int) targets[1][2] - 20, (int) targets[1][0] + 20, 170, (int) targets[1][2] + 20);
+                beginFrame(atlas);
+                settle(r, frustum(), 3000);
+                r.mgr.updateChunks(Long.MAX_VALUE);
+            }
+            p("астероиды: после пересборок загружено кусков " + (r.mgr.statUploads - upl) + ", регионов " + r.mgr.regionCount());
+            fail += rockView(r, atlas, "150 бл. после пересборок", "rebuild", 0);
+            // пересортировка прозрачного: сдвиг камеры на 3 блока
+            feetX += 3;
+            feetZ -= 2;
+            aim(feetX, feetY + EYE, feetZ, targets[0][0] + 0.5, targets[0][1], targets[0][2] + 0.5);
+            beginFrame(atlas);
+            settle(r, frustum(), 3000);
+            drawOurs(r, atlas); // начинает пересортировку
+            for (int i = 0; i < 400 && !r.mgr.idle(); i++) {
+                Thread.sleep(3);
+                r.mgr.updateChunks(Long.MAX_VALUE);
+            }
+            int sorts = r.mgr.statSorts;
+            fail += rockView(r, atlas, "60 бл. после пересортировки (сортировок " + sorts + ")", "resort", 0);
+            // отсечение пустого высокого мира (TallView: обход только между блоками столбца и камерой ±1), как в космосе
+            fail += rocksTallCull(r, atlas, origins[0], targets);
+        } finally {
+            r.release();
+            far = farOld;
+            camMode = 0;
+        }
+        return fail;
+    }
+
+    static int rocksTallCull(TestRender r, int atlas, double[] o, double[][] targets) throws Exception {
+        Class<?> tv = Class.forName("mc189.loader.TallView");
+        Field fc = tv.getDeclaredField("cull");
+        fc.setAccessible(true);
+        java.lang.reflect.Method setRange = tv.getDeclaredMethod("setRange", int.class, int.class, int.class, int.class);
+        setRange.setAccessible(true);
+        java.lang.reflect.Method clear = tv.getDeclaredMethod("clearRanges");
+        clear.setAccessible(true);
+        Map<Long, int[]> cols = new HashMap<Long, int[]>();
+        for (long k : rockSecs) {
+            long ck = Prov.key(rx(k), rz(k));
+            int[] c = cols.get(ck);
+            if (c == null) cols.put(ck, c = new int[] {rx(k), rz(k), ry(k), ry(k)});
+            c[2] = Math.min(c[2], ry(k));
+            c[3] = Math.max(c[3], ry(k));
+        }
+        int fail = 0;
+        try {
+            for (int[] c : cols.values()) setRange.invoke(null, c[0], c[1], c[2], c[3]);
+            fc.setBoolean(null, true);
+            r.mgr.markGraphDirty();
+            double[] heights = {131.0, 60.0, 205.0};
+            int[] ti = {0, 1};
+            for (double hy : heights)
+                for (int t : ti) {
+                    feetX = o[0];
+                    feetY = hy;
+                    feetZ = o[2];
+                    aim(feetX, feetY + EYE, feetZ, targets[t][0] + 0.5, targets[t][1], targets[t][2] + 0.5);
+                    fail += rockView(r, atlas, "с отсечением пустого (TallView), высота камеры " + hy + ", до глыбы ~" + (t == 0 ? 60 : 150), "tall-" + (int) hy + "-" + t, 0);
+                }
+        } finally {
+            fc.setBoolean(null, false);
+            clear.invoke(null);
         }
         return fail;
     }

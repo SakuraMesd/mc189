@@ -67,7 +67,9 @@ public final class OcclusionCuller {
             long mask = VisibilityEncoding.EVERYTHING;
 
             if ((sel & 1) != 0) mask &= ~X_OPPOSITE_FACE_PAIRS;
-            if ((sel & 2) != 0) mask &= ~Y_OPPOSITE_FACE_PAIRS;
+            // MC189: сквозной проход по Y (низ↔верх) не убираем. Отсечение пустого высокого мира (TallView) пускает
+            // обход по высоте только внутри столбцов с блоками: дальняя глыба выше/ниже камеры достижима лишь подъёмом
+            // прямо по своему столбцу — без этой пары её передние секции не обходились (двойник астероида сквозь дыры).
             if ((sel & 4) != 0) mask &= ~Z_OPPOSITE_FACE_PAIRS;
 
             ANGLE_REFINEMENT_MASKS[sel] = mask;
