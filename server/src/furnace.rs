@@ -230,8 +230,10 @@ pub fn save_shared(m: &Mutex<Furnaces>, force: bool) {
 pub fn spawn_ticker(sh: Arc<Shared>) {
     tokio::spawn(async move {
         let mut t = tokio::time::interval(Duration::from_secs(1));
+        let mut secs = 0u64;
         loop {
             t.tick().await;
+            secs += 1;
             let rs = items::get();
             let evs = sh.furn.lock().unwrap().tick_all(1.0, &rs.recipes);
             for (key, lit, msgs) in evs {
@@ -261,7 +263,7 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
                     }
                 }
             }
-            if sh.ticks.load(std::sync::atomic::Ordering::Relaxed) % 600 == 0 {
+            if secs % 30 == 0 {
                 save_shared(&sh.furn, false);
             }
         }

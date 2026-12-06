@@ -41,6 +41,7 @@ pub fn preview(cells: &[Option<Item>; 2], reg: &Registry) -> Option<Preview> {
 fn at<'a>(r: &'a mut Repair, inv: &'a mut Inv, n: usize) -> &'a mut Option<Item> {
     match n {
         0 | 1 => &mut r.cells[n],
+        2..=4 => panic!("repair::at: ячейка {n} — заглушка"),
         _ => &mut inv.s[n + 4], // 5..=31 — рюкзак (9..35), 32..=40 — хотбар (36..44)
     }
 }
@@ -100,6 +101,7 @@ pub fn click(r: &mut Repair, inv: &mut Inv, slot: i16, button: u8, mode: u8, reg
                 }
             }
         }
+        (0, Some(2 | 3)) => {}
         (0, Some(4)) => out.xp = take_result(r, inv, reg, None),
         (1, Some(4)) => {
             // shift: в рюкзак (хотбар или рюкзак, первая свободная ячейка)
@@ -282,6 +284,23 @@ mod tests {
         assert!(e.is_empty(), "{e:?}");
         r
     }
+    #[test]
+    fn stubs_do_not_touch_armor() {
+        let r = reg();
+        let (mut st, mut inv) = setup();
+        inv.s[6] = Some((298, 1, 0, 0));
+        inv.s[7] = Some((300, 1, 0, 0));
+        inv.s[8] = Some((301, 1, 0, 0));
+        for n in [2i16, 3, 4] {
+            for m in [0u8, 1] {
+                click(&mut st, &mut inv, n, 0, m, &r);
+            }
+            click(&mut st, &mut inv, n, 0, 2, &r);
+        }
+        assert!(inv.cursor.is_none());
+        assert!(inv.s[6].is_some() && inv.s[7].is_some() && inv.s[8].is_some());
+    }
+
     fn setup() -> (Repair, Inv) {
         (Repair::default(), Inv::default())
     }
