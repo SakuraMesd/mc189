@@ -432,7 +432,6 @@ public final class RenderSectionManager {
         int bx = (int) Math.floor(eyeX), by = (int) Math.floor(eyeY), bz = (int) Math.floor(eyeZ);
         float fx = (float) eyeX, fy = (float) eyeY, fz = (float) eyeZ;
         long schedStart = System.nanoTime();
-        Object source = null;
         if (!dirtySorted) {
             java.util.Arrays.sort(dirtyList, 0, dirtyN, BY_VIS_IDX);
             dirtySorted = true;
@@ -458,11 +457,11 @@ public final class RenderSectionManager {
             // проверка пустоты и отправка — не дольше ~2 мс за кадр: при входе в мир их тысячи
             // (снимок мира берёт сам поток сборки, как RenderChunk.rebuildChunk игры, — здесь только дешёвое)
             if (System.nanoTime() - schedStart > 2_000_000L) continue;
-            if (backend.isEmpty(s)) {
+            Object source = backend.deferredSource(s); // чанки области ищутся здесь, в главном потоке
+            if (source == Backend.EMPTY) {
                 applyEmpty(s);
                 continue;
             }
-            if (source == null) source = backend.deferredSource();
             final Object ctx = takeContext();
             final RenderSection sec = s;
             final Object snapshot = source;

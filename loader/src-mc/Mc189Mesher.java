@@ -49,6 +49,59 @@ public final class Mc189Mesher {
         return true;
     }
 
+    /**
+     * Главный поток: чанки области секции (3×3 — ровно массив ChunkCache игры для bff(o−1, o+16, 1): чанки
+     * (o−2)>>4…(o+17)>>4; у секции o кратно 16) в out[(cx−x0)*3 + (cz−z0)]; true — в области есть блоки
+     * (проверка {@link #isEmpty}). Поиск чанка идёт в таблице мира (LongHashMap nq) — она не потокобезопасна,
+     * поэтому только здесь, а не в потоке сборки.
+     */
+    public static boolean gather(adm world, int ox, int oy, int oz, amy[] out) {
+        int x0 = (ox - 2) >> 4, z0 = (oz - 2) >> 4;
+        if (x0 != (ox - 1) >> 4 || ((ox + 17) >> 4) != x0 + 2 || z0 != (oz - 1) >> 4 || ((oz + 17) >> 4) != z0 + 2)
+            throw new IllegalArgumentException("секция не кратна 16: " + ox + "," + oz);
+        boolean any = false;
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                amy c = world.a(x0 + i, z0 + j);
+                out[i * 3 + j] = c;
+                if (!any && c != null && !c.c(oy - 1, oy + 16)) any = true;
+            }
+        }
+        return any;
+    }
+
+    /**
+     * Поток сборки: снимок из чанков, найденных в главном потоке ({@link #gather}); null — область опустела.
+     * Конструктор bff сам ищет чанки в мире (как rebuildChunk игры) — из чужого потока это гонка с перестройкой
+     * таблицы чанков (пустой чанк вместо загруженного, ArrayIndexOutOfBounds), поэтому его массив чанков заменяется
+     * найденными в главном потоке, а пустота считается заново по ним. Сбой поиска в конструкторе — повтор
+     * (его итог всё равно заменяется).
+     */
+    public static bff snapshot(adm world, amy[] chunks, int ox, int oy, int oz) {
+        cj p = new cj(ox, oy, oz);
+        cj from = p.a(-1, -1, -1), to = p.a(15, 15, 15).a(1, 1, 1);
+        bff c;
+        for (int t = 0;; t++) {
+            try {
+                c = new bff(world, from, to, 1);
+                break;
+            } catch (RuntimeException e) {
+                if (t >= 7) throw e;
+            }
+        }
+        amy[][] a = c.c;
+        boolean empty = true;
+        for (int i = 0; i < 3; i++) {
+            for (int j = 0; j < 3; j++) {
+                amy ch = chunks[i * 3 + j];
+                a[i][j] = ch;
+                if (empty && ch != null && !ch.c(oy - 1, oy + 16)) empty = false;
+            }
+        }
+        c.d = empty;
+        return empty ? null : c;
+    }
+
     public static mc189.render.BuildResult build(adq cache, int ox, int oy, int oz, Ctx ctx, float cx, float cy, float cz) {
         mc189.render.BuildResult r = new mc189.render.BuildResult();
         Extras ex = new Extras();
