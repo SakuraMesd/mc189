@@ -122,6 +122,72 @@ def quads_layer(quads, texs):
     return "solid"
 
 
+def opaque_quad(q, imgs):
+    """Грань берёт только непрозрачные тексели (как в quads_layer, но для одной грани)."""
+    img = imgs[min(q[0], len(imgs) - 1)]
+    w, h = img.size
+    a = img.getchannel("A").load()
+    us, vs = [q[4 + k * 5] * w for k in range(4)], [q[5 + k * 5] * h for k in range(4)]
+    x1, x2, y1, y2 = min(us), max(us), min(vs), max(vs)
+    cells = [(x, y) for x in range(int(math.floor(x1)), int(math.ceil(x2))) for y in range(int(math.floor(y1)), int(math.ceil(y2)))
+             if x1 <= x + 0.5 <= x2 and y1 <= y + 0.5 <= y2]
+    if not cells:
+        cells = [(int((x1 + x2) / 2), int((y1 + y2) / 2))]
+    return all(a[min(max(x, 0), w - 1), min(max(y, 0), h - 1)] == 255 for x, y in cells)
+
+
+def hidden_quads(quads, texs, grid=4, dirs=96):
+    """Номера граней, которых не видно ни откуда: из сетки grid×grid точек на грани (и 4 углов чуть внутрь)
+    лучи по dirs направлениям полусферы перед ней — каждый упирается в другую грань модели. Загораживает только
+    лицевая сторона непрозрачной грани (изнанку игра не рисует, сквозь неё видно). Загрузчик выбрасывает их
+    только с -Dmc189.bb.hidden=1."""
+    import numpy as np
+    if not quads:
+        return []
+    imgs = [Image.open(io.BytesIO(t)).convert("RGBA") for t in texs]
+    Q = np.array([[q[1 + k * 5:4 + k * 5] for k in range(4)] for q in quads], float)
+    N = np.array([q[21:24] for q in quads], float)
+    opq = np.array([opaque_quad(q, imgs) for q in quads])
+    tris = np.concatenate([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]], 0)
+    tn = np.concatenate([N, N], 0)
+    owner = np.concatenate([np.arange(len(Q))] * 2)
+    blocker = np.concatenate([opq, opq])
+    v0, e1, e2 = tris[:, 0], tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]
+    i = np.arange(dirs) + 0.5  # полусфера z >= 0, точки Фибоначчи
+    phi, th = np.arccos(1 - i / dirs), np.pi * (1 + 5 ** 0.5) * i
+    H = np.stack([np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)], 1)
+    st = [((a + 0.5) / grid, (b + 0.5) / grid) for a in range(grid) for b in range(grid)]
+    st += [(0.01, 0.01), (0.01, 0.99), (0.99, 0.01), (0.99, 0.99)]
+    out = []
+    for qi in range(len(Q)):
+        nrm = N[qi] / np.linalg.norm(N[qi])
+        a = np.cross(nrm, [1, 0, 0] if abs(nrm[0]) < 0.9 else [0, 1, 0])
+        a /= np.linalg.norm(a)
+        b = np.cross(nrm, a)
+        D = H[:, 0:1] * a + H[:, 1:2] * b + H[:, 2:3] * nrm
+        # точки на четырёхугольнике (билинейно по вершинам — грань может быть и не параллелограммом)
+        P = np.array([Q[qi, 0] * (1 - s) * (1 - t) + Q[qi, 1] * s * (1 - t) + Q[qi, 2] * s * t + Q[qi, 3] * (1 - s) * t
+                      for s, t in st]) + nrm * 1e-4
+        O, R = np.repeat(P, len(D), 0), np.tile(D, (len(P), 1))
+        mask = (owner != qi) & blocker
+        if not mask.any():
+            continue
+        pv = np.cross(R[:, None, :], e2[None, mask])
+        det = np.einsum('ij,rij->ri', e1[mask], pv)
+        ok = np.abs(det) > 1e-12
+        inv = 1 / np.where(ok, det, 1.0)
+        tv = O[:, None, :] - v0[None, mask]
+        u = np.einsum('rij,rij->ri', tv, pv) * inv
+        qv = np.cross(tv, e1[None, mask])
+        v = np.einsum('rj,rij->ri', R, qv) * inv
+        t = np.einsum('ij,rij->ri', e2[mask], qv) * inv
+        front = (R @ tn[mask].T) < 0
+        hit = ok & (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (t > 1e-5) & front
+        if hit.any(1).all():
+            out.append(qi)
+    return out
+
+
 AXES = {"west": (0, -1), "east": (0, 1), "down": (1, -1), "up": (1, 1), "north": (2, -1), "south": (2, 1)}
 
 
@@ -313,7 +379,9 @@ def main():
         # загрузчик берёт его только с -Dmc189.bb.solid=1, иначе модели всегда CUTOUT_MIPPED. В mc189_blocks.txt
         # столбец 6 остаётся «cutout»: по нему сервер считает блок непрозрачным для света (server/src/blocks.rs)
         mesh_layer = quads_layer(quads, texs)
-        json.dump({"tex": tex_names, "quads": quads, "bounds": [lo, hi], "box": box, "layer": mesh_layer},
+        # грани, закрытые со всех сторон самой моделью (луч-тест) — загрузчик выбрасывает их с -Dmc189.bb.hidden=1
+        hid = hidden_quads(quads, texs)
+        json.dump({"tex": tex_names, "quads": quads, "bounds": [lo, hi], "box": box, "layer": mesh_layer, "hidden": hid},
                   open(os.path.join(RES, "mc189_bb", bid + ".json"), "w"), separators=(",", ":"))
         # заглушка: текстуры должны попасть в атлас блоков — поэтому крошечный элемент на каждую
         stub = {"textures": {"particle": tex_names[0], **{"t%d" % i: t for i, t in enumerate(tex_names)}},
@@ -329,8 +397,8 @@ def main():
         else:
             blocks.append("%d;%s" % (next_id(), entry))
         total += len(quads)
-        print("%-18s %4d четырёхугольников, текстур %d (%s, под гранями %s), размер %.2f×%.2f×%.2f блока" % (
-            bid, len(quads), len(texs), layer, mesh_layer, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
+        print("%-18s %4d четырёхугольников (скрытых %d), текстур %d (%s, под гранями %s), размер %.2f×%.2f×%.2f блока" % (
+            bid, len(quads), len(hid), len(texs), layer, mesh_layer, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
     open(bl_path, "w", encoding="utf-8", newline="\n").write("\n".join(blocks) + "\n")
     print("всего моделей %d, четырёхугольников %d" % (len(lines), total))
 

@@ -49,6 +49,20 @@ public final class BBModels {
     /** -Dmc189.bb.solid=1: модели со слоем «solid» в mc189_bb/<id>.json — в слой SOLID (по умолчанию все CUTOUT_MIPPED) */
     public static final boolean SOLID = "1".equals(System.getProperty("mc189.bb.solid"));
 
+    /** -Dmc189.bb.hidden=1: не класть грани из "hidden" в mc189_bb/<id>.json — закрытые самой моделью со всех сторон (луч-тест в bbmodel_to_blocks.py) */
+    public static final boolean HIDDEN = "1".equals(System.getProperty("mc189.bb.hidden"));
+
+    /** Какие грани пропустить (с -Dmc189.bb.hidden=1 — из "hidden"), иначе null. */
+    static boolean[] skip(JsonObject m, int n) {
+        if (!HIDDEN || !m.has("hidden")) return null;
+        boolean[] s = new boolean[n];
+        for (com.google.gson.JsonElement e : m.getAsJsonArray("hidden")) {
+            int i = e.getAsInt();
+            if (i >= 0 && i < n) s[i] = true;
+        }
+        return s;
+    }
+
     /** Слой модели по тексёлям под гранями (bbmodel_to_blocks.py): «solid», «cutout» или null (нет данных). */
     static String layer(String name) {
         try {
@@ -90,8 +104,9 @@ public final class BBModels {
                 Object[] sprites = new Object[tex.size()];
                 for (int i = 0; i < sprites.length; i++) sprites[i] = getSprite.invoke(texMap, "minecraft:" + tex.get(i).getAsString());
                 JsonArray quads = m.getAsJsonArray("quads");
+                boolean[] skip = skip(m, quads.size());
                 for (int r = 0; r < 4; r++) {
-                    List<Object> list = build(quads, sprites, r, null, u, v, kQuad, faces);
+                    List<Object> list = build(quads, skip, sprites, r, null, u, v, kQuad, faces);
                     List<?>[] sides = new List<?>[6];
                     split(list, sides, faces);
                     put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "facing=" + FACINGS[r]), kModel.newInstance(list, sides, sprites[0], transforms));
@@ -103,7 +118,7 @@ public final class BBModels {
                 float size = Math.max(hi[0] - lo[0], Math.max(hi[1] - lo[1], hi[2] - lo[2]));
                 float s = size > 1f ? 1f / size : 1f;
                 float[] fit = {s, 0.5f - (lo[0] + hi[0]) / 2 * s, -lo[1] * s, 0.5f - (lo[2] + hi[2]) / 2 * s};
-                put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "inventory"), kModel.newInstance(build(quads, sprites, 0, fit, u, v, kQuad, faces), null, sprites[0], transforms));
+                put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "inventory"), kModel.newInstance(build(quads, skip, sprites, 0, fit, u, v, kQuad, faces), null, sprites[0], transforms));
                 n++;
             }
             injected = n;
@@ -115,10 +130,11 @@ public final class BBModels {
         Items.inject(registry, bakery); // свои предметы с сервера
     }
 
-    /** Четырёхугольники: поворот r×90° по часовой вокруг центра клетки, fit — {масштаб, сдвиг x, y, z} для предмета. */
-    static List<Object> build(JsonArray quads, Object[] sprites, int r, float[] fit, Method u, Method v, Constructor<?> kQuad, Object[] faces) throws Exception {
+    /** Четырёхугольники (кроме skip[i], если не null): поворот r×90° по часовой вокруг центра клетки, fit — {масштаб, сдвиг x, y, z} для предмета. */
+    static List<Object> build(JsonArray quads, boolean[] skip, Object[] sprites, int r, float[] fit, Method u, Method v, Constructor<?> kQuad, Object[] faces) throws Exception {
         List<Object> out = new ArrayList<Object>(quads.size());
         for (int qi = 0; qi < quads.size(); qi++) {
+            if (skip != null && skip[qi]) continue;
             JsonArray q = quads.get(qi).getAsJsonArray();
             Object sprite = sprites[Math.min(q.get(0).getAsInt(), sprites.length - 1)];
             int[] data = new int[28];

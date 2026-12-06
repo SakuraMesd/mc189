@@ -654,7 +654,7 @@ public final class Items {
                         float s = size > 1e-4f ? 1f / size : 1f;
                         fit = new float[] {s, 0.5f - (lo[0] + hi[0]) / 2 * s, 0.5f - (lo[1] + hi[1]) / 2 * s, 0.5f - (lo[2] + hi[2]) / 2 * s};
                     }
-                    List<Object> quads = BBModels.build(m.getAsJsonArray("quads"), sprites, 0, fit, u, v, kQuad, faces);
+                    List<Object> quads = BBModels.build(m.getAsJsonArray("quads"), null, sprites, 0, fit, u, v, kQuad, faces);
                     put.invoke(registry, loc, kModel.newInstance(quads, sprites[0], transforms));
                     n++;
                 } catch (Throwable t) {
