@@ -66,6 +66,71 @@ public final class BBModels {
         return cx * cx + cy * cy + cz * cz < TINY_AREA * TINY_AREA;
     }
 
+    /**
+     * -Dmc189.bb.edgecull=1: грань модели на краю клетки не рисуется и тогда, когда за ней соседняя модель, чья грань
+     * на противоположной стороне закрывает тот же прямоугольник (две модели вплотную — шов изнутри не виден).
+     * По умолчанию выкл.: такие грани прячет только непрозрачный полный сосед.
+     */
+    public static final boolean EDGECULL = "1".equals(System.getProperty("mc189.bb.edgecull"));
+
+    /**
+     * Для -Dmc189.bb.edgecull=1: прямоугольники граней на краю клетки — [поворот 0..3][сторона EnumFacing 0..5][грань]
+     * = {a0, b0, a1, b1} по двум осям стороны (из x, y, z без оси нормали, по порядку). Те же грани, что split кладёт в
+     * списки по сторонам (с учётом hidden/tiny). Не прямоугольник по осям — null на всю сторону (её не прячем). null — нет данных.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static float[][][][] edges(String name) {
+        try {
+            JsonObject m = mesh(name.substring("mc189_".length()));
+            if (m == null) return null;
+            JsonArray quads = m.getAsJsonArray("quads");
+            boolean[] skip = skip(m, quads.size());
+            float[][][][] out = new float[4][6][][];
+            for (int r = 0; r < 4; r++) {
+                List<float[]>[] per = new List[6];
+                boolean[] bad = new boolean[6];
+                for (int qi = 0; qi < quads.size(); qi++) {
+                    if (skip != null && skip[qi]) continue;
+                    JsonArray q = quads.get(qi).getAsJsonArray();
+                    if (TINY && tiny(q)) continue;
+                    int[] d = new int[28];
+                    float[][] v = new float[4][];
+                    for (int k = 0; k < 4; k++) {
+                        int o = 1 + k * 5;
+                        float[] p = rot(q.get(o).getAsFloat(), q.get(o + 2).getAsFloat(), r);
+                        v[k] = new float[] {p[0], q.get(o + 1).getAsFloat(), p[1]};
+                        d[k * 7] = Float.floatToRawIntBits(v[k][0]);
+                        d[k * 7 + 1] = Float.floatToRawIntBits(v[k][1]);
+                        d[k * 7 + 2] = Float.floatToRawIntBits(v[k][2]);
+                    }
+                    int side = side(d);
+                    if (side < 0) continue;
+                    int ax = side < 2 ? 1 : side < 4 ? 2 : 0; // ось нормали
+                    int a = ax == 0 ? 1 : 0, b = ax == 2 ? 1 : 2;
+                    float a0 = Float.MAX_VALUE, b0 = Float.MAX_VALUE, a1 = -Float.MAX_VALUE, b1 = -Float.MAX_VALUE;
+                    for (float[] p : v) {
+                        a0 = Math.min(a0, p[a]); a1 = Math.max(a1, p[a]);
+                        b0 = Math.min(b0, p[b]); b1 = Math.max(b1, p[b]);
+                    }
+                    // прямоугольник по осям: каждая вершина — в углу рамки
+                    boolean rect = true;
+                    for (float[] p : v)
+                        if (!(near(p[a], a0) || near(p[a], a1)) || !(near(p[b], b0) || near(p[b], b1))) rect = false;
+                    if (!rect) { bad[side] = true; continue; }
+                    if (per[side] == null) per[side] = new ArrayList<float[]>();
+                    per[side].add(new float[] {a0, b0, a1, b1});
+                }
+                for (int s = 0; s < 6; s++)
+                    if (per[s] != null && !bad[s]) out[r][s] = per[s].toArray(new float[0][]);
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static boolean near(float x, float y) { return Math.abs(x - y) <= EPS; }
+
     /** Какие грани пропустить (с -Dmc189.bb.hidden=1 — из "hidden"), иначе null. */
     static boolean[] skip(JsonObject m, int n) {
         if (!HIDDEN || !m.has("hidden")) return null;

@@ -154,8 +154,56 @@ public final class Mc189RenderVerify {
         put(5, 64, 12, st("red_flower")); put(6, 64, 13, st("red_flower"));
         put(8, 64, 8, st("torch"));
         if (bbState != null) { put(12, 64, 12, bbState); put(13, 64, 14, bbState); put(-5, 64, 18, bbState); }
+        if (EDGECULL && bbByName("monitor_cluster") != null && bbByName("bracket_monitor") != null) { // -Dmc189.bb.edgecull=1: модели вплотную друг на друге
+            put(-6, 64, 8, bbByName("monitor_cluster")); put(-6, 65, 8, bbByName("trash_bin"));
+            put(-8, 64, 8, bbByName("bracket_monitor")); put(-8, 65, 8, bbByName("hydrant"));
+        }
         if (bbState != null && mc189.render.FaceGroups.OCT) { put(1, 68, 10, bbState); put(15, 68, 14, bbState); put(-3, 69, 4, bbState); }
         for (int x = -10; x <= 25; x++) for (int y = 64; y <= 70; y++) put(x, y, 22, stone);
+    }
+
+    /** -Dmc189.bb.edgecull=1 (Mc189Model.edges): грань модели на краю клетки прячется и за соседней моделью */
+    static final boolean EDGECULL = "1".equals(System.getProperty("mc189.bb.edgecull"));
+
+    /** состояние модели Blockbench по части имени блока (null — нет такой) */
+    static alz bbByName(String part) {
+        for (int id = 1; id < 4096; id++) {
+            afh b = afh.c(id);
+            if (b instanceof Mc189Model && b.a() != null && b.a().contains(part)) return b.Q();
+        }
+        return null;
+    }
+
+    /**
+     * -Dmc189.bb.edgecull=1: мусорка на кластере мониторов (дно 0.1875..0.8125 = верх кластера) — обе грани шва не
+     * рисуются: квадов на 2 меньше, чем у моделей по отдельности; гидрант на кронштейне (дно гидранта больше верха
+     * кронштейна) — прячется только верх кронштейна; кластер на мусорке (у мусорки нет верха на краю) — без изменений.
+     * Сборка игры и своя — байт в байт.
+     */
+    static int edgeCull(float cx, float cy, float cz) throws Exception {
+        String[][] pairs = {{"monitor_cluster", "trash_bin", "2"}, {"bracket_monitor", "hydrant", "1"}, {"trash_bin", "monitor_cluster", "0"}};
+        StringBuilder sb = new StringBuilder();
+        int bad = 0;
+        for (int i = 0; i < pairs.length; i++) {
+            alz lo = bbByName(pairs[i][0]), hi = bbByName(pairs[i][1]);
+            if (lo == null || hi == null) { sb.append(" нет ").append(pairs[i][0]).append("/").append(pairs[i][1]); bad++; continue; }
+            int[] q = new int[3];
+            for (int k = 0; k < 3; k++) {
+                int ox = 16 * (40 + 6 * i + 2 * k), oy = 16 * 4, oz = 16 * 20;
+                if (k != 1) put(ox + 7, oy + 7, oz + 7, lo);
+                if (k != 0) put(ox + 7, oy + 8, oz + 7, hi);
+                recount();
+                byte[][] a = grouped(vanilla(ox, oy, oz, cx, cy, cz)), b = ours(ox, oy, oz, cx, cy, cz);
+                if (!cmp(a, b).isEmpty()) bad++;
+                for (byte[] l : a) if (l != null) q[k] += l.length / 112;
+            }
+            int want = Integer.parseInt(pairs[i][2]), got = q[0] + q[1] - q[2];
+            if (got != want) bad++;
+            sb.append(" ").append(pairs[i][1]).append(" на ").append(pairs[i][0]).append(": ").append(q[0]).append("+").append(q[1])
+                    .append("→").append(q[2]).append(" (−").append(got).append(", ждём −").append(want).append(")");
+        }
+        p("-Dmc189.bb.edgecull=1, модели вплотную:" + sb + (bad == 0 ? " — верно" : " ОШИБКА"));
+        return bad > 0 ? 1 : 0;
     }
 
     // ---------------------------------------------------------------- игра: сборка секции
@@ -547,6 +595,7 @@ public final class Mc189RenderVerify {
             }
             p("сборка одиночных блоков (игра RenderChunk.rebuildChunk ↔ Mc189Mesher):" + single + (singleBad == 0 ? " — совпадает" : " ОШИБКА"));
             if (singleBad > 0) fail++;
+            if (EDGECULL) fail += edgeCull(cx, cy, cz);
 
             // 2. сцена и камера
             scene();

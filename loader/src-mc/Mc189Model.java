@@ -28,8 +28,50 @@ public class Mc189Model extends Mc189Facing {
 
     public boolean d() { return false; } // isFullCube
 
-    /** shouldSideBeRendered (p — соседняя клетка): только для граней модели на краю клетки — за непрозрачным соседом не видно */
-    public boolean a(adq w, cj p, cq side) { return !w.p(p).c().c(); }
+    /**
+     * -Dmc189.bb.edgecull=1 (BBModels.edges): прямоугольники граней на краю клетки — [поворот: север, восток, юг, запад]
+     * [сторона EnumFacing][грань] = {a0, b0, a1, b1}; null — выкл. (как раньше).
+     */
+    float[][][][] edges;
+
+    public void setEdges(float[][][][] e) { edges = e; }
+
+    /**
+     * shouldSideBeRendered (p — соседняя клетка): только для граней модели на краю клетки — за непрозрачным соседом не видно.
+     * С edges (-Dmc189.bb.edgecull=1) — и за соседней моделью, если её грани на обратной стороне закрывают каждую нашу.
+     */
+    public boolean a(adq w, cj p, cq side) {
+        alz n = w.p(p);
+        if (n.c().c()) return false;
+        if (edges != null && n.c() instanceof Mc189Model) {
+            float[][][][] o = ((Mc189Model) n.c()).edges;
+            if (o != null) {
+                float[][] mine = edges[turn(w.p(p.a(side.d())))][side.a()];
+                float[][] theirs = o[turn(n)][side.d().a()];
+                if (mine != null && theirs != null && covered(mine, theirs)) return false;
+            }
+        }
+        return true;
+    }
+
+    /** поворот модели в состоянии s: север 0, восток 1, юг 2, запад 3 (как BBModels.FACINGS) */
+    int turn(alz s) {
+        if (!(s.c() instanceof Mc189Model)) return 0;
+        cq f = (cq) s.b(FACING);
+        return f == cq.f ? 1 : f == cq.d ? 2 : f == cq.e ? 3 : 0;
+    }
+
+    /** каждый прямоугольник из mine целиком внутри одного из theirs */
+    static boolean covered(float[][] mine, float[][] theirs) {
+        final float e = 1e-4f;
+        for (float[] m : mine) {
+            boolean in = false;
+            for (float[] t : theirs)
+                if (t[0] <= m[0] + e && t[1] <= m[1] + e && t[2] >= m[2] - e && t[3] >= m[3] - e) { in = true; break; }
+            if (!in) return false;
+        }
+        return true;
+    }
 
     /** рамка под поворот: север 0°, восток 90°, юг 180°, запад 270° (по часовой сверху) */
     void bounds(alz s) {
