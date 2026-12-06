@@ -55,6 +55,15 @@ public final class BBModels {
     /** -Dmc189.bb.tiny=1: не класть грани площадью меньше половины тексёля 1/16 (|a×b| < 0.5/256 блока², в координатах модели) */
     public static final boolean TINY = "1".equals(System.getProperty("mc189.bb.tiny"));
     static final float TINY_AREA = 0.5f / 256f;
+
+    /**
+     * -Dmc189.bb.itemcache=1: модель-предмет (рука, хотбар, выпавший предмет, рамка) рисуется готовым списком отображения
+     * (Mc189ItemCache): RenderItem.renderModel при первом вызове записывает свою же отрисовку в список, дальше — glCallList
+     * вместо сотни квадов через Tessellator каждый кадр. Вставка в bjh — HookTransformer.patchItemCache. По умолчанию выкл.
+     */
+    public static final boolean ITEMCACHE = "1".equals(System.getProperty("mc189.bb.itemcache"));
+    /** Для -Dmc189.bb.itemcache=1: модели-предметы последней сборки реестра (проверка Mc189RenderVerify). */
+    public static final List<Object> itemModels = new ArrayList<Object>();
     static int tinyDropped;
 
     /** Грань q из mc189_bb/<id>.json меньше половины тексёля 1/16 (как stats.py: |(v1−v0)×(v3−v0)|). */
@@ -217,6 +226,10 @@ public final class BBModels {
             Object transforms = stone != null ? stone.getClass().getMethod("f").invoke(stone) : Class.forName("bgr", true, cl).getField("a").get(null);
             int n = 0;
             tinyDropped = 0;
+            if (ITEMCACHE) { // реестр собирается заново (F3+T, пак ресурсов) — старые списки отображения больше не нужны
+                Class.forName("Mc189ItemCache", true, cl).getMethod("reset").invoke(null);
+                itemModels.clear();
+            }
             for (Blocks.Def d : Blocks.defs) {
                 if (!"model".equals(d.kind)) continue;
                 JsonObject m = mesh(d.name.substring("mc189_".length()));
@@ -244,12 +257,18 @@ public final class BBModels {
                 float size = Math.max(hi[0] - lo[0], Math.max(hi[1] - lo[1], hi[2] - lo[2]));
                 float s = size > 1f ? 1f / size : 1f;
                 float[] fit = {s, 0.5f - (lo[0] + hi[0]) / 2 * s, -lo[1] * s, 0.5f - (lo[2] + hi[2]) / 2 * s};
-                put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "inventory"), kModel.newInstance(build(quads, skip, sprites, 0, fit, u, v, kQuad, faces), null, sprites[0], transforms));
+                Object item = kModel.newInstance(build(quads, skip, sprites, 0, fit, u, v, kQuad, faces), null, sprites[0], transforms);
+                if (ITEMCACHE) {
+                    item.getClass().getField("itemCache").setBoolean(item, true);
+                    itemModels.add(item);
+                }
+                put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "inventory"), item);
                 n++;
             }
             injected = n;
             if (n > 0) System.out.println("[bb] моделей Blockbench: " + n);
             if (LOD) System.out.println("[bb] -Dmc189.bb.lod=1: дальняя упрощённая сетка моделей (R2)");
+            if (ITEMCACHE) System.out.println("[bb] -Dmc189.bb.itemcache=1: предметы-модели списками отображения: " + itemModels.size());
             if (TINY) System.out.println("[bb] -Dmc189.bb.tiny=1: выброшено граней меньше половины тексёля: " + tinyDropped);
         } catch (Throwable t) {
             System.err.println("[bb] модели не встали: " + t);

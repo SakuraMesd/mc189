@@ -68,6 +68,7 @@ public class HookTransformer implements IClassTransformer {
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
             if (renderItem) changed |= patchItemOverlay(cn);
+            if (renderItem && ITEMCACHE) changed |= patchItemCache(cn);
             if (mc) changed |= patchRefresh(cn);
             if (font) changed |= patchFont(cn);
             if (shipCls) changed |= patchShips(cn);
@@ -211,6 +212,39 @@ public class HookTransformer implements IClassTransformer {
             }
         }
         return changed;
+    }
+
+    /** -Dmc189.bb.itemcache=1 (BBModels.ITEMCACHE; здесь своё чтение — без загрузки BBModels из преобразователя) */
+    static final boolean ITEMCACHE = "1".equals(System.getProperty("mc189.bb.itemcache"));
+    public static volatile boolean injectedItemCache;
+
+    /**
+     * -Dmc189.bb.itemcache=1: RenderItem.renderModel(IBakedModel, int, ItemStack) a(Lboq;ILzx;)V (у ванили и OptiFine):
+     * в начало — if (Mc189ItemCache.begin(this, model, color)) return; перед каждым return — Mc189ItemCache.end().
+     */
+    private boolean patchItemCache(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lboq;ILzx;)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            for (AbstractInsnNode in : m.instructions.toArray())
+                if (in.getOpcode() == Opcodes.RETURN)
+                    m.instructions.insertBefore(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189ItemCache", "end", "()V", false));
+            InsnList l = new InsnList();
+            LabelNode go = new LabelNode();
+            l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            l.add(new VarInsnNode(Opcodes.ILOAD, 2));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189ItemCache", "begin", "(Ljava/lang/Object;Ljava/lang/Object;I)Z", false));
+            l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            l.add(new InsnNode(Opcodes.RETURN));
+            l.add(go);
+            l.add(new FrameNode(Opcodes.F_NEW, 4, new Object[] {cn.name, "boq", Opcodes.INTEGER, "zx"}, 0, new Object[0]));
+            m.instructions.insert(l);
+            injectedItemCache = true;
+            System.out.println("[loader] -Dmc189.bb.itemcache=1: RenderItem.renderModel → Mc189ItemCache");
+            return true;
+        }
+        System.err.println("[loader] -Dmc189.bb.itemcache=1: не нашёл RenderItem.renderModel(boq, int, zx)");
+        return false;
     }
 
     /** Minecraft.refreshResources e()V: в начало — Items.beforeRefresh(this) (пак предметов, кэш до первой загрузки). */

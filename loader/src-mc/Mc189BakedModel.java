@@ -9,6 +9,9 @@ public class Mc189BakedModel implements boq {
     final java.util.List<bgg>[] sides;
     final bmi particle;
     final bgr transforms;
+    /** -Dmc189.bb.itemcache=1 (Mc189ItemCache): модель-предмет Blockbench — рисовать списком отображения; itemList: 0 — ещё нет, >0 — номер, <0 — нельзя */
+    public boolean itemCache;
+    public int itemList;
 
     public Mc189BakedModel(java.util.List<bgg> quads, bmi particle, bgr transforms) {
         this(quads, null, particle, transforms);

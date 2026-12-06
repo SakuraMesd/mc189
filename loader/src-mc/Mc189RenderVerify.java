@@ -858,6 +858,8 @@ public final class Mc189RenderVerify {
             // 7. астероиды (как в космосе): большие глыбы на 60/150/230 блоков, отрицательные и огромные координаты,
             //    вид от первого/третьего лица и пилота (крен), много пересборок (рост/уплотнение арен), пересортировка
             fail += rocks(atlas);
+            // -Dmc189.bb.itemcache=1: предметы-модели Blockbench списком отображения — та же картинка, что без него
+            if (mc189.loader.BBModels.ITEMCACHE) fail += itemCache(atlas);
             // замер скорости (только с -Dmc189.bench=1): свой конвейер против игры на больших сценах
             if (Mc189RenderBench.requested()) fail += Mc189RenderBench.run(pb, atlas, res);
             p("готово за " + (System.currentTimeMillis() - t0) + " мс");
@@ -880,6 +882,115 @@ public final class Mc189RenderVerify {
     // ---------------------------------------------------------------- астероиды
 
     /** секции с блоками астероидов */
+    /** -Dmc189.bb.itemcache=1: кадр с предметами-моделями (сетка 6×3), как в инвентаре: свет GUI, поворот 30°/225°. */
+    static ByteBuffer itemFrame(Object ri, java.lang.reflect.Method rm, List<Object> models, int atlas) throws Exception {
+        GL11.glViewport(0, 0, W, H);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glLoadIdentity();
+        GL11.glOrtho(0, W, H, 0, 1000, 3000);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glLoadIdentity();
+        GL11.glTranslatef(0, 0, -2000);
+        GL11.glClearColor(0.55F, 0.7F, 1.0F, 1.0F);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDepthFunc(GL11.GL_LEQUAL);
+        GL11.glEnable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_ALPHA_TEST);
+        GL11.glAlphaFunc(GL11.GL_GREATER, 0.1F);
+        GL13.glActiveTexture(bqs.q);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, atlas);
+        GL11.glColor4f(1, 1, 1, 1);
+        // свет как RenderHelper.enableGUIStandardItemLighting: нормали из списка тоже проверяются
+        GL11.glEnable(GL11.GL_LIGHTING);
+        GL11.glEnable(GL11.GL_LIGHT0);
+        GL11.glEnable(GL11.GL_COLOR_MATERIAL);
+        GL11.glColorMaterial(GL11.GL_FRONT_AND_BACK, GL11.GL_AMBIENT_AND_DIFFUSE);
+        java.nio.FloatBuffer fb = BufferUtils.createFloatBuffer(4);
+        fb.put(new float[] {0.2F, 1.0F, -0.7F, 0}).flip();
+        GL11.glLight(GL11.GL_LIGHT0, GL11.GL_POSITION, fb);
+        fb.clear();
+        fb.put(new float[] {0.6F, 0.6F, 0.6F, 1}).flip();
+        GL11.glLight(GL11.GL_LIGHT0, GL11.GL_DIFFUSE, fb);
+        fb.clear();
+        fb.put(new float[] {0.4F, 0.4F, 0.4F, 1}).flip();
+        GL11.glLightModel(GL11.GL_LIGHT_MODEL_AMBIENT, fb);
+        for (int i = 0; i < models.size(); i++) {
+            GL11.glPushMatrix();
+            GL11.glTranslatef(60 + (i % 6) * 100, 70 + (i / 6) * 120, 0);
+            GL11.glScalef(96, -96, 96);
+            GL11.glRotatef(30, 1, 0, 0);
+            GL11.glRotatef(225, 0, 1, 0);
+            GL11.glScalef(0.625F, 0.625F, 0.625F);
+            GL11.glTranslatef(-0.5F, -0.5F, -0.5F);
+            rm.invoke(ri, models.get(i), -1, null);
+            GL11.glPopMatrix();
+        }
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_LIGHT0);
+        GL11.glDisable(GL11.GL_COLOR_MATERIAL);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glFinish();
+        ByteBuffer px = BufferUtils.createByteBuffer(W * H * 4);
+        GL11.glReadPixels(0, 0, W, H, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
+        return px;
+    }
+
+    /** Пикселей, отличающихся хоть одним байтом RGB. */
+    static int bytesDiff(ByteBuffer a, ByteBuffer b) {
+        int bad = 0;
+        for (int i = 0; i < W * H * 4; i += 4)
+            if (a.get(i) != b.get(i) || a.get(i + 1) != b.get(i + 1) || a.get(i + 2) != b.get(i + 2)) bad++;
+        return bad;
+    }
+
+    /**
+     * -Dmc189.bb.itemcache=1: RenderItem.renderModel (вшитый Mc189ItemCache) для всех предметов-моделей — мимо кэша,
+     * с записью списка и списком; картинки байт в байт. И время на предмет: Tessellator против glCallList.
+     */
+    static int itemCache(int atlas) throws Exception {
+        List<Object> models = mc189.loader.BBModels.itemModels;
+        Object ri = alloc(bjh.class);
+        java.lang.reflect.Method rm = bjh.class.getDeclaredMethod("a", boq.class, int.class, zx.class);
+        rm.setAccessible(true);
+        Mc189ItemCache.bypass = true;
+        ByteBuffer a = itemFrame(ri, rm, models, atlas);
+        Mc189ItemCache.bypass = false;
+        int h0 = Mc189ItemCache.hits, c0 = Mc189ItemCache.compiles, s0 = Mc189ItemCache.skips;
+        ByteBuffer b = itemFrame(ri, rm, models, atlas);
+        int compiled = Mc189ItemCache.compiles - c0;
+        ByteBuffer c = itemFrame(ri, rm, models, atlas);
+        int hits = Mc189ItemCache.hits - h0, skips = Mc189ItemCache.skips - s0;
+        grab("render-itemcache-test.png");
+        int filled = 0;
+        for (int i = 0; i < W * H * 4; i += 4)
+            if (a.get(i) != a.get(0) || a.get(i + 1) != a.get(1) || a.get(i + 2) != a.get(2)) filled++;
+        int dB = bytesDiff(a, b), dC = bytesDiff(a, c);
+        // время: каждый предмет 300 раз (в одной точке), Tessellator против списка
+        int n = 300;
+        long[] t = new long[2];
+        for (int round = 0; round < 3; round++)
+            for (int mode = 0; mode < 2; mode++) {
+                Mc189ItemCache.bypass = mode == 0;
+                GL11.glFinish();
+                long t1 = System.nanoTime();
+                for (Object m : models)
+                    for (int k = 0; k < n; k++) rm.invoke(ri, m, -1, null);
+                GL11.glFinish();
+                if (round > 0) t[mode] += System.nanoTime() - t1; // первый круг — разогрев
+            }
+        Mc189ItemCache.bypass = false;
+        double per = 2.0 * models.size() * n;
+        boolean ok = mc189.loader.HookTransformer.injectedItemCache && models.size() > 0 && dB == 0 && dC == 0 && filled > W * H / 20
+                && (skips > 0 || (compiled == models.size() && hits == models.size()));
+        p("-Dmc189.bb.itemcache=1, предметы-модели списком: моделей " + models.size() + ", записано списков " + compiled + ", вызовов списком "
+                + hits + ", мимо (OptiFine) " + skips + ", картинка без кэша ↔ запись ↔ список: " + dB + "/" + dC + " пикс. из " + filled
+                + " (game/render-itemcache-test.png); на предмет " + String.format(java.util.Locale.ROOT, "%.1f мкс → %.1f мкс", t[0] / per / 1000.0, t[1] / per / 1000.0)
+                + (ok ? " — совпадает" : " ОШИБКА"));
+        return ok ? 0 : 1;
+    }
+
     static final java.util.LinkedHashSet<Long> rockSecs = new java.util.LinkedHashSet<Long>();
 
     static long sk(int x, int y, int z) {
