@@ -1,0 +1,146 @@
+{
+  "ak47.shoot": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_shoot"
+    ]
+  },
+  "ak47.shoot_3p": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_shoot_3p"
+    ]
+  },
+  "ak47.draw": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_draw"
+    ]
+  },
+  "ak47.put_away": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_put_away"
+    ]
+  },
+  "ak47.dry": {
+    "category": "player",
+    "sounds": [
+      "tacz189:dry_fire"
+    ]
+  },
+  "ak47.fire_select": {
+    "category": "player",
+    "sounds": [
+      "tacz189:fire_select"
+    ]
+  },
+  "ak47.reload_tactical": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_raise_shoulder"
+    ]
+  },
+  "ak47.reload_empty": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_up"
+    ]
+  },
+  "ak47.reload_magout": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_magout"
+    ]
+  },
+  "ak47.reload_mvt": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_mvt"
+    ]
+  },
+  "ak47.reload_magin": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_magin"
+    ]
+  },
+  "ak47.reload_mvt2": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_mvt2"
+    ]
+  },
+  "ak47.reload_shoulder": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_shoulder"
+    ]
+  },
+  "ak47.reload_empty_maghit": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_maghit"
+    ]
+  },
+  "ak47.reload_empty_magout": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_magout"
+    ]
+  },
+  "ak47.reload_empty_magbump": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_magbump"
+    ]
+  },
+  "ak47.reload_empty_magin": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_magin"
+    ]
+  },
+  "ak47.reload_empty_mag_drop": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_mag_drop"
+    ]
+  },
+  "ak47.reload_empty_chamber": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_chamber"
+    ]
+  },
+  "ak47.reload_empty_mvt": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_mvt"
+    ]
+  },
+  "ak47.reload_empty_shoulder": {
+    "category": "player",
+    "sounds": [
+      "tacz189:ak47/ak47_reload_empty_shoulder"
+    ]
+  },
+  "hit": {
+    "category": "player",
+    "sounds": [
+      "tacz189:flesh_hit"
+    ]
+  },
+  "headshot": {
+    "category": "player",
+    "sounds": [
+      "tacz189:head_hit"
+    ]
+  },
+  "kill": {
+    "category": "player",
+    "sounds": [
+      "tacz189:kill"
+    ]
+  }
+}

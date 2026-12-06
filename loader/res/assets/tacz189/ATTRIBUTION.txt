@@ -1,0 +1,24 @@
+Ресурсы оружия из мода Timeless and Classics Guns Zero (TACZ)
+=============================================================
+Источник: https://github.com/MCModderAnchor/TACZ, ветка 1.20.1, коммит 4a038593b980b901941f54c397afc7854f8b017a (скачано 2026-12-06).
+Авторы TACZ: программисты 286799714, TartaricAcid, F1zeiL, xjqsh, ClumsyAlien; художники NekoCrane, Receke, Pos_2333.
+Лицензия ресурсов: CC BY-NC-ND 4.0 — https://creativecommons.org/licenses/by-nc-nd/4.0/
+(код TACZ — GPL 3.0, в MC189 код TACZ не используется).
+Владелец разрешил использование; сервер MC189 некоммерческий. Файлы НЕ изменены (байт в байт), только
+переименованы/разложены по папкам. sounds.json — свой (формат 1.8.9), ссылается на эти звуки.
+
+Откуда каждый файл (слева — здесь, справа — путь в репозитории TACZ):
+  geo/ak47_geo.json                 src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/geo_models/gun/ak47_geo.json
+  geo/762x39.json                   src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/geo_models/ammo/762x39.json
+  animations/ak47.animation.json    src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/animations/ak47.animation.json
+  animations/rifle_default.animation.json  src/main/resources/assets/tacz/animations/rifle_default.animation.json
+                                    (ak47_display.json: "use_default_animation": "rifle" — idle/run/walk и недостающие)
+  display/ak47_display.json         src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/display/guns/ak47_display.json
+  textures/gun/ak47.png             src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/textures/gun/uv/ak47.png
+  textures/gun/slot/ak47.png        src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/textures/gun/slot/ak47.png
+  textures/hud/ak47.png             src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/textures/gun/hud/ak47.png
+  textures/ammo/762x39.png          src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/textures/ammo/uv/762x39.png
+  textures/crosshair/normal/*.png   src/main/resources/assets/tacz/textures/crosshair/normal/*.png
+  textures/crosshair/hit/hit_marker.png  src/main/resources/assets/tacz/textures/crosshair/hit/hit_marker.png
+  sounds/ak47/*.ogg                 src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/tacz_sounds/ak47/*.ogg (выстрел, выстрел 3-го лица, доставание, убирание, перезарядки)
+  sounds/dry_fire.ogg, fire_select.ogg, flesh_hit.ogg, head_hit.ogg, kill.ogg   src/main/resources/assets/tacz/custom/tacz_default_gun/assets/tacz/tacz_sounds/*.ogg
