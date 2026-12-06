@@ -26,6 +26,8 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
 
     static final Field F_INFOS, F_DIRTY, F_RD, F_WORLD, F_RC_POS;
     static final Constructor<?> K_INFO;
+    /** типы параметров K_INFO (getParameterTypes копирует массив при каждом вызове) */
+    static final Class<?>[] K_INFO_TYPES;
     static final Object UNSAFE;
     static final java.lang.reflect.Method ALLOC;
 
@@ -45,6 +47,7 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
             if (k == null) throw new NoSuchMethodException("bfr$a(bht…)");
             k.setAccessible(true);
             K_INFO = k;
+            K_INFO_TYPES = k.getParameterTypes();
             Class<?> uc = Class.forName("sun.misc.Unsafe");
             Field uf = uc.getDeclaredField("theUnsafe");
             uf.setAccessible(true);
@@ -64,7 +67,25 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
     final bfr rg;
     adm world;
     RenderSectionManager mgr;
-    List<Object> infos;
+    /** renderInfos игры: вид на mgr.visible без копирования (заглушка секции создаётся при первом обращении) */
+    final List<Object> infos = new InfosView();
+
+    final class InfosView extends java.util.AbstractList<Object> implements java.util.RandomAccess {
+        public int size() {
+            RenderSectionManager m = mgr;
+            return m == null ? 0 : m.visible.size();
+        }
+
+        public Object get(int i) {
+            RenderSection s = mgr.visible.get(i);
+            Object info = s.gameInfo;
+            return info != null ? info : proxy(s).info;
+        }
+
+        /** игра свой список не чистит (setupTerrain заменён), но на всякий случай — не падать */
+        public void clear() {
+        }
+    }
     /** текущая пирамида игры (setupTerrain) */
     bia camera;
     final OcclusionCuller.Frustum frustum = new OcclusionCuller.Frustum() {
@@ -180,15 +201,13 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
                 return mc189.loader.TallView.allowedFor(x, y, z, camY);
             }
         };
-        infos = new ArrayList<Object>();
-        if (rg != null) F_INFOS.set(rg, infos);
+        if (rg != null && F_INFOS.get(rg) != infos) F_INFOS.set(rg, infos);
         System.out.println("[render] R2: секций " + mgr.sectionCount() + " (" + mgr.rx + "×" + mgr.ry + "×" + mgr.rz + "), потоков сборки " + mgr.threads());
     }
 
     void release() {
         if (mgr != null) mgr.destroy();
         mgr = null;
-        if (infos != null) infos.clear();
     }
 
     // ---------------------------------------------------------------- Backend
@@ -225,7 +244,7 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
                 p.chunk = (bht) ALLOC.invoke(UNSAFE, bht.class);
                 F_RC_POS.set(p.chunk, new cj(s.x << 4, s.y << 4, s.z << 4));
                 p.chunk.b = bhq.a;
-                Class<?>[] ts = K_INFO.getParameterTypes();
+                Class<?>[] ts = K_INFO_TYPES;
                 Object[] args = new Object[ts.length];
                 for (int i = 0; i < ts.length; i++) {
                     if (ts[i] == bfr.class) args[i] = rg;
@@ -237,6 +256,7 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
                 throw new RuntimeException(e);
             }
             s.extra = p;
+            s.gameInfo = p.info;
         }
         return p;
     }
@@ -282,11 +302,8 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
         }
     }
 
-    /** renderInfos игры = видимые секции (renderEntities рисует существ и блоки-содержимое по нему). */
+    /** renderInfos игры = видимые секции (renderEntities рисует существ и блоки-содержимое по нему): infos — вид на visible, копировать нечего. */
     public void visibleChanged(List<RenderSection> visible) {
-        if (infos == null) return;
-        infos.clear();
-        for (int i = 0, n = visible.size(); i < n; i++) infos.add(proxy(visible.get(i)).info);
     }
 
     /** Как RenderGlobal.renderBlockLayer(adf) игры при VBO: световая карта и клиентские массивы. */

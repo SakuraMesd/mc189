@@ -40,6 +40,8 @@ public final class RenderSection {
     Object translucentState;
     /** данные стороны игры: заглушка для renderInfos, блоки с содержимым */
     public Object extra;
+    /** запись renderInfos игры для этой секции (из extra; отдельно — на одно разыменование меньше на кадр) */
+    public Object gameInfo;
 
     // обход видимости
     int visitFrame = -1, incoming;
