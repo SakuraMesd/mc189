@@ -34,6 +34,21 @@ public final class Mc189Mesher {
         return c.W() ? null : c;
     }
 
+    /**
+     * Без выделений: снимок {@link #snapshot} был бы пуст — та же проверка, что в конструкторе ChunkCache (adv):
+     * чанки от (o−1)>>4 до (o+16)>>4, Chunk.getAreLevelsEmpty(oy−1, oy+16).
+     */
+    public static boolean isEmpty(adm world, int ox, int oy, int oz) {
+        int x0 = (ox - 1) >> 4, x1 = (ox + 16) >> 4, z0 = (oz - 1) >> 4, z1 = (oz + 16) >> 4;
+        for (int cx = x0; cx <= x1; cx++) {
+            for (int cz = z0; cz <= z1; cz++) {
+                amy c = world.a(cx, cz);
+                if (c != null && !c.c(oy - 1, oy + 16)) return false;
+            }
+        }
+        return true;
+    }
+
     public static mc189.render.BuildResult build(adq cache, int ox, int oy, int oz, Ctx ctx, float cx, float cy, float cz) {
         mc189.render.BuildResult r = new mc189.render.BuildResult();
         Extras ex = new Extras();

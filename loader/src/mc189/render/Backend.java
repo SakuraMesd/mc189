@@ -17,7 +17,17 @@ public interface Backend {
     /** главный поток: снимок мира для сборки секции; EMPTY — в области нет блоков */
     Object snapshot(RenderSection s);
 
-    /** поток сборки (или главный для ближних): геометрия секции в буферы ctx; камера — для сортировки прозрачного */
+    /** главный поток, без выделений: в области секции (с соседями по блоку) нет блоков — как снимок вернул бы EMPTY */
+    boolean isEmpty(RenderSection s);
+
+    /**
+     * главный поток: источник для снимка в потоке сборки (мир). Передаётся в {@link #build} вместо снимка —
+     * тогда снимок берётся в потоке сборки, как в RenderChunk.rebuildChunk игры.
+     */
+    Object deferredSource();
+
+    /** поток сборки (или главный для ближних): геометрия секции в буферы ctx; камера — для сортировки прозрачного.
+     *  snapshot — из {@link #snapshot} или {@link #deferredSource} (тогда снимок берётся здесь же). */
     BuildResult build(Object snapshot, int x, int y, int z, Object ctx, float camX, float camY, float camZ);
 
     /** поток сборки: пересортировка прозрачного слоя по состоянию state */

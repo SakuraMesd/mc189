@@ -187,6 +187,9 @@ public final class Mc189RenderVerify {
 
     static byte[][] ours(int ox, int oy, int oz, float cx, float cy, float cz) {
         bff c = Mc189Mesher.snapshot(world, ox, oy, oz);
+        // дешёвая проверка пустоты (планировщик R2) обязана совпадать со снимком игры
+        if (Mc189Mesher.isEmpty(world, ox, oy, oz) != (c == null))
+            throw new IllegalStateException("isEmpty не совпал со снимком в " + ox + "," + oy + "," + oz);
         byte[][] out = new byte[4][];
         if (c == null) return out;
         mc189.render.BuildResult r = Mc189Mesher.build(c, ox, oy, oz, new Mc189Mesher.Ctx(), cx, cy, cz);

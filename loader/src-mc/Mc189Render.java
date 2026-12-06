@@ -266,7 +266,19 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
         return c == null ? EMPTY : c;
     }
 
+    public boolean isEmpty(RenderSection s) {
+        return Mc189Mesher.isEmpty(world, s.x << 4, s.y << 4, s.z << 4);
+    }
+
+    public Object deferredSource() {
+        return world;
+    }
+
     public BuildResult build(Object snapshot, int x, int y, int z, Object ctx, float cx, float cy, float cz) {
+        if (snapshot instanceof adm) { // снимок в потоке сборки (как rebuildChunk игры)
+            snapshot = Mc189Mesher.snapshot((adm) snapshot, x << 4, y << 4, z << 4);
+            if (snapshot == null) return new BuildResult(); // опустела, пока ждала: пустая (как applyEmpty)
+        }
         return Mc189Mesher.build((adq) snapshot, x << 4, y << 4, z << 4, (Mc189Mesher.Ctx) ctx, cx, cy, cz);
     }
 

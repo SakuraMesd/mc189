@@ -432,6 +432,7 @@ public final class RenderSectionManager {
         int bx = (int) Math.floor(eyeX), by = (int) Math.floor(eyeY), bz = (int) Math.floor(eyeZ);
         float fx = (float) eyeX, fy = (float) eyeY, fz = (float) eyeZ;
         long schedStart = System.nanoTime();
+        Object source = null;
         if (!dirtySorted) {
             java.util.Arrays.sort(dirtyList, 0, dirtyN, BY_VIS_IDX);
             dirtySorted = true;
@@ -454,16 +455,17 @@ public final class RenderSectionManager {
                 continue;
             }
             if (inFlight >= maxInFlight) continue; // ближние дальше по списку всё равно соберём сразу
-            // снимки (и проверка пустоты) — не дольше ~2 мс за кадр: при входе в мир их тысячи
+            // проверка пустоты и отправка — не дольше ~2 мс за кадр: при входе в мир их тысячи
+            // (снимок мира берёт сам поток сборки, как RenderChunk.rebuildChunk игры, — здесь только дешёвое)
             if (System.nanoTime() - schedStart > 2_000_000L) continue;
-            Object snap = backend.snapshot(s);
-            if (snap == Backend.EMPTY) {
+            if (backend.isEmpty(s)) {
                 applyEmpty(s);
                 continue;
             }
+            if (source == null) source = backend.deferredSource();
             final Object ctx = takeContext();
             final RenderSection sec = s;
-            final Object snapshot = snap;
+            final Object snapshot = source;
             final int x = s.x, y = s.y, z = s.z, ver = s.dirtyVersion, pv = s.posVersion, ep = epoch;
             final float cx = fx, cy = fy, cz = fz;
             s.building = true;
@@ -530,8 +532,11 @@ public final class RenderSectionManager {
         }
     }
 
+    /** Пустой итог для пустых секций — один на менеджер (apply синхронен и итог не хранит; только главный поток). */
+    final BuildResult emptyResult = new BuildResult();
+
     void applyEmpty(RenderSection s) {
-        BuildResult r = new BuildResult();
+        BuildResult r = emptyResult;
         r.section = s;
         r.version = s.dirtyVersion;
         r.posVersion = s.posVersion;
