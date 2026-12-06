@@ -206,6 +206,97 @@ final class VerifyGun {
         }
     }
 
+    /**
+     * 3-е лицо НАСТОЯЩИМ путём (с OptiFine — его классы): RenderManager → RenderPlayer игрока с АК в руке, вид спереди,
+     * сзади, сбоку (свой, тонкие руки) и чужой (широкие) → game/gun-3p-real[-of]-*.png; руки должны быть подняты.
+     */
+    static int real(ClassLoader lcl) {
+        boolean of;
+        try {
+            Class.forName("Config", false, lcl);
+            of = true;
+        } catch (ClassNotFoundException e) {
+            of = false;
+        }
+        String tag = of ? "-of" : "";
+        try {
+            final int W = 480, H = 480;
+            new org.lwjgl.opengl.Pbuffer(W, H, new org.lwjgl.opengl.PixelFormat(8, 24, 0), null).makeCurrent();
+            Class<?> mcc = Class.forName("ave", true, lcl);
+            java.lang.reflect.Field inst = mcc.getDeclaredField("S"), settings = mcc.getDeclaredField("t");
+            inst.setAccessible(true);
+            settings.setAccessible(true);
+            if (inst.get(null) == null) {
+                Class<?> uc = Class.forName("sun.misc.Unsafe");
+                java.lang.reflect.Field uf = uc.getDeclaredField("theUnsafe");
+                uf.setAccessible(true);
+                Object mc = uc.getMethod("allocateInstance", Class.class).invoke(uf.get(null), mcc);
+                settings.set(mc, Class.forName("avh", true, lcl).getConstructor().newInstance());
+                inst.set(null, mc);
+            }
+            try {
+                java.lang.reflect.Field gs = Class.forName("Config", true, lcl).getDeclaredField("gameSettings");
+                gs.setAccessible(true);
+                if (gs.get(null) == null) gs.set(null, settings.get(inst.get(null)));
+                java.lang.reflect.Field cm = Class.forName("Config", true, lcl).getDeclaredField("minecraft");
+                cm.setAccessible(true);
+                if (cm.get(null) == null) cm.set(null, inst.get(null));
+            } catch (ClassNotFoundException noOptiFine) {
+            }
+            Class<?> ms = Class.forName("bny", true, lcl), rmc = Class.forName("bnn", true, lcl), pack = Class.forName("bna", true, lcl);
+            Object res = rmc.getConstructor(ms).newInstance(ms.getConstructor().newInstance());
+            Method add = rmc.getMethod("a", Class.forName("bnk", false, lcl));
+            Object defPack = pack.getConstructor(Map.class).newInstance(new java.util.HashMap<String, File>());
+            add.invoke(res, defPack);
+            add.invoke(res, Items.pack());
+            add.invoke(res, Guns.pack());
+            java.lang.reflect.Field fRm = mcc.getDeclaredField("ay"); // OptiFine берёт ресурсы через Minecraft.getResourceManager()
+            fRm.setAccessible(true);
+            fRm.set(inst.get(null), res);
+            java.lang.reflect.Field fRep = mcc.getDeclaredField("aC"); // и список ресурс-паков (пустой)
+            fRep.setAccessible(true);
+            if (fRep.get(inst.get(null)) == null) {
+                File rp = new File(net.minecraft.launchwrapper.Launch.minecraftHome, "mc189-cache" + File.separator + "rp-verify");
+                fRep.set(inst.get(null), Class.forName("bnm", true, lcl).getConstructor(File.class, File.class, Class.forName("bnk", false, lcl), ms,
+                        Class.forName("avh", false, lcl)).newInstance(rp, rp, defPack, ms.getConstructor().newInstance(), settings.get(inst.get(null))));
+            }
+            Class<?> t = Class.forName("Mc189GunReal", true, lcl);
+            Object[] r = (Object[]) t.getMethod("renderer", Object.class).invoke(null, res);
+            Object fr = Verify.newFont(lcl, res);
+            String[] views = {"front", "back", "side", "other"};
+            float[] yaw = {0, 180, 90, 30};
+            int fail = 0;
+            // свой — тонкие руки, чужой — широкие
+            p("настоящий путь" + (of ? " (OptiFine)" : "") + ": " + t.getMethod("setup", Object.class, Object.class, Object.class, Object.class, boolean.class)
+                    .invoke(null, res, r[2], r[0], fr, true));
+            for (int i = 0; i < views.length; i++) {
+                t.getMethod("frame", Object.class, int.class, int.class, float.class, boolean.class, float.class)
+                        .invoke(null, fr, W, H, yaw[i], i == 3, i == 2 ? 20f : 0f);
+                String last = (String) t.getField("last").get(null);
+                java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(W, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                read(img, W, H, 0, 0);
+                File out = new File(net.minecraft.launchwrapper.Launch.minecraftHome, "gun-3p-real" + tag + "-" + views[i] + ".png");
+                javax.imageio.ImageIO.write(img, "png", out);
+                // руки подняты (X около −π/2 ± наклон головы), модель в руке нарисована
+                java.util.regex.Matcher mm = java.util.regex.Pattern.compile("правая рука X (-?[0-9.]+).*левая X (-?[0-9.]+).*модель в руке ([0-9]+).*правая ([0-9.]+) px, левая ([0-9.]+) px").matcher(last);
+                boolean ok = mm.find() && Math.abs(Double.parseDouble(mm.group(1)) + 1.57) < 0.6 && Math.abs(Double.parseDouble(mm.group(2)) + 1.57) < 0.6
+                        && Integer.parseInt(mm.group(3)) > 0 && Double.parseDouble(mm.group(4)) < 1.5 && Double.parseDouble(mm.group(5)) < 6;
+                p("doRender " + views[i] + (i == 3 ? " (чужой, широкие руки)" : " (свой, тонкие руки)") + ": " + last + " → " + out.getName()
+                        + (ok ? " — руки подняты, АК в обеих руках" : " — НЕВЕРНО"));
+                if (!ok) fail++;
+            }
+            Guns.model.resetLists(); // списки остались в этом контексте — дальше картинки в другом
+            return fail;
+        } catch (Throwable e) {
+            Throwable c = e;
+            while (c.getCause() != null) c = c.getCause();
+            p("настоящий путь 3-го лица не прошёл: " + c);
+            if (Guns.model != null) Guns.model.resetLists();
+            c.printStackTrace(System.out);
+            return 1;
+        }
+    }
+
     static void read(java.awt.image.BufferedImage img, int W, int H, int ox, int oy) {
         java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
         org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);

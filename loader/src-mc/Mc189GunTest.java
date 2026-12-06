@@ -194,11 +194,7 @@ public class Mc189GunTest {
         tm.a(STEVE);
         float s = 0.0625f;
         for (bct p : new bct[] {m.e, m.f, m.g, m.h, m.i, m.j, m.k, m.a, m.b, m.c, m.d, m.v}) p.a(s);
-        GL11.glPushMatrix();
-        m.a(s);
-        GL11.glTranslatef(-0.0625f, 0.4375f, 0.0625f);
-        Mc189Gun.render3p(tm, flash);
-        GL11.glPopMatrix();
+        Mc189Gun.renderHeld(m, tm, flash, flash ? 0.08f : 0, false);
         GL11.glPopMatrix();
         avc.a();
     }

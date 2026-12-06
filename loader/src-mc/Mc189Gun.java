@@ -572,18 +572,86 @@ public class Mc189Gun {
         }
     }
 
+    /**
+     * Поза «rifle» как у TACZ: автомат лежит по направлению взгляда (поворот головы), рукоятка — у правой кисти
+     * впереди-снизу правого плеча, руки наведены на точки автомата (правая — на рукоятку, левая — на цевьё), а не
+     * просто «вперёд». Пространство модели: Y вниз, вперёд −Z, правая рука на x = −5 (пиксели).
+     */
     public static void poseArms(bbj m, float kick, boolean aim) {
-        float hx = m.e.f, hy = m.e.g;
-        m.h.f = -(float) Math.PI / 2 + hx - kick;
-        m.h.g = -0.1f + hy;
-        m.h.h = 0;
-        m.i.f = -(float) Math.PI / 2 + hx - kick * 0.7f;
-        m.i.g = (aim ? 0.42f : 0.5f) + hy;
-        m.i.h = 0;
-        if (m.n) {
-            m.h.f += 0.4f;
-            m.i.f += 0.4f;
+        double[][] r = rig(m.e.f - kick, m.e.g, aim);
+        arm(m.h, r[1]);
+        arm(m.i, r[2]);
+    }
+
+    /** точка плеча правой/левой руки ModelBiped (пиксели) и длина руки до середины кисти */
+    static final double[] SHOULDER_R = {-5, 2, 0}, SHOULDER_L = {5, 2, 0};
+    static final double ARM = 10;
+    /** рукоятка относительно правого плеча в системе головы (пиксели): к середине груди, ниже, вперёд; при прицеливании — выше.
+     *  Руки Minecraft не гнутся (10 px от плеча до кисти): так левая кисть ближе всего к цевью (не достаёт ~4.5 px). */
+    static final double[] GRIP = {4.0, 1.5, -6.0}, GRIP_AIM = {4.0, 0.3, -6.3};
+    /** точка под задней частью цевья АК (bedrock, пиксели) — на неё наведена левая рука */
+    static final double[] HANDGUARD = {0, 7.6, -4.0};
+
+    /**
+     * {матрица автомата в пространстве модели (блоки, ×0.6, точка thirdperson_hand — в начале), направление правой
+     * руки, направление левой руки}. Матрица уже включает сдвиг модели −1.5 по Y — дальше сразу GunModel.render.
+     */
+    static double[][] rig(float hx, float hy, boolean aim) {
+        hx = Math.max(-1.3f, Math.min(1.1f, hx));
+        double[] R = GunModel.mul(GunModel.rot(1, Math.toDegrees(hy)), GunModel.rot(0, Math.toDegrees(hx)));
+        double[] g = GunModel.apply(R, aim ? GRIP_AIM[0] : GRIP[0], aim ? GRIP_AIM[1] : GRIP[1], aim ? GRIP_AIM[2] : GRIP[2]);
+        double gl = Math.sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+        double[] dr = {g[0] / gl, g[1] / gl, g[2] / gl};
+        double[] hand = {SHOULDER_R[0] + dr[0] * ARM, SHOULDER_R[1] + dr[1] * ARM, SHOULDER_R[2] + dr[2] * ARM};
+        GunModel gm = Guns.model;
+        double tx = 0, ty = 0, tz = 0;
+        GunModel.Node tp = gm == null ? null : gm.byName.get("thirdperson_hand");
+        if (tp != null) { // точка bedrock (x, y, z) → в модели (x, −y, z)/16
+            tx = tp.bone.pivot[0] / 16;
+            ty = -tp.bone.pivot[1] / 16;
+            tz = tp.bone.pivot[2] / 16;
         }
+        double[] M = GunModel.trans(hand[0] / 16, hand[1] / 16, hand[2] / 16);
+        M = GunModel.mul(M, R);
+        double[] sc = GunModel.ident();
+        sc[0] = sc[5] = sc[10] = SCALE_3P;
+        M = GunModel.mul(M, sc);
+        M = GunModel.mul(M, GunModel.trans(-tx, -ty, -tz));
+        double[] lh = GunModel.apply(M, HANDGUARD[0] / 16, -HANDGUARD[1] / 16, HANDGUARD[2] / 16);
+        double[] dl = {lh[0] * 16 - SHOULDER_L[0], lh[1] * 16 - SHOULDER_L[1], lh[2] * 16 - SHOULDER_L[2]};
+        double ll = Math.sqrt(dl[0] * dl[0] + dl[1] * dl[1] + dl[2] * dl[2]);
+        for (int i = 0; i < 3; i++) dl[i] /= ll;
+        M = GunModel.mul(M, GunModel.trans(0, -1.5, 0));
+        return new double[][] {M, dr, dl};
+    }
+
+    /**
+     * Проверка: насколько кисти (по настоящим углам рук модели) не достают до автомата, пиксели: {правая до
+     * thirdperson_hand, левая до цевья}.
+     */
+    public static double[] gaps(bbj m, float kick, boolean aim) {
+        double[][] r = rig(m.e.f - kick, m.e.g, aim);
+        double[] M = GunModel.mul(r[0], GunModel.trans(0, 1.5, 0));
+        double[] grip = GunModel.apply(M, Guns.model.byName.get("thirdperson_hand").bone.pivot[0] / 16,
+                -Guns.model.byName.get("thirdperson_hand").bone.pivot[1] / 16, Guns.model.byName.get("thirdperson_hand").bone.pivot[2] / 16);
+        double[] hg = GunModel.apply(M, HANDGUARD[0] / 16, -HANDGUARD[1] / 16, HANDGUARD[2] / 16);
+        return new double[] {gap(m.h, SHOULDER_R, grip), gap(m.i, SHOULDER_L, hg)};
+    }
+
+    static double gap(bct a, double[] sh, double[] p) {
+        double sf = Math.sin(a.f), cf = Math.cos(a.f);
+        double[] d = {sf * Math.sin(a.g), cf, sf * Math.cos(a.g)};
+        double x = sh[0] + d[0] * ARM - p[0] * 16, y = sh[1] + d[1] * ARM - p[1] * 16, z = sh[2] + d[2] * ARM - p[2] * 16;
+        return Math.sqrt(x * x + y * y + z * z);
+    }
+
+    /** углы руки ModelRenderer (Z·Y·X, Z = 0), чтобы рука (покой — вниз, +Y) смотрела по направлению d */
+    static void arm(bct a, double[] d) {
+        double f = -Math.acos(Math.max(-1, Math.min(1, d[1])));
+        double s = Math.sin(f);
+        a.f = (float) f;
+        a.g = Math.abs(s) < 1e-6 ? 0 : (float) Math.atan2(d[0] / s, d[2] / s);
+        a.h = 0;
     }
 
     static long shotOf(int eid) {
@@ -606,13 +674,13 @@ public class Mc189Gun {
         try {
             bbo mo = r.b();
             if (!(mo instanceof bbj)) return false;
+            ave mc = ave.A();
+            boolean self = e == mc.h;
+            long shot = self ? Guns.shotNs : shotOf(e.F());
             bfl.E();
             try {
                 if (e.av()) bfl.b(0, 0.2f, 0);
-                ((bbj) mo).a(0.0625f);
-                bfl.b(-0.0625f, 0.4375f, 0.0625f);
-                long shot = e == ave.A().h ? Guns.shotNs : shotOf(e.F());
-                render3p(ave.A().P(), shot != 0 && System.nanoTime() - shot < 60_000_000L);
+                renderHeld((bbj) mo, mc.P(), shot != 0 && System.nanoTime() - shot < 60_000_000L, kickOf(shot), self && aimP > 0.5f);
             } finally {
                 bfl.F();
             }
@@ -623,23 +691,14 @@ public class Mc189Gun {
         return true;
     }
 
-    /** модель в руке: из кадра кисти (Y — вдоль руки) */
-    static void render3p(bmj tm, final boolean flash) {
+    /** автомат в руках модели (кадр — пространство модели, как у слоёв RendererLivingEntity) */
+    public static void renderHeld(bbj mo, bmj tm, final boolean flash, float kick, boolean aim) {
         GunModel m = Guns.model;
         setHidden(m, 1, false);
-        GunModel.Node h = m.byName.get("thirdperson_hand");
-        float hx = 0, hy = 0, hz = 0;
-        if (h != null) { // точка кости в модели (bedrock (x, y, z) → (x, −y, z)/16)
-            hx = h.bone.pivot[0] / 16f;
-            hy = -h.bone.pivot[1] / 16f;
-            hz = h.bone.pivot[2] / 16f;
-        }
+        double[][] r = rig(mo.e.f - kick, mo.e.g, aim);
         GL11.glPushMatrix();
         try {
-            GL11.glRotatef(90, 1, 0, 0);
-            GL11.glScalef(SCALE_3P, SCALE_3P, SCALE_3P);
-            GL11.glTranslatef(-hx, -hy, -hz);
-            GL11.glTranslatef(0, -1.5f, 0);
+            GunModel.glMult(r[0]);
             bfl.B();
             bfl.c(1, 1, 1, 1);
             tm.a(TEX);

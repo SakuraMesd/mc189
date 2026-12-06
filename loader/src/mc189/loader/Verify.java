@@ -112,6 +112,7 @@ final class Verify {
                 System.out.println("VERIFY: свет блоков — таблица не строится: " + t);
             }
             fail += VerifyGun.run(lcl); // оружие TACZ: вставки, домен tacz189, модель, GunFx
+            fail += VerifyGun.real(lcl); // 3-е лицо настоящим путём RenderPlayer (и с OptiFine)
             fail += VerifyItems.run(lcl); // свои предметы: пакет, кэш, подсказка, скорость копания (до выпечки моделей)
             fail += bakeModels(lcl, byId, fromMeta, props, pname, vname);
         } catch (Throwable t) {

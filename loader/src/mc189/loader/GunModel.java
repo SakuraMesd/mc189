@@ -82,6 +82,11 @@ public final class GunModel {
 
     // ---------- отрисовка ----------
 
+    /** забыть display list-ы (проверка: другой GL-контекст) */
+    public void resetLists() {
+        for (Node n : byName.values()) n.list = -1;
+    }
+
     /** Все корни (без сдвига на 1.5 — его ставит вызывающий). */
     public void render(Map<String, float[]> pose, Hook hook) {
         for (Node n : roots) render(n, pose, hook);
