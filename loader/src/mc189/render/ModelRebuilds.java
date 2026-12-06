@@ -13,10 +13,11 @@ package mc189.render;
  * Счётчики: пересборок секций с моделями за последнюю секунду (всего и наибольшее у одной секции), сколько раз сборка
  * отложена — строка F7 (R2); секция чаще {@link #WARN} раз/с — строка в лог (не чаще раза в секунду).
  * -Dmc189.bb.rebuild.frames=0 — только счётчики, без задержки (для сравнения «сразу» и «с задержкой»).
- * Без флага не делается ничего (менеджер и сборка — как раньше).
+ * По умолчанию вкл. (docs/RENDERER-R2.md «Модели Blockbench: сравнение»); -Dmc189.bb.rebuild=0 — выкл., не делается ничего
+ * (менеджер и сборка — как раньше).
  */
 public final class ModelRebuilds {
-    public static final boolean ON = "1".equals(System.getProperty("mc189.bb.rebuild"));
+    public static final boolean ON = !"0".equals(System.getProperty("mc189.bb.rebuild"));
     /** не чаще раза в столько кадров на секцию с моделями; 0 — без задержки */
     public static final int FRAMES = Math.max(0, Integer.getInteger("mc189.bb.rebuild.frames", 8));
     /** порог строки в лог: пересборок одной секции с моделями за секунду */

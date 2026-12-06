@@ -49,8 +49,11 @@ public final class BBModels {
     /** -Dmc189.bb.solid=1: модели со слоем «solid» в mc189_bb/<id>.json — в слой SOLID (по умолчанию все CUTOUT_MIPPED) */
     public static final boolean SOLID = "1".equals(System.getProperty("mc189.bb.solid"));
 
-    /** -Dmc189.bb.hidden=1: не класть грани из "hidden" в mc189_bb/<id>.json — закрытые самой моделью со всех сторон (луч-тест в bbmodel_to_blocks.py) */
-    public static final boolean HIDDEN = "1".equals(System.getProperty("mc189.bb.hidden"));
+    /**
+     * Не класть грани из "hidden" в mc189_bb/<id>.json — закрытые самой моделью со всех сторон (луч-тест в bbmodel_to_blocks.py).
+     * По умолчанию вкл. (без потерь, docs/RENDERER-R2.md «Модели Blockbench: сравнение»); -Dmc189.bb.hidden=0 — выкл.
+     */
+    public static final boolean HIDDEN = !"0".equals(System.getProperty("mc189.bb.hidden"));
 
     /** -Dmc189.bb.tiny=1: не класть грани площадью меньше половины тексёля 1/16 (|a×b| < 0.5/256 блока², в координатах модели) */
     public static final boolean TINY = "1".equals(System.getProperty("mc189.bb.tiny"));
@@ -59,9 +62,10 @@ public final class BBModels {
     /**
      * -Dmc189.bb.itemcache=1: модель-предмет (рука, хотбар, выпавший предмет, рамка) рисуется готовым списком отображения
      * (Mc189ItemCache): RenderItem.renderModel при первом вызове записывает свою же отрисовку в список, дальше — glCallList
-     * вместо сотни квадов через Tessellator каждый кадр. Вставка в bjh — HookTransformer.patchItemCache. По умолчанию выкл.
+     * вместо сотни квадов через Tessellator каждый кадр. Вставка в bjh — HookTransformer.patchItemCache.
+     * По умолчанию вкл. (картинка байт в байт, 13.5 → 1.3 мкс на предмет); -Dmc189.bb.itemcache=0 — выкл., ничего не вшивается.
      */
-    public static final boolean ITEMCACHE = "1".equals(System.getProperty("mc189.bb.itemcache"));
+    public static final boolean ITEMCACHE = !"0".equals(System.getProperty("mc189.bb.itemcache"));
     /** Для -Dmc189.bb.itemcache=1: модели-предметы последней сборки реестра (проверка Mc189RenderVerify). */
     public static final List<Object> itemModels = new ArrayList<Object>();
     static int tinyDropped;
@@ -184,7 +188,7 @@ public final class BBModels {
         return out;
     }
 
-    /** Какие грани пропустить (с -Dmc189.bb.hidden=1 — из "hidden"), иначе null. */
+    /** Какие грани пропустить (по умолчанию — из "hidden"; -Dmc189.bb.hidden=0 — ничего), иначе null. */
     static boolean[] skip(JsonObject m, int n) {
         if (!HIDDEN || !m.has("hidden")) return null;
         boolean[] s = new boolean[n];
@@ -268,7 +272,7 @@ public final class BBModels {
             injected = n;
             if (n > 0) System.out.println("[bb] моделей Blockbench: " + n);
             if (LOD) System.out.println("[bb] -Dmc189.bb.lod=1: дальняя упрощённая сетка моделей (R2)");
-            if (ITEMCACHE) System.out.println("[bb] -Dmc189.bb.itemcache=1: предметы-модели списками отображения: " + itemModels.size());
+            if (ITEMCACHE) System.out.println("[bb] itemcache (выкл.: -Dmc189.bb.itemcache=0): предметы-модели списками отображения: " + itemModels.size());
             if (TINY) System.out.println("[bb] -Dmc189.bb.tiny=1: выброшено граней меньше половины тексёля: " + tinyDropped);
         } catch (Throwable t) {
             System.err.println("[bb] модели не встали: " + t);

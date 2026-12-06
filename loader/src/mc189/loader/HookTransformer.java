@@ -214,8 +214,8 @@ public class HookTransformer implements IClassTransformer {
         return changed;
     }
 
-    /** -Dmc189.bb.itemcache=1 (BBModels.ITEMCACHE; здесь своё чтение — без загрузки BBModels из преобразователя) */
-    static final boolean ITEMCACHE = "1".equals(System.getProperty("mc189.bb.itemcache"));
+    /** BBModels.ITEMCACHE (по умолчанию вкл., -Dmc189.bb.itemcache=0 — выкл.; здесь своё чтение — без загрузки BBModels из преобразователя) */
+    static final boolean ITEMCACHE = !"0".equals(System.getProperty("mc189.bb.itemcache"));
     public static volatile boolean injectedItemCache;
 
     /**
@@ -240,10 +240,10 @@ public class HookTransformer implements IClassTransformer {
             l.add(new FrameNode(Opcodes.F_NEW, 4, new Object[] {cn.name, "boq", Opcodes.INTEGER, "zx"}, 0, new Object[0]));
             m.instructions.insert(l);
             injectedItemCache = true;
-            System.out.println("[loader] -Dmc189.bb.itemcache=1: RenderItem.renderModel → Mc189ItemCache");
+            System.out.println("[loader] itemcache: RenderItem.renderModel → Mc189ItemCache");
             return true;
         }
-        System.err.println("[loader] -Dmc189.bb.itemcache=1: не нашёл RenderItem.renderModel(boq, int, zx)");
+        System.err.println("[loader] itemcache: не нашёл RenderItem.renderModel(boq, int, zx)");
         return false;
     }
 
