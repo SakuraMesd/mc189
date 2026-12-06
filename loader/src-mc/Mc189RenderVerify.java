@@ -154,6 +154,7 @@ public final class Mc189RenderVerify {
         put(5, 64, 12, st("red_flower")); put(6, 64, 13, st("red_flower"));
         put(8, 64, 8, st("torch"));
         if (bbState != null) { put(12, 64, 12, bbState); put(13, 64, 14, bbState); put(-5, 64, 18, bbState); }
+        if (bbState != null && mc189.render.FaceGroups.OCT) { put(1, 68, 10, bbState); put(15, 68, 14, bbState); put(-3, 69, 4, bbState); }
         for (int x = -10; x <= 25; x++) for (int y = 64; y <= 70; y++) put(x, y, 22, stone);
     }
 
@@ -219,7 +220,7 @@ public final class Mc189RenderVerify {
             ByteBuffer b = ByteBuffer.allocateDirect(a[l].length).order(java.nio.ByteOrder.nativeOrder());
             b.put(a[l]);
             b.flip();
-            mc189.render.FaceGroups.sort(b, a[l].length / 28, new int[mc189.render.FaceGroups.COUNT + 1], new float[6]);
+            mc189.render.FaceGroups.sort(b, a[l].length / 28, new int[mc189.render.FaceGroups.COUNT + 1], new float[mc189.render.FaceGroups.PLANES]);
             out[l] = new byte[a[l].length];
             b.get(out[l]);
         }
@@ -513,6 +514,18 @@ public final class Mc189RenderVerify {
                     bbName = b.a();
                 }
             }
+            if (mc189.render.FaceGroups.OCT) {
+                // -Dmc189.bb.octgroups=1: проверять модель с наклонными гранями (телевизор), иначе их в сцене нет
+                for (int id = 1; id < 4096; id++) {
+                    afh b = afh.c(id);
+                    if (b == null || b == afh.c(0) || b.a() == null || !b.a().contains("funny_tv")) continue;
+                    if (disp.a().b(b.Q()) instanceof Mc189BakedModel) {
+                        bbState = b.Q();
+                        bbName = b.a();
+                        break;
+                    }
+                }
+            }
             p("модель Blockbench для проверки: " + bbName);
 
             // 1. одиночные блоки: сборка игры и своя — байт в байт
@@ -629,7 +642,7 @@ public final class Mc189RenderVerify {
             int draws = drawOurs(r, atlas);
             BufferedImage ours = grab("render-r2-test.png");
             long culled = 0;
-            for (int i = 0; i < 6; i++) culled += r.mgr.statCulledQuads[i] - cul0[i];
+            for (int i = 0; i < cul0.length; i++) culled += r.mgr.statCulledQuads[i] - cul0[i];
             int[] dc = diff(noCull, ours);
             boolean drawsOk = draws0 == expDraws && draws <= draws0 && draws0 > 0;
             p("вызовов отрисовки: " + draws0 + " (регион×слой с геометрией: " + expDraws + ", регионов " + r.mgr.regionCount()

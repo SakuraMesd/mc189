@@ -41,9 +41,9 @@ public final class RenderRegion {
     static final class Layer {
         /** начало и число вершин куска в арене; count 0 — ячейка свободна */
         int[] first = new int[8], count = new int[8];
-        /** начала групп граней (FaceGroups, 8 на ячейку; groups[slot*8] &lt; 0 — без групп) и крайние плоскости (6) */
-        int[] groups = new int[8 * 8];
-        float[] planes = new float[8 * 6];
+        /** начала групп граней (FaceGroups, STRIDE на ячейку; groups[slot*STRIDE] &lt; 0 — без групп) и крайние плоскости (PLANES) */
+        int[] groups = new int[8 * FaceGroups.STRIDE];
+        float[] planes = new float[8 * FaceGroups.PLANES];
         /** угол секции от угла региона (блоки): x, y, z */
         int[] local = new int[8 * 3];
         RenderSection[] sec = new RenderSection[8];
@@ -60,8 +60,8 @@ public final class RenderRegion {
                 int c = used * 2;
                 first = java.util.Arrays.copyOf(first, c);
                 count = java.util.Arrays.copyOf(count, c);
-                groups = java.util.Arrays.copyOf(groups, c * 8);
-                planes = java.util.Arrays.copyOf(planes, c * 6);
+                groups = java.util.Arrays.copyOf(groups, c * FaceGroups.STRIDE);
+                planes = java.util.Arrays.copyOf(planes, c * FaceGroups.PLANES);
                 local = java.util.Arrays.copyOf(local, c * 3);
                 sec = java.util.Arrays.copyOf(sec, c);
             }

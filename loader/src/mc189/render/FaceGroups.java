@@ -18,7 +18,15 @@ import java.nio.IntBuffer;
  * задних граней GL (лицевая — против часовой, как в игре). Внутри группы порядок квадов прежний (устойчивая раскладка).
  */
 public final class FaceGroups {
-    public static final int DOWN = 0, UP = 1, NORTH = 2, SOUTH = 3, WEST = 4, EAST = 5, ALL = 6, COUNT = 7;
+    /**
+     * -Dmc189.bb.octgroups=1: наклонные квады (модели Blockbench) — не в «все», а в 8 групп по октанту нормали
+     * (знаки nx, ny, nz): группы 6..13, «все» — 14. Без флага — прежние 7 групп, раскладка байт в байт прежняя.
+     */
+    public static final boolean OCT = "1".equals(System.getProperty("mc189.bb.octgroups"));
+    public static final int DOWN = 0, UP = 1, NORTH = 2, SOUTH = 3, WEST = 4, EAST = 5, OCT0 = 6;
+    public static final int ALL = OCT ? 14 : 6, COUNT = ALL + 1;
+    /** чисел на секцию: начал групп (COUNT + 1) и плоскостей (6 сторон; с OCT ещё по 3 на октант) */
+    public static final int STRIDE = COUNT + 1, PLANES = OCT ? 6 + 8 * 3 : 6;
     /** ints на вершину и квад формата BLOCK (28 байт) */
     static final int VI = 7, QI = 28;
 
@@ -48,8 +56,30 @@ public final class FaceGroups {
         int[] cnt = new int[COUNT];
         byte[] grp = new byte[quads];
         for (int g = 0; g < 6; g++) planes[g] = (g & 1) == 1 ? Float.POSITIVE_INFINITY : Float.NEGATIVE_INFINITY;
+        if (OCT) {
+            // октант o: бит оси = 1 — нормаль по оси ≥ 0 (крайняя — наименьшая координата), 0 — ≤ 0 (наибольшая);
+            // ось, по которой ни у одного квада группы нормаль не отлична от нуля, остаётся ±∞ (проверка проходит всегда)
+            for (int o = 0; o < 8; o++)
+                for (int a = 0; a < 3; a++)
+                    planes[6 + o * 3 + a] = (o >> a & 1) == 1 ? Float.POSITIVE_INFINITY : Float.NEGATIVE_INFINITY;
+        }
         for (int q = 0; q < quads; q++) {
             int g = group(src, q * QI);
+            if (OCT && g == ALL) {
+                int oc = octant(src, q * QI);
+                if (oc >= 0) {
+                    int o = oc & 7, mask = oc >> 3, b = 6 + o * 3;
+                    g = OCT0 + o;
+                    for (int a = 0; a < 3; a++) {
+                        if ((mask >> a & 1) == 0) continue;
+                        boolean pos = (o >> a & 1) == 1;
+                        for (int k = 0; k < 4; k++) {
+                            float p = Float.intBitsToFloat(src[q * QI + k * VI + a]);
+                            planes[b + a] = pos ? Math.min(planes[b + a], p) : Math.max(planes[b + a], p);
+                        }
+                    }
+                }
+            }
             grp[q] = (byte) g;
             cnt[g]++;
             if (g < 6) {
@@ -93,6 +123,33 @@ public final class FaceGroups {
         return ALL;
     }
 
+    /**
+     * Октант нормали наклонного квада: o | mask &lt;&lt; 3 (o — биты знаков «+» по осям x, y, z; mask — оси, где нормаль
+     * не нулевая), или −1 — не в октант (знаки расходятся, вырожденный, NaN). Берутся нормали всех четырёх угловых
+     * треугольников (v_k, v_k+1, v_k+2) — так верно при любом делении квада на треугольники и для неплоского квада:
+     * если у каждого треугольника знак n_i нулевой или равен знаку октанта, а камера по каждой такой оси за крайней
+     * вершиной группы (s_i·(c_i − ext_i) ≤ 0), то n·(c − v) ≤ 0 — треугольник повёрнут к камере задом.
+     */
+    static int octant(int[] v, int o) {
+        int pos = 0, neg = 0;
+        for (int k = 0; k < 4; k++) {
+            int k1 = (k + 1) & 3, k2 = (k + 2) & 3;
+            double ax = d(v, o, k1, 0) - d(v, o, k, 0), ay = d(v, o, k1, 1) - d(v, o, k, 1), az = d(v, o, k1, 2) - d(v, o, k, 2);
+            double bx = d(v, o, k2, 0) - d(v, o, k, 0), by = d(v, o, k2, 1) - d(v, o, k, 1), bz = d(v, o, k2, 2) - d(v, o, k, 2);
+            double nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+            if (Double.isNaN(nx) || Double.isNaN(ny) || Double.isNaN(nz)) return -1;
+            if (nx > 0) pos |= 1; else if (nx < 0) neg |= 1;
+            if (ny > 0) pos |= 2; else if (ny < 0) neg |= 2;
+            if (nz > 0) pos |= 4; else if (nz < 0) neg |= 4;
+        }
+        if ((pos & neg) != 0 || (pos | neg) == 0) return -1;
+        return pos | (pos | neg) << 3;
+    }
+
+    private static double d(int[] v, int o, int vert, int axis) {
+        return Float.intBitsToFloat(v[o + vert * VI + axis]);
+    }
+
     private static float f(int[] v, int o, int vert, int axis) {
         return Float.intBitsToFloat(v[o + vert * VI + axis]);
     }
@@ -102,18 +159,23 @@ public final class FaceGroups {
      * погрешности float у плоскостей, далёких от угла.
      */
     public static boolean visible(int g, float[] planes, double cx, double cy, double cz) {
-        if (g >= 6) return true;
-        final double eps = 1.0E-3;
-        double c = g < 2 ? cy : g < 4 ? cz : cx;
-        return (g & 1) == 1 ? c > planes[g] - eps : c < planes[g] + eps;
+        return visibleAt(g, planes, 0, cx, cy, cz);
     }
 
-    /** То же, что visible, но плоскости — 6 чисел с base в общем массиве (RenderRegion.Layer). */
+    /** То же, что visible, но плоскости — PLANES чисел с base в общем массиве (RenderRegion.Layer). */
     public static boolean visibleAt(int g, float[] planes, int base, double cx, double cy, double cz) {
-        if (g >= 6) return true;
+        if (g >= 6) return g >= ALL || octVisible(g - OCT0, planes, base + 6 + (g - OCT0) * 3, cx, cy, cz);
         final double eps = 1.0E-3;
         double c = g < 2 ? cy : g < 4 ? cz : cx;
         return (g & 1) == 1 ? c > planes[base + g] - eps : c < planes[base + g] + eps;
+    }
+
+    /** Октантная группа не видна, только если камера по всем трём осям за крайними вершинами (±∞ — ось не проверяется). */
+    private static boolean octVisible(int o, float[] planes, int b, double cx, double cy, double cz) {
+        final double eps = 1.0E-3;
+        if ((o & 1) != 0 ? cx > planes[b] - eps : cx < planes[b] + eps) return true;
+        if ((o & 2) != 0 ? cy > planes[b + 1] - eps : cy < planes[b + 1] + eps) return true;
+        return (o & 4) != 0 ? cz > planes[b + 2] - eps : cz < planes[b + 2] + eps;
     }
 
     private FaceGroups() {}

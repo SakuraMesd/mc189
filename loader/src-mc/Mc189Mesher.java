@@ -158,7 +158,7 @@ public final class Mc189Mesher {
     /** R2: квады непрозрачного слоя — по группам сторон (FaceGroups), на месте в буфере контекста. */
     static void group(mc189.render.BuildResult r, int j) {
         r.groups[j] = new int[mc189.render.FaceGroups.COUNT + 1];
-        r.planes[j] = new float[6];
+        r.planes[j] = new float[mc189.render.FaceGroups.PLANES];
         mc189.render.FaceGroups.sort(r.data[j], r.vertices[j], r.groups[j], r.planes[j]);
     }
 

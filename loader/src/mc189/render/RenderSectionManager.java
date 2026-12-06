@@ -76,7 +76,7 @@ public final class RenderSectionManager {
     public int statBuilds, statSync, statSorts, statDiscarded, statUploads, statDraws;
     public long statUploadBytes;
     /** квадов в пропущенных (отвёрнутых) группах по сторонам FaceGroups — всего с начала */
-    public final long[] statCulledQuads = new long[6];
+    public final long[] statCulledQuads = new long[FaceGroups.OCT ? FaceGroups.COUNT : 6];
 
     // R2: регионы
     final HashMap<Long, RenderRegion> regions = new HashMap<Long, RenderRegion>();
@@ -695,10 +695,10 @@ public final class RenderSectionManager {
         int[] gr = s.groups[l];
         float[] pl = s.planes[l];
         if (gr != null && pl != null) {
-            System.arraycopy(gr, 0, L.groups, slot * 8, FaceGroups.COUNT + 1);
-            System.arraycopy(pl, 0, L.planes, slot * 6, 6);
+            System.arraycopy(gr, 0, L.groups, slot * FaceGroups.STRIDE, FaceGroups.STRIDE);
+            System.arraycopy(pl, 0, L.planes, slot * FaceGroups.PLANES, FaceGroups.PLANES);
         } else {
-            L.groups[slot * 8] = -1;
+            L.groups[slot * FaceGroups.STRIDE] = -1;
         }
         if (fresh && s.listStamp == listStamp) {
             // видимая секция получила кусок в слое: непрозрачные — в конец списка (порядок внутри них не важен),
@@ -860,14 +860,14 @@ public final class RenderSectionManager {
                 int cnt = lCount[slot];
                 if (cnt == 0) continue;
                 int fv = lFirst[slot];
-                int gb = slot * 8;
+                int gb = slot * FaceGroups.STRIDE;
                 if (!cull || lGroups[gb] < 0) {
                     fb.put(fv);
                     cb.put(cnt);
                     continue;
                 }
                 // камера в координатах секции (угол секции = угол региона + local, целые — как s.x<<4); соседние видимые группы — одним куском
-                int lb = slot * 3, pb = slot * 6;
+                int lb = slot * 3, pb = slot * FaceGroups.PLANES;
                 double cx = vx - (ox + lLocal[lb]), cy = vy - (oy + lLocal[lb + 1]), cz = vz - (oz + lLocal[lb + 2]);
                 int runA = -1, runB = 0;
                 for (int f = 0; f < FaceGroups.COUNT; f++) {
