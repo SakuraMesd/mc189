@@ -52,6 +52,20 @@ public final class BBModels {
     /** -Dmc189.bb.hidden=1: не класть грани из "hidden" в mc189_bb/<id>.json — закрытые самой моделью со всех сторон (луч-тест в bbmodel_to_blocks.py) */
     public static final boolean HIDDEN = "1".equals(System.getProperty("mc189.bb.hidden"));
 
+    /** -Dmc189.bb.tiny=1: не класть грани площадью меньше половины тексёля 1/16 (|a×b| < 0.5/256 блока², в координатах модели) */
+    public static final boolean TINY = "1".equals(System.getProperty("mc189.bb.tiny"));
+    static final float TINY_AREA = 0.5f / 256f;
+    static int tinyDropped;
+
+    /** Грань q из mc189_bb/<id>.json меньше половины тексёля 1/16 (как stats.py: |(v1−v0)×(v3−v0)|). */
+    static boolean tiny(JsonArray q) {
+        float x0 = q.get(1).getAsFloat(), y0 = q.get(2).getAsFloat(), z0 = q.get(3).getAsFloat();
+        float ax = q.get(6).getAsFloat() - x0, ay = q.get(7).getAsFloat() - y0, az = q.get(8).getAsFloat() - z0;
+        float bx = q.get(16).getAsFloat() - x0, by = q.get(17).getAsFloat() - y0, bz = q.get(18).getAsFloat() - z0;
+        float cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+        return cx * cx + cy * cy + cz * cz < TINY_AREA * TINY_AREA;
+    }
+
     /** Какие грани пропустить (с -Dmc189.bb.hidden=1 — из "hidden"), иначе null. */
     static boolean[] skip(JsonObject m, int n) {
         if (!HIDDEN || !m.has("hidden")) return null;
@@ -93,6 +107,7 @@ public final class BBModels {
             Object stone = get.invoke(registry, kMrl.newInstance("minecraft:stone", "inventory"));
             Object transforms = stone != null ? stone.getClass().getMethod("f").invoke(stone) : Class.forName("bgr", true, cl).getField("a").get(null);
             int n = 0;
+            tinyDropped = 0;
             for (Blocks.Def d : Blocks.defs) {
                 if (!"model".equals(d.kind)) continue;
                 JsonObject m = mesh(d.name.substring("mc189_".length()));
@@ -123,6 +138,7 @@ public final class BBModels {
             }
             injected = n;
             if (n > 0) System.out.println("[bb] моделей Blockbench: " + n);
+            if (TINY) System.out.println("[bb] -Dmc189.bb.tiny=1: выброшено граней меньше половины тексёля: " + tinyDropped);
         } catch (Throwable t) {
             System.err.println("[bb] модели не встали: " + t);
             t.printStackTrace();
@@ -136,6 +152,10 @@ public final class BBModels {
         for (int qi = 0; qi < quads.size(); qi++) {
             if (skip != null && skip[qi]) continue;
             JsonArray q = quads.get(qi).getAsJsonArray();
+            if (TINY && tiny(q)) {
+                if (r == 0 && fit == null) tinyDropped++;
+                continue;
+            }
             Object sprite = sprites[Math.min(q.get(0).getAsInt(), sprites.length - 1)];
             int[] data = new int[28];
             for (int k = 0; k < 4; k++) {
