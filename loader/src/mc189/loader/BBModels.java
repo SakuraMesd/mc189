@@ -46,6 +46,19 @@ public final class BBModels {
         }
     }
 
+    /** -Dmc189.bb.solid=1: модели со слоем «solid» в mc189_bb/<id>.json — в слой SOLID (по умолчанию все CUTOUT_MIPPED) */
+    public static final boolean SOLID = "1".equals(System.getProperty("mc189.bb.solid"));
+
+    /** Слой модели по тексёлям под гранями (bbmodel_to_blocks.py): «solid», «cutout» или null (нет данных). */
+    static String layer(String name) {
+        try {
+            JsonObject m = mesh(name.substring("mc189_".length()));
+            return m != null && m.has("layer") ? m.get("layer").getAsString() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Вшито в конец ModelBakery.setupModelRegistry: registry — то, что он возвращает. */
     public static void inject(Object registry, Object bakery) {
         try {

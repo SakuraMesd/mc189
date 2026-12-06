@@ -17,11 +17,14 @@ public class Mc189Model extends Mc189Facing {
     }
 
     public Mc189Block setup(boolean opaque, int layer, int tint, boolean glassy) {
-        // -Dmc189.bb.solid=1: слой SOLID вместо CUTOUT_MIPPED (у всех моделей грани берут только непрозрачные тексели)
-        super.setup(false, "1".equals(System.getProperty("mc189.bb.solid")) ? 0 : 1, tint, false);
+        // слой — CUTOUT_MIPPED; с -Dmc189.bb.solid=1 Blocks берёт слой из mc189_bb/<id>.json (setLayer)
+        super.setup(false, 1, tint, false);
         this.s = 0; // свет проходит
         return this;
     }
+
+    /** -Dmc189.bb.solid=1: слой модели по тексёлям под её гранями (bbmodel_to_blocks.py): 0 SOLID, 1 CUTOUT_MIPPED */
+    public void setLayer(int l) { layer = l; }
 
     public boolean d() { return false; } // isFullCube
 

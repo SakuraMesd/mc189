@@ -159,6 +159,8 @@ public final class Blocks {
                         if (d.kind.equals("model")) {
                             float[] box = BBModels.box(d.name);
                             if (box != null) k.getMethod("setBox", float[].class).invoke(b, (Object) box);
+                            // -Dmc189.bb.solid=1: SOLID, если грани модели берут только непрозрачные тексели (alpha 255)
+                            if (BBModels.SOLID && "solid".equals(BBModels.layer(d.name))) k.getMethod("setLayer", int.class).invoke(b, 0);
                         }
                         boolean old = d.id <= 216; // свои космические — как раньше
                         hard.invoke(b, old ? (d.metal ? 5f : 3f) : (Float) mat[2]);

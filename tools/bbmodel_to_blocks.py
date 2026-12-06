@@ -102,6 +102,26 @@ def png_alpha_kind(png):
     return "cutout" if min(alpha) < 255 else "solid"
 
 
+def quads_layer(quads, texs):
+    """'solid' | 'cutout' по тому, что грани модели берут на самом деле: прозрачный (alpha < 255) тексель под
+    какой-либо гранью — 'cutout'. Пустое место текстуры, куда не смотрит ни одна грань, не в счёт.
+    Тексель — под гранью, если его центр внутри UV-прямоугольника; у грани меньше текселя — тексель под её центром."""
+    imgs = [Image.open(io.BytesIO(t)).convert("RGBA") for t in texs]
+    for q in quads:
+        img = imgs[min(q[0], len(imgs) - 1)]
+        w, h = img.size
+        a = img.getchannel("A").load()
+        us, vs = [q[4 + k * 5] * w for k in range(4)], [q[5 + k * 5] * h for k in range(4)]
+        x1, x2, y1, y2 = min(us), max(us), min(vs), max(vs)
+        cells = [(x, y) for x in range(int(math.floor(x1)), int(math.ceil(x2))) for y in range(int(math.floor(y1)), int(math.ceil(y2)))
+                 if x1 <= x + 0.5 <= x2 and y1 <= y + 0.5 <= y2]
+        if not cells:
+            cells = [(int((x1 + x2) / 2), int((y1 + y2) / 2))]
+        if any(a[min(max(x, 0), w - 1), min(max(y, 0), h - 1)] < 255 for x, y in cells):
+            return "cutout"
+    return "solid"
+
+
 AXES = {"west": (0, -1), "east": (0, 1), "down": (1, -1), "up": (1, 1), "north": (2, -1), "south": (2, 1)}
 
 
@@ -289,7 +309,11 @@ def main():
             kinds.add(png_alpha_kind(png))
         # рамка для столкновений — в пределах своей клетки (модель может свисать дальше)
         box = [max(0.0, min(1.0, v)) for v in lo] + [max(0.0, min(1.0, v)) for v in hi]
-        json.dump({"tex": tex_names, "quads": quads, "bounds": [lo, hi], "box": box},
+        # слой по тексёлям под гранями (у png_alpha_kind — по всей текстуре, а она почти всегда с пустыми местами);
+        # загрузчик берёт его только с -Dmc189.bb.solid=1, иначе модели всегда CUTOUT_MIPPED. В mc189_blocks.txt
+        # столбец 6 остаётся «cutout»: по нему сервер считает блок непрозрачным для света (server/src/blocks.rs)
+        mesh_layer = quads_layer(quads, texs)
+        json.dump({"tex": tex_names, "quads": quads, "bounds": [lo, hi], "box": box, "layer": mesh_layer},
                   open(os.path.join(RES, "mc189_bb", bid + ".json"), "w"), separators=(",", ":"))
         # заглушка: текстуры должны попасть в атлас блоков — поэтому крошечный элемент на каждую
         stub = {"textures": {"particle": tex_names[0], **{"t%d" % i: t for i, t in enumerate(tex_names)}},
@@ -305,8 +329,8 @@ def main():
         else:
             blocks.append("%d;%s" % (next_id(), entry))
         total += len(quads)
-        print("%-18s %4d четырёхугольников, текстур %d (%s), размер %.2f×%.2f×%.2f блока" % (
-            bid, len(quads), len(texs), layer, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
+        print("%-18s %4d четырёхугольников, текстур %d (%s, под гранями %s), размер %.2f×%.2f×%.2f блока" % (
+            bid, len(quads), len(texs), layer, mesh_layer, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
     open(bl_path, "w", encoding="utf-8", newline="\n").write("\n".join(blocks) + "\n")
     print("всего моделей %d, четырёхугольников %d" % (len(lines), total))
 
