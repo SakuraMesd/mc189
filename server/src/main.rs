@@ -12,6 +12,7 @@ mod build;
 mod craft;
 mod drops;
 mod furnace;
+mod repair;
 mod inventory;
 mod items;
 mod mining;
@@ -764,6 +765,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         inv: inventory::Inv::default(),
         table: None,
         furnace: None,
+        repair: None,
         craft_x: 0,
         health: survival::MAX_HEALTH,
         dead: false,
@@ -810,6 +812,8 @@ struct Conn {
     table: Option<craft::Table>,
     /// открытая печь (furnace.rs)
     furnace: Option<furnace::Key>,
+    /// открытая станция ремонта (repair.rs)
+    repair: Option<repair::Repair>,
     craft_x: u64,
     health: f32,
     dead: bool,
@@ -1598,6 +1602,10 @@ impl Conn {
         let hit = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
         if !sneak && hit >> 4 == 58 && self.gamemode < 3 && !self.dead {
             self.open_table();
+            return Ok(());
+        }
+        if !sneak && hit >> 4 == repair::BLOCK && self.gamemode < 3 && !self.dead {
+            self.open_repair();
             return Ok(());
         }
         if !sneak && matches!(hit >> 4, 61 | 62) && self.gamemode < 3 && !self.dead {

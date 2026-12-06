@@ -2354,6 +2354,45 @@ async fn main() -> Result<()> {
             bail!("закрытие печи: слитков в рюкзаке {got} (ждали 1), курсор {:?}", ic(&cur));
         }
         println!("28) слиток забран из выхода, закрытие вернуло курсор в рюкзак");
+        // --- станция ремонта (блок 834): сломанный бур (урон = прочность) + 4 титановых слитка → чинится наполовину
+        clear_inv(&mut s).await?;
+        s.send(Buf::packet(0x07).i8(0).position(tb.0, tb.1, tb.2).i8(1).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut st = Buf::default();
+        st.i16(834).u8(1).i16(0).u8(0);
+        s.send(Buf::packet(0x08).position(tb.0, tb.1 - 1, tb.2).u8(1).bytes(&st.0).u8(8).u8(16).u8(8).take()).await?;
+        let mut broken = Buf::default();
+        broken.i16(5100).u8(1).i16(1200).u8(0);
+        s.send(Buf::packet(0x10).i16(9).bytes(&broken.0).take()).await?;
+        s.send(creative_set(10, 5039, 4)).await?;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x08).position(tb.0, tb.1, tb.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        let (w, _) = read_win(&mut s, 4).await.context("ПКМ по блоку 834 — окно станции ремонта не открылось")?;
+        if w.len() != 41 {
+            bail!("окно станции ремонта: {} ячеек, ждали 41", w.len());
+        }
+        click_read(&mut s, 4, 5, 0, 0).await?; // бур на курсор
+        click_read(&mut s, 4, 0, 0, 0).await?; // в ячейку инструмента
+        click_read(&mut s, 4, 6, 0, 0).await?; // слитки на курсор
+        let (w, cur) = click_read(&mut s, 4, 1, 0, 0).await?; // в ячейку материала
+        let dm = |sl: &Slot| sl.as_ref().map(|i| (i.0, i.2));
+        if dm(&w[0]) != Some((5100, 1200)) || ic(&w[1]) != Some((5039, 4)) || dm(&w[4]) != Some((5100, 600)) || cur.is_some() {
+            bail!("станция: инструмент {:?}, материал {:?}, результат {:?}, курсор {:?} — ждали бур(1200), слитки 4, результат бур(600)", dm(&w[0]), ic(&w[1]), dm(&w[4]), ic(&cur));
+        }
+        let (w, cur) = click_read(&mut s, 4, 4, 0, 0).await?; // забрать результат
+        if dm(&cur) != Some((5100, 600)) || w[0].is_some() || ic(&w[1]) != Some((5039, 2)) || w[4].is_some() {
+            bail!("станция после ремонта: курсор {:?}, инструмент {:?}, материал {:?}", dm(&cur), dm(&w[0]), ic(&w[1]));
+        }
+        println!("29) станция ремонта: сломанный бур (1200/1200) починен до 600, потрачено 2 слитка");
+        s.send(Buf::packet(0x0D).u8(4).take()).await?; // закрыть: курсор и ячейки — в рюкзак
+        let (w, cur) = read_win(&mut s, 0).await?;
+        let drill = w.iter().flatten().find(|i| i.0 == 5100).map(|i| i.2);
+        let ing: u32 = w.iter().flatten().filter(|i| i.0 == 5039).map(|i| i.1 as u32).sum();
+        if drill != Some(600) || ing != 2 || cur.is_some() {
+            bail!("закрытие станции: бур {:?}, слитков {ing} (ждали 600 и 2), курсор {:?}", drill, ic(&cur));
+        }
+        println!("29) закрытие станции вернуло бур и остаток материала в рюкзак");
         // уборка
         clear_inv(&mut s).await?;
         s.send(Buf::packet(0x07).i8(0).position(tb.0, tb.1, tb.2).i8(1).take()).await?;

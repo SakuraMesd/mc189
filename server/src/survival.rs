@@ -150,6 +150,9 @@ impl Conn {
         if self.furnace.is_some() {
             self.furnace_sync();
         }
+        if self.repair.is_some() {
+            self.repair_sync();
+        }
     }
 
     /// Копия инвентаря в общий список игроков; equip — разослать другим, что в руке и надето.
@@ -197,6 +200,9 @@ impl Conn {
         if self.furnace.is_some() && window == crate::furnace::WIN {
             return self.furnace_click(slot, button, action, mode);
         }
+        if self.repair.is_some() && window == crate::repair::WIN {
+            return self.repair_click(slot, button, action, mode);
+        }
         if window != 0 {
             self.send(Buf::packet(0x32).u8(window).i16(action).bool(false).take());
             return;
@@ -224,6 +230,9 @@ impl Conn {
         }
         if self.furnace.is_some() && window == crate::furnace::WIN {
             return self.close_furnace(false);
+        }
+        if self.repair.is_some() && window == crate::repair::WIN {
+            return self.close_repair(false);
         }
         if window == 0 {
             let d = self.inv.close();

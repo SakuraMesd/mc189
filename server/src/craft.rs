@@ -41,8 +41,25 @@ pub struct Recipes {
     /// переплавка в печи (furnace.rs) и топливо
     pub smelt: Vec<Smelt>,
     pub fuel: Vec<(i16, f32)>,
-    /// раздел для следующего этапа (ремонт) — пока хранится как есть
-    pub repair: Vec<Value>,
+    /// правила станции ремонта (repair.rs)
+    pub repair: Vec<RepairRule>,
+}
+
+impl Recipes {
+    pub fn repair_for(&self, tool: i16) -> Option<&RepairRule> {
+        self.repair.iter().find(|r| r.tool == tool)
+    }
+}
+
+/// Ремонт: за n штук материала mat чинится доля restore максимума прочности инструмента tool.
+#[derive(Clone, Debug)]
+pub struct RepairRule {
+    #[allow(dead_code)]
+    pub id: String,
+    pub tool: i16,
+    pub mat: i16,
+    pub n: u8,
+    pub restore: f32,
 }
 
 /// Слить recipes.json: записи разделов recipes/smelt/repair по "id" (поздний перекрывает).
@@ -73,9 +90,18 @@ fn ing(v: &Value, reg: &Registry) -> Result<i16, String> {
 
 fn parse(e: &Value, reg: &Registry) -> Result<Recipe, String> {
     let id = e["id"].as_str().ok_or("нет id")?.to_string();
-    let r = e["result"].as_str().ok_or("нет result")?;
-    let rd = reg.by_key(r).ok_or_else(|| format!("нет предмета {r}"))?;
-    let count = e["count"].as_u64().unwrap_or(1).clamp(1, rd.stack as u64) as u8;
+    // результат — ключ предмета или число (id блока/ванильного предмета, например станция ремонта 834)
+    let (rid, rstack, rtool) = match &e["result"] {
+        Value::String(r) => {
+            let rd = reg.by_key(r).ok_or_else(|| format!("нет предмета {r}"))?;
+            (rd.id, rd.stack, rd.tool.is_some())
+        }
+        v => {
+            let id = ing(v, reg).map_err(|m| format!("result: {m}"))?;
+            (id, inventory::max_stack(id), false)
+        }
+    };
+    let count = e["count"].as_u64().unwrap_or(1).clamp(1, rstack as u64) as u8;
     let kind = match e["type"].as_str() {
         Some("shaped") => {
             let rows: Vec<Vec<char>> = e["pattern"].as_array().ok_or("нет pattern")?.iter().map(|r| r.as_str().unwrap_or("").chars().collect()).collect();
@@ -104,7 +130,7 @@ fn parse(e: &Value, reg: &Registry) -> Result<Recipe, String> {
         }
         t => return Err(format!("type {t:?}: нужен shaped или shapeless")),
     };
-    Ok(Recipe { id, kind, result: rd.id, count, tool: rd.tool.is_some() })
+    Ok(Recipe { id, kind, result: rid, count, tool: rtool })
 }
 
 pub fn build(j: &Value, reg: &Registry, errors: &mut Vec<String>) -> Recipes {
@@ -136,7 +162,23 @@ pub fn build(j: &Value, reg: &Registry, errors: &mut Vec<String>) -> Recipes {
             _ => errors.push(format!("топливо {}: нужно time > 0", e["id"].as_str().unwrap_or("?"))),
         }
     }
-    out.repair = j["repair"].as_array().cloned().unwrap_or_default();
+    for e in j["repair"].as_array().into_iter().flatten() {
+        let r = (|| -> Result<RepairRule, String> {
+            let tool = ing(&e["tool"], reg)?;
+            let m = e["materials"].as_array().filter(|m| m.len() == 1).ok_or("materials: ровно один материал (в станции одна ячейка)")?;
+            let mat = ing(&m[0]["item"], reg)?;
+            let n = m[0]["n"].as_u64().unwrap_or(1).clamp(1, 64) as u8;
+            let restore = e["restore"].as_f64().unwrap_or(0.5) as f32;
+            if !(restore > 0.0 && restore <= 1.0) {
+                return Err("restore: от 0 (не включая) до 1".into());
+            }
+            Ok(RepairRule { id: e["id"].as_str().unwrap_or("").into(), tool, mat, n, restore })
+        })();
+        match r {
+            Ok(r) => out.repair.push(r),
+            Err(m) => errors.push(format!("ремонт {}: {m}", e["id"].as_str().unwrap_or("?"))),
+        }
+    }
     out
 }
 
@@ -386,6 +428,7 @@ impl crate::Conn {
 
     /// Закрыть верстак: ячейки и курсор — в рюкзак (что не влезло — на землю). server — закрыть и у клиента.
     pub fn close_table(&mut self, server: bool) {
+        self.close_repair(server);
         self.close_furnace(server); // печь закрывается вместе с верстаком: смерть, выход, открытие другого окна
         let Some(t) = self.table.take() else { return };
         if server {

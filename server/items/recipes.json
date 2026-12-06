@@ -89,6 +89,21 @@
    },
    "result": "hammer_pick",
    "count": 1
+  },
+  {
+   "id": "repair_station",
+   "type": "shaped",
+   "pattern": [
+    "III",
+    "CFC"
+   ],
+   "key": {
+    "I": "space_iron_ingot",
+    "C": "copper_ingot",
+    "F": "machine_frame"
+   },
+   "result": 834,
+   "count": 1
   }
  ],
  "smelt": [
@@ -177,7 +192,30 @@
    "time": 6
   }
  ],
- "repair": [],
+ "repair": [
+  {
+   "id": "laser_drill",
+   "tool": "laser_drill",
+   "materials": [
+    {
+     "item": "titanium_ingot",
+     "n": 2
+    }
+   ],
+   "restore": 0.5
+  },
+  {
+   "id": "hammer_pick",
+   "tool": "hammer_pick",
+   "materials": [
+    {
+     "item": "space_iron_ingot",
+     "n": 2
+    }
+   ],
+   "restore": 0.5
+  }
+ ],
  "fuel": [
   {
    "id": "space_coal",
