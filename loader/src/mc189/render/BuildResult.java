@@ -25,6 +25,8 @@ public final class BuildResult {
     public Object extras;
     public boolean sortOnly;
     public Throwable error;
+    /** -Dmc189.bb.rebuild=1: моделей Blockbench в секции (иначе 0) */
+    public int models;
 
     // заполняет менеджер
     RenderSection section;

@@ -27,6 +27,9 @@ public final class RenderSection {
     /** растёт при переезде секции на другое место — результаты старых сборок выбрасываются */
     int posVersion;
     boolean building, sorting;
+    /** -Dmc189.bb.rebuild=1 (ModelRebuilds): моделей Blockbench в последней сборке, кадр той сборки, счёт пересборок в секунде mdlSecond */
+    int models, mdlTick = Integer.MIN_VALUE / 2, mdlCount;
+    long mdlSecond;
 
     /** кусок буфера региона и число вершин по слоям (SOLID, CUTOUT_MIPPED, CUTOUT, TRANSLUCENT) */
     final RegionArena.Slice[] slice = new RegionArena.Slice[RenderSectionManager.LAYERS];

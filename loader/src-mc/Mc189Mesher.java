@@ -20,6 +20,9 @@ public final class Mc189Mesher {
         final int[][] lod = new int[LAYERS.length][];
         final int[] lodN = new int[LAYERS.length];
 
+        /** -Dmc189.bb.rebuild=1: моделей Blockbench в сборке */
+        int models;
+
         public Ctx() {
             for (int i = 0; i < buf.length; i++) buf[i] = new bfd(i == 0 ? 262144 : 65536); // в int; растут сами
         }
@@ -124,6 +127,7 @@ public final class Mc189Mesher {
         bgd disp = ave.A().ae();
         cj from = new cj(ox, oy, oz), to = from.a(15, 15, 15);
         if (mc189.render.FaceGroups.LOD) java.util.Arrays.fill(ctx.lodN, 0);
+        ctx.models = 0;
         try {
             loop(cache, from, to, disp, vis, ex, ctx, started, used, ox, oy, oz);
         } catch (RuntimeException | Error e) {
@@ -167,6 +171,7 @@ public final class Mc189Mesher {
             }
         });
         r.extras = ex;
+        r.models = ctx.models;
         return r;
     }
 
@@ -199,6 +204,7 @@ public final class Mc189Mesher {
                 }
             }
             if (b.b() != -1) {
+                if (mc189.render.ModelRebuilds.ON && b instanceof Mc189Model) ctx.models++;
                 int j = b.m().ordinal();
                 bfd wr = ctx.buf[j];
                 if (!started[j]) {

@@ -77,6 +77,8 @@ public final class RenderSectionManager {
     public long statUploadBytes;
     /** квадов в пропущенных (отвёрнутых) группах по сторонам FaceGroups — всего с начала */
     public final long[] statCulledQuads = new long[FaceGroups.OCT ? FaceGroups.COUNT : 6];
+    /** -Dmc189.bb.rebuild=1: пересборки секций с моделями Blockbench (счётчики, задержка); null — выкл. */
+    public final ModelRebuilds mdl = ModelRebuilds.ON ? new ModelRebuilds() : null;
 
     // R2: регионы
     final HashMap<Long, RenderRegion> regions = new HashMap<Long, RenderRegion>();
@@ -405,6 +407,7 @@ public final class RenderSectionManager {
     public void setupTerrain(double eyeX, double eyeY, double eyeZ, float yaw, float pitch, OcclusionCuller.Frustum frustum,
                              boolean useOcclusion, boolean forceGraph) {
         backend.profiler(Backend.PROF_START, "camera");
+        if (mdl != null) mdl.frame();
         updateCamera(eyeX, eyeY, eyeZ);
         boolean moved = eyeX != lastX || eyeY != lastY || eyeZ != lastZ || yaw != lastYaw || pitch != lastPitch;
         if (graphDirty || moved || forceGraph) {
@@ -446,6 +449,7 @@ public final class RenderSectionManager {
             }
             dl[w++] = s;
             if (s.building || s.sorting) continue;
+            if (mdl != null && mdl.hold(s)) continue; // -Dmc189.bb.rebuild=1: секция с моделями собрана недавно — подождать
             // как у игры: центр секции ближе ~27.7 блока (distSq < 768) — симметрично во все стороны
             double ddx = eyeX - ((s.x << 4) + 8), ddy = eyeY - ((s.y << 4) + 8), ddz = eyeZ - ((s.z << 4) + 8);
             boolean near = ddx * ddx + ddy * ddy + ddz * ddz < 768.0;
@@ -619,6 +623,7 @@ public final class RenderSectionManager {
         s.visibility = r.error == null ? r.visibility : VisibilityEncoding.EVERYTHING;
         s.built = true;
         s.builtVersion = r.version;
+        if (mdl != null) mdl.built(s, r.error == null ? r.models : 0);
         s.translucentState = r.error == null ? r.translucentState : null;
         backend.applyExtras(s, r.error == null ? r.extras : null);
         if (!wasBuilt || oldVis != s.visibility) graphDirty = true;
@@ -1027,7 +1032,7 @@ public final class RenderSectionManager {
         for (RenderSection s : visible) if (s.hasGeometry()) geo++;
         return String.format(java.util.Locale.ROOT, "R2 VIS %d/%d GEO %d REG %d  FLIGHT %d Q %d  BUILT %d SYNC %d SORT %d DROP %d  T%d",
                 visible.size(), ring.length, geo, regions.size(), inFlight, builder == null ? 0 : builder.queued(), statBuilds, statSync, statSorts,
-                statDiscarded, builder == null ? 0 : builder.threads());
+                statDiscarded, builder == null ? 0 : builder.threads()) + (mdl != null ? mdl.status() : "");
     }
 
     public int threads() {

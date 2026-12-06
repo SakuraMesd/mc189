@@ -32,7 +32,7 @@ import java.util.Locale;
  * отправка отрисовки (4 слоя); «с GPU» — весь кадр до конца glFinish; вызовы отрисовки; выделено памяти потоком
  * отрисовки (ThreadMXBean); примитивов за кадр (запрос GL_PRIMITIVES_GENERATED, если есть GL 3.0; mc189.bench.prims=0 — выкл.). Печать — медиана и p99 строками «VERIFY: рендерер R2 bench: …».
  *
- * Свойства: mc189.bench.rd (16,32,64), mc189.bench.scenes (terrain,space; ещё flat,models,models-dense), mc189.bench.pipes (r2,vanilla-dl,vanilla-vbo —
+ * Свойства: mc189.bench.rd (16,32,64), mc189.bench.scenes (terrain,space; ещё flat,models,models-close,models-dense,models-place), mc189.bench.pipes (r2,vanilla-dl,vanilla-vbo —
  * порядок задаёт порядок прогона), mc189.bench.frames (600), mc189.bench.warm (150), mc189.bench.size (1920x1080),
  * mc189.bench.terrain (полуразмер суши в чанках, 40).
  */
@@ -356,7 +356,15 @@ final class Mc189RenderBench {
     // ---------------------------------------------------------------- модели Blockbench
 
     /** центры сцен flat / models / models-dense (далеко друг от друга и от суши: RD64 = 64 чанка) */
-    static final int M_X = 8192, FLAT_Z = 8192, MODELS_Z = 10240, DENSE_Z = 12288, GROUND = 63;
+    static final int M_X = 8192, FLAT_Z = 8192, MODELS_Z = 10240, DENSE_Z = 12288, PLACE_Z = 14336, GROUND = 63;
+    /**
+     * models-place (только r2): та же расстановка, что models (30 телевизоров + 30 ограждений), но модели ставятся во время
+     * замера по одной за кадр с кадра PLACE_AT (пометка как World.markBlockForUpdate: клетка ±1) — {x, y, z, meta, 0 тв / 1 ограждение}.
+     * Отдельная строка — кадры от PLACE_AT до PLACE_AT + 60 + PLACE_TAIL (-Dmc189.bb.rebuild=1 — пересборки секций с моделями реже).
+     */
+    static final java.util.List<int[]> placeList = new ArrayList<int[]>();
+    static final int PLACE_AT = 100, PLACE_TAIL = 30;
+    static String placeLine;
     /** секции с моделями по сценам (ключи Mc189RenderVerify.sk) — для замера сборки */
     static final java.util.Map<String, java.util.LinkedHashSet<Long>> modelSecs = new java.util.HashMap<String, java.util.LinkedHashSet<Long>>();
     static final java.util.Map<String, Integer> modelCount = new java.util.HashMap<String, Integer>();
@@ -412,6 +420,15 @@ final class Mc189RenderBench {
                     model(sc, "road_barrier", M_X + 3 + 2 * i, GROUND + 1, MODELS_Z + 8, 2);
                 }
             }
+            if (sc.equals("models-place") && placeList.isEmpty()) {
+                flatGround(PLACE_Z, half);
+                for (int i = 0; i < 6; i++)
+                    for (int j = 0; j < 5; j++) placeList.add(new int[] {M_X + 6 + 2 * i, GROUND + 3, PLACE_Z - 4 + 2 * j, 1, 0});
+                for (int i = 0; i < 15; i++) {
+                    placeList.add(new int[] {M_X + 3 + 2 * i, GROUND + 1, PLACE_Z - 8, 2, 1});
+                    placeList.add(new int[] {M_X + 3 + 2 * i, GROUND + 1, PLACE_Z + 8, 2, 1});
+                }
+            }
             if (sc.equals("models-dense")) {
                 flatGround(DENSE_Z, half);
                 // сетка 33×33 через клетку — все 17 моделей вперемешку, повороты случайные
@@ -465,7 +482,7 @@ final class Mc189RenderBench {
     static void pose(String scene, int phase, int f) {
         if (scene.equals("flat") || scene.startsWith("models")) {
             boolean dense = scene.equals("models-dense"), close = scene.equals("models-close");
-            int cz = scene.equals("flat") ? FLAT_Z : dense ? DENSE_Z : MODELS_Z;
+            int cz = scene.equals("flat") ? FLAT_Z : dense ? DENSE_Z : scene.equals("models-place") ? PLACE_Z : MODELS_Z;
             // стоим перед моделями, медленно идём вперёд (models — 6 блоков, dense — 60 за замер) с качанием ±60°;
             // close — в 2.5 блока от первого ряда телевизоров (они на весь экран)
             Mc189RenderVerify.feetX = (close ? M_X + 3.5 : M_X - 2.5) + (phase == 1 ? f * (dense ? 0.1 : close ? 0.001 : 0.01) : 0);
@@ -490,6 +507,11 @@ final class Mc189RenderBench {
     // ---------------------------------------------------------------- свой конвейер
 
     static Stats runR2(String scene, int rd, int atlas, int warm, int frames) throws Exception {
+        boolean place = scene.equals("models-place");
+        if (place) { // модели ставятся во время замера — сначала убрать поставленные прошлым прогоном
+            alz air = afh.b("air").Q();
+            for (int[] m : placeList) Mc189RenderVerify.put(m[0], m[1], m[2], air);
+        }
         Mc189RenderVerify.TestRender r = new Mc189RenderVerify.TestRender(Mc189RenderVerify.fakeRg);
         try {
             r.reload(Mc189RenderVerify.world, rd);
@@ -516,12 +538,59 @@ final class Mc189RenderBench {
             System.gc();
             Stats s = new Stats(frames);
             s.loadMs = loadMs;
+            Stats win = place ? new Stats(placeList.size() + PLACE_TAIL) : null;
+            int sync0 = 0, built0 = 0;
+            long mdl0 = 0, held0 = 0;
             for (int f = 0; f < frames; f++) {
                 pose(scene, 1, f);
+                int k = f - PLACE_AT;
+                if (place && k == 0) {
+                    sync0 = r.mgr.statSync;
+                    built0 = r.mgr.statBuilds;
+                    if (r.mgr.mdl != null) {
+                        mdl0 = r.mgr.mdl.total;
+                        held0 = r.mgr.mdl.held;
+                    }
+                }
+                if (place && k >= 0 && k < placeList.size()) {
+                    int[] m = placeList.get(k);
+                    afh b = afh.b(m[4] == 0 ? "mc189_funny_tv" : "mc189_road_barrier");
+                    Mc189RenderVerify.put(m[0], m[1], m[2], b.a(m[3]));
+                    r.mgr.markBlocks(m[0] - 1, m[1] - 1, m[2] - 1, m[0] + 1, m[1] + 1, m[2] + 1);
+                }
                 frameR2(r, atlas, s);
+                if (win != null && k >= 0 && win.i < win.n) {
+                    int last = s.i - 1;
+                    win.setup[win.i] = s.setup[last];
+                    win.upload[win.i] = s.upload[last];
+                    win.draw[win.i] = s.draw[last];
+                    win.cpu[win.i] = s.cpu[last];
+                    win.gpu[win.i] = s.gpu[last];
+                    win.finish[win.i] = s.finish[last];
+                    win.draws[win.i] = s.draws[last];
+                    win.vis[win.i] = s.vis[last];
+                    win.bytes[win.i] = s.bytes[last];
+                    win.prims[win.i] = s.prims[last];
+                    win.i++;
+                    if (win.i == win.n) {
+                        double sum = 0, max = 0;
+                        for (int q = 0; q < win.i; q++) {
+                            sum += win.cpu[q];
+                            max = Math.max(max, win.cpu[q]);
+                        }
+                        placeLine = "постановка " + placeList.size() + " моделей по одной за кадр, кадры " + PLACE_AT + ".." + (PLACE_AT + win.n - 1)
+                                + ": CPU сумма " + String.format(Locale.ROOT, "%.2f", sum) + " мс, макс " + String.format(Locale.ROOT, "%.3f", max)
+                                + " мс, мед/p99 " + win.mp(win.cpu) + " (видимость " + win.mp(win.setup) + ", загрузка " + win.mp(win.upload)
+                                + "), с GPU " + win.mp(win.gpu) + "; сборок сразу (главный поток) " + (r.mgr.statSync - sync0) + ", всего собрано "
+                                + (r.mgr.statBuilds - built0) + (r.mgr.mdl != null ? ", пересборок секций с моделями " + (r.mgr.mdl.total - mdl0)
+                                + ", отложено (секция·кадр) " + (r.mgr.mdl.held - held0) + ", задержка " + mc189.render.ModelRebuilds.FRAMES + " кадров" : "")
+                                + ", недостроено " + r.mgr.pendingVisible();
+                    }
+                }
             }
             s.pendingEnd = r.mgr.pendingVisible();
             s.filled = filled();
+            if (place && placeLine != null) placeLine += ", примитивов в последнем кадре " + s.prims[s.i - 1];
             return s;
         } finally {
             r.release();
@@ -797,11 +866,17 @@ final class Mc189RenderBench {
                             String pipe = pipeRaw.trim();
                             System.gc();
                             Stats s;
+                            if (sc.equals("models-place") && !pipe.equals("r2")) {
+                                p(sc + " RD" + rd + " " + pipe + ": пропущено (постановка моделей — только r2)");
+                                continue;
+                            }
+                            placeLine = null;
                             if (pipe.equals("r2")) s = runR2(sc, rd, atlas, warm, frames);
                             else if (pipe.equals("vanilla-dl")) s = runVanilla(sc, rd, false, atlas, warm, frames);
                             else if (pipe.equals("vanilla-vbo")) s = runVanilla(sc, rd, true, atlas, warm, frames);
                             else throw new IllegalArgumentException("конвейер " + pipe);
                             p(sc + " RD" + rd + " " + pipe + ": " + s.line());
+                            if (placeLine != null) p(sc + " RD" + rd + " " + pipe + ": " + placeLine);
                         }
                     }
                 } finally {
