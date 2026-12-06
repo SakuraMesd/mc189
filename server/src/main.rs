@@ -9,6 +9,7 @@ mod accounts;
 mod bbmesh;
 mod blocks;
 mod build;
+mod craft;
 mod drops;
 mod inventory;
 mod items;
@@ -754,6 +755,8 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         view: HashSet::new(),
         center: (i32::MAX, 0),
         inv: inventory::Inv::default(),
+        table: None,
+        craft_x: 0,
         health: survival::MAX_HEALTH,
         dead: false,
         air_top: None,
@@ -780,6 +783,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         ship: None,
     };
     let res = conn.play(&mut rd, name.clone(), uuid).await;
+    conn.close_table(false);
     conn.leave(&name, &uuid);
     let _ = tx.send(Out::Close);
     let _ = writer.await;
@@ -794,6 +798,9 @@ struct Conn {
     center: (i32, i32),
     /// инвентарь (survival.rs): в выживании его ведёт сервер, в творческом — пишет клиент
     inv: inventory::Inv,
+    /// открытый верстак 3×3 (craft.rs) и бросок редкости результата 2×2
+    table: Option<craft::Table>,
+    craft_x: u64,
     health: f32,
     dead: bool,
     /// высшая точка в воздухе с последнего касания земли (урон от падения)
@@ -1579,6 +1586,10 @@ impl Conn {
         // правый клик по калитке или люку открывает/закрывает (с Shift — как обычно, ставим блок рядом)
         let (sneak, yaw0) = self.sh.players.lock().unwrap().get(&self.eid).map_or((false, 0.0), |p| (p.sneaking, p.yaw));
         let hit = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
+        if !sneak && hit >> 4 == 58 && self.gamemode < 3 && !self.dead {
+            self.open_table();
+            return Ok(());
+        }
         if let Some(d) = blocks::get(hit >> 4) {
             if !sneak && matches!(d.kind, blocks::Kind::Gate | blocks::Kind::Trapdoor) && self.gamemode < 3 {
                 if let Some(m) = blocks::toggle_meta(d.kind, hit & 15, yaw0) {

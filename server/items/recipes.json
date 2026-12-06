@@ -1,0 +1,12 @@
+{
+ "recipes": [
+  {"id": "machine_frame", "type": "shaped", "pattern": ["II", "II"], "key": {"I": "space_iron_ingot"}, "result": "machine_frame", "count": 1},
+  {"id": "circuit_board", "type": "shapeless", "ingredients": ["nanochip", "copper_ingot", "gold_ingot"], "result": "circuit_board", "count": 1},
+  {"id": "laser_emitter", "type": "shaped", "pattern": [" Q ", "GPG", " C "], "key": {"Q": "solar_quartz", "P": "plasma_crystal", "G": "gold_ingot", "C": "copper_ingot"}, "result": "laser_emitter", "count": 1},
+  {"id": "heavy_head", "type": "shaped", "pattern": ["TNT", "NCN", "TNT"], "key": {"T": "tungsten_ingot", "N": "nickel_ingot", "C": "cobalt_ingot"}, "result": "heavy_head", "count": 1},
+  {"id": "laser_drill", "type": "shaped", "pattern": ["TET", "TFT", " C "], "key": {"T": "titanium_ingot", "E": "laser_emitter", "F": "machine_frame", "C": "circuit_board"}, "result": "laser_drill", "count": 1},
+  {"id": "hammer_pick", "type": "shaped", "pattern": ["HFH", " T ", " T "], "key": {"H": "heavy_head", "F": "machine_frame", "T": "titanium_ingot"}, "result": "hammer_pick", "count": 1}
+ ],
+ "smelt": [],
+ "repair": []
+}

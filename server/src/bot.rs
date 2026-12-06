@@ -2190,6 +2190,115 @@ async fn main() -> Result<()> {
             println!("26) кирка-молот: удар по центру 3×3 → 9 блоков сломано, 9 булыжников, урон 9");
             clear_inv(&mut s).await?;
         }
+        // 27. крафт (docs/CRAFT-V1.md): 2×2 — машинная рама из слитков (клик и shift-клик по результату);
+        //     верстак (блок 58, ПКМ) 3×3 — тяжёлая головка по рисунку, результат забирается, закрытие возвращает вещи.
+        async fn read_win(s: &mut Bot, wid: u8) -> Result<(Vec<Slot>, Slot)> {
+            let t0 = tokio::time::Instant::now();
+            let (mut w, mut cur): (Option<Vec<Slot>>, Option<Slot>) = (None, None);
+            while t0.elapsed() < Duration::from_secs(3) && !(w.is_some() && cur.is_some()) {
+                let Ok(p) = tokio::time::timeout(Duration::from_millis(500), s.recv()).await else { continue };
+                let p = p?;
+                let mut r = Reader::new(&p);
+                match r.varint()? {
+                    0x30 => {
+                        if r.u8()? == wid {
+                            let n = r.i16()?;
+                            w = Some((0..n).map(|_| slot_nbt(&mut r)).collect::<Result<Vec<_>>>()?);
+                            cur = None;
+                        }
+                    }
+                    0x2F => {
+                        if r.i8()? == -1 && r.i16()? == -1 && w.is_some() {
+                            cur = Some(slot_nbt(&mut r)?);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok((w.context("окно не пришло")?, cur.context("курсор не пришёл")?))
+        }
+        async fn click_read(s: &mut Bot, wid: u8, slot: i16, button: u8, mode: u8) -> Result<(Vec<Slot>, Slot)> {
+            s.send(Buf::packet(0x0E).u8(wid).i16(slot).u8(button).i16(1).u8(mode).i16(-1).take()).await?;
+            read_win(s, wid).await
+        }
+        let ic = |sl: &Slot| sl.as_ref().map(|i| (i.0, i.1));
+        let creative_set = |slot: i16, id: i16, n: u8| {
+            let mut b = Buf::default();
+            b.i16(id).u8(n).i16(0).u8(0);
+            Buf::packet(0x10).i16(slot).bytes(&b.0).take()
+        };
+        // --- 2×2
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for i in 1..=4 {
+            s.send(creative_set(i, 5032, 3)).await?;
+        }
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let (w, cur) = click_read(&mut s, 0, 0, 0, 0).await?;
+        if ic(&cur) != Some((5050, 1)) || ic(&w[1]) != Some((5032, 2)) {
+            bail!("крафт 2×2: курсор {:?}, сетка {:?} — ждали машинную раму ×1 и слитки ×2", ic(&cur), ic(&w[1]));
+        }
+        let (w, cur) = click_read(&mut s, 0, 0, 0, 1).await?;
+        let frames: u32 = w.iter().flatten().filter(|i| i.0 == 5050).map(|i| i.1 as u32).sum();
+        if frames != 2 || ic(&cur) != Some((5050, 1)) || (0..=4).any(|i| w[i].is_some()) {
+            bail!("shift-крафт 2×2: рам в окне {frames} (ждали 2), курсор {:?}, сетка/результат {:?}", ic(&cur), (0..=4).map(|i| ic(&w[i])).collect::<Vec<_>>());
+        }
+        println!("27) крафт 2×2: рама ×1 с курсора, shift — ещё ×2, ингредиенты потрачены");
+        clear_inv(&mut s).await?;
+        // --- верстак
+        let tb = ore;
+        let mut tbl = Buf::default();
+        tbl.i16(58).u8(1).i16(0).u8(0);
+        s.send(Buf::packet(0x08).position(tb.0, tb.1 - 1, tb.2).u8(1).bytes(&tbl.0).u8(8).u8(16).u8(8).take()).await?;
+        s.send(creative_set(9, 5037, 4)).await?;
+        s.send(creative_set(10, 5041, 4)).await?;
+        s.send(creative_set(11, 5038, 3)).await?;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x08).position(tb.0, tb.1, tb.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        let (w, _) = read_win(&mut s, 2).await.context("ПКМ по блоку 58 — окно верстака не открылось")?;
+        if w.len() != 46 {
+            bail!("окно верстака: {} ячеек, ждали 46", w.len());
+        }
+        // Т на 1,3,7,9; Н на 2,4,6,8; К в центр (5): рисунок TNT/NCN/TNT
+        click_read(&mut s, 2, 10, 0, 0).await?;
+        for c in [1, 3, 7, 9] {
+            click_read(&mut s, 2, c, 1, 0).await?;
+        }
+        click_read(&mut s, 2, 11, 0, 0).await?;
+        for c in [2, 4, 6, 8] {
+            click_read(&mut s, 2, c, 1, 0).await?;
+        }
+        click_read(&mut s, 2, 12, 0, 0).await?;
+        click_read(&mut s, 2, 5, 1, 0).await?;
+        let (w, _) = click_read(&mut s, 2, 12, 0, 0).await?; // остаток кобальта обратно
+        if ic(&w[0]) != Some((5053, 1)) {
+            bail!("верстак: по рисунку результат {:?}, ждали тяжёлую головку (5053)", ic(&w[0]));
+        }
+        let (w, cur) = click_read(&mut s, 2, 0, 0, 0).await?;
+        if ic(&cur) != Some((5053, 1)) || (1..=9).any(|i| w[i].is_some()) || w[0].is_some() {
+            bail!("верстак: после взятия курсор {:?}, сетка {:?}", ic(&cur), (0..=9).map(|i| ic(&w[i])).collect::<Vec<_>>());
+        }
+        let (w, _) = click_read(&mut s, 2, 10, 0, 0).await?;
+        if ic(&w[10]) != Some((5053, 1)) || ic(&w[12]) != Some((5038, 2)) {
+            bail!("верстак: головка в рюкзаке {:?}, кобальт {:?} (ждали (5053,1), (5038,2))", ic(&w[10]), ic(&w[12]));
+        }
+        println!("27) верстак 3×3: головка по рисунку, ингредиенты потрачены, результат взят");
+        // закрытие возвращает сетку и курсор
+        click_read(&mut s, 2, 12, 0, 0).await?;
+        click_read(&mut s, 2, 1, 1, 0).await?;
+        s.send(Buf::packet(0x0D).u8(2).take()).await?;
+        let (w, cur) = read_win(&mut s, 0).await?;
+        let cobalt: u32 = w.iter().flatten().filter(|i| i.0 == 5038).map(|i| i.1 as u32).sum();
+        if cobalt != 2 || cur.is_some() {
+            bail!("закрытие верстака: кобальта в рюкзаке {cobalt} (ждали 2), курсор {:?}", ic(&cur));
+        }
+        println!("27) закрытие верстака вернуло вещи из сетки и курсора в рюкзак");
+        // уборка
+        clear_inv(&mut s).await?;
+        s.send(Buf::packet(0x07).i8(0).position(tb.0, tb.1, tb.2).i8(1).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
         println!("26) свои предметы — ок; уборка сделана");
     }
 

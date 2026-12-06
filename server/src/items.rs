@@ -54,6 +54,8 @@ pub struct Registry {
     pub hash: [u8; 32],
     /// замечания при загрузке (плохие записи, модели)
     pub errors: Vec<String>,
+    /// рецепты (recipes.json, docs/CRAFT-V1.md)
+    pub recipes: crate::craft::Recipes,
 }
 
 impl Registry {
@@ -138,8 +140,22 @@ pub fn load() -> Registry {
             Err(e) => errors.push(format!("items/items.json: {e}")),
         }
     }
+    // рецепты: встроенные, поверх — с тома (по "id")
+    let mut rj = Value::Null;
+    for (src, b) in [("встроенный recipes.json", files.remove("recipes.json")), ("items/recipes.json", over.remove("recipes.json"))] {
+        if let Some(b) = b {
+            match serde_json::from_slice::<Value>(&b) {
+                Ok(v) => crate::craft::merge(&mut rj, v),
+                Err(e) => errors.push(format!("{src}: {e}")),
+            }
+        }
+    }
     files.extend(over);
-    build(&list, &files, errors)
+    let mut reg = build(&list, &files, errors);
+    let mut rerr = Vec::new();
+    reg.recipes = crate::craft::build(&rj, &reg, &mut rerr);
+    reg.errors.extend(rerr);
+    reg
 }
 
 /// Реестр из списка (формат items.json) и файлов моделей ("models/<файл>").

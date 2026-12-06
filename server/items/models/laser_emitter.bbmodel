@@ -1,0 +1,411 @@
+{
+ "meta": {
+  "format_version": "4.10",
+  "model_format": "java_block",
+  "box_uv": false
+ },
+ "name": "laser_emitter",
+ "model_identifier": "",
+ "visible_box": [
+  1,
+  1,
+  0
+ ],
+ "variable_placeholders": "",
+ "variable_placeholder_buttons": [],
+ "timeline_setups": [],
+ "unhandled_marks": [],
+ "resolution": {
+  "width": 16,
+  "height": 16
+ },
+ "elements": [
+  {
+   "name": "ядро",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    5,
+    4,
+    5
+   ],
+   "to": [
+    11,
+    10,
+    11
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    7.0,
+    8.0
+   ],
+   "rotation": [
+    0,
+    45,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "35e225e0-5fc9-4856-a3c1-546632682f70"
+  },
+  {
+   "name": "кольцо1",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    3,
+    6,
+    3
+   ],
+   "to": [
+    13,
+    8,
+    13
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    7.0,
+    8.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "fa0089ae-e6e8-45ec-838b-dbb1b0bbcd5f"
+  },
+  {
+   "name": "кольцо2",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    6,
+    3,
+    6
+   ],
+   "to": [
+    10,
+    11,
+    10
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    7.0,
+    8.0
+   ],
+   "rotation": [
+    0,
+    45,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "537675a7-9900-4503-83c6-c237fecfa93f"
+  }
+ ],
+ "outliner": [
+  "35e225e0-5fc9-4856-a3c1-546632682f70",
+  "fa0089ae-e6e8-45ec-838b-dbb1b0bbcd5f",
+  "537675a7-9900-4503-83c6-c237fecfa93f"
+ ],
+ "textures": [
+  {
+   "path": "",
+   "name": "laser_emitter.png",
+   "folder": "",
+   "namespace": "",
+   "id": "0",
+   "width": 16,
+   "height": 16,
+   "uv_width": 16,
+   "uv_height": 16,
+   "particle": true,
+   "use_as_default": true,
+   "layers_enabled": false,
+   "sync_to_project": "",
+   "render_mode": "default",
+   "render_sides": "auto",
+   "frame_time": 1,
+   "frame_order_type": "loop",
+   "frame_order": "",
+   "frame_interpolate": false,
+   "visible": true,
+   "internal": true,
+   "saved": true,
+   "uuid": "c8aa2175-65df-4a02-8aeb-e328d32ad3f1",
+   "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAC2UlEQVR4nD2T3W/SUBjGf60wCqWyATbIwowaF+MWp/MjfiQu292W3e1CL3e3P0/vjDdLBJ0k21yMMWHRDKNGBUqBUWhpy2rOQe1V09PnPO/7fCjRzk7UqdWYmZlBPlNTcOsWXrmMZppYJyeoqkp2YQGvXkdLJhk4DuPxmPObmyjR06eR/esXyWSSMAwx5ucJvn0jXigQWRZKJgOLi0Rv36JoGoxGoChQLMp3lXSabC6H67oYd+9K8GAwkMMo09Nw8yYcHaEkErR+/KDb7cL16zAcYtVqKI1HjyJd19FXVuDDBxiPIZGYMN2+LcEYBl6jQRAEGEtLBMfHjEYj0nNzqOa1a+gLC1CrMfY8yGbxez24fBnevycQF7muBBhPnkCzSSwWw/d9WsfHqFy8CLaNb9t44oIgYGptDXo97HZbCthtNsmsr9Mvl+l8/87p6an8fmF1FSXa2oqIxyGKQIhUKkGjAe02CA2EHvfuMXj1Cv2fU2EotelXKqjtZhPOzuDcObh0CU5OpA69Tgfv50+4cQPrxQt005QWO7YNjx9j7+5iFAqo0r7hEJaX6bx+jSuY+30yuRzaw4eE+/toYjJBEoakV1ehUpGWCzuVaHs7QtclaPj7tzwQIZkROtTrBK0WceGKmDCbBcchchwpqrA7xtwczt4eiqJMdhR6LC9Dtcqw1yMldEilQDhVreINBmipFFqxiHblCqp/cCBv08X+Aix2fv4cr9+X4RJBwzQZ7e5KUROJBJbQrVQiePcOVSRrWrA4DuTzjN68IV8qSa/PxN5LS1h7e3ItGe1UivzGBm61SjyTQYmePYvwfcnS/vSJnGniu64MSvrOHYZHR6RmZ0FEOJmE+Xn48uV/8VTZvgcPwPPIXb1Kx7JkUNKiA/X6BBwEoKqyQOPDw0ljXZfTr19RRd57L19i//U/Ho+Tv3+f8efPEIsRtloTtpUV3I8f5WRd8a9hyDr/AXsgZVyRuWlFAAAAAElFTkSuQmCC"
+  }
+ ],
+ "display": {
+  "thirdperson_righthand": {
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "translation": [
+    0,
+    3,
+    1
+   ],
+   "scale": [
+    0.55,
+    0.55,
+    0.55
+   ]
+  },
+  "firstperson_righthand": {
+   "rotation": [
+    0,
+    -90,
+    25
+   ],
+   "translation": [
+    1.13,
+    3.2,
+    1.13
+   ],
+   "scale": [
+    0.68,
+    0.68,
+    0.68
+   ]
+  },
+  "gui": {
+   "rotation": [
+    30,
+    225,
+    0
+   ],
+   "translation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.8,
+    0.8
+   ]
+  },
+  "ground": {
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "translation": [
+    0,
+    3,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  },
+  "fixed": {
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "translation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.9,
+    0.9,
+    0.9
+   ]
+  }
+ }
+}

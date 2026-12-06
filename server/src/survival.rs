@@ -140,9 +140,13 @@ impl Conn {
 
     /// Инвентарь изменился на сервере: отправить окно целиком, курсор и копию — в Player (сохранение, снаряжение для других).
     pub fn inv_changed(&mut self) {
+        self.craft_refresh();
         self.send(window_items(&self.inv));
         self.send(set_slot(-1, -1, self.inv.cursor));
         self.mirror_inv(true);
+        if self.table.is_some() {
+            self.table_sync();
+        }
     }
 
     /// Копия инвентаря в общий список игроков; equip — разослать другим, что в руке и надето.
@@ -184,9 +188,20 @@ impl Conn {
 
     /// 0x0E: клик в окне игрока.
     pub fn on_click(&mut self, window: u8, slot: i16, button: u8, action: i16, mode: u8) {
+        if self.table.as_ref().is_some_and(|t| t.win == window) {
+            return self.table_click(slot, button, action, mode);
+        }
         if window != 0 {
             self.send(Buf::packet(0x32).u8(window).i16(action).bool(false).take());
             return;
+        }
+        if slot == 0 {
+            // результат крафта 2×2: забрать (0) или скрафтить всё (1); остальное с ним не делаем
+            if mode <= 1 {
+                self.craft_take2(mode == 1);
+            }
+            self.send(Buf::packet(0x32).u8(0).i16(action).bool(true).take());
+            return self.inv_changed();
         }
         let res = self.inv.click(slot, button, mode);
         self.send(Buf::packet(0x32).u8(0).i16(action).bool(true).take());
@@ -198,6 +213,9 @@ impl Conn {
 
     /// 0x0D: окно закрыто — курсор и сетка крафта обратно в рюкзак.
     pub fn on_close(&mut self, window: u8) {
+        if self.table.as_ref().is_some_and(|t| t.win == window) {
+            return self.close_table(false);
+        }
         if window == 0 {
             let d = self.inv.close();
             self.throw_items(d);
@@ -345,6 +363,7 @@ impl Conn {
     }
 
     fn die(&mut self, why: &str) {
+        self.close_table(true);
         self.dead = true;
         self.air_top = None;
         self.ship_drop();
