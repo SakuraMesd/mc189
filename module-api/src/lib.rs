@@ -27,7 +27,9 @@ use std::ffi::c_void;
 /// Версия C-интерфейса. Сервер не грузит модуль с другой версией.
 /// 2 — добавлены (только в конец таблиц): raycast, урон, звук, ячейки инвентаря, сведения об игроке, права,
 /// строка над хотбаром; события use_item и plugin_message.
-pub const ABI: u32 = 2;
+/// 3 — добавлены (в конец Host): send_plugin (пакет 0x3F игроку), play_sound_to (звук одному игроку),
+/// client_y_base (сдвиг высокого мира у клиента).
+pub const ABI: u32 = 3;
 
 /// Строка UTF-8 (указатель + длина), живёт только во время вызова.
 #[repr(C)]
@@ -167,6 +169,13 @@ pub struct Host {
     /// луч из (x,y,z) по направлению (dx,dy,dz) на max блоков: блоки (кроме проходимых — трава, вода, факелы…) и игроки
     /// (кроме except; наблюдатели и мёртвые не в счёт). Возвращает kind.
     pub raycast: extern "C" fn(*mut c_void, u32, f64, f64, f64, f64, f64, f64, f64, i32, *mut Hit) -> u32,
+    // ---------- ABI 3 ----------
+    /// пакет 0x3F (plugin message) одному игроку: канал (до 20 символов), данные (до 32767 байт); false — нет игрока
+    pub send_plugin: extern "C" fn(*mut c_void, i32, Str, *const u8, usize) -> bool,
+    /// звук только этому игроку, точка в мировых координатах (мир не проверяется), громкость, высота 0.5..2
+    pub play_sound_to: extern "C" fn(*mut c_void, i32, f64, f64, f64, Str, f32, f32) -> bool,
+    /// мировой Y, который у клиента игрока стоит на y = 0 (высокий мир: клиентский y = мировой − это); false — нет игрока
+    pub client_y_base: extern "C" fn(*mut c_void, i32, *mut i32) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -304,6 +313,23 @@ impl Server {
         let mut h = Hit::default();
         (self.h().raycast)(self.h().ctx, world, from[0], from[1], from[2], dir[0], dir[1], dir[2], max, except.unwrap_or(-1), &mut h);
         h
+    }
+
+    // ---------- ABI 3 ----------
+
+    /// Пакет 0x3F (plugin message) одному игроку. Числа в data — как в протоколе MC (big-endian).
+    pub fn send_plugin(&self, p: Player, channel: &str, data: &[u8]) -> bool {
+        (self.h().send_plugin)(self.h().ctx, p, Str::new(channel), data.as_ptr(), data.len())
+    }
+    /// Звук только игроку p в точке (мировые координаты): громкость > 1 — слышно дальше (16 блоков × громкость).
+    #[allow(clippy::too_many_arguments)]
+    pub fn play_sound_to(&self, p: Player, x: f64, y: f64, z: f64, name: &str, volume: f32, pitch: f32) -> bool {
+        (self.h().play_sound_to)(self.h().ctx, p, x, y, z, Str::new(name), volume, pitch)
+    }
+    /// Мировой Y нуля клиента (координаты в своих пакетах игроку: y_клиента = y_мира − это). None — нет игрока.
+    pub fn client_y_base(&self, p: Player) -> Option<i32> {
+        let mut y = 0i32;
+        (self.h().client_y_base)(self.h().ctx, p, &mut y).then_some(y)
     }
 }
 

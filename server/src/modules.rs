@@ -102,6 +102,9 @@ fn load(file: &Path) -> Result<String, String> {
         damage_player: h_damage_player,
         play_sound: h_play_sound,
         raycast: h_raycast,
+        send_plugin: h_send_plugin,
+        play_sound_to: h_play_sound_to,
+        client_y_base: h_client_y_base,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -455,6 +458,48 @@ extern "C" fn h_play_sound(_c: *mut c_void, w: u32, x: f64, y: f64, z: f64, name
             .take();
         crate::send(&pl.tx, pk);
     }
+}
+
+// ---------- ABI 3 ----------
+
+extern "C" fn h_send_plugin(_c: *mut c_void, p: i32, ch: Str, d: *const u8, n: usize) -> bool {
+    let ch = unsafe { ch.as_str() };
+    if ch.is_empty() || ch.chars().count() > 20 || n > 32767 || (d.is_null() && n > 0) {
+        return false;
+    }
+    let data = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(d, n) } };
+    let ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get(&p) else { return false };
+    crate::send(&pl.tx, crate::proto::Buf::packet(0x3F).string(ch).bytes(data).take());
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+extern "C" fn h_play_sound_to(_c: *mut c_void, p: i32, x: f64, y: f64, z: f64, name: Str, volume: f32, pitch: f32) -> bool {
+    let name = unsafe { name.as_str() };
+    if name.is_empty() || name.len() > 64 || ![x, y, z].iter().all(|v| v.is_finite()) || !volume.is_finite() {
+        return false;
+    }
+    let pitch = (pitch.clamp(0.5, 2.0) * 63.0).round() as u8;
+    let ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get(&p) else { return false };
+    let pk = crate::proto::Buf::packet(0x29)
+        .string(name)
+        .i32((x * 8.0) as i32)
+        .i32(((y - pl.wy as f64) * 8.0) as i32)
+        .i32((z * 8.0) as i32)
+        .f32(volume.max(0.0))
+        .u8(pitch)
+        .take();
+    crate::send(&pl.tx, pk);
+    true
+}
+
+extern "C" fn h_client_y_base(_c: *mut c_void, p: i32, out: *mut i32) -> bool {
+    let ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get(&p) else { return false };
+    unsafe { *out = pl.wy };
+    true
 }
 
 /// Пуля проходит сквозь блок: воздух, жидкости, растения, факелы, рельсы, таблички, кнопки и т.п.

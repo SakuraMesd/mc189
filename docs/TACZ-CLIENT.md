@@ -94,3 +94,26 @@ S: игроку, приславшему HELLO, — не писать action bar,
 Магазин клиент берёт из damage предмета 5200 в руке, всего патронов — сумма 5201 в инвентаре (в творческом «∞»).
 Звуки шлёт СЕРВЕР обычным 0x29 (named sound), всем в радиусе: клиентам с HELLO — `tacz189:ak47.*`, старым — ванильные
 (как сейчас). Клиент сам звуки оружия не играет (кроме хит-маркера).
+
+## Как сделано у S (уточнения к договору, 6 дек)
+- **Координаты BULLET — клиентские**, как во всех пакетах игроку: y уже за вычетом сдвига высокого мира
+  (клиентский y = мировой − база окна, см. MC189|Shift). x, z — как есть.
+- Перезарядка R при пустом запасе патронов (выживание) — сервер шлёт **DRY** (вместо прежней строки «Нет патронов»).
+- **HIT.убил** — оценка сервера (здоровье цели минус урон этого тика), урон ядро применяет на следующем пакете цели.
+- Звуки (`loader/res/assets/tacz189/sounds.json`, все `tacz189:`): `ak47.shoot` (стерео, только самому стрелку),
+  `ak47.shoot_3p` (моно, остальным с HELLO; громкость 6 → слышно ~96 блоков), `ak47.draw`, `ak47.put_away`, `ak47.dry`,
+  `ak47.fire_select` (смена режима), `ak47.reload_tactical` / `ak47.reload_empty` — это ПЕРВЫЕ звуки перезарядки:
+  сервер играет всю последовательность по времени анимации (`ak47.reload_magout` 0.35 с, `ak47.reload_mvt` 0.9,
+  `ak47.reload_magin` 1.4, `ak47.reload_mvt2` 1.5, `ak47.reload_shoulder` 2.05; пустая — `ak47.reload_empty_maghit`
+  0.4, `_magout` 0.5, `_magbump` 0.85, `_magin` 1.15, `_mag_drop` 1.3, `_chamber` 1.75, `_mvt` 2.05, `_shoulder` 2.65).
+  Для клиента (хит-маркер): `tacz189:hit`, `tacz189:headshot`, `tacz189:kill`. Все .ogg — Vorbis 44.1/48/22 кГц,
+  моно, кроме ak47_shoot и ak47_draw (стерео — у OpenAL без затухания по расстоянию, поэтому они только владельцу).
+- Анимации: `animations/ak47.animation.json` (static_idle, static_auto/semi, draw, put_away, switch_auto/semi,
+  reload_tactical, reload_empty (+ _xmag), inspect (+ _empty, _xmag), shoot) и `animations/rifle_default.animation.json`
+  (idle, run_start/run/run_hold/run_end, walk_*, draw, put_away, ADS_up/ADS_down, melee_*, slide*) — ak47_display.json
+  ссылается на неё через `"use_default_animation": "rifle"`: чего нет в ak47, берётся отсюда.
+- Прицелы: `textures/crosshair/normal/*.png` (все варианты TACZ: dot_1, cross_1..6, circle_1..3, square_1..6, line_1..3,
+  trident_1..2, empty), хит-маркер `textures/crosshair/hit/hit_marker.png`.
+- Самопроверка пакета gun: `javac --release 8 -cp loader/lib/gson-2.2.4.jar -d <out> loader/src/mc189/loader/gun/*.java`,
+  `java -cp <out>;loader/lib/gson-2.2.4.jar mc189.loader.gun.GunSelfTest loader/res/assets/tacz189`.
+- API модулей поднят до **ABI 3** (send_plugin, play_sound_to, client_y_base): при выкладке пересобираются все модули.

@@ -2242,7 +2242,10 @@ async fn main() -> Result<()> {
     // 27. модуль tacz189 (MC189_BOT_GUNS=1, сервер с module/libtacz189): BotS (стрелок) и BotT (цель), оба операторы.
     //     /gun give → AK-47 (магазин 30 в «уроне»); одиночный: ПКМ → у BotT падает здоровье, магазин 29;
     //     Q → перезарядка (не выброс): через 1.55 с магазин 31 (закрытый затвор), патроны −2; авто: MC189|Gun
-    //     нажат/отпущен → очередь. Уборка: творческий режим, ячейки оружия и патронов пусты.
+    //     нажат/отпущен → очередь. Затем клиент с поддержкой (docs/TACZ-CLIENT.md): MC189|Gun [6] HELLO → STATE;
+    //     [3]/[4] → STATE; ПКМ не стреляет; [1]/[0] → SHOT, BULLET (в BotT, флаги 3), HIT, звук tacz189:ak47.shoot;
+    //     BotT без HELLO — ванильный звук и без MC189|GunFx; R [2] → STATE перезарядка; строки над хотбаром нет.
+    //     Уборка: творческий режим, ячейки оружия и патронов пусты.
     if std::env::var("MC189_BOT_GUNS").is_ok() {
         tacz_step(&addr).await?;
     }
@@ -2365,6 +2368,165 @@ async fn tacz_step(addr: &str) -> Result<()> {
     s.send(Buf::packet(0x03).bool(true).take()).await?;
     let (_, mag, _) = slot_until(&mut s, &mut ss, GUN, |d, _| d <= 28).await.context("автоогонь")?;
     println!("27) автоогонь 0.45 с: магазин {mag} (было 31)");
+
+    // --- клиент с поддержкой (docs/TACZ-CLIENT.md): HELLO → эффекты каналом MC189|GunFx, без action bar ---
+    let gun = |a: u8| Buf::packet(0x17).string("MC189|Gun").bytes(&[a]).take();
+    /// Тело MC189|GunFx из 0x3F, иначе None.
+    fn fx_of(id: i32, d: &[u8]) -> Option<Vec<u8>> {
+        if id != 0x3F {
+            return None;
+        }
+        let mut r = Reader::new(d);
+        (r.string(32767).ok()? == "MC189|GunFx").then(|| r.rest().to_vec()).filter(|f| !f.is_empty())
+    }
+    /// Пакеты до ms мс, пока f не вернёт true (тогда true). Строка над хотбаром (0x02, позиция 2) — ошибка.
+    async fn until_fx(b: &mut Bot, ms: u64, mut f: impl FnMut(i32, &[u8]) -> Result<bool>) -> Result<bool> {
+        let t0 = tokio::time::Instant::now();
+        loop {
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed());
+            if left.is_zero() {
+                return Ok(false);
+            }
+            let Ok(p) = tokio::time::timeout(left, b.recv()).await else { return Ok(false) };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            let id = r.varint()?;
+            let d = r.rest();
+            if id == 0x02 {
+                let mut c = Reader::new(d);
+                let text = c.string(32767)?;
+                if c.i8()? == 2 {
+                    bail!("клиенту с HELLO пришла строка над хотбаром: {text}");
+                }
+            }
+            if f(id, d)? {
+                return Ok(true);
+            }
+        }
+    }
+    /// STATE: [3, режим, перезарядка, мс i32, прицел].
+    async fn state_until(b: &mut Bot, ms: u64, ok: impl Fn(&[u8]) -> bool) -> Result<Vec<u8>> {
+        let mut got = None;
+        until_fx(b, ms, |id, d| {
+            if let Some(f) = fx_of(id, d).filter(|f| f[0] == 3 && f.len() == 8 && ok(f)) {
+                got = Some(f);
+                return Ok(true);
+            }
+            Ok(false)
+        })
+        .await?;
+        got.context("нет нужного MC189|GunFx STATE")
+    }
+    s.send(gun(6)).await?;
+    let st0 = state_until(&mut s, 3000, |_| true).await.context("HELLO → STATE")?;
+    if st0[1] != 0 || st0[2] != 0 {
+        bail!("HELLO → STATE {st0:?}: ждали режим 0 (авто) и без перезарядки");
+    }
+    println!("27) HELLO: STATE режим авто, перезарядки нет, прицел {}", st0[7]);
+    s.send(gun(3)).await?;
+    state_until(&mut s, 2000, |f| f[1] == 1).await.context("режим [3] → STATE одиночный")?;
+    s.send(gun(4)).await?;
+    state_until(&mut s, 2000, |f| f[7] == 1 && f[1] == 1).await.context("прицел [4] → STATE прицел 1")?;
+    println!("27) MC189|Gun [3] → STATE одиночный, [4] → STATE прицел");
+    // ПКМ (0x08) с оружием у клиента с HELLO не стреляет
+    s.send(use_air()).await?;
+    if until_fx(&mut s, 700, |id, d| Ok(fx_of(id, d).is_some_and(|f| f[0] == 1))).await? {
+        bail!("HELLO: ПКМ (0x08) выстрелил — не должен");
+    }
+    // у BotT — забыть старые пакеты (звуки прежних выстрелов)
+    while let Ok(p) = tokio::time::timeout(Duration::from_millis(150), t.recv()).await {
+        p?;
+    }
+    // выстрел каналом: [1]/[0] → SHOT, BULLET (первый отрезок: попал в BotT и кончился), HIT, звук tacz189:ak47.shoot
+    s.send(gun(1)).await?;
+    s.send(gun(0)).await?;
+    let (mut shot, mut bullet, mut hit, mut snd) = (None::<Vec<u8>>, None::<Vec<u8>>, None::<Vec<u8>>, false);
+    until_fx(&mut s, 3000, |id, d| {
+        if id == 0x29 && Reader::new(d).string(256)? == "tacz189:ak47.shoot" {
+            snd = true;
+        }
+        if let Some(f) = fx_of(id, d) {
+            match f[0] {
+                1 if shot.is_none() => shot = Some(f),
+                2 if bullet.is_none() => bullet = Some(f),
+                4 if hit.is_none() => hit = Some(f),
+                _ => {}
+            }
+        }
+        Ok(shot.is_some() && bullet.is_some() && hit.is_some() && snd)
+    })
+    .await?;
+    let shot = shot.context("выстрел [1]: нет SHOT")?;
+    let bullet = bullet.context("выстрел [1]: нет BULLET")?;
+    let hit = hit.context("выстрел [1]: нет HIT (BotT в 2.5 блоках)")?;
+    if !snd {
+        bail!("выстрел [1]: нет звука tacz189:ak47.shoot");
+    }
+    if shot.len() != 6 || shot[5] != 0 || bullet.len() != 58 || hit.len() != 3 {
+        bail!("размеры: SHOT {shot:?}, BULLET {} байт, HIT {hit:?}", bullet.len());
+    }
+    let mut r = Reader::new(&bullet[1..]);
+    let (beid, bid) = (r.i32()?, r.i32()?);
+    let (bx0, by0, bz0, bx1, by1, bz1) = (r.f64()?, r.f64()?, r.f64()?, r.f64()?, r.f64()?, r.f64()?);
+    let flags = r.u8()?;
+    let seid = Reader::new(&shot[1..]).i32()?;
+    // начало — глаза стрелка в координатах его клиента, конец — у цели (≈ z0+2.2), флаги «кончилась» + «в игрока»
+    if beid != seid || flags & 3 != 3 || (bx0 - x0).abs() > 0.01 || (by0 - (y0 + 1.62)).abs() > 0.01 || (bz0 - z0).abs() > 0.01 || !(1.5..2.6).contains(&(bz1 - z0)) {
+        bail!("BULLET: eid {beid} (SHOT {seid}), пуля {bid}, ({bx0:.2},{by0:.2},{bz0:.2})→({bx1:.2},{by1:.2},{bz1:.2}), флаги {flags}");
+    }
+    println!(
+        "27) HELLO выстрел [1]/[0]: SHOT eid {seid}, BULLET #{bid} ({bx0:.2},{by0:.2},{bz0:.2})→({bx1:.2},{by1:.2},{bz1:.2}) флаги {flags}, HIT голова {} убил {}, звук tacz189:ak47.shoot",
+        hit[1], hit[2]
+    );
+    // BotT без HELLO: ванильный звук выстрела, MC189|GunFx не получает
+    let mut t_snd = false;
+    tokio::time::timeout(Duration::from_millis(1500), async {
+        loop {
+            let p = t.recv().await?;
+            let mut r = Reader::new(&p);
+            let id = r.varint()?;
+            let d = r.rest();
+            if fx_of(id, d).is_some() {
+                bail!("BotT без HELLO получил MC189|GunFx");
+            }
+            if id == 0x29 && Reader::new(d).string(256)? == "fireworks.blast" {
+                t_snd = true;
+                return Ok::<(), anyhow::Error>(());
+            }
+        }
+    })
+    .await
+    .ok()
+    .transpose()?;
+    if !t_snd {
+        bail!("BotT (без HELLO) не услышал ванильный выстрел fireworks.blast");
+    }
+    println!("27) BotT (старый клиент): ванильный звук fireworks.blast, без MC189|GunFx");
+    // R → [2] → STATE перезарядка 1 (тактическая) с мс > 0 и звук tacz189:ak47.reload_tactical; потом STATE без перезарядки
+    s.send(gun(2)).await?;
+    let mut rsnd = false;
+    let mut rst = None;
+    until_fx(&mut s, 2000, |id, d| {
+        if id == 0x29 && Reader::new(d).string(256)? == "tacz189:ak47.reload_tactical" {
+            rsnd = true;
+        }
+        if let Some(f) = fx_of(id, d).filter(|f| f[0] == 3 && f.len() == 8 && f[2] == 1) {
+            rst = Some(f);
+        }
+        Ok(rsnd && rst.is_some())
+    })
+    .await?;
+    let rst = rst.context("R [2] → нет STATE с перезарядкой")?;
+    let ms = Reader::new(&rst[3..7]).i32()?;
+    if !rsnd || !(1000..=2600).contains(&ms) {
+        bail!("R [2]: звук {rsnd}, мс до конца {ms}");
+    }
+    state_until(&mut s, 3500, |f| f[2] == 0).await.context("конец перезарядки → STATE")?;
+    println!("27) R [2] → STATE перезарядка тактическая ({ms} мс), звук tacz189:ak47.reload_tactical, затем STATE без перезарядки");
+    // ещё секунду — строки над хотбаром нет (until_fx падает, если придёт)
+    s.send(gun(5)).await?;
+    until_fx(&mut s, 1200, |_, _| Ok(false)).await?;
+    println!("27) HELLO: строки над хотбаром нет");
     // уборка
     s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;

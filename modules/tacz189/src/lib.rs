@@ -1,9 +1,12 @@
 //! Модуль tacz189: огнестрельное оружие по мотивам TACZ (Timeless and Classics Zero). Код TACZ не используется —
-//! только числа из его ak47_data.json (параметры оружия). Модели, анимации и звуки TACZ — в клиентской части (PR 2–3).
+//! только числа из его ak47_data.json (параметры оружия) и времена звуков перезарядки из ak47.animation.json.
+//! Модели, анимации и звуки TACZ — в загрузчике (loader/res/assets/tacz189).
 //!
 //! Оружие — предмет (id из конфига), патроны в магазине хранятся в «уроне» предмета. Патроны — отдельный предмет.
 //! Управление без клиентского мода: ПКМ — выстрел (зажата — автоогонь), Q — перезарядка (предмет не выбрасывается).
-//! Клиентский мод шлёт канал MC189|Gun: 1 байт действия (см. `GunAction`).
+//! Клиентский мод шлёт канал MC189|Gun: 1 байт действия (см. `GunAction`); HELLO (6) — у игрока клиент с поддержкой
+//! (docs/TACZ-CLIENT.md): ему без строки над хотбаром, ПКМ (0x08) не стреляет, Q — обычный выброс, звуки
+//! `tacz189:ak47.*`, эффекты каналом MC189|GunFx (SHOT, BULLET, STATE, HIT, DRY). Старым клиентам — как раньше.
 //! Команды: /gun give [оружие] [ник], /gun ammo [кол-во] [ник] (право tacz.give), /gun mode, /gun reload, /gun list.
 //! Конфиг: module/tacz189/guns.json (нет — пишется пример из модуля).
 use mc189_module_api::*;
@@ -61,6 +64,57 @@ struct Gun {
     draw: f64,
     spread: Spread,
     sounds: Sounds,
+    /// клиентам с HELLO: номер оружия в MC189|GunFx и звуки TACZ (нет в конфиге — АК-47)
+    #[serde(default)]
+    fx: Fx,
+}
+
+/// Эффекты для клиентов с HELLO (docs/TACZ-CLIENT.md).
+#[derive(Deserialize, Serialize, Clone)]
+#[serde(default)]
+struct Fx {
+    /// u8 «оружие» в пакете SHOT (0 — ak47)
+    id: u8,
+    /// выстрел для самого стрелка (стерео, 1-е лицо) и для остальных (моно, затухает с расстоянием)
+    shoot: String,
+    shoot_3p: String,
+    /// громкость выстрела: клиент 1.8.9 слышит на 16 × громкость блоков; дальность рассылки
+    shoot_volume: f32,
+    shoot_range: f64,
+    dry: String,
+    draw: String,
+    fire_select: String,
+    /// перезарядка — последовательность звуков: [секунды от начала, звук] (времена из ak47.animation.json)
+    reload_tactical: Vec<(f64, String)>,
+    reload_empty: Vec<(f64, String)>,
+}
+
+impl Default for Fx {
+    fn default() -> Fx {
+        let seq = |v: &[(f64, &str)]| v.iter().map(|(t, n)| (*t, format!("tacz189:ak47.{n}"))).collect();
+        Fx {
+            id: 0,
+            shoot: "tacz189:ak47.shoot".into(),
+            shoot_3p: "tacz189:ak47.shoot_3p".into(),
+            shoot_volume: 6.0,
+            shoot_range: 96.0,
+            dry: "tacz189:ak47.dry".into(),
+            draw: "tacz189:ak47.draw".into(),
+            fire_select: "tacz189:ak47.fire_select".into(),
+            reload_tactical: seq(&[(0.0, "reload_tactical"), (0.35, "reload_magout"), (0.9, "reload_mvt"), (1.4, "reload_magin"), (1.5, "reload_mvt2"), (2.05, "reload_shoulder")]),
+            reload_empty: seq(&[
+                (0.0, "reload_empty"),
+                (0.4, "reload_empty_maghit"),
+                (0.5, "reload_empty_magout"),
+                (0.85, "reload_empty_magbump"),
+                (1.15, "reload_empty_magin"),
+                (1.3, "reload_empty_mag_drop"),
+                (1.75, "reload_empty_chamber"),
+                (2.05, "reload_empty_mvt"),
+                (2.65, "reload_empty_shoulder"),
+            ]),
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy)]
@@ -194,7 +248,23 @@ enum GunAction {
     Mode = 3,
     AimOn = 4,
     AimOff = 5,
+    /// клиент с поддержкой (docs/TACZ-CLIENT.md)
+    Hello = 6,
 }
+
+/// Канал эффектов сервер → клиент и типы пакетов (первый байт).
+const FX_CHANNEL: &str = "MC189|GunFx";
+const FX_SHOT: u8 = 1;
+const FX_BULLET: u8 = 2;
+const FX_STATE: u8 = 3;
+const FX_HIT: u8 = 4;
+const FX_DRY: u8 = 5;
+/// радиус рассылки SHOT/BULLET
+const FX_RANGE: f64 = 128.0;
+/// флаги BULLET
+const SEG_END: u8 = 1;
+const SEG_PLAYER: u8 = 2;
+const SEG_BLOCK: u8 = 4;
 
 struct ReloadState {
     slot: i32,
@@ -220,9 +290,16 @@ struct Ps {
     modes: HashMap<String, Mode>,
     aiming: bool,
     bar_tick: u32,
+    /// прислал HELLO (клиент с поддержкой)
+    hello: bool,
+    /// звуки перезарядки по времени (только клиентам с HELLO)
+    sfx: Vec<(Instant, String)>,
+    /// последнее отправленное STATE (режим, перезарядка, прицел); None — отправить заново
+    sent_state: Option<(u8, u8, u8)>,
 }
 
 struct Shot {
+    id: i32,
     world: u32,
     shooter: Player,
     shooter_name: String,
@@ -233,6 +310,8 @@ struct Shot {
     ticks: u32,
     pierce: u32,
     hit: Vec<Player>,
+    /// отрезок последнего шага: откуда, куда, флаги SEG_*
+    seg: Option<([f64; 3], [f64; 3], u8)>,
 }
 
 struct St {
@@ -240,6 +319,124 @@ struct St {
     ps: HashMap<Player, Ps>,
     shots: Vec<Shot>,
     rng: u64,
+    bullet_seq: i32,
+    /// урон по игрокам в этом тике (ядро применяет урон позже) — чтобы понять «убил» для HIT
+    tick_dmg: HashMap<Player, f32>,
+}
+
+/// Слушатель эффектов с HELLO: игрок, положение, мировой Y нуля его клиента.
+struct Listener {
+    p: Player,
+    pos: Pos,
+    base: i32,
+}
+
+/// Кто из онлайн-игроков с HELLO (с положением) — собирается раз на тик/выстрел.
+struct FxCtx {
+    hello: Vec<Listener>,
+    dmg: HashMap<Player, f32>,
+}
+
+impl FxCtx {
+    fn new(s: &Server, st: &mut St) -> FxCtx {
+        let hello = st
+            .ps
+            .iter()
+            .filter(|(_, ps)| ps.hello)
+            .filter_map(|(&p, _)| Some(Listener { p, pos: s.player_pos(p)?, base: s.client_y_base(p)? }))
+            .collect();
+        FxCtx { hello, dmg: std::mem::take(&mut st.tick_dmg) }
+    }
+    fn is_hello(&self, p: Player) -> bool {
+        self.hello.iter().any(|l| l.p == p)
+    }
+    fn done(self, st: &mut St) {
+        st.tick_dmg = self.dmg;
+    }
+}
+
+/// Пакет MC189|GunFx BULLET слушателям с HELLO в радиусе FX_RANGE от отрезка (координаты — клиентские).
+fn send_bullet(s: &Server, fx: &FxCtx, sh: &Shot) {
+    let Some((a, b, flags)) = sh.seg else { return };
+    for l in fx.hello.iter().filter(|l| l.pos.world == sh.world) {
+        if seg_dist2([l.pos.x, l.pos.y, l.pos.z], a, b) > FX_RANGE * FX_RANGE {
+            continue;
+        }
+        let base = l.base as f64;
+        let mut d = Vec::with_capacity(58);
+        d.push(FX_BULLET);
+        d.extend_from_slice(&sh.shooter.to_be_bytes());
+        d.extend_from_slice(&sh.id.to_be_bytes());
+        for v in [a[0], a[1] - base, a[2], b[0], b[1] - base, b[2]] {
+            d.extend_from_slice(&v.to_be_bytes());
+        }
+        d.push(flags);
+        s.send_plugin(l.p, FX_CHANNEL, &d);
+    }
+}
+
+/// Квадрат расстояния от точки p до отрезка a–b.
+fn seg_dist2(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    let l2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    let t = if l2 > 0.0 { ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    let q = [a[0] + ab[0] * t - p[0], a[1] + ab[1] * t - p[1], a[2] + ab[2] * t - p[2]];
+    q[0] * q[0] + q[1] * q[1] + q[2] * q[2]
+}
+
+/// Звук в точке: игрокам с HELLO — `tacz` (имя, громкость, высота, радиус), остальным — `vanilla`; None — не слышат.
+fn emit(s: &Server, st: &St, world: u32, at: [f64; 3], tacz: Option<(&str, f32, f32, f64)>, vanilla: Option<(&str, f32, f32, f64)>) {
+    for q in s.players() {
+        let Some(pos) = s.player_pos(q) else { continue };
+        if pos.world != world {
+            continue;
+        }
+        let pick = if st.ps.get(&q).is_some_and(|x| x.hello) { tacz } else { vanilla };
+        let Some((name, vol, pitch, range)) = pick else { continue };
+        let d2 = (pos.x - at[0]).powi(2) + (pos.y - at[1]).powi(2) + (pos.z - at[2]).powi(2);
+        if d2 <= range * range {
+            s.play_sound_to(q, at[0], at[1], at[2], name, vol, pitch);
+        }
+    }
+}
+
+/// Наступившие звуки перезарядки игрока p — слушателям с HELLO рядом (у ног+1, радиус 16).
+fn play_sfx(s: &Server, st: &mut St, p: Player) {
+    let t = now();
+    let Some(ps) = st.ps.get_mut(&p) else { return };
+    if ps.sfx.is_empty() || ps.sfx.iter().all(|(at, _)| *at > t) {
+        return;
+    }
+    let due: Vec<String> = ps.sfx.iter().filter(|(at, _)| *at <= t).map(|x| x.1.clone()).collect();
+    ps.sfx.retain(|(at, _)| *at > t);
+    let Some(pos) = s.player_pos(p) else { return };
+    for n in due {
+        emit(s, st, pos.world, [pos.x, pos.y + 1.0, pos.z], Some((&n, 1.0, 1.0, 16.0)), None);
+    }
+}
+
+/// STATE владельцу с HELLO, если изменилось (или force): режим, перезарядка, мс до конца, прицел.
+fn send_state(s: &Server, st: &mut St, p: Player, key: &str, g: &Gun, force: bool) {
+    let mode = if st.mode(p, key, g) == Mode::Auto { 0u8 } else { 1u8 };
+    let Some(ps) = st.ps.get_mut(&p) else { return };
+    if !ps.hello {
+        return;
+    }
+    let t = now();
+    let (rk, ms) = match &ps.reload {
+        Some(r) => (if r.empty { 2u8 } else { 1u8 }, r.done_at.saturating_duration_since(t).as_millis().min(i32::MAX as u128) as i32),
+        None => (0, 0),
+    };
+    let sig = (mode, rk, ps.aiming as u8);
+    if !force && ps.sent_state == Some(sig) {
+        return;
+    }
+    ps.sent_state = Some(sig);
+    let mut d = vec![FX_STATE, mode, rk];
+    d.extend_from_slice(&ms.to_be_bytes());
+    d.push(sig.2);
+    s.send_plugin(p, FX_CHANNEL, &d);
 }
 
 impl St {
@@ -343,7 +540,11 @@ impl Tacz {
             // пусто: щелчок не чаще раза в 0.3 с
             if ps.dry_at.map_or(true, |d| t.duration_since(d) > Duration::from_millis(300)) {
                 ps.dry_at = Some(t);
-                s.play_sound(pos.world, eye[0], eye[1], eye[2], &g.sounds.dry, 0.6, 1.6, 16.0);
+                let hello = ps.hello;
+                emit(s, st, pos.world, eye, Some((&g.fx.dry, 0.8, 1.0, 16.0)), Some((&g.sounds.dry, 0.6, 1.6, 16.0)));
+                if hello {
+                    s.send_plugin(p, FX_CHANNEL, &[FX_DRY]);
+                }
             }
             return false;
         }
@@ -372,11 +573,39 @@ impl Tacz {
         }
         let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let v = [d[0] / n * g.bullet.speed, d[1] / n * g.bullet.speed, d[2] / n * g.bullet.speed];
-        s.play_sound(pos.world, eye[0], eye[1], eye[2], &g.sounds.shoot, 4.0, 1.0, 128.0);
+        // звук: старым клиентам — ванильный всем в 128; с HELLO — свой стрелку (1-е лицо), остальным 3-е лицо
+        for q in s.players() {
+            let Some(qp) = s.player_pos(q) else { continue };
+            if qp.world != pos.world {
+                continue;
+            }
+            let d2 = (qp.x - eye[0]).powi(2) + (qp.y - eye[1]).powi(2) + (qp.z - eye[2]).powi(2);
+            if st.ps.get(&q).is_some_and(|x| x.hello) {
+                if d2 <= g.fx.shoot_range * g.fx.shoot_range {
+                    let n = if q == p { &g.fx.shoot } else { &g.fx.shoot_3p };
+                    s.play_sound_to(q, eye[0], eye[1], eye[2], n, g.fx.shoot_volume, 1.0);
+                }
+            } else if d2 <= 128.0 * 128.0 {
+                s.play_sound_to(q, eye[0], eye[1], eye[2], &g.sounds.shoot, 4.0, 1.0);
+            }
+        }
+        let mut fx = FxCtx::new(s, st);
+        let mut shotpk = vec![FX_SHOT];
+        shotpk.extend_from_slice(&p.to_be_bytes());
+        shotpk.push(g.fx.id);
+        for l in fx.hello.iter().filter(|l| l.pos.world == pos.world) {
+            if (l.pos.x - eye[0]).powi(2) + (l.pos.y - eye[1]).powi(2) + (l.pos.z - eye[2]).powi(2) <= FX_RANGE * FX_RANGE {
+                s.send_plugin(l.p, FX_CHANNEL, &shotpk);
+            }
+        }
         let name = s.player_name(p).unwrap_or_default();
-        let mut shot = Shot { world: pos.world, shooter: p, shooter_name: name, gun: key, pos: eye, vel: v, dist: 0.0, ticks: 0, pierce: g.bullet.pierce.max(1), hit: vec![] };
+        st.bullet_seq = st.bullet_seq.wrapping_add(1);
+        let mut shot = Shot { id: st.bullet_seq, world: pos.world, shooter: p, shooter_name: name, gun: key, pos: eye, vel: v, dist: 0.0, ticks: 0, pierce: g.bullet.pierce.max(1), hit: vec![], seg: None };
         // первый отрезок — сразу (в упор попадание без задержки тика)
-        if step_shot(s, &st.cfg, &mut shot) {
+        let alive = step_shot(s, &st.cfg, &mut shot, &mut fx);
+        send_bullet(s, &fx, &shot);
+        fx.done(st);
+        if alive {
             st.shots.push(shot);
         }
         st.ps.entry(p).or_default().bar_tick = 0;
@@ -398,8 +627,12 @@ impl Tacz {
         let creative = info.gamemode == 1;
         let ammo = st.ammo_item(&g);
         if !creative && ammo.map_or(true, |a| count_ammo(s, p, a) == 0) {
-            let an = st.cfg.ammo.get(&g.ammo).map_or(g.ammo.clone(), |a| a.name.clone());
-            s.action_bar(p, &format!("§cНет патронов {an}"));
+            if st.ps.get(&p).is_some_and(|x| x.hello) {
+                s.send_plugin(p, FX_CHANNEL, &[FX_DRY]);
+            } else {
+                let an = st.cfg.ammo.get(&g.ammo).map_or(g.ammo.clone(), |a| a.name.clone());
+                s.action_bar(p, &format!("§cНет патронов {an}"));
+            }
             return true;
         }
         let empty = it.damage <= 0;
@@ -407,7 +640,7 @@ impl Tacz {
         let ps = st.ps.entry(p).or_default();
         ps.reload = Some(ReloadState {
             slot,
-            gun: key,
+            gun: key.clone(),
             empty,
             feed_at: t + Duration::from_secs_f64(r.feed),
             done_at: t + Duration::from_secs_f64(r.cooldown.max(r.feed)),
@@ -416,10 +649,15 @@ impl Tacz {
         ps.pressed = false;
         ps.right_until = None;
         ps.bar_tick = 0;
+        // клиентам с HELLO — звуки TACZ по времени анимации (играет тик), старым — один ванильный сразу
+        let seq = if empty { &g.fx.reload_empty } else { &g.fx.reload_tactical };
+        ps.sfx = seq.iter().map(|(at, n)| (t + Duration::from_secs_f64(at.max(0.0)), n.clone())).collect();
         if let Some(pos) = s.player_pos(p) {
             let snd = if empty { &g.sounds.reload_empty } else { &g.sounds.reload_tactical };
-            s.play_sound(pos.world, pos.x, pos.y + 1.0, pos.z, snd, 0.8, 0.8, 24.0);
+            emit(s, st, pos.world, [pos.x, pos.y + 1.0, pos.z], None, Some((snd, 0.8, 0.8, 24.0)));
         }
+        send_state(s, st, p, &key, &g, false);
+        play_sfx(s, st, p);
         true
     }
 
@@ -430,8 +668,14 @@ impl Tacz {
         let i = g.modes.iter().position(|m| *m == cur).unwrap_or(0);
         let next = g.modes.get((i + 1) % g.modes.len().max(1)).copied().unwrap_or(cur);
         let ps = st.ps.entry(p).or_default();
-        ps.modes.insert(key, next);
+        ps.modes.insert(key.clone(), next);
         ps.bar_tick = 0;
+        if ps.hello && next != cur {
+            if let Some(pos) = s.player_pos(p) {
+                emit(s, st, pos.world, [pos.x, pos.y + 1.0, pos.z], Some((&g.fx.fire_select, 0.6, 1.0, 8.0)), None);
+            }
+        }
+        send_state(s, st, p, &key, &g, false);
     }
 
     /// Тик (20 в секунду): автоогонь, перезарядка, доставание, пули, строка над хотбаром.
@@ -440,6 +684,7 @@ impl Tacz {
         let Some(st) = g.as_mut() else { return };
         let online = s.players();
         st.ps.retain(|p, _| online.contains(p));
+        st.tick_dmg.clear();
         let t = now();
         for &p in &online {
             let Some((slot, it, info)) = held(s, p) else { continue };
@@ -459,15 +704,18 @@ impl Tacz {
             if ps.held != now_held {
                 ps.held = now_held;
                 ps.reload = None;
+                ps.sfx.clear();
                 ps.pressed = false;
                 ps.right_until = None;
                 ps.bar_tick = 0;
+                ps.sent_state = None;
                 if let (Some((_, gn)), Some(pos)) = (&gun, pos) {
                     ps.draw_until = Some(t + Duration::from_secs_f64(gn.draw));
-                    s.play_sound(pos.world, pos.x, pos.y + 1.0, pos.z, &gn.sounds.draw, 0.5, 1.2, 16.0);
+                    emit(s, st, pos.world, [pos.x, pos.y + 1.0, pos.z], Some((&gn.fx.draw, 0.8, 1.0, 16.0)), Some((&gn.sounds.draw, 0.5, 1.2, 16.0)));
                 }
             }
             let Some((key, gn)) = gun else { continue };
+            let ps = st.ps.entry(p).or_default();
             // перезарядка
             if let Some(r) = ps.reload.as_mut() {
                 if r.slot != slot || r.gun != key {
@@ -496,6 +744,9 @@ impl Tacz {
                     }
                 }
             }
+            play_sfx(s, st, p);
+            // STATE клиенту с HELLO: при взятии в руку (sent_state сброшен) и при любом изменении
+            send_state(s, st, p, &key, &gn, false);
             let ps = st.ps.entry(p).or_default();
             let right = ps.right_until.is_some_and(|u| t < u);
             let trigger = ps.pressed || right;
@@ -513,7 +764,7 @@ impl Tacz {
             }
             // строка над хотбаром раз в секунду или после изменений
             let ps = st.ps.entry(p).or_default();
-            if ps.bar_tick == 0 {
+            if ps.bar_tick == 0 && !ps.hello {
                 let ammo_total = st.cfg.ammo.get(&gn.ammo).map(|a| count_ammo(s, p, a.item)).unwrap_or(0);
                 let ps = st.ps.entry(p).or_default();
                 let state = if ps.reload.is_some() { " §e· перезарядка" } else { "" };
@@ -524,14 +775,21 @@ impl Tacz {
             let ps = st.ps.entry(p).or_default();
             ps.bar_tick = (ps.bar_tick + 1) % 20;
         }
-        // пули
+        // пули: отрезок за тик + BULLET клиентам с HELLO
         let cfg = st.cfg.clone();
-        st.shots.retain_mut(|sh| step_shot(s, &cfg, sh));
+        let mut fx = FxCtx::new(s, st);
+        st.shots.retain_mut(|sh| {
+            let alive = step_shot(s, &cfg, sh, &mut fx);
+            send_bullet(s, &fx, sh);
+            alive
+        });
+        fx.done(st);
     }
 }
 
-/// Один тик полёта пули: отрезок, попадания, гравитация. false — пуля закончилась.
-fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot) -> bool {
+/// Один тик полёта пули: отрезок (в sh.seg — для BULLET), попадания, гравитация. false — пуля закончилась.
+fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot, fx: &mut FxCtx) -> bool {
+    sh.seg = None;
     let Some(g) = cfg.guns.get(&sh.gun) else { return false };
     if sh.ticks >= g.bullet.life_ticks {
         return false;
@@ -541,6 +799,8 @@ fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot) -> bool {
     if len < 1e-6 {
         return false;
     }
+    let start = sh.pos;
+    let mut flags = 0u8;
     let mut from = sh.pos;
     let mut left = len;
     // несколько попаданий за отрезок (пробитие): после игрока идём дальше от точки попадания
@@ -563,13 +823,24 @@ fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot) -> bool {
                 let dist = sh.dist + (len - left) + h.dist;
                 let dmg = g.damage_at(dist) * if h.head { g.head } else { 1.0 };
                 let why = format!("застрелен игроком {} ({}{})", sh.shooter_name, g.name, if h.head { ", в голову" } else { "" });
-                s.damage_player(h.player, dmg, &why);
-                if let Some(sp) = s.player_pos(sh.shooter) {
+                // «убил»: урон ядро применит позже — считаем по здоровью цели и урону этого тика
+                let killed = s.player_info(h.player).is_some_and(|i| {
+                    let before = fx.dmg.get(&h.player).copied().unwrap_or(0.0);
+                    (i.gamemode == 0 || i.gamemode == 2) && i.health > before && i.health - before <= dmg
+                });
+                if s.damage_player(h.player, dmg, &why) {
+                    *fx.dmg.entry(h.player).or_default() += dmg;
+                }
+                if fx.is_hello(sh.shooter) {
+                    s.send_plugin(sh.shooter, FX_CHANNEL, &[FX_HIT, h.head as u8, killed as u8]);
+                } else if let Some(sp) = s.player_pos(sh.shooter) {
                     s.play_sound(sp.world, sp.x, sp.y + 1.0, sp.z, &g.sounds.hit, 0.6, if h.head { 1.3 } else { 1.0 }, 2.0);
                 }
+                flags |= SEG_PLAYER;
                 sh.hit.push(h.player);
                 sh.pierce = sh.pierce.saturating_sub(1);
                 if sh.pierce == 0 {
+                    sh.seg = Some((start, [h.x, h.y, h.z], flags | SEG_END));
                     return false;
                 }
                 let adv = h.dist + 0.31;
@@ -581,6 +852,7 @@ fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot) -> bool {
             }
             Hit::BLOCK => {
                 s.play_sound(sh.world, h.x, h.y, h.z, &g.sounds.hit_block, 0.4, 1.4, 24.0);
+                sh.seg = Some((start, [h.x, h.y, h.z], flags | SEG_BLOCK | SEG_END));
                 return false;
             }
             _ => break,
@@ -595,7 +867,9 @@ fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot) -> bool {
     for v in sh.vel.iter_mut() {
         *v *= k;
     }
-    true
+    let last = sh.ticks >= g.bullet.life_ticks;
+    sh.seg = Some((start, sh.pos, flags | if last { SEG_END } else { 0 }));
+    !last
 }
 
 impl Module for Tacz {
@@ -603,7 +877,7 @@ impl Module for Tacz {
         s.register_command("gun", "оружие: /gun give|ammo|mode|reload|list");
         let cfg = load_cfg(s);
         s.log(&format!("оружие: {}", cfg.guns.values().map(|g| format!("{} (предмет {})", g.name, g.item)).collect::<Vec<_>>().join(", ")));
-        *self.st.lock().unwrap() = Some(St { cfg, ps: HashMap::new(), shots: Vec::new(), rng: seed() });
+        *self.st.lock().unwrap() = Some(St { cfg, ps: HashMap::new(), shots: Vec::new(), rng: seed(), bullet_seq: 0, tick_dmg: HashMap::new() });
         self.stop.store(false, Ordering::SeqCst);
         // Server живёт, пока модуль загружен; поток останавливается в disable до выгрузки
         let srv: &'static Server = unsafe { &*(s as *const Server) };
@@ -653,6 +927,10 @@ impl Module for Tacz {
         let mut g = self.st.lock().unwrap();
         let Some(st) = g.as_mut() else { return false };
         let Some((key, gun)) = st.gun_by_item(item.id) else { return false };
+        if st.ps.get(&p).is_some_and(|x| x.hello) {
+            // клиент с поддержкой стреляет каналом MC189|Gun: ПКМ (0x08) забираем и ничего не делаем, Q — обычный выброс
+            return kind == use_kind::RIGHT;
+        }
         match kind {
             use_kind::RIGHT => {
                 match st.mode(p, &key, &gun) {
@@ -694,7 +972,18 @@ impl Module for Tacz {
             x if x == GunAction::Mode as u8 => self.switch_mode(s, st, p),
             x if x == GunAction::AimOn as u8 => st.ps.entry(p).or_default().aiming = true,
             x if x == GunAction::AimOff as u8 => st.ps.entry(p).or_default().aiming = false,
+            x if x == GunAction::Hello as u8 => {
+                let ps = st.ps.entry(p).or_default();
+                ps.hello = true;
+                ps.sent_state = None; // STATE заново (тик пришлёт, если в руке оружие)
+            }
             _ => {}
+        }
+        // прицел/режим — STATE сразу, не дожидаясь тика
+        if let Some((_, it, _)) = held(s, p) {
+            if let Some((key, g)) = st.gun_by_item(it.id) {
+                send_state(s, st, p, &key, &g, false);
+            }
         }
         true
     }
@@ -785,7 +1074,7 @@ impl Module for Tacz {
     }
 }
 
-module!(Tacz, "tacz189", "0.1.0");
+module!(Tacz, "tacz189", "0.2.0");
 
 #[cfg(test)]
 mod tests {
@@ -820,6 +1109,30 @@ mod tests {
         // записанный обратно конфиг читается и уже новой версии
         let back: Cfg = serde_json::from_str(&serde_json::to_string_pretty(&c).unwrap()).unwrap();
         assert_eq!(back.version, CFG_VERSION);
+    }
+
+    #[test]
+    fn fx_sounds_exist_in_pack() {
+        // звуки, которые сервер шлёт клиентам с HELLO, есть в sounds.json загрузчика (домен tacz189)
+        let pack: serde_json::Value = serde_json::from_str(include_str!("../../../loader/res/assets/tacz189/sounds.json")).unwrap();
+        let c: Cfg = serde_json::from_str(DEFAULT_CFG).unwrap();
+        let fx = &c.guns["ak47"].fx;
+        let mut names = vec![&fx.shoot, &fx.shoot_3p, &fx.dry, &fx.draw, &fx.fire_select];
+        names.extend(fx.reload_tactical.iter().chain(&fx.reload_empty).map(|x| &x.1));
+        for n in names {
+            let k = n.strip_prefix("tacz189:").unwrap_or_else(|| panic!("{n}: не tacz189:"));
+            assert!(pack.get(k).is_some(), "{k} нет в sounds.json");
+        }
+        assert_eq!(fx.reload_tactical[0], (0.0, "tacz189:ak47.reload_tactical".to_string()));
+        assert_eq!(fx.reload_empty[0].1, "tacz189:ak47.reload_empty");
+    }
+
+    #[test]
+    fn segment_distance() {
+        let (a, b) = ([0.0, 0.0, 0.0], [10.0, 0.0, 0.0]);
+        assert!((seg_dist2([5.0, 3.0, 0.0], a, b) - 9.0).abs() < 1e-9);
+        assert!((seg_dist2([-4.0, 0.0, 3.0], a, b) - 25.0).abs() < 1e-9);
+        assert!((seg_dist2([1.0, 1.0, 1.0], a, a) - 3.0).abs() < 1e-9);
     }
 
     #[test]
