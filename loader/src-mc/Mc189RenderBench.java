@@ -13,7 +13,10 @@ import java.util.Locale;
  *
  * Сцены (в ненастоящем мире Mc189RenderVerify, вдали от сцен проверки):
  *  - terrain: холмы (шум), пещеры-«спагетти», вода (уровень 62), деревья с листвой (fancy), трава и цветы;
- *  - space: поле астероидов (глыбы Mc189RenderVerify.rock), с отсечением пустого высокого мира (TallView), как в космосе.
+ *  - space: поле астероидов (глыбы Mc189RenderVerify.rock), с отсечением пустого высокого мира (TallView), как в космосе;
+ *  - flat / models / models-close / models-dense: ровная трава (точка отсчёта), на ней — модели Blockbench: models —
+ *    случай юзера (30 телевизоров + 30 ограждений; close — тот же, камера вплотную к телевизорам), models-dense — ~1500 разных моделей (сетка через клетку + 20×20 вплотную).
+ *    Камера стоит у моделей (медленно движется вперёд, качание ±60°); перед прогонами — время сборки секций с моделями.
  * Дальности 16/32/64 (кольцо по горизонтали 2·RD+1, по вертикали — TallView.countY, как в игре).
  * Камера: после полной загрузки — разогрев (поворот на месте), затем замер: полёт вперёд 0.5 бл./кадр с качанием
  * по рысканию ±60° (секции входят и выходят, кольцо сдвигается).
@@ -27,9 +30,9 @@ import java.util.Locale;
  *
  * На кадр: CPU мс — видимость/подготовка (setupTerrain, вкл. сборку ближних), загрузка готовых (updateChunks),
  * отправка отрисовки (4 слоя); «с GPU» — весь кадр до конца glFinish; вызовы отрисовки; выделено памяти потоком
- * отрисовки (ThreadMXBean). Печать — медиана и p99 строками «VERIFY: рендерер R2 bench: …».
+ * отрисовки (ThreadMXBean); примитивов за кадр (запрос GL_PRIMITIVES_GENERATED, если есть GL 3.0; mc189.bench.prims=0 — выкл.). Печать — медиана и p99 строками «VERIFY: рендерер R2 bench: …».
  *
- * Свойства: mc189.bench.rd (16,32,64), mc189.bench.scenes (terrain,space), mc189.bench.pipes (r2,vanilla-dl,vanilla-vbo —
+ * Свойства: mc189.bench.rd (16,32,64), mc189.bench.scenes (terrain,space; ещё flat,models,models-dense), mc189.bench.pipes (r2,vanilla-dl,vanilla-vbo —
  * порядок задаёт порядок прогона), mc189.bench.frames (600), mc189.bench.warm (150), mc189.bench.size (1920x1080),
  * mc189.bench.terrain (полуразмер суши в чанках, 40).
  */
@@ -87,7 +90,7 @@ final class Mc189RenderBench {
         final int n;
         final double[] setup, upload, draw, cpu, gpu, finish;
         final int[] draws, vis;
-        final long[] bytes;
+        final long[] bytes, prims;
         int i;
         long loadMs;
         int pendingEnd, visStart;
@@ -105,6 +108,7 @@ final class Mc189RenderBench {
             draws = new int[n];
             vis = new int[n];
             bytes = new long[n];
+            prims = new long[n];
         }
 
         void add(long t0, long t1, long t2, long t3, long t4, int d, int v, long b) {
@@ -118,6 +122,7 @@ final class Mc189RenderBench {
             draws[i] = d;
             vis[i] = v;
             bytes[i] = b;
+            prims[i] = lastPrims;
             i++;
         }
 
@@ -138,6 +143,12 @@ final class Mc189RenderBench {
             return q(d, i, 0.5);
         }
 
+        double medPrims() {
+            double[] d = new double[i];
+            for (int k = 0; k < i; k++) d[k] = prims[k];
+            return q(d, i, 0.5);
+        }
+
         double medBytes() {
             double[] d = new double[i];
             for (int k = 0; k < i; k++) d[k] = bytes[k];
@@ -155,7 +166,8 @@ final class Mc189RenderBench {
                     + "), с GPU (glFinish) " + mp(gpu) + " мс (ожидание GPU " + mp(finish) + "), вызовов "
                     + String.format(Locale.ROOT, "%.0f", med(draws)) + ", выделено " + String.format(Locale.ROOT, "%.1f/%.1f", medBytes() / 1024, p99Bytes() / 1024)
                     + " КБ/кадр, видно секций " + String.format(Locale.ROOT, "%.0f", med(vis)) + ", недостроено в конце " + pendingEnd
-                    + ", полная загрузка " + loadMs + " мс, кадров " + i + String.format(Locale.ROOT, ", не небо %.1f%%", filled);
+                    + ", полная загрузка " + loadMs + " мс, кадров " + i + String.format(Locale.ROOT, ", не небо %.1f%%", filled)
+                    + (query != 0 ? String.format(Locale.ROOT, ", примитивов %.0f", medPrims()) : "");
         }
     }
 
@@ -171,6 +183,30 @@ final class Mc189RenderBench {
             if (Math.abs(r - skyR) > 2 || Math.abs(g - skyG) > 2 || Math.abs(b - skyB) > 2) n++;
         }
         return n * 100.0 / (w * h);
+    }
+
+    // ---------------------------------------------------------------- примитивы за кадр
+
+    static int query;
+    static long lastPrims;
+
+    static void initQuery() {
+        if (query != 0 || "0".equals(System.getProperty("mc189.bench.prims"))) return;
+        if (!org.lwjgl.opengl.GLContext.getCapabilities().OpenGL30) return;
+        query = org.lwjgl.opengl.GL15.glGenQueries();
+    }
+
+    static void beginPrims() {
+        if (query != 0) org.lwjgl.opengl.GL15.glBeginQuery(org.lwjgl.opengl.GL30.GL_PRIMITIVES_GENERATED, query);
+    }
+
+    static void endPrims() {
+        if (query != 0) org.lwjgl.opengl.GL15.glEndQuery(org.lwjgl.opengl.GL30.GL_PRIMITIVES_GENERATED);
+    }
+
+    /** после glFinish: результат уже готов, ожидания нет */
+    static void readPrims() {
+        lastPrims = query != 0 ? org.lwjgl.opengl.GL15.glGetQueryObjecti(query, org.lwjgl.opengl.GL15.GL_QUERY_RESULT) & 0xFFFFFFFFL : 0;
     }
 
     // ---------------------------------------------------------------- сцены
@@ -317,10 +353,129 @@ final class Mc189RenderBench {
         Mc189RenderVerify.recount();
     }
 
+    // ---------------------------------------------------------------- модели Blockbench
+
+    /** центры сцен flat / models / models-dense (далеко друг от друга и от суши: RD64 = 64 чанка) */
+    static final int M_X = 8192, FLAT_Z = 8192, MODELS_Z = 10240, DENSE_Z = 12288, GROUND = 63;
+    /** секции с моделями по сценам (ключи Mc189RenderVerify.sk) — для замера сборки */
+    static final java.util.Map<String, java.util.LinkedHashSet<Long>> modelSecs = new java.util.HashMap<String, java.util.LinkedHashSet<Long>>();
+    static final java.util.Map<String, Integer> modelCount = new java.util.HashMap<String, Integer>();
+    /** модели (имя без mc189_): висящие (низ ниже клетки на 2–3 блока) ставятся выше */
+    static final String[] MODELS = {"hydrant", "trash_bin", "traffic_cone", "cone_stack", "leaning_ladder", "stepladder", "road_barrier",
+            "caution_sign", "funny_tv", "bracket_monitor", "monitor_cluster", "hanging_tv", "terminal_desk", "control_desk",
+            "space_workbench", "snack_machine", "drink_machine"};
+
+    static boolean hanging(String m) {
+        return m.equals("funny_tv") || m.equals("bracket_monitor") || m.equals("monitor_cluster") || m.equals("hanging_tv");
+    }
+
+    /** Ровная трава (камень 60..62, трава 63) полуразмером half чанков вокруг (M_X, cz). */
+    static void flatGround(int cz0, int half) {
+        alz stone = Mc189RenderVerify.st("stone"), grass = Mc189RenderVerify.st("grass");
+        int c0x = M_X >> 4, c0z = cz0 >> 4;
+        for (int cx = c0x - half; cx <= c0x + half; cx++)
+            for (int cz = c0z - half; cz <= c0z + half; cz++) {
+                amz[] arr = Mc189RenderVerify.prov.create(cx, cz).h();
+                for (int lx = 0; lx < 16; lx++)
+                    for (int lz = 0; lz < 16; lz++) {
+                        for (int y = GROUND - 3; y < GROUND; y++) set(arr, lx, y, lz, stone);
+                        set(arr, lx, GROUND, lz, grass);
+                    }
+            }
+    }
+
+    static void model(String scene, String m, int x, int y, int z, int meta) {
+        afh b = afh.b("mc189_" + m);
+        if (b == null) throw new IllegalStateException("нет блока mc189_" + m);
+        Mc189RenderVerify.put(x, y, z, b.a(meta));
+        java.util.LinkedHashSet<Long> s = modelSecs.get(scene);
+        if (s == null) modelSecs.put(scene, s = new java.util.LinkedHashSet<Long>());
+        s.add(Mc189RenderVerify.sk(x >> 4, y >> 4, z >> 4));
+        Integer n = modelCount.get(scene);
+        modelCount.put(scene, n == null ? 1 : n + 1);
+    }
+
+    /** meta Mc189Facing: 0 юг, 1 запад, 2 север, 3 восток (куда смотрит лицо модели) */
+    static void modelScenes(String[] scenes, int half) {
+        for (String raw : scenes) {
+            String sc = raw.trim();
+            if (sc.equals("flat")) flatGround(FLAT_Z, half);
+            if (sc.equals("models") || sc.equals("models-close")) {
+                if (modelCount.containsKey("models")) continue;
+                sc = "models";
+                flatGround(MODELS_Z, half);
+                // случай юзера: 30 телевизоров (сетка 6×5 через клетку, лицом к камере) + 30 ограждений (два ряда по 15)
+                for (int i = 0; i < 6; i++)
+                    for (int j = 0; j < 5; j++) model(sc, "funny_tv", M_X + 6 + 2 * i, GROUND + 3, MODELS_Z - 4 + 2 * j, 1);
+                for (int i = 0; i < 15; i++) {
+                    model(sc, "road_barrier", M_X + 3 + 2 * i, GROUND + 1, MODELS_Z - 8, 2);
+                    model(sc, "road_barrier", M_X + 3 + 2 * i, GROUND + 1, MODELS_Z + 8, 2);
+                }
+            }
+            if (sc.equals("models-dense")) {
+                flatGround(DENSE_Z, half);
+                // сетка 33×33 через клетку — все 17 моделей вперемешку, повороты случайные
+                for (int i = 0; i <= 32; i++)
+                    for (int j = 0; j <= 32; j++) {
+                        int x = M_X + 4 + 2 * i, z = DENSE_Z - 32 + 2 * j, h = hash(x, 0, z, 77);
+                        String m = MODELS[(h & 0x7FFFFFFF) % MODELS.length];
+                        model(sc, m, x, GROUND + (hanging(m) ? 4 : 1), z, (h >>> 8) & 3);
+                    }
+                // вплотную 20×20: мелкие модели клетка к клетке (грани на краю клетки — за соседями)
+                String[] small = {"trash_bin", "hydrant", "traffic_cone", "cone_stack", "terminal_desk", "stepladder"};
+                for (int i = 0; i < 20; i++)
+                    for (int j = 0; j < 20; j++) {
+                        int x = M_X + 72 + i, z = DENSE_Z - 10 + j, h = hash(x, 1, z, 78);
+                        model(sc, small[(h & 0x7FFFFFFF) % small.length], x, GROUND + 1, z, (h >>> 8) & 3);
+                    }
+            }
+        }
+    }
+
+    /** Сборка секций с моделями (и для сравнения — секции пустой травы) в главном потоке: мс на секцию и квадов. */
+    static void buildTimes(String sc) {
+        java.util.LinkedHashSet<Long> secs = modelSecs.get(sc);
+        java.util.List<Long> list = new ArrayList<Long>();
+        if (secs != null) list.addAll(secs);
+        else list.add(Mc189RenderVerify.sk(M_X >> 4, GROUND >> 4, FLAT_Z >> 4));
+        Mc189Mesher.Ctx ctx = new Mc189Mesher.Ctx();
+        int reps = 7;
+        double[] per = new double[reps];
+        long[] q = new long[4];
+        for (int r = 0; r < reps; r++) {
+            long t = System.nanoTime();
+            for (long k : list) {
+                int ox = Mc189RenderVerify.rx(k) << 4, oy = Mc189RenderVerify.ry(k) << 4, oz = Mc189RenderVerify.rz(k) << 4;
+                bff c = Mc189Mesher.snapshot(Mc189RenderVerify.world, ox, oy, oz);
+                if (c == null) continue;
+                mc189.render.BuildResult b = Mc189Mesher.build(c, ox, oy, oz, ctx, 8, 8, 8);
+                if (r == 0) for (int l = 0; l < 4; l++) q[l] += b.vertices[l] / 4;
+            }
+            per[r] = (System.nanoTime() - t) / 1e6 / list.size();
+        }
+        Arrays.sort(per);
+        Integer n = modelCount.get(sc);
+        p(sc + ": моделей " + (n == null ? 0 : n) + ", секций с ними " + list.size() + String.format(Locale.ROOT, ", сборка секции мед %.3f мс (мин %.3f)", per[reps / 2], per[0])
+                + ", квадов по слоям solid/cutout_mipped/cutout/translucent " + q[0] + "/" + q[1] + "/" + q[2] + "/" + q[3]);
+    }
+
     // ---------------------------------------------------------------- камера
 
     /** Поза: phase 0 — разогрев (поворот на месте), 1 — полёт; f — номер кадра фазы. */
     static void pose(String scene, int phase, int f) {
+        if (scene.equals("flat") || scene.startsWith("models")) {
+            boolean dense = scene.equals("models-dense"), close = scene.equals("models-close");
+            int cz = scene.equals("flat") ? FLAT_Z : dense ? DENSE_Z : MODELS_Z;
+            // стоим перед моделями, медленно идём вперёд (models — 6 блоков, dense — 60 за замер) с качанием ±60°;
+            // close — в 2.5 блока от первого ряда телевизоров (они на весь экран)
+            Mc189RenderVerify.feetX = (close ? M_X + 3.5 : M_X - 2.5) + (phase == 1 ? f * (dense ? 0.1 : close ? 0.001 : 0.01) : 0);
+            Mc189RenderVerify.feetY = dense ? GROUND + 9.0 : GROUND + 1.0;
+            Mc189RenderVerify.feetZ = cz + 0.5;
+            Mc189RenderVerify.yaw = (float) (-90 + 60 * Math.sin(2 * Math.PI * f / 240.0));
+            Mc189RenderVerify.pitch = dense ? 25F : 10F;
+            Mc189RenderVerify.camMode = 0;
+            return;
+        }
         boolean sp = scene.equals("space");
         double x0 = (sp ? S_X : T_X) - 150.5, z0 = (sp ? S_Z : T_Z) + 0.5;
         Mc189RenderVerify.feetX = x0 + (phase == 1 ? f * SPEED : 0);
@@ -384,15 +539,18 @@ final class Mc189RenderBench {
         r.mgr.updateChunks(t0 + BUDGET_NS);
         long t2 = System.nanoTime();
         int d = 0;
+        beginPrims();
         for (int l = 0; l < 4; l++) {
             Mc189RenderVerify.layerState(l, true);
             avc.a();
             d += r.mgr.render(l, fx, fy, fz, fx, ey, fz);
             Mc189RenderVerify.layerState(l, false);
         }
+        endPrims();
         long t3 = System.nanoTime();
         GL11.glFinish();
         long t4 = System.nanoTime();
+        readPrims();
         long a1 = alloc();
         st.add(t0, t1, t2, t3, t4, d, r.mgr.visible.size(), a1 - a0);
     }
@@ -528,14 +686,17 @@ final class Mc189RenderBench {
         vrg.a(t0 + BUDGET_NS);
         long t2 = System.nanoTime();
         int d = 0;
+        beginPrims();
         for (int l = 0; l < 4; l++) {
             Mc189RenderVerify.layerState(l, true);
             d += vrg.a(LAYERS[l], 1.0, 2, cam);
             Mc189RenderVerify.layerState(l, false);
         }
+        endPrims();
         long t3 = System.nanoTime();
         GL11.glFinish();
         long t4 = System.nanoTime();
+        readPrims();
         long a1 = alloc();
         st.add(t0, t1, t2, t3, t4, d, ((List<?>) fM.get(vrg)).size(), a1 - a0);
     }
@@ -595,9 +756,16 @@ final class Mc189RenderBench {
                 if (sc.trim().equals("terrain")) terrain(half, pathChunks);
                 if (sc.trim().equals("space")) space(70);
             }
+            modelScenes(scenes, Math.min(half, 24));
+            Mc189RenderVerify.recount();
             p("сцены: суша " + terrainChunks + " чанков (полуразмер " + terrainHalf + " + путь " + pathChunks + "), астероидов 70 (секций " + spaceSecs.size()
                     + "), построено за " + (System.nanoTime() - tg) / 1_000_000 + " мс");
             setupVanilla(res);
+            initQuery();
+            for (String sc : scenes) {
+                String t = sc.trim();
+                if (t.equals("flat") || t.equals("models") || t.equals("models-dense")) buildTimes(t);
+            }
             Mc189RenderVerify.far = 1200; // дальняя плоскость: RD64 = 1024 блока
             Class<?> tv = Class.forName("mc189.loader.TallView");
             Field fc = tv.getDeclaredField("cull");
@@ -655,6 +823,10 @@ final class Mc189RenderBench {
             Mc189RenderVerify.far = farOld;
             try {
                 for (int i = 0; i < savedNames.length; i++) fld(ave.class, savedNames[i]).set(mc, saved[i]);
+                if (query != 0) {
+                    org.lwjgl.opengl.GL15.glDeleteQueries(query);
+                    query = 0;
+                }
                 if (pb != null) {
                     shared.makeCurrent();
                     pb.destroy();

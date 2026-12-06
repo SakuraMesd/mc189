@@ -17,7 +17,8 @@ public class Mc189Model extends Mc189Facing {
     }
 
     public Mc189Block setup(boolean opaque, int layer, int tint, boolean glassy) {
-        super.setup(false, 1, tint, false);
+        // -Dmc189.bb.solid=1: слой SOLID вместо CUTOUT_MIPPED (у всех моделей грани берут только непрозрачные тексели)
+        super.setup(false, "1".equals(System.getProperty("mc189.bb.solid")) ? 0 : 1, tint, false);
         this.s = 0; // свет проходит
         return this;
     }
