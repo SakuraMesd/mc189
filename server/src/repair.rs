@@ -14,6 +14,8 @@ pub const BLOCK: u16 = 834;
 pub struct Repair {
     /// 0 — инструмент, 1 — материал
     pub cells: [Option<Item>; 2],
+    /// для ячеек-заглушек 2..=4: всегда пусто (запись туда стирается) — не трогает броню и не паникует
+    pub stub: Option<Item>,
 }
 
 /// Что получится, если забрать результат.
@@ -41,7 +43,10 @@ pub fn preview(cells: &[Option<Item>; 2], reg: &Registry) -> Option<Preview> {
 fn at<'a>(r: &'a mut Repair, inv: &'a mut Inv, n: usize) -> &'a mut Option<Item> {
     match n {
         0 | 1 => &mut r.cells[n],
-        2..=4 => panic!("repair::at: ячейка {n} — заглушка"),
+        2..=4 => {
+            r.stub = None;
+            &mut r.stub
+        }
         _ => &mut inv.s[n + 4], // 5..=31 — рюкзак (9..35), 32..=40 — хотбар (36..44)
     }
 }

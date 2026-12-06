@@ -402,7 +402,8 @@ impl crate::Conn {
 
     pub fn open_table(&mut self) {
         self.close_table(true);
-        let t = Table { win: TABLE_WIN, cells: [None; 9], x: 0, result: None };
+        // бросок редкости — общий с 2×2 и живёт до взятия результата: закрыть/открыть верстак его не перебросит
+        let t = Table { win: TABLE_WIN, cells: [None; 9], x: self.craft_x, result: None };
         self.send(Buf::packet(0x2D).u8(t.win).string("minecraft:crafting_table").string("{\"text\":\"Верстак\"}").u8(0).take());
         self.table = Some(t);
         self.table_sync();
@@ -431,6 +432,7 @@ impl crate::Conn {
         self.close_repair(server);
         self.close_furnace(server); // печь закрывается вместе с верстаком: смерть, выход, открытие другого окна
         let Some(t) = self.table.take() else { return };
+        self.craft_x = t.x;
         if server {
             self.send(Buf::packet(0x2E).u8(t.win).take());
         }
