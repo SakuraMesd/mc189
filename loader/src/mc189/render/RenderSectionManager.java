@@ -217,8 +217,39 @@ public final class RenderSectionManager {
 
     /** Секция ровно с этими координатами или null. */
     public RenderSection get(int x, int y, int z) {
-        RenderSection s = ring[index(x, y, z)];
+        int i = slot(x, y, z);
+        RenderSection s = ring[i >= 0 ? i : index(x, y, z)];
         return s.x == x && s.y == y && s.z == z ? s : null;
+    }
+
+    /*
+     * Окно кольца вокруг камеры (обновляется в reposition): начало по осям и таблицы «смещение от начала → часть
+     * индекса кольца» — вместо трёх floorMod на каждый поиск соседа. Пока окно на месте, клетка по таблицам держит
+     * ровно эти координаты (place), так что обходу видимости сравнивать координаты в самой секции не нужно.
+     */
+    int winX, winY, winZ;
+    int[] lutX, lutY, lutZ;
+
+    /** Индекс кольца для координат внутри окна или −1 (снаружи окна / окна ещё нет). */
+    int slot(int x, int y, int z) {
+        int[] lx = lutX;
+        if (lx == null) return -1;
+        int dx = x - winX, dy = y - winY, dz = z - winZ;
+        if ((dx | dy | dz) < 0 || dx >= rx || dy >= ry || dz >= rz) return -1;
+        return lutZ[dz] + lutY[dy] + lx[dx];
+    }
+
+    void updateWindow(int bx, int by, int bz) {
+        int[] lx = new int[rx], ly = new int[ry], lz = new int[rz];
+        for (int d = 0; d < rx; d++) lx[d] = Math.floorMod(bx + d, rx);
+        for (int d = 0; d < ry; d++) ly[d] = Math.floorMod(by + d, ry) * rx;
+        for (int d = 0; d < rz; d++) lz[d] = Math.floorMod(bz + d, rz) * ry * rx;
+        winX = bx;
+        winY = by;
+        winZ = bz;
+        lutY = ly;
+        lutZ = lz;
+        lutX = lx;
     }
 
     // ---------------------------------------------------------------- кольцо
@@ -271,6 +302,7 @@ public final class RenderSectionManager {
         mapX = nx;
         mapY = ny;
         mapZ = nz;
+        updateWindow(bx, by, bz);
     }
 
     void place(int i, int[] nx, int[] ny, int[] nz) {
@@ -327,6 +359,7 @@ public final class RenderSectionManager {
             }
         }
         camSY -= k;
+        lutX = null; // окно неверно до reposition ниже
         mapY = null; // после сдвига окна клетки переставлены — следующая расстановка полная
         for (RenderSection s : ring) {
             if (!s.inWorld() && (s.built || s.hasGeometry())) reset(s);
@@ -386,7 +419,7 @@ public final class RenderSectionManager {
             dirtyN = 0;
             dirtySorted = true;
             beginLists();
-            culler.findVisible(collector, graph, frustum, eyeX, eyeY, eyeZ, 0, WORLD_SECTIONS, rd, useOcclusion, ++frame);
+            culler.findVisibleRing(collector, this, frustum, eyeX, eyeY, eyeZ, rd, useOcclusion, ++frame);
             backend.visibleChanged(visible);
         }
         backend.profiler(Backend.PROF_END_START, "rebuildNear");

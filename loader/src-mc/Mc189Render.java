@@ -95,7 +95,52 @@ public class Mc189Render implements Backend, mc189.loader.Render.Listener {
             if (c instanceof bic) return ((bic) c).b(x1, y1, z1, x2, y2, z2);
             return c.a(new aug(x1, y1, z1, x2, y2, z2));
         }
+
+        /** плоскости ClippingHelper игры и сдвиг Frustum — для проверки блоками секций (только ровно bic игры) */
+        public boolean planes(double[] out) {
+            bia c = camera;
+            if (c == null || c.getClass() != bic.class || F_BIC_HELPER == null) return false;
+            try {
+                Object h = F_BIC_HELPER.get(c);
+                if (h == null || (h.getClass() != bid.class && h.getClass() != bib.class)) return false; // bib — ClippingHelperImpl игры
+                float[][] f = ((bid) h).a;
+                for (int p = 0; p < 6; p++) {
+                    for (int k = 0; k < 4; k++) out[p * 4 + k] = f[p][k];
+                }
+                out[24] = F_BIC_X.getDouble(c);
+                out[25] = F_BIC_Y.getDouble(c);
+                out[26] = F_BIC_Z.getDouble(c);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
     };
+    /** поля bic (ClippingHelper и сдвиг камеры); null — не нашлись (тогда проверка по секции, как раньше) */
+    static final Field F_BIC_HELPER, F_BIC_X, F_BIC_Y, F_BIC_Z;
+
+    static {
+        Field h = null, x = null, y = null, z = null;
+        try {
+            h = bic.class.getDeclaredField("a");
+            x = bic.class.getDeclaredField("b");
+            y = bic.class.getDeclaredField("c");
+            z = bic.class.getDeclaredField("d");
+            if (h.getType() != bid.class || x.getType() != double.class || y.getType() != double.class || z.getType() != double.class) {
+                throw new NoSuchFieldException("bic");
+            }
+            h.setAccessible(true);
+            x.setAccessible(true);
+            y.setAccessible(true);
+            z.setAccessible(true);
+        } catch (Exception e) {
+            h = x = y = z = null;
+        }
+        F_BIC_HELPER = h;
+        F_BIC_X = x;
+        F_BIC_Y = y;
+        F_BIC_Z = z;
+    }
     /** камера последнего кадра: ноги (для сдвига секций) и глаз */
     double camX, camY, camZ, eyeX, eyeY, eyeZ;
 
