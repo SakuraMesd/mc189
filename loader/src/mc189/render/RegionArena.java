@@ -206,10 +206,11 @@ public final class RegionArena {
         return e;
     }
 
-    public void compactIfNeeded() {
+    /** @return true — куски переложены (firstVertex изменились) */
+    public boolean compactIfNeeded() {
         long ext = extent();
         long gaps = ext - used;
-        if (gaps * 2 <= ext || gaps <= 0) return;
+        if (gaps * 2 <= ext || gaps <= 0) return false;
         Collections.sort(slices, new Comparator<Slice>() {
             public int compare(Slice a, Slice b) { return a.offsetBytes < b.offsetBytes ? -1 : (a.offsetBytes > b.offsetBytes ? 1 : 0); }
         });
@@ -219,6 +220,7 @@ public final class RegionArena {
         vbo = nb;
         holes.clear();
         if (capacity > used) holes.add(new long[] {used, capacity - used});
+        return true;
     }
 
     public int vbo() { return vbo; }

@@ -43,6 +43,10 @@ public final class RenderSection {
 
     // обход видимости
     int visitFrame = -1, incoming;
+    /** ячейки в RenderRegion.Layer по слоям (−1 — нет куска) */
+    final int[] slot = {-1, -1, -1, -1};
+    /** кадр обхода, в котором секция видна, и её место в visible; метка списков отрисовки; кадр списка грязных */
+    int visFrame = -1, visIdx, listStamp = -1, dirtyListed = -1;
 
     /** Кусок буфера региона для слоя (null — нет). */
     public RegionArena.Slice slice(int layer) {

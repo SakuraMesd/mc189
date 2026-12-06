@@ -108,5 +108,13 @@ public final class FaceGroups {
         return (g & 1) == 1 ? c > planes[g] - eps : c < planes[g] + eps;
     }
 
+    /** То же, что visible, но плоскости — 6 чисел с base в общем массиве (RenderRegion.Layer). */
+    public static boolean visibleAt(int g, float[] planes, int base, double cx, double cy, double cz) {
+        if (g >= 6) return true;
+        final double eps = 1.0E-3;
+        double c = g < 2 ? cy : g < 4 ? cz : cx;
+        return (g & 1) == 1 ? c > planes[base + g] - eps : c < planes[base + g] + eps;
+    }
+
     private FaceGroups() {}
 }

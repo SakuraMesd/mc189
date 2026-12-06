@@ -12,8 +12,6 @@
  */
 package mc189.render;
 
-import java.util.ArrayList;
-
 /** Регион 8×4×8 секций: общие буферы вершин по слоям. Только главный поток (GL). */
 public final class RenderRegion {
     public static final int SX = 8, SY = 4, SZ = 8;
@@ -31,10 +29,58 @@ public final class RenderRegion {
     final boolean[] compact = new boolean[RenderSectionManager.LAYERS];
     boolean queued, dead;
 
-    // отрисовка: секции региона в текущем слое (порядок обхода видимости)
-    int stamp = -1;
+    // отрисовка
     double dist;
-    final ArrayList<RenderSection> batch = new ArrayList<RenderSection>();
+    /** плоские данные отрисовки по слоям (null — в слое ещё не было кусков) */
+    final Layer[] layers = new Layer[RenderSectionManager.LAYERS];
+
+    /**
+     * Данные отрисовки слоя региона без хождения по объектам секций (по мотивам ChunkRenderList Sodium): у каждой
+     * секции с куском в слое — своя ячейка (slot); список ячеек видимых секций в порядке обхода собирается при обходе.
+     */
+    static final class Layer {
+        /** начало и число вершин куска в арене; count 0 — ячейка свободна */
+        int[] first = new int[8], count = new int[8];
+        /** начала групп граней (FaceGroups, 8 на ячейку; groups[slot*8] &lt; 0 — без групп) и крайние плоскости (6) */
+        int[] groups = new int[8 * 8];
+        float[] planes = new float[8 * 6];
+        /** угол секции от угла региона (блоки): x, y, z */
+        int[] local = new int[8 * 3];
+        RenderSection[] sec = new RenderSection[8];
+        int used;
+        int[] free = new int[8];
+        int freeN;
+        // список ячеек видимых секций (порядок обхода)
+        int[] list = new int[16];
+        int listN, stamp = -1;
+
+        int alloc() {
+            if (freeN > 0) return free[--freeN];
+            if (used == first.length) {
+                int c = used * 2;
+                first = java.util.Arrays.copyOf(first, c);
+                count = java.util.Arrays.copyOf(count, c);
+                groups = java.util.Arrays.copyOf(groups, c * 8);
+                planes = java.util.Arrays.copyOf(planes, c * 6);
+                local = java.util.Arrays.copyOf(local, c * 3);
+                sec = java.util.Arrays.copyOf(sec, c);
+            }
+            return used++;
+        }
+
+        void release(int slot) {
+            count[slot] = 0;
+            first[slot] = 0;
+            sec[slot] = null;
+            if (freeN == free.length) free = java.util.Arrays.copyOf(free, freeN * 2);
+            free[freeN++] = slot;
+        }
+
+        void addToList(int slot) {
+            if (listN == list.length) list = java.util.Arrays.copyOf(list, listN * 2);
+            list[listN++] = slot;
+        }
+    }
 
     RenderRegion(int x, int y, int z) {
         this.x = x;
