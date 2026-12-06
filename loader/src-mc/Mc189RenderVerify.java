@@ -292,11 +292,14 @@ public final class Mc189RenderVerify {
     static float roll;
     static double pdx, pdy, pdz, far = 256;
 
+    /** размер кадра для camera() (замер Mc189RenderBench рисует в свой Pbuffer побольше) */
+    static int vw = W, vh = H;
+
     static void camera() {
-        GL11.glViewport(0, 0, W, H);
+        GL11.glViewport(0, 0, vw, vh);
         GL11.glMatrixMode(GL11.GL_PROJECTION);
         GL11.glLoadIdentity();
-        double near = 0.05, top = near * Math.tan(Math.toRadians(70) / 2), right = top * W / H;
+        double near = 0.05, top = near * Math.tan(Math.toRadians(70) / 2), right = top * vw / vh;
         GL11.glFrustum(-right, right, -top, top, near, far);
         GL11.glMatrixMode(GL11.GL_MODELVIEW);
         GL11.glLoadIdentity();
@@ -747,6 +750,8 @@ public final class Mc189RenderVerify {
             // 7. астероиды (как в космосе): большие глыбы на 60/150/230 блоков, отрицательные и огромные координаты,
             //    вид от первого/третьего лица и пилота (крен), много пересборок (рост/уплотнение арен), пересортировка
             fail += rocks(atlas);
+            // замер скорости (только с -Dmc189.bench=1): свой конвейер против игры на больших сценах
+            if (Mc189RenderBench.requested()) fail += Mc189RenderBench.run(pb, atlas, res);
             p("готово за " + (System.currentTimeMillis() - t0) + " мс");
         } catch (Throwable t) {
             fail++;

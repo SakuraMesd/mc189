@@ -112,6 +112,9 @@ public final class Main {
             if (av.contains("--verify")) {
                 List<String> v = new ArrayList<String>(cmd);
                 v.set(0, Install.findJava(in.java.getParentFile().getParentFile(), false).getPath());
+                // доп. параметры JVM игры для проверки (например -Dmc189.bench=1): MC189_JVM_EXTRA="-Da=1 -Db=2"
+                String extra = System.getenv("MC189_JVM_EXTRA");
+                if (extra != null && !extra.trim().isEmpty()) v.addAll(1, java.util.Arrays.asList(extra.trim().split("\\s+")));
                 v.add("--mc189-verify");
                 Process pr = new ProcessBuilder(v).directory(paths.game()).inheritIO().start();
                 System.exit(pr.waitFor());

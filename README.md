@@ -404,3 +404,8 @@
   сам; режим отрисовки — в отчёте F6. Дальше этапы R1–R6 (свои чанки, регионы, шейдеры) — в ветке `pc/renderer`.
 - Исправлено: свет космоса (затенение граней от солнца, лампы) теперь и без OptiFine — `Light.addQuadBlock` вшит в
   ванильные `bgf` renderModel*Quads.
+- Замер скорости без окна (R2 против RenderGlobal игры): `MC189_JVM_EXTRA="-Dmc189.bench=1" java -jar dist/MC189-Launcher.jar
+  --prepare-only --verify --no-optifine` — строки `VERIFY: рендерер R2 bench: …` (сцены суша/астероиды, RD 16/32/64,
+  медиана/p99 CPU по частям, с GPU, вызовы, выделение памяти). `MC189_JVM_EXTRA` — доп. параметры JVM игры при `--verify`
+  (через пробел). Настройки замера (`mc189.bench.rd`, `.scenes`, `.pipes`, `.frames`, `.size`) — в `loader/src-mc/Mc189RenderBench.java`,
+  итоги — `docs/RENDERER-R2.md` «Замер».
