@@ -659,8 +659,25 @@ public final class Install {
         // сразу на наш сервер
         a.add("--server"); a.add(host);
         a.add("--port"); a.add(port);
+        // в окне, не на весь экран: полноэкранный режим LWJGL 2 на Windows 10/11 часто даёт чёрный экран
+        a.add("--width"); a.add("1280");
+        a.add("--height"); a.add("720");
+        windowed(paths.game());
         if (in.optifine != null) { a.add("--tweakClass"); a.add("optifine.OptiFineTweaker"); }
         return a;
+    }
+
+    /** options.txt: fullscreen:false перед каждым запуском (F11 в игре по-прежнему работает). */
+    static void windowed(File game) {
+        File f = new File(game, "options.txt");
+        if (!f.isFile()) return;
+        try {
+            String t = new String(java.nio.file.Files.readAllBytes(f.toPath()), "UTF-8");
+            String n = t.replaceAll("(?m)^fullscreen:true", "fullscreen:false");
+            if (!n.equals(t)) java.nio.file.Files.write(f.toPath(), n.getBytes("UTF-8"));
+        } catch (Exception e) {
+            System.err.println("options.txt: " + e);
+        }
     }
 
     private Install() {}

@@ -685,8 +685,24 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     }
     // сразу на наш сервер
     c.arg("--server").arg(host).arg("--port").arg(port);
+    // в окне, не на весь экран: полноэкранный режим LWJGL 2 на Windows 10/11 часто даёт чёрный экран
+    c.arg("--width").arg("1280").arg("--height").arg("720");
+    windowed(&paths.game());
     if inst.optifine.is_some() {
         c.arg("--tweakClass").arg("optifine.OptiFineTweaker");
     }
     c
+}
+
+/// options.txt: fullscreen:false перед каждым запуском (F11 в игре по-прежнему работает).
+fn windowed(game: &std::path::Path) {
+    let f = game.join("options.txt");
+    let Ok(t) = std::fs::read_to_string(&f) else { return };
+    let n: Vec<&str> = t.lines().map(|l| if l == "fullscreen:true" { "fullscreen:false" } else { l }).collect();
+    let n = n.join("
+") + "
+";
+    if n.trim_end() != t.trim_end() {
+        let _ = std::fs::write(&f, n);
+    }
 }
