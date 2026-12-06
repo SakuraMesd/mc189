@@ -51,11 +51,12 @@ public class HookTransformer implements IClassTransformer {
         boolean renderItem = "bjh".equals(transformedName);
         boolean font = "avn".equals(transformedName);
         boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
+        boolean gunCls = GUN_CLASSES.contains(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -75,6 +76,7 @@ public class HookTransformer implements IClassTransformer {
             if (resizable) changed |= patchResizable(cn);
             if (tabs) changed |= patchTabs(cn);
             if (creative) changed |= patchCreative(cn);
+            if (gunCls) changed |= patchGuns(cn); // после кораблей: свои вставки — в самое начало методов
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -506,6 +508,150 @@ public class HookTransformer implements IClassTransformer {
                     l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Creative", "drawPage", "(Layu;)V", false));
                     m.instructions.insert(in, l);
                     injectedCreative.put("drawPage", true);
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    // ---------- оружие TACZ (loader/src-mc/Mc189Gun.java, docs/TACZ-CLIENT.md) ----------
+
+    static final java.util.Set<String> GUN_CLASSES = new java.util.HashSet<String>(java.util.Arrays.asList(
+            "bfn", "bfk", "pk", "ave", "bew", "bfr", "bbj", "bky", "avo", "avh"));
+    /** вставки оружия (имя → да); ждём все из GUN_HOOKS */
+    public static final Map<String, Boolean> injectedGun = new ConcurrentHashMap<String, Boolean>();
+    public static final String[] GUN_HOOKS = {"fp", "fov", "camera", "frame", "sens", "left", "right", "block", "tick", "world",
+            "pose", "held3p", "cross", "hud", "keys"};
+
+    private static final String G = "Mc189Gun";
+
+    /** «if (Mc189Gun.hook(args)) return [false];» в начало метода */
+    private static void gunGuard(MethodNode m, String hook, String desc, InsnList args, Object[] locals, int ret) {
+        LabelNode go = new LabelNode();
+        InsnList l = new InsnList();
+        l.add(args);
+        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, hook, desc, false));
+        l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+        if (ret == Opcodes.IRETURN) l.add(new InsnNode(Opcodes.ICONST_0));
+        l.add(new InsnNode(ret));
+        l.add(go);
+        l.add(new FrameNode(Opcodes.F_NEW, locals.length, locals, 0, new Object[0]));
+        m.instructions.insert(l);
+    }
+
+    private static void beforeReturns(MethodNode m, int op, InsnList proto) {
+        for (AbstractInsnNode in : m.instructions.toArray()) {
+            if (in.getOpcode() != op) continue;
+            InsnList l = new InsnList();
+            for (AbstractInsnNode x : proto.toArray()) l.add(x.clone(null));
+            m.instructions.insertBefore(in, l);
+        }
+    }
+
+    private boolean patchGuns(ClassNode cn) {
+        boolean changed = false;
+        String c = cn.name;
+        for (MethodNode m : cn.methods) {
+            boolean st = (m.access & Opcodes.ACC_STATIC) != 0;
+            String k = m.name + m.desc;
+            if (c.equals("bfn") && !st && k.equals("a(F)V")) { // renderItemInFirstPerson
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                gunGuard(m, "firstPerson", "(F)Z", a, new Object[] {c, Opcodes.FLOAT}, Opcodes.RETURN);
+                injectedGun.put("fp", true);
+                changed = true;
+            } else if (c.equals("bfk") && !st && k.equals("a(FZ)F")) { // getFOVModifier: перед return fov(v, useSetting)
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ILOAD, 2));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "fov", "(FZ)F", false));
+                beforeReturns(m, Opcodes.FRETURN, l);
+                injectedGun.put("fov", true);
+                changed = true;
+            } else if (c.equals("bfk") && !st && k.equals("f(F)V")) { // orientCamera
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "camera", "(F)V", false));
+                m.instructions.insert(l);
+                injectedGun.put("camera", true);
+                changed = true;
+            } else if (c.equals("bfk") && !st && k.equals("a(FJ)V")) { // updateCameraAndRender
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "frame", "(F)V", false));
+                m.instructions.insert(l);
+                injectedGun.put("frame", true);
+                changed = true;
+            } else if (c.equals("pk") && !st && k.equals("c(FF)V")) { // setAngles: dx = sens(this, dx) ...
+                InsnList l = new InsnList();
+                for (int v = 1; v <= 2; v++) {
+                    l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                    l.add(new VarInsnNode(Opcodes.FLOAD, v));
+                    l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "sens", "(Lpk;F)F", false));
+                    l.add(new VarInsnNode(Opcodes.FSTORE, v));
+                }
+                m.instructions.insert(l);
+                injectedGun.put("sens", true);
+                changed = true;
+            } else if (c.equals("ave") && !st && (k.equals("aw()V") || k.equals("ax()V"))) { // clickMouse / rightClickMouse
+                boolean left = m.name.equals("aw");
+                gunGuard(m, left ? "leftClick" : "rightClick", "()Z", new InsnList(), new Object[] {c}, Opcodes.RETURN);
+                injectedGun.put(left ? "left" : "right", true);
+                changed = true;
+            } else if (c.equals("ave") && !st && k.equals("b(Z)V")) { // sendClickBlockToController
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ILOAD, 1));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "blockClick", "(Z)Z", false));
+                l.add(new VarInsnNode(Opcodes.ISTORE, 1));
+                m.instructions.insert(l);
+                injectedGun.put("block", true);
+                changed = true;
+            } else if (c.equals("bew") && !st && k.equals("t_()V")) { // EntityPlayerSP.onUpdate
+                m.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "tick", "()V", false));
+                injectedGun.put("tick", true);
+                changed = true;
+            } else if (c.equals("bfr") && !st && k.equals("a(Lpk;Lbia;F)V")) { // renderEntities: в конце — трассеры
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.FLOAD, 3));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "world", "(F)V", false));
+                beforeReturns(m, Opcodes.RETURN, l);
+                injectedGun.put("world", true);
+                changed = true;
+            } else if (c.equals("bbj") && !st && k.equals("a(FFFFFFLpk;)V")) { // ModelBiped.setRotationAngles
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new VarInsnNode(Opcodes.ALOAD, 7));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "pose", "(Lbbj;Lpk;)V", false));
+                beforeReturns(m, Opcodes.RETURN, l);
+                injectedGun.put("pose", true);
+                changed = true;
+            } else if (c.equals("bky") && !st && k.equals("a(Lpr;FFFFFFF)V")) { // LayerHeldItem.doRenderLayer
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                a.add(new FieldInsnNode(Opcodes.GETFIELD, "bky", "a", "Lbjl;"));
+                a.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                Object F = Opcodes.FLOAT;
+                gunGuard(m, "held3p", "(Lbjl;Lpr;)Z", a, new Object[] {c, "pr", F, F, F, F, F, F, F}, Opcodes.RETURN);
+                injectedGun.put("held3p", true);
+                changed = true;
+            } else if (c.equals("avo") && !st && k.equals("b()Z")) { // showCrosshair
+                gunGuard(m, "crosshair", "()Z", new InsnList(), new Object[] {c}, Opcodes.IRETURN);
+                injectedGun.put("cross", true);
+                changed = true;
+            } else if (c.equals("avo") && !st && k.equals("a(F)V")) { // renderGameOverlay: в конце HUD
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, G, "hud", "(F)V", false));
+                beforeReturns(m, Opcodes.RETURN, l);
+                injectedGun.put("hud", true);
+                changed = true;
+            } else if (c.equals("avh") && m.name.equals("<init>")) { // keyBindings = Mc189Gun.keys(массив)
+                for (AbstractInsnNode in : m.instructions.toArray()) {
+                    if (in.getOpcode() != Opcodes.PUTFIELD) continue;
+                    FieldInsnNode f = (FieldInsnNode) in;
+                    if (!f.owner.equals("avh") || !f.name.equals("ax") || !f.desc.equals("[Lavb;")) continue;
+                    m.instructions.insertBefore(in, new MethodInsnNode(Opcodes.INVOKESTATIC, G, "keys", "([Lavb;)[Lavb;", false));
+                    injectedGun.put("keys", true);
                     changed = true;
                 }
             }

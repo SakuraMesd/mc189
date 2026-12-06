@@ -1,0 +1,234 @@
+package mc189.loader;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.util.Map;
+
+/**
+ * Проверка оружия TACZ без окна (docs/TACZ-CLIENT.md): вставки в игру, домен ресурсов tacz189 (пак из jar загрузчика,
+ * sounds.json и все звуки и текстуры по нему), geo/анимации, разбор поддельных MC189|GunFx; без OptiFine — картинки
+ * настоящей отрисовкой: game/gun-fp-test.png (1-е лицо: покой с трассером, прицел, перезарядка, выстрел) и
+ * game/gun-3p-test.png (игрок с автоматом сбоку и спереди).
+ */
+final class VerifyGun {
+    static Boolean shotOk;
+
+    static void p(String s) {
+        System.out.println("VERIFY: оружие: " + s);
+    }
+
+    static Class<?> t(ClassLoader lcl) throws Exception {
+        return Class.forName("Mc189GunTest", true, lcl);
+    }
+
+    /** Без GL: после начальной загрузки игры. */
+    static int run(ClassLoader lcl) {
+        int fail = 0;
+        StringBuilder miss = new StringBuilder();
+        for (String h : HookTransformer.GUN_HOOKS) if (!Boolean.TRUE.equals(HookTransformer.injectedGun.get(h))) miss.append(" ").append(h);
+        p("вставки " + (HookTransformer.GUN_HOOKS.length - (miss.length() == 0 ? 0 : miss.toString().trim().split(" ").length)) + "/"
+                + HookTransformer.GUN_HOOKS.length + (miss.length() == 0 ? " (1-е лицо, FOV, камера, кадр, мышь, ЛКМ, ПКМ, блок, тик, трассеры, "
+                + "поза рук, модель в руке 3-го лица, прицел, HUD, клавиши)" : " НЕТ:" + miss));
+        if (miss.length() > 0) fail++;
+        try {
+            Class<?> t = t(lcl);
+            p((String) t.getMethod("keys").invoke(null));
+            Object pack = t.getMethod("pack").invoke(null);
+            Method has = t.getMethod("has", Object.class, String.class), open = t.getMethod("open", Object.class, String.class);
+            // sounds.json домена и все звуки по нему
+            java.io.InputStream in = (java.io.InputStream) open.invoke(null, pack, "sounds.json");
+            JsonObject snd = new JsonParser().parse(new java.io.InputStreamReader(in, "UTF-8")).getAsJsonObject();
+            in.close();
+            int ev = 0, files = 0, missing = 0;
+            StringBuilder ms = new StringBuilder();
+            for (Map.Entry<String, JsonElement> e : snd.entrySet()) {
+                ev++;
+                for (JsonElement s : e.getValue().getAsJsonObject().getAsJsonArray("sounds")) {
+                    String name = s.isJsonObject() ? s.getAsJsonObject().get("name").getAsString() : s.getAsString();
+                    String path = "sounds/" + name.substring(name.indexOf(':') + 1) + ".ogg";
+                    files++;
+                    if (!(Boolean) has.invoke(null, pack, path)) {
+                        missing++;
+                        ms.append(" ").append(path);
+                    }
+                }
+            }
+            String[] need = {"ak47.shoot", "ak47.shoot_3p", "ak47.reload_tactical", "ak47.reload_empty", "ak47.draw", "ak47.dry", "hit", "headshot", "kill"};
+            StringBuilder nm = new StringBuilder();
+            for (String n : need) if (!snd.has(n)) nm.append(" ").append(n);
+            p("домен tacz189 (Mc189TaczPack): sounds.json — событий " + ev + ", звуков " + files + ", нет файлов " + missing + ms
+                    + (nm.length() > 0 ? ", НЕТ событий:" + nm : ", нужные события на месте"));
+            if (missing > 0 || nm.length() > 0) fail++;
+            String[] tex = {"textures/gun/ak47.png", "textures/hud/ak47.png", "textures/gun/slot/ak47.png", "textures/crosshair/normal/cross_1.png",
+                    "textures/crosshair/hit/hit_marker.png", "geo/ak47_geo.json", "animations/ak47.animation.json", "animations/rifle_default.animation.json"};
+            StringBuilder tm = new StringBuilder();
+            for (String s : tex) if (!(Boolean) has.invoke(null, pack, s)) tm.append(" ").append(s);
+            boolean bad = (Boolean) has.invoke(null, pack, "../minecraft/textures/entity/steve.png");
+            p("текстуры и модель в паке: " + (tm.length() == 0 ? tex.length + "/" + tex.length : "НЕТ" + tm) + (bad ? ", «..» НЕ ОТСЕЧЕНО" : ""));
+            if (tm.length() > 0 || bad) fail++;
+            // модель и анимации
+            boolean ok = Guns.load();
+            GunModel m = Guns.model;
+            String[] bones = {"root", "idle_view", "iron_view", "lefthand_pos", "righthand_pos", "muzzle_pos", "muzzle_flash", "thirdperson_hand", "camera", "magazine"};
+            StringBuilder bm = new StringBuilder();
+            if (m != null) for (String b : bones) if (!m.byName.containsKey(b)) bm.append(" ").append(b);
+            String[] an = {"static_idle", "idle", "shoot", "reload_tactical", "reload_empty", "draw", "run", "walk_forward"};
+            StringBuilder am = new StringBuilder();
+            for (String a : an) if (!Guns.anims.containsKey(a)) am.append(" ").append(a);
+            p("geo АК: " + (m == null ? "НЕ ЗАГРУЖЕН " + Guns.loadError : "костей " + Guns.geo.bones.size() + ", граней " + m.quads
+                    + ", текстура " + Guns.geo.texW + "×" + Guns.geo.texH + (bm.length() == 0 ? ", кости видов/рук/дула на месте" : ", НЕТ костей:" + bm))
+                    + "; анимаций " + Guns.anims.size() + (am.length() == 0 ? " (static_idle, idle, shoot, reload_*, draw, run, walk)" : ", НЕТ:" + am));
+            if (!ok || bm.length() > 0 || am.length() > 0) fail++;
+            if (m != null) { // камера в точке idle_view: обратная матрица переводит точку кости в начало
+                double[] inv = GunModel.mul(GunModel.mul(GunModel.trans(0, 1.5, 0), m.viewInverse("idle_view")), GunModel.trans(0, -1.5, 0));
+                double[] fw = m.forward("idle_view", null);
+                double[] pt = GunModel.apply(GunModel.mul(GunModel.mul(GunModel.trans(0, 1.5, 0), GunModel.rot(2, 180)), inv), fw[12], fw[13], fw[14]);
+                double e = Math.abs(pt[0]) + Math.abs(pt[1]) + Math.abs(pt[2]);
+                p("вид idle_view: точка кости → камера, погрешность " + String.format(java.util.Locale.ROOT, "%.1e", e));
+                if (e > 1e-4) fail++;
+            }
+            fail += packets();
+        } catch (Throwable e) {
+            Throwable c = e;
+            while (c.getCause() != null) c = c.getCause();
+            p("ОШИБКА " + c);
+            c.printStackTrace(System.out);
+            fail++;
+        }
+        return fail;
+    }
+
+    /** Поддельные MC189|GunFx (как пишет modules/tacz189) → состояние. */
+    static int packets() {
+        int fail = 0;
+        Guns.reset();
+        Guns.noSend = true;
+        Guns.myEid = 77;
+        Guns.onFx(ByteBuffer.allocate(6).put((byte) 1).putInt(77).put((byte) 0).array());
+        Guns.onFx(ByteBuffer.allocate(6).put((byte) 1).putInt(12).put((byte) 0).array());
+        boolean shot = Guns.shotNs != 0 && Guns.shots.containsKey(12) && !Guns.shots.containsKey(77);
+        Guns.onFx(bullet(12, 501, 0, 64, 0, 25, 64, 0, 0));
+        Guns.onFx(bullet(12, 501, 25, 64, 0, 50, 63.9, 0, 1 | 4));
+        Guns.Bullet b = Guns.bullets.get(501);
+        boolean bul = b != null && b.pts.size() == 3 && b.ended && (b.flags & 4) != 0 && Math.abs(b.pts.get(2)[0] - 50) < 1e-9 && Math.abs(b.pts.get(1)[1] - 64) < 1e-9;
+        Guns.onFx(ByteBuffer.allocate(8).put((byte) 3).put((byte) 1).put((byte) 2).putInt(2600).put((byte) 1).array());
+        boolean st = Guns.mode == 1 && Guns.reload == 2 && Guns.reloadTotalMs == 2600 && Guns.aimServer && Guns.reloadProgress() >= 0;
+        Guns.onFx(new byte[] {4, 1, 0});
+        boolean hit = Guns.hitNs != 0 && Guns.hitHead && !Guns.hitKill && "headshot".equals(Guns.pendingSound);
+        Guns.onFx(new byte[] {5});
+        boolean dry = Guns.dryNs != 0;
+        Guns.onFx(new byte[] {9});
+        p("поддельные GunFx: SHOT свой/чужой " + shot + ", BULLET 2 отрезка (конец, в блок) " + bul + ", STATE semi/пустая 2600 мс/прицел " + st
+                + ", HIT в голову " + hit + ", DRY " + dry + ", неизвестный тип отброшен " + (Guns.nBad == 1)
+                + (shot && bul && st && hit && dry ? " — верно" : " — НЕВЕРНО"));
+        if (!shot || !bul || !st || !hit || !dry) fail++;
+        Guns.send(Guns.RELOAD);
+        p("отправка MC189|Gun: последнее действие " + Guns.lastSent + " (2 — перезарядка)");
+        if (Guns.lastSent != 2) fail++;
+        Guns.reset();
+        Guns.pendingSound = null;
+        return fail;
+    }
+
+    static byte[] bullet(int eid, int id, double x0, double y0, double z0, double x1, double y1, double z1, int fl) {
+        return ByteBuffer.allocate(58).put((byte) 2).putInt(eid).putInt(id).putDouble(x0).putDouble(y0).putDouble(z0)
+                .putDouble(x1).putDouble(y1).putDouble(z1).put((byte) fl).array();
+    }
+
+    /** Картинки (без OptiFine): контекст общий с картинкой предметов (атлас, шрифт, TextureManager). */
+    static Boolean shot(ClassLoader lcl, Object pbuffer, Object[] r, Object fr, Object res) {
+        if (r == null || r.length < 3 || fr == null) return null;
+        try {
+            Class<?> t = t(lcl);
+            p("менеджер ресурсов игры: " + t.getMethod("viaManager", Object.class, String.class).invoke(null, res, "sounds.json"));
+            final int W = 640, H = 360, N = 4;
+            new org.lwjgl.opengl.Pbuffer(W * 2, H * 2, new org.lwjgl.opengl.PixelFormat(8, 24, 0), (org.lwjgl.opengl.Drawable) pbuffer).makeCurrent();
+            // трассер чужой пули мимо камеры: отрезок за тик, голова — на середине
+            Guns.reset();
+            Guns.myEid = 1;
+            Guns.onFx(bullet(5, 900, 0.7, -0.35, -1.5, 2.2, 0.1, -16, 0));
+            long t0 = Guns.bullets.get(900).at.get(1);
+            t.getField("tracerAt").setLong(null, t0 + 50_000_000L - 15_000_000L);
+            Method fp = t.getMethod("fp", Object.class, Object.class, int.class, int.class, int.class, int.class);
+            File out1 = new File(net.minecraft.launchwrapper.Launch.minecraftHome, "gun-fp-test.png");
+            int[] modelPx = new int[N];
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(W * 2, H * 2, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            for (int i = 0; i < N; i++) {
+                fp.invoke(null, r[2], fr, 0, W, H, i);
+                read(img, W, H, (i % 2) * W, (i / 2) * H);
+                modelPx[i] = notBg(img, (i % 2) * W, (i / 2) * H, W, H);
+            }
+            double[] eye = (double[]) t.getField("lastEye").get(null);
+            javax.imageio.ImageIO.write(img, "png", out1);
+            int tr = Class.forName("Mc189Gun", true, lcl).getField("nTracers").getInt(null);
+            boolean fpOk = modelPx[0] > W * H / 50 && modelPx[1] > W * H / 50 && eye != null && tr > 0;
+            p("1-е лицо → " + out1 + ": точек не фона (покой/прицел/перезарядка/выстрел) " + java.util.Arrays.toString(modelPx)
+                    + ", дуло в пространстве глаза " + (eye == null ? "НЕТ" : String.format(java.util.Locale.ROOT, "(%.2f, %.2f, %.2f)", eye[0], eye[1], eye[2]))
+                    + ", трассеров " + tr + (fpOk ? " — нарисовано" : " — НЕВЕРНО"));
+            // отладка: сборка 1-го лица сбоку и сверху (покой и перезарядка) — game/gun-rig-test.png
+            Method rig = t.getMethod("rig", Object.class, int.class, int.class, float.class, int.class);
+            java.awt.image.BufferedImage img3 = new java.awt.image.BufferedImage(W * 2, H * 2, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            float[] ry = {90, 90, 30, 160};
+            int[] rs = {0, 2, 0, 0};
+            for (int i = 0; i < 4; i++) {
+                rig.invoke(null, r[2], W, H, ry[i], rs[i]);
+                read(img3, W, H, (i % 2) * W, (i / 2) * H);
+            }
+            javax.imageio.ImageIO.write(img3, "png", new File(net.minecraft.launchwrapper.Launch.minecraftHome, "gun-rig-test.png"));
+            Guns.reset();
+            // 3-е лицо
+            Method tp = t.getMethod("tp", Object.class, int.class, int.class, int.class, float.class, boolean.class);
+            java.awt.image.BufferedImage img2 = new java.awt.image.BufferedImage(W * 2, H, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            int[] px = new int[2];
+            float[] yaws = {-90, 35};
+            for (int i = 0; i < 2; i++) {
+                tp.invoke(null, r[2], 0, W, H, yaws[i], i == 1);
+                read(img2, W, H, i * W, 0);
+                px[i] = notBg(img2, i * W, 0, W, H);
+            }
+            File out2 = new File(net.minecraft.launchwrapper.Launch.minecraftHome, "gun-3p-test.png");
+            javax.imageio.ImageIO.write(img2, "png", out2);
+            boolean tpOk = px[0] > 2000 && px[1] > 2000;
+            p("3-е лицо → " + out2 + ": точек не фона (сбоку/спереди) " + px[0] + "/" + px[1] + (tpOk ? " — нарисовано" : " — НЕВЕРНО"));
+            return fpOk && tpOk;
+        } catch (Throwable e) {
+            Throwable c = e;
+            while (c.getCause() != null) c = c.getCause();
+            p("картинки не сделать: " + c);
+            c.printStackTrace(System.out);
+            return Boolean.FALSE;
+        }
+    }
+
+    static void read(java.awt.image.BufferedImage img, int W, int H, int ox, int oy) {
+        java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+        org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int o = ((H - 1 - y) * W + x) * 4;
+                img.setRGB(ox + x, oy + y, (buf.get(o) & 255) << 16 | (buf.get(o + 1) & 255) << 8 | (buf.get(o + 2) & 255));
+            }
+    }
+
+    /** точек не цвета неба/земли */
+    static int notBg(java.awt.image.BufferedImage img, int ox, int oy, int W, int H) {
+        int n = 0;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int c = img.getRGB(ox + x, oy + y);
+                int r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+                boolean sky = Math.abs(r - 140) < 6 && Math.abs(g - 184) < 6 && Math.abs(b - 242) < 6;
+                boolean ground = Math.abs(r - 92) < 6 && Math.abs(g - 140) < 6 && Math.abs(b - 66) < 6;
+                if (!sky && !ground) n++;
+            }
+        return n;
+    }
+
+    private VerifyGun() {}
+}

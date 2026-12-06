@@ -10,9 +10,10 @@ LWJGL=$LIB/lwjgl-2.9.4-nightly-20150209.jar
 MCJAR=$LIB/minecraft-1.8.9.jar; GUAVA=$LIB/guava-17.0.jar
 [ -f "$MCJAR" ] || curl -sSfo "$MCJAR" https://launcher.mojang.com/v1/objects/3870888a6c3d349d3771a3e9d16c9bf5e076b908/client.jar
 [ -f "$GUAVA" ] || curl -sSfo "$GUAVA" https://libraries.minecraft.net/com/google/guava/guava/17.0/guava-17.0.jar
-javac -nowarn -encoding UTF-8 --release 8 -cp "$MCJAR:$GUAVA" -d "$OUT/classes" loader/src-mc/*.java
 CP="$LIB/asm-9.8.jar:$LIB/asm-tree-9.8.jar:$LIB/gson-2.2.4.jar:$LIB/log4j-api-2.0-beta9.jar:$LWJGL"
 javac -nowarn -encoding UTF-8 --release 8 -cp "$CP" -d "$OUT/classes" $(find loader/src -name '*.java')
+# src-mc — после загрузчика: видят mc189.loader.* (оружие)
+javac -nowarn -encoding UTF-8 --release 8 -cp "$MCJAR:$GUAVA:$OUT/classes:$LWJGL:$LIB/gson-2.2.4.jar" -d "$OUT/classes" loader/src-mc/*.java
 cp -R loader/res/. "$OUT/classes/"
 jar --create --file launcher/assets/mc189-loader.jar -C "$OUT/classes" .
 javac -nowarn -encoding UTF-8 --release 8 -cp "launcher/assets/mc189-loader.jar:$LWJGL" -d "$OUT/example" $(find mods/example/src -name '*.java')

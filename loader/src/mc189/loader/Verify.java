@@ -111,6 +111,7 @@ final class Verify {
                 fail++;
                 System.out.println("VERIFY: свет блоков — таблица не строится: " + t);
             }
+            fail += VerifyGun.run(lcl); // оружие TACZ: вставки, домен tacz189, модель, GunFx
             fail += VerifyItems.run(lcl); // свои предметы: пакет, кэш, подсказка, скорость копания (до выпечки моделей)
             fail += bakeModels(lcl, byId, fromMeta, props, pname, vname);
         } catch (Throwable t) {
@@ -130,7 +131,7 @@ final class Verify {
         patched.add("nt");
         patched.add("bcy");
         patched.add("anm");
-        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk", "wm", "yz", "ayu"));
+        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk", "wm", "yz", "ayu", "bfn", "bky", "bbj", "avh"));
         int verr = 0;
         for (String c : patched) {
             try {
@@ -181,6 +182,7 @@ final class Verify {
         if (VerifyUi.shotOk == Boolean.FALSE) fail++;
         if (VerifyItems.shotOk == Boolean.FALSE) fail++;
         if (VerifyCreative.shotOk == Boolean.FALSE) fail++;
+        if (VerifyGun.shotOk == Boolean.FALSE) fail++;
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
@@ -227,6 +229,7 @@ final class Verify {
             Object res = rm.getConstructor(ms).newInstance(ms.getConstructor().newInstance());
             rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, pack.getConstructor(java.util.Map.class).newInstance(new java.util.HashMap<String, java.io.File>()));
             rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, Items.pack()); // свои предметы (VerifyItems)
+            rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, Guns.pack()); // домен tacz189 (VerifyGun)
             Object tex = tm.getConstructor(String.class).newInstance("textures");
             Object man = mm.getConstructor(tm).newInstance(tex);
             Object shapes = mm.getMethod("c").invoke(man);
@@ -284,6 +287,7 @@ final class Verify {
             VerifyUi.shotOk = VerifyUi.shots(lcl, res);
             VerifyItems.shotOk = VerifyItems.shot(lcl, res);
             VerifyCreative.shotOk = VerifyCreative.shot(lcl, VerifyItems.pbuffer, VerifyItems.renderer, VerifyItems.font);
+            VerifyGun.shotOk = VerifyGun.shot(lcl, VerifyItems.pbuffer, VerifyItems.renderer, VerifyItems.font, res);
             return (ok == all ? 0 : 1) + itemFail;
         } catch (Throwable t) {
             Throwable c = t;

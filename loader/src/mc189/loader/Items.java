@@ -127,6 +127,7 @@ public final class Items {
             List<Object> packs = (List<Object>) f.get(mc);
             Object p = pack();
             if (packs != null && !packs.contains(p)) packs.add(p);
+            Guns.addPack(packs); // домен tacz189 (ассеты оружия из jar загрузчика)
         } catch (Throwable t) {
             lastError = String.valueOf(t);
             System.err.println("[items] пак предметов не подключён: " + t);
