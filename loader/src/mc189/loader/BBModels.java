@@ -131,6 +131,50 @@ public final class BBModels {
 
     static boolean near(float x, float y) { return Math.abs(x - y) <= EPS; }
 
+    /**
+     * -Dmc189.bb.lod=1: дальняя упрощённая сетка (только рендерер R2). bbmodel_to_blocks.py делит грани модели на главные
+     * кубы и «мелочь» ("lod_detail" — номера граней мелочи) и добавляет "lod_far" — грани главных кубов, закрытые только
+     * мелочью. Здесь на каждый поворот — три модели {главное, мелочь, только вдали} (Mc189Model.setLod); Mc189Mesher кладёт
+     * их в секцию раздельно, а R2 вблизи рисует главное+мелочь (то же, что полная модель), вдали — главное+«только вдали».
+     * Реестр игры (ваниль/OptiFine, предмет) — прежняя полная модель. По умолчанию выкл.
+     */
+    public static final boolean LOD = "1".equals(System.getProperty("mc189.bb.lod"));
+
+    /** Для -Dmc189.bb.lod=1: [поворот][главное, мелочь, только вдали] — Mc189BakedModel; null — у модели нет данных. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static Object[][] lodModels(JsonObject m, JsonArray quads, boolean[] skip, Object[] sprites, Method u, Method v, Constructor<?> kQuad,
+                                Object[] faces, Constructor<?> kModel, Object transforms) throws Exception {
+        if (!m.has("lod_detail") || !m.has("lod_far")) return null;
+        int n = quads.size();
+        boolean[] notMain = new boolean[n], notDetail = new boolean[n];
+        for (int i = 0; i < n; i++) notMain[i] = notDetail[i] = skip != null && skip[i];
+        boolean[] detail = new boolean[n];
+        for (com.google.gson.JsonElement e : m.getAsJsonArray("lod_detail")) {
+            int i = e.getAsInt();
+            if (i >= 0 && i < n) detail[i] = true;
+        }
+        for (int i = 0; i < n; i++) {
+            if (detail[i]) notMain[i] = true;
+            else notDetail[i] = true;
+        }
+        JsonArray far = m.getAsJsonArray("lod_far");
+        Object[][] out = new Object[4][3];
+        int keepTiny = tinyDropped; // счётчик -Dmc189.bb.tiny=1 — только по полной модели
+        for (int r = 0; r < 4; r++) {
+            List<Object>[] parts = new List[] {
+                    build(quads, notMain, sprites, r, null, u, v, kQuad, faces),
+                    build(quads, notDetail, sprites, r, null, u, v, kQuad, faces),
+                    build(far, null, sprites, r, null, u, v, kQuad, faces)};
+            for (int k = 0; k < 3; k++) {
+                List<?>[] sides = new List<?>[6];
+                split(parts[k], sides, faces);
+                out[r][k] = kModel.newInstance(parts[k], sides, sprites[0], transforms);
+            }
+        }
+        tinyDropped = keepTiny;
+        return out;
+    }
+
     /** Какие грани пропустить (с -Dmc189.bb.hidden=1 — из "hidden"), иначе null. */
     static boolean[] skip(JsonObject m, int n) {
         if (!HIDDEN || !m.has("hidden")) return null;
@@ -191,6 +235,8 @@ public final class BBModels {
                     split(list, sides, faces);
                     put.invoke(registry, kMrl.newInstance("minecraft:" + d.name, "facing=" + FACINGS[r]), kModel.newInstance(list, sides, sprites[0], transforms));
                 }
+                if (LOD && d.block != null)
+                    d.block.getClass().getMethod("setLod", Object[][].class).invoke(d.block, (Object) lodModels(m, quads, skip, sprites, u, v, kQuad, faces, kModel, transforms));
                 // предмет: вся модель уменьшена в один блок, стоит на дне по центру
                 JsonArray b = m.getAsJsonArray("bounds");
                 float[] lo = {b.get(0).getAsJsonArray().get(0).getAsFloat(), b.get(0).getAsJsonArray().get(1).getAsFloat(), b.get(0).getAsJsonArray().get(2).getAsFloat()};
@@ -203,6 +249,7 @@ public final class BBModels {
             }
             injected = n;
             if (n > 0) System.out.println("[bb] моделей Blockbench: " + n);
+            if (LOD) System.out.println("[bb] -Dmc189.bb.lod=1: дальняя упрощённая сетка моделей (R2)");
             if (TINY) System.out.println("[bb] -Dmc189.bb.tiny=1: выброшено граней меньше половины тексёля: " + tinyDropped);
         } catch (Throwable t) {
             System.err.println("[bb] модели не встали: " + t);

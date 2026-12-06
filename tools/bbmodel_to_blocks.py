@@ -228,8 +228,9 @@ def covered(rect, rects):
     return True
 
 
-def hidden_faces(m, chain, groups, images, tw, th):
-    """(индекс элемента, грань) — грани, закрытые снаружи другими непрозрачными кубами без поворотов."""
+def hidden_faces(m, chain, groups, images, tw, th, only=None):
+    """(индекс элемента, грань) — грани, закрытые снаружи другими непрозрачными кубами без поворотов
+    (only — множество элементов, которые могут закрывать; None — все)."""
     boxes = []
     for e in m["elements"]:
         if e.get("type", "cube") != "cube":
@@ -244,7 +245,7 @@ def hidden_faces(m, chain, groups, images, tw, th):
     occ = []
     for idx, e in enumerate(m["elements"]):
         b = boxes[idx]
-        if b is None or e.get("export") is False or e.get("visibility") is False:
+        if b is None or e.get("export") is False or e.get("visibility") is False or (only is not None and idx not in only):
             continue
         if any(groups.get(u, {}).get("visibility") is False or groups.get(u, {}).get("export") is False for u in chain.get(e["uuid"], [])):
             continue
@@ -291,13 +292,14 @@ def convert(path):
         if src.startswith("data:image/png;base64,"):
             images[i] = Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1]))).convert("RGBA")
     hidden = hidden_faces(m, chain, groups, images, tw, th)
+    keep = lod_keep(m, chain, groups)
+    hidden_keep = hidden_faces(m, chain, groups, images, tw, th, keep)
     quads, lo, hi = [], [1e9] * 3, [-1e9] * 3
+    detail, far = [], []
     for idx, e in enumerate(m["elements"]):
-        if e.get("type", "cube") != "cube" or e.get("export") is False or e.get("visibility") is False:
+        if not exported(e, chain, groups):
             continue
         g = chain.get(e["uuid"], [])
-        if any(groups.get(u, {}).get("visibility") is False or groups.get(u, {}).get("export") is False for u in g):
-            continue
         inf = e.get("inflate", 0)
         f0 = [e["from"][i] - inf for i in range(3)]
         t0 = [e["to"][i] + inf for i in range(3)]
@@ -307,42 +309,91 @@ def convert(path):
             if gr and any(gr.get("rotation", [0, 0, 0])):
                 steps.append((rot_matrix(gr["rotation"]), gr.get("origin", [0, 0, 0])))
         for fname, face in e.get("faces", {}).items():
-            if face.get("texture") is None or fname not in FACES or "uv" not in face or (idx, fname) in hidden:
+            if face.get("texture") is None or fname not in FACES or "uv" not in face:
                 continue
-            corners, _ = FACES[fname]
-            pts = []
-            for c in corners:
-                p = [f0[i] if c[i] == 0 else t0[i] for i in range(3)]
-                for mtx, o in steps:
-                    p = apply(mtx, o, p)
-                pts.append([p[0] + shift, p[1], p[2] + shift])
-            # пустая грань (толщина 0 по своей оси сама по себе нормальна, а вот нулевая площадь — нет)
-            a = [pts[1][i] - pts[0][i] for i in range(3)]
-            b = [pts[3][i] - pts[0][i] for i in range(3)]
-            n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-            ln = math.sqrt(sum(v * v for v in n))
-            if ln < 1e-9:
+            if (idx, fname) in hidden:
+                # дальняя сетка: грань главного куба была закрыта только мелочью, которой вдали нет — там она нужна
+                if idx in keep and (idx, fname) not in hidden_keep:
+                    q = face_quad(face, fname, f0, t0, steps, shift, tw, th, None, None)
+                    if q:
+                        far.append(q)
                 continue
-            n = [v / ln for v in n]
-            u1, v1, u2, v2 = face["uv"]
-            uvc = [(u1, v1), (u1, v2), (u2, v2), (u2, v1)]
-            r = (int(face.get("rotation", 0)) // 90) % 4
-            q = [int(face["texture"])]
-            for k, p in enumerate(pts):
-                u, v = uvc[(k + r) % 4]
-                q += [round(p[0] / 16, 5), round(p[1] / 16, 5), round(p[2] / 16, 5), round(u / tw, 5), round(v / th, 5)]
-                for i in range(3):
-                    lo[i] = min(lo[i], p[i])
-                    hi[i] = max(hi[i], p[i])
-            q += [round(v, 4) for v in n]
-            quads.append(q)
+            q = face_quad(face, fname, f0, t0, steps, shift, tw, th, lo, hi)
+            if q:
+                if idx not in keep:
+                    detail.append(len(quads))
+                quads.append(q)
     texs = []
     for t in m.get("textures", []):
         src = t.get("source", "")
         if not src.startswith("data:image/png;base64,"):
             raise SystemExit("%s: текстура не встроена в .bbmodel" % path)
         texs.append(base64.b64decode(src.split(",", 1)[1]))
-    return quads, texs, [v / 16 for v in lo], [v / 16 for v in hi]
+    return quads, texs, [v / 16 for v in lo], [v / 16 for v in hi], (detail, far)
+
+
+def face_quad(face, fname, f0, t0, steps, shift, tw, th, lo, hi):
+    """Грань элемента → [текстура, (x y z u v)×4, nx ny nz] (None — нулевая площадь); lo/hi — расширить рамку."""
+    corners, _ = FACES[fname]
+    pts = []
+    for c in corners:
+        p = [f0[i] if c[i] == 0 else t0[i] for i in range(3)]
+        for mtx, o in steps:
+            p = apply(mtx, o, p)
+        pts.append([p[0] + shift, p[1], p[2] + shift])
+    # пустая грань (толщина 0 по своей оси сама по себе нормальна, а вот нулевая площадь — нет)
+    a = [pts[1][i] - pts[0][i] for i in range(3)]
+    b = [pts[3][i] - pts[0][i] for i in range(3)]
+    n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    ln = math.sqrt(sum(v * v for v in n))
+    if ln < 1e-9:
+        return None
+    n = [v / ln for v in n]
+    u1, v1, u2, v2 = face["uv"]
+    uvc = [(u1, v1), (u1, v2), (u2, v2), (u2, v1)]
+    r = (int(face.get("rotation", 0)) // 90) % 4
+    q = [int(face["texture"])]
+    for k, p in enumerate(pts):
+        u, v = uvc[(k + r) % 4]
+        q += [round(p[0] / 16, 5), round(p[1] / 16, 5), round(p[2] / 16, 5), round(u / tw, 5), round(v / th, 5)]
+        if lo is not None:
+            for i in range(3):
+                lo[i] = min(lo[i], p[i])
+                hi[i] = max(hi[i], p[i])
+    q += [round(v, 4) for v in n]
+    return q
+
+
+def exported(e, chain, groups):
+    if e.get("type", "cube") != "cube" or e.get("export") is False or e.get("visibility") is False:
+        return False
+    return not any(groups.get(u, {}).get("visibility") is False or groups.get(u, {}).get("export") is False
+                   for u in chain.get(e["uuid"], []))
+
+
+# дальняя сетка (-Dmc189.bb.lod=1): главные кубы по площади (xy+yz+zx) — пока не наберётся LOD_SHARE всей площади,
+# но не больше LOD_MAX кубов (≤ 6·LOD_MAX граней); остальные кубы — «мелочь», вдали не рисуется
+LOD_SHARE, LOD_MAX = 0.8, 4
+
+
+def lod_keep(m, chain, groups):
+    """Номера элементов дальней сетки."""
+    area = []
+    for idx, e in enumerate(m["elements"]):
+        if not exported(e, chain, groups):
+            continue
+        inf = e.get("inflate", 0)
+        s = [abs(e["to"][i] - e["from"][i]) + 2 * inf for i in range(3)]
+        area.append((-(s[0] * s[1] + s[1] * s[2] + s[0] * s[2]), idx))
+    area.sort()
+    total = -sum(a for a, _ in area)
+    keep, got = set(), 0.0
+    for a, idx in area:
+        if len(keep) >= LOD_MAX or (total > 0 and got >= LOD_SHARE * total):
+            break
+        keep.add(idx)
+        got -= a
+    return keep
 
 
 def main():
@@ -365,7 +416,7 @@ def main():
     for line in lines:
         rel, bid, title = line.split(";")
         name = "mc189_" + bid
-        quads, texs, lo, hi = convert(os.path.join(SRC, rel))
+        quads, texs, lo, hi, (detail, far) = convert(os.path.join(SRC, rel))
         tex_names = []
         kinds = set()
         for n, png in enumerate(texs):
@@ -381,7 +432,8 @@ def main():
         mesh_layer = quads_layer(quads, texs)
         # грани, закрытые со всех сторон самой моделью (луч-тест) — загрузчик выбрасывает их с -Dmc189.bb.hidden=1
         hid = hidden_quads(quads, texs)
-        json.dump({"tex": tex_names, "quads": quads, "bounds": [lo, hi], "box": box, "layer": mesh_layer, "hidden": hid},
+        json.dump({"tex": tex_names, "quads": quads, "bounds": [lo, hi], "box": box, "layer": mesh_layer, "hidden": hid,
+                   "lod_detail": detail, "lod_far": far},
                   open(os.path.join(RES, "mc189_bb", bid + ".json"), "w"), separators=(",", ":"))
         # заглушка: текстуры должны попасть в атлас блоков — поэтому крошечный элемент на каждую
         stub = {"textures": {"particle": tex_names[0], **{"t%d" % i: t for i, t in enumerate(tex_names)}},
@@ -397,8 +449,8 @@ def main():
         else:
             blocks.append("%d;%s" % (next_id(), entry))
         total += len(quads)
-        print("%-18s %4d четырёхугольников (скрытых %d), текстур %d (%s, под гранями %s), размер %.2f×%.2f×%.2f блока" % (
-            bid, len(quads), len(hid), len(texs), layer, mesh_layer, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
+        print("%-18s %4d четырёхугольников (скрытых %d, вдали %d), текстур %d (%s, под гранями %s), размер %.2f×%.2f×%.2f блока" % (
+            bid, len(quads), len(hid), len(quads) - len(detail) + len(far), len(texs), layer, mesh_layer, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]))
     open(bl_path, "w", encoding="utf-8", newline="\n").write("\n".join(blocks) + "\n")
     print("всего моделей %d, четырёхугольников %d" % (len(lines), total))
 

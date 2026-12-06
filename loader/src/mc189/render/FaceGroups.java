@@ -25,8 +25,27 @@ public final class FaceGroups {
     public static final boolean OCT = "1".equals(System.getProperty("mc189.bb.octgroups"));
     public static final int DOWN = 0, UP = 1, NORTH = 2, SOUTH = 3, WEST = 4, EAST = 5, OCT0 = 6;
     public static final int ALL = OCT ? 14 : 6, COUNT = ALL + 1;
-    /** чисел на секцию: начал групп (COUNT + 1) и плоскостей (6 сторон; с OCT ещё по 3 на октант) */
-    public static final int STRIDE = COUNT + 1, PLANES = OCT ? 6 + 8 * 3 : 6;
+    /**
+     * -Dmc189.bb.lod=1: дальняя упрощённая сетка моделей Blockbench. Квад секции — обычный (0), «мелочь» модели
+     * (LOD_DETAIL, только вблизи) или «только вдали» (LOD_FAR). Внутри каждой группы порядок: мелочь, обычные, только вдали —
+     * вблизи рисуется [начало, LOD_FAR_AT), вдали [LOD_COMMON_AT, конец): оба куска сплошные. Без флага — всё как раньше.
+     */
+    public static final boolean LOD = "1".equals(System.getProperty("mc189.bb.lod"));
+    public static final byte LOD_DETAIL = 1, LOD_FAR = 2;
+    /** с LOD в начале групп ещё: [LOD_COMMON_AT + g] — начало обычных в группе g, [LOD_FAR_AT + g] — начало «только вдали», [LOD_ANY] ≠ 0 — есть куски моделей */
+    public static final int LOD_COMMON_AT = COUNT + 1, LOD_FAR_AT = LOD_COMMON_AT + COUNT, LOD_ANY = LOD_FAR_AT + COUNT;
+    /** дальше скольких блоков (от камеры до рамки секции) секция рисуется дальней сеткой: -Dmc189.bb.lod.dist, по умолчанию 32 */
+    public static final double LOD_DIST = lodDist();
+    /** чисел на секцию: начал групп (COUNT + 1; с LOD ещё 2·COUNT + 1) и плоскостей (6 сторон; с OCT ещё по 3 на октант) */
+    public static final int STRIDE = LOD ? LOD_ANY + 1 : COUNT + 1, PLANES = OCT ? 6 + 8 * 3 : 6;
+
+    private static double lodDist() {
+        try {
+            return Double.parseDouble(System.getProperty("mc189.bb.lod.dist", "32"));
+        } catch (NumberFormatException e) {
+            return 32;
+        }
+    }
     /** ints на вершину и квад формата BLOCK (28 байт) */
     static final int VI = 7, QI = 28;
 
@@ -42,6 +61,14 @@ public final class FaceGroups {
      * координатах секции: для «+» сторон — наименьшая, для «−» — наибольшая (группа не видна, если камера за ней).
      */
     public static void sort(ByteBuffer data, int vertices, int[] offsets, float[] planes) {
+        sort(data, vertices, offsets, planes, null);
+    }
+
+    /**
+     * То же; cls (с -Dmc189.bb.lod=1, иначе null) — класс каждого квада (0, LOD_DETAIL, LOD_FAR): внутри группы мелочь,
+     * обычные, только вдали; в offsets (длиной STRIDE) — ещё начала обычных и «только вдали» по группам и LOD_ANY.
+     */
+    public static void sort(ByteBuffer data, int vertices, int[] offsets, float[] planes, byte[] cls) {
         int quads = vertices / 4;
         int n = quads * QI;
         int[][] sc = SCRATCH.get();
@@ -92,9 +119,45 @@ public final class FaceGroups {
         for (int g = 0; g < COUNT; g++) offsets[g + 1] = offsets[g] + cnt[g];
         int[] at = new int[COUNT];
         System.arraycopy(offsets, 0, at, 0, COUNT);
+        if (LOD && offsets.length >= STRIDE) {
+            // по классам внутри групп: мелочь (ранг 0), обычные (1), только вдали (2)
+            int[] c3 = new int[COUNT * 3];
+            if (cls != null) for (int q = 0; q < quads; q++) c3[grp[q] * 3 + rank(cls[q])]++;
+            int[] at3 = new int[COUNT * 3];
+            for (int g = 0; g < COUNT; g++) {
+                if (cls == null) c3[g * 3 + 1] = cnt[g];
+                at3[g * 3] = offsets[g];
+                at3[g * 3 + 1] = offsets[g] + c3[g * 3];
+                at3[g * 3 + 2] = at3[g * 3 + 1] + c3[g * 3 + 1];
+                offsets[LOD_COMMON_AT + g] = at3[g * 3 + 1];
+                offsets[LOD_FAR_AT + g] = at3[g * 3 + 2];
+            }
+            boolean any = false;
+            if (cls != null) for (int q = 0; q < quads && !any; q++) any = cls[q] != 0;
+            offsets[LOD_ANY] = any ? 1 : 0;
+            if (cls != null) {
+                for (int q = 0; q < quads; q++) System.arraycopy(src, q * QI, dst, (at3[grp[q] * 3 + rank(cls[q])]++) * QI, QI);
+                ib.position(0);
+                ib.put(dst, 0, n);
+                return;
+            }
+        }
         for (int q = 0; q < quads; q++) System.arraycopy(src, q * QI, dst, (at[grp[q]]++) * QI, QI);
         ib.position(0);
         ib.put(dst, 0, n);
+    }
+
+    /** порядок класса внутри группы: мелочь 0, обычные 1, только вдали 2 */
+    private static int rank(byte c) {
+        return c == LOD_DETAIL ? 0 : c == LOD_FAR ? 2 : 1;
+    }
+
+    /** -Dmc189.bb.lod=1: секция дальше LOD_DIST — расстояние от камеры (координаты секции) до рамки 16³. */
+    public static boolean lodFar(double cx, double cy, double cz) {
+        double dx = cx < 0 ? -cx : cx > 16 ? cx - 16 : 0;
+        double dy = cy < 0 ? -cy : cy > 16 ? cy - 16 : 0;
+        double dz = cz < 0 ? -cz : cz > 16 ? cz - 16 : 0;
+        return dx * dx + dy * dy + dz * dz > LOD_DIST * LOD_DIST;
     }
 
     /** смещение (в int) координаты оси группы внутри вершины: Y=1, Z=2, X=0 */

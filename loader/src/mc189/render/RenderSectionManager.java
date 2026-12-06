@@ -861,7 +861,9 @@ public final class RenderSectionManager {
                 if (cnt == 0) continue;
                 int fv = lFirst[slot];
                 int gb = slot * FaceGroups.STRIDE;
-                if (!cull || lGroups[gb] < 0) {
+                // -Dmc189.bb.lod=1: в секции куски моделей — рисовать по группам и без отбрасывания (вблизи / вдали)
+                boolean lodSec = FaceGroups.LOD && lGroups[gb] >= 0 && lGroups[gb + FaceGroups.LOD_ANY] != 0;
+                if ((!cull && !lodSec) || lGroups[gb] < 0) {
                     fb.put(fv);
                     cb.put(cnt);
                     continue;
@@ -869,11 +871,22 @@ public final class RenderSectionManager {
                 // камера в координатах секции (угол секции = угол региона + local, целые — как s.x<<4); соседние видимые группы — одним куском
                 int lb = slot * 3, pb = slot * FaceGroups.PLANES;
                 double cx = vx - (ox + lLocal[lb]), cy = vy - (oy + lLocal[lb + 1]), cz = vz - (oz + lLocal[lb + 2]);
+                boolean lodFar = lodSec && FaceGroups.lodFar(cx, cy, cz);
                 int runA = -1, runB = 0;
                 for (int f = 0; f < FaceGroups.COUNT; f++) {
                     int a = lGroups[gb + f], e = lGroups[gb + f + 1];
+                    if (lodSec) {
+                        // вдали: без мелочи (она в начале группы); вблизи: без «только вдали» (в конце)
+                        if (lodFar) a = lGroups[gb + FaceGroups.LOD_COMMON_AT + f];
+                        else e = lGroups[gb + FaceGroups.LOD_FAR_AT + f];
+                        if (runA >= 0 && a != runB && a != e) {
+                            fb.put(fv + runA * 4);
+                            cb.put((runB - runA) * 4);
+                            runA = -1;
+                        }
+                    }
                     if (a == e) continue;
-                    if (FaceGroups.visibleAt(f, lPlanes, pb, cx, cy, cz)) {
+                    if (!cull || FaceGroups.visibleAt(f, lPlanes, pb, cx, cy, cz)) {
                         if (runA < 0) runA = a;
                         runB = e;
                     } else {

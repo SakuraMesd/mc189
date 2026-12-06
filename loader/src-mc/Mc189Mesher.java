@@ -16,8 +16,22 @@ public final class Mc189Mesher {
     public static final class Ctx {
         final bfd[] buf = new bfd[LAYERS.length];
 
+        /** -Dmc189.bb.lod=1: куски моделей в буфере слоя — тройки {первая вершина, конец, класс FaceGroups.LOD_*} */
+        final int[][] lod = new int[LAYERS.length][];
+        final int[] lodN = new int[LAYERS.length];
+
         public Ctx() {
             for (int i = 0; i < buf.length; i++) buf[i] = new bfd(i == 0 ? 262144 : 65536); // в int; растут сами
+        }
+
+        void mark(int j, int from, int to, int cls) {
+            if (to <= from) return;
+            int[] a = lod[j];
+            if (a == null) a = lod[j] = new int[48];
+            else if (lodN[j] + 3 > a.length) a = lod[j] = java.util.Arrays.copyOf(a, a.length * 2);
+            a[lodN[j]++] = from;
+            a[lodN[j]++] = to;
+            a[lodN[j]++] = cls;
         }
     }
 
@@ -109,6 +123,7 @@ public final class Mc189Mesher {
         boolean[] started = new boolean[LAYERS.length], used = new boolean[LAYERS.length];
         bgd disp = ave.A().ae();
         cj from = new cj(ox, oy, oz), to = from.a(15, 15, 15);
+        if (mc189.render.FaceGroups.LOD) java.util.Arrays.fill(ctx.lodN, 0);
         try {
             loop(cache, from, to, disp, vis, ex, ctx, started, used, ox, oy, oz);
         } catch (RuntimeException | Error e) {
@@ -130,7 +145,7 @@ public final class Mc189Mesher {
                 if (used[j]) {
                     r.data[j] = wr.f();
                     r.vertices[j] = wr.h();
-                    if (LAYERS[j] != adf.d) group(r, j);
+                    if (LAYERS[j] != adf.d) group(r, j, ctx);
                 }
             }
         } catch (RuntimeException | Error e) {
@@ -156,10 +171,18 @@ public final class Mc189Mesher {
     }
 
     /** R2: квады непрозрачного слоя — по группам сторон (FaceGroups), на месте в буфере контекста. */
-    static void group(mc189.render.BuildResult r, int j) {
-        r.groups[j] = new int[mc189.render.FaceGroups.COUNT + 1];
+    static void group(mc189.render.BuildResult r, int j, Ctx ctx) {
+        r.groups[j] = new int[mc189.render.FaceGroups.STRIDE];
         r.planes[j] = new float[mc189.render.FaceGroups.PLANES];
-        mc189.render.FaceGroups.sort(r.data[j], r.vertices[j], r.groups[j], r.planes[j]);
+        byte[] cls = null;
+        if (mc189.render.FaceGroups.LOD && ctx.lodN[j] > 0) {
+            // -Dmc189.bb.lod=1: класс каждого квада (0 — обычный, мелочь / только вдали — по кускам моделей)
+            cls = new byte[r.vertices[j] / 4];
+            int[] a = ctx.lod[j];
+            for (int i = 0; i < ctx.lodN[j]; i += 3)
+                java.util.Arrays.fill(cls, a[i] / 4, a[i + 1] / 4, (byte) a[i + 2]);
+        }
+        mc189.render.FaceGroups.sort(r.data[j], r.vertices[j], r.groups[j], r.planes[j], cls);
     }
 
     static void loop(adq cache, cj from, cj to, bgd disp, bhw vis, Extras ex, Ctx ctx, boolean[] started, boolean[] used, int ox, int oy, int oz) {
@@ -182,6 +205,20 @@ public final class Mc189Mesher {
                     started[j] = true;
                     wr.a(7, bms.a);
                     wr.c((double) -ox, (double) -oy, (double) -oz);
+                }
+                Object[][] lod;
+                if (mc189.render.FaceGroups.LOD && b instanceof Mc189Model && (lod = ((Mc189Model) b).lod) != null && b.b() == 3) {
+                    // -Dmc189.bb.lod=1: модель — тремя частями (главное, мелочь, только вдали), куски помечаются для FaceGroups
+                    Object[] m = lod[((Mc189Model) b).turn(st)];
+                    bgf mr = disp.b();
+                    used[j] |= mr.a(cache, (boq) m[0], st, p, wr);
+                    int v1 = wr.h();
+                    used[j] |= mr.a(cache, (boq) m[1], st, p, wr);
+                    int v2 = wr.h();
+                    used[j] |= mr.a(cache, (boq) m[2], st, p, wr);
+                    ctx.mark(j, v1, v2, mc189.render.FaceGroups.LOD_DETAIL);
+                    ctx.mark(j, v2, wr.h(), mc189.render.FaceGroups.LOD_FAR);
+                    continue;
                 }
                 used[j] |= disp.a(st, p, cache, wr);
             }

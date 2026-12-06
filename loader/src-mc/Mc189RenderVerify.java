@@ -251,8 +251,44 @@ public final class Mc189RenderVerify {
             ByteBuffer b = r.data[l];
             byte[] d = new byte[b.limit()];
             b.get(d);
-            out[l] = d;
+            out[l] = lodNear(d, r.groups[l]);
         }
+        return out;
+    }
+
+    /**
+     * -Dmc189.bb.lod=1: сетка R2 без квадов «только вдали» (FaceGroups.LOD_FAR — их у игры нет); вблизи рисуется ровно
+     * остальное. Без флага / без кусков моделей — как есть.
+     */
+    static byte[] lodNear(byte[] d, int[] g) {
+        if (!mc189.render.FaceGroups.LOD || d == null || g == null || g.length < mc189.render.FaceGroups.STRIDE
+                || g[mc189.render.FaceGroups.LOD_ANY] == 0) return d;
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(d.length);
+        for (int f = 0; f < mc189.render.FaceGroups.COUNT; f++) {
+            int a = g[f], e = g[mc189.render.FaceGroups.LOD_FAR_AT + f];
+            o.write(d, a * 112, (e - a) * 112);
+        }
+        return o.toByteArray();
+    }
+
+    /** -Dmc189.bb.lod=1: квады (по 112 байт) по порядку байт — модель кладётся частями, порядок внутри группы другой. */
+    static byte[] quadsSorted(byte[] d) {
+        if (d == null) return null;
+        final int n = d.length / 112;
+        Integer[] idx = new Integer[n];
+        for (int i = 0; i < n; i++) idx[i] = i;
+        final byte[] dd = d;
+        java.util.Arrays.sort(idx, new java.util.Comparator<Integer>() {
+            public int compare(Integer x, Integer y) {
+                for (int k = 0; k < 112; k++) {
+                    int c = dd[x * 112 + k] - dd[y * 112 + k];
+                    if (c != 0) return c;
+                }
+                return 0;
+            }
+        });
+        byte[] out = new byte[d.length];
+        for (int i = 0; i < n; i++) System.arraycopy(d, idx[i] * 112, out, i * 112, 112);
         return out;
     }
 
@@ -287,7 +323,9 @@ public final class Mc189RenderVerify {
         StringBuilder sb = new StringBuilder();
         for (int l = 0; l < 4; l++) {
             if (a[l] == null && b[l] == null) continue;
-            if (a[l] == null || b[l] == null || !java.util.Arrays.equals(a[l], b[l])) {
+            boolean same = a[l] != null && b[l] != null && (java.util.Arrays.equals(a[l], b[l])
+                    || mc189.render.FaceGroups.LOD && java.util.Arrays.equals(quadsSorted(a[l]), quadsSorted(b[l])));
+            if (!same) {
                 sb.append(" ").append(LN[l]).append(" ОТЛИЧАЕТСЯ (игра ").append(a[l] == null ? 0 : a[l].length / 28)
                         .append(" вершин, своё ").append(b[l] == null ? 0 : b[l].length / 28).append(")");
             }
@@ -670,6 +708,7 @@ public final class Mc189RenderVerify {
                             GL15.glGetBufferSubData(GL15.GL_ARRAY_BUFFER, (long) sl.firstVertex * 28, bb);
                             b[l] = new byte[bb.remaining()];
                             bb.get(b[l]);
+                            b[l] = lodNear(b[l], s.groups(l));
                         }
                         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
                         String d = cmp(as, b);

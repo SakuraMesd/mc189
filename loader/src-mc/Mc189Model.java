@@ -54,6 +54,14 @@ public class Mc189Model extends Mc189Facing {
         return true;
     }
 
+    /**
+     * -Dmc189.bb.lod=1 (BBModels.lodModels): [поворот: север, восток, юг, запад][главное, мелочь, только вдали] — boq
+     * (Mc189BakedModel); null — выкл. Берёт только Mc189Mesher (R2).
+     */
+    public Object[][] lod;
+
+    public void setLod(Object[][] l) { lod = l; }
+
     /** поворот модели в состоянии s: север 0, восток 1, юг 2, запад 3 (как BBModels.FACINGS) */
     int turn(alz s) {
         if (!(s.c() instanceof Mc189Model)) return 0;
