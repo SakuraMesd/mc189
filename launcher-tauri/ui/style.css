@@ -28,7 +28,7 @@ img { -webkit-user-drag: none; }
 [hidden] { display: none !important; }
 
 /* --- окно --- */
-#app { --s: 6px; --b: 5px; --f: var(--navy); position: fixed; inset: 0; display: grid; grid-template: 54px 1fr 6px / 104px 1fr 318px; padding: 5px; --veil: rgba(7, 13, 44, .86); }
+#app { --s: 6px; --b: 5px; --f: var(--navy); position: fixed; inset: 0; display: grid; grid-template: 54px 1fr 6px / 104px 1fr 318px; padding: 5px; --veil: rgba(7, 13, 44, .93); }
 body.max #app, body.max #app::before { clip-path: none; }
 #app > * { min-width: 0; min-height: 0; }
 
