@@ -6,6 +6,7 @@
 mod auth;
 mod install;
 mod skin;
+mod ui;
 
 use eframe::egui;
 use install::{LaunchOpts, Paths, Progress, Shared};
@@ -145,7 +146,7 @@ fn main() {
     }
 
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([480.0, 600.0]).with_resizable(false).with_title("Minecraft 1.8.9"),
+        viewport: ui::viewport(),
         ..Default::default()
     };
     let _ = eframe::run_native("mc189-launcher", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))));
@@ -163,18 +164,16 @@ struct App {
     skin_msg: Option<(bool, String)>,
     /// пароль, введённый сейчас (не сохраняется — сохраняется только ключ)
     pass: String,
+    /// оформление (ui.rs): открытая страница, фон, скин игрока для главной
+    /// (skin_tex: None — ещё не читали; Some(None) — своего скина нет)
+    page: ui::Page,
+    bg: Option<egui::TextureHandle>,
+    skin_tex: Option<Option<(egui::TextureHandle, usize)>>,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
-        // кириллица: берём системный Segoe UI
-        if let Ok(data) = std::fs::read("C:\\Windows\\Fonts\\segoeui.ttf") {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert("segoe".into(), Arc::new(egui::FontData::from_owned(data)));
-            fonts.families.get_mut(&egui::FontFamily::Proportional).unwrap().insert(0, "segoe".into());
-            cc.egui_ctx.set_fonts(fonts);
-        }
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        let bg = ui::setup(&cc.egui_ctx);
         let g = Paths::new().game();
         Self {
             cfg: load_config(),
@@ -186,6 +185,9 @@ impl App {
             slim: skin::is_slim(&g),
             skin_msg: None,
             pass: String::new(),
+            page: ui::Page::Home,
+            bg,
+            skin_tex: None,
         }
     }
 
@@ -204,6 +206,7 @@ impl App {
                         Ok(s) => {
                             if cape { self.cape = Some(s) } else { self.skin = Some(s) }
                             self.skin_msg = Some((true, "Готово — увидишь в игре после входа на сервер".into()));
+                            self.skin_tex = None;
                         }
                         Err(e) => self.skin_msg = Some((false, e)),
                     }
@@ -213,6 +216,7 @@ impl App {
             if has && ui.add_enabled(!busy, egui::Button::new("Убрать")).clicked() {
                 skin::clear(&g, cape);
                 if cape { self.cape = None } else { self.skin = None }
+                self.skin_tex = None;
             }
         });
     }
@@ -268,139 +272,15 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4] // прозрачно: углы окна — ступеньками (ui.rs)
+    }
+
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let busy = *self.busy.lock().unwrap();
         if busy {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(6.0);
-            ui.vertical_centered(|ui| {
-                ui.heading(egui::RichText::new("Minecraft 1.8.9").size(28.0).strong());
-                ui.label(egui::RichText::new("OptiFine · свой загрузчик модов · сервер на Rust").weak());
-            });
-            ui.add_space(12.0);
-            egui::Grid::new("f").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-                ui.label("Ник");
-                ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.cfg.nick).desired_width(260.0).char_limit(16));
-                ui.end_row();
-                ui.label("Пароль");
-                let hint = if self.has_key() { "сохранён — вводить не нужно" } else { "введи пароль (новый ник — придумай)" };
-                ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.pass).password(true).desired_width(260.0).hint_text(hint));
-                ui.end_row();
-                ui.label("Сервер");
-                ui.add_enabled(!busy, egui::TextEdit::singleline(&mut self.cfg.server).desired_width(260.0));
-                ui.end_row();
-                ui.label("Скин");
-                self.skin_row(ui, false, busy);
-                ui.end_row();
-                if self.skin.is_some() {
-                    ui.label("");
-                    if ui.add_enabled(!busy, egui::Checkbox::new(&mut self.slim, "тонкие руки (как у Алекс)")).changed() {
-                        skin::set_slim(&Paths::new().game(), self.slim);
-                    }
-                    ui.end_row();
-                }
-                ui.label("Плащ");
-                self.skin_row(ui, true, busy);
-                ui.end_row();
-                if let Some((ok, m)) = &self.skin_msg {
-                    ui.label("");
-                    ui.label(egui::RichText::new(m).small().color(if *ok { egui::Color32::LIGHT_GREEN } else { egui::Color32::LIGHT_RED }));
-                    ui.end_row();
-                }
-                ui.label("Память");
-                ui.add_enabled(!busy, egui::Slider::new(&mut self.cfg.ram_mb, 1024..=8192).step_by(512.0).suffix(" МБ"));
-                ui.end_row();
-                ui.label("Java");
-                ui.add_enabled_ui(!busy, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut self.cfg.java, 25, "25 (быстрее)");
-                        ui.radio_value(&mut self.cfg.java, 8, "8 (запасная)");
-                    });
-                });
-                ui.end_row();
-                if self.cfg.java >= 25 {
-                    ui.label("Сборщик");
-                    ui.add_enabled_ui(!busy, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.radio_value(&mut self.cfg.gc, "zgc".to_string(), "ZGC (ровнее)");
-                            ui.radio_value(&mut self.cfg.gc, "g1".to_string(), "G1 (выше средний)");
-                        });
-                    });
-                    ui.end_row();
-                    ui.label("Профиль");
-                    ui.add_enabled(!busy, egui::Checkbox::new(&mut self.cfg.jfr, "писать JFR в папку bench"));
-                    ui.end_row();
-                    ui.label("Вертикаль");
-                    ui.add_enabled_ui(!busy, |ui| {
-                        egui::ComboBox::from_id_salt("vrd")
-                            .selected_text(if self.cfg.vrd == 0 { "как по горизонтали".to_string() } else { format!("{} чанков", self.cfg.vrd) })
-                            .show_ui(ui, |ui| {
-                                for v in [8u32, 12, 16, 24, 32, 0] {
-                                    let t = if v == 0 { "как по горизонтали".to_string() } else { format!("{v} чанков") };
-                                    ui.selectable_value(&mut self.cfg.vrd, v, t);
-                                }
-                            });
-                    });
-                    ui.end_row();
-                }
-                ui.label("Рендерер");
-                ui.add_enabled(!busy, egui::Checkbox::new(&mut self.cfg.renderer, "свой (эксперимент; с OptiFine выключится)"));
-                ui.end_row();
-            });
-            ui.add_space(12.0);
-            let pass_ok = if self.pass.is_empty() { self.has_key() } else { self.pass.chars().count() >= auth::MIN_LEN };
-            let ok = valid_nick(&self.cfg.nick) && pass_ok;
-            ui.vertical_centered(|ui| {
-                let btn = egui::Button::new(egui::RichText::new(if busy { "Подготовка…" } else { "ИГРАТЬ" }).size(22.0).strong())
-                    .min_size(egui::vec2(220.0, 48.0))
-                    .fill(egui::Color32::from_rgb(46, 125, 50));
-                if ui.add_enabled(!busy && ok, btn).clicked() {
-                    self.play(ctx);
-                }
-                if !valid_nick(&self.cfg.nick) {
-                    ui.label(egui::RichText::new("Ник: 3–16 символов, латиница, цифры, _").color(egui::Color32::LIGHT_RED).small());
-                } else if !pass_ok {
-                    ui.label(egui::RichText::new(format!("Пароль: не короче {} символов. Первый вход с новым ником его запомнит", auth::MIN_LEN))
-                        .color(egui::Color32::LIGHT_RED).small());
-                }
-            });
-            ui.add_space(8.0);
-            let g = self.prog.lock().unwrap();
-            ui.label(&g.status);
-            if g.total > 0 {
-                ui.add(egui::ProgressBar::new(g.done as f32 / g.total as f32).show_percentage());
-            }
-            egui::ScrollArea::vertical().max_height(90.0).stick_to_bottom(true).show(ui, |ui| {
-                for l in g.log.iter().rev().take(30).collect::<Vec<_>>().into_iter().rev() {
-                    ui.label(egui::RichText::new(l).small().weak());
-                }
-            });
-            drop(g);
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                ui.horizontal(|ui| {
-                    if ui.small_button("Папка OptiFine").clicked() {
-                        let d = Paths::new().optifine_dir();
-                        std::fs::create_dir_all(&d).ok();
-                        let _ = std::process::Command::new("explorer").arg(d).spawn();
-                    }
-                    if ui.small_button("Скачать OptiFine").clicked() {
-                        // официальная страница скачивания нужной версии; файл ляжет в «Загрузки», лаунчер найдёт его сам
-                        let _ = std::process::Command::new("explorer").arg("https://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar").spawn();
-                    }
-                    if ui.small_button("Замеры").clicked() {
-                        let d = Paths::new().game().join("bench");
-                        std::fs::create_dir_all(&d).ok();
-                        let _ = std::process::Command::new("explorer").arg(d).spawn();
-                    }
-                    if ui.small_button("Папка игры").clicked() {
-                        let d = Paths::new().game();
-                        std::fs::create_dir_all(&d).ok();
-                        let _ = std::process::Command::new("explorer").arg(d).spawn();
-                    }
-                });
-            });
-        });
+        self.draw(ctx, busy);
     }
 }
