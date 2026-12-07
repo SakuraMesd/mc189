@@ -5,7 +5,7 @@ const Hero = (() => {
   let gl, prog, loc, buf, tex, canvas;
   let bones = []; // {start, count, pivot:[x,y,z]}
   let texH = 64, ready = false;
-  let yaw = -0.42, look = [0, 0], lookT = [0, 0], drag = null;
+  let yaw = 0.42, look = [0, 0], lookT = [0, 0], drag = null;
 
   // ---- матрицы 4×4 (по столбцам) ----
   const mul = (a, b) => {
