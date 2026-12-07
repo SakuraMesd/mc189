@@ -8,6 +8,8 @@
 <body>
 <!-- Картинки-слоты: img/<файл>. Пока файла нет — на его месте пунктир с именем и размером (см. ART.md). -->
 <div id="app" class="box">
+  <!-- фон на всё окно; панели поверх него полупрозрачные -->
+  <div class="slot bg px" data-file="bg.png" data-size="1920×1080"><img data-src="img/bg.png" alt=""></div>
   <header id="top">
     <div class="brand">
       <span class="slot logo" data-file="logo.png" data-size="256×256"><img data-src="img/logo.png" alt=""></span>
@@ -27,8 +29,6 @@
   </nav>
 
   <main id="stage">
-    <div class="slot bg" data-file="bg.png" data-size="1920×1280"><img data-src="img/bg.png" alt=""></div>
-
     <section id="home" class="page on">
       <div class="slot ship" data-file="ship.png" data-size="800×500"><img data-src="img/ship.png" alt=""></div>
       <div class="slot hero" data-file="character.png" data-size="800×1200"><img data-src="img/character.png" alt=""><canvas id="skin" width="16" height="32"></canvas></div>
@@ -76,6 +76,8 @@
       </div>
     </section>
   </main>
+
+  <div id="foot"></div>
 
   <aside id="news">
     <h2>Новости</h2>
