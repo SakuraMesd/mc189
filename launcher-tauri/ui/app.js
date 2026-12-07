@@ -29,18 +29,19 @@ const MC = {
   "Ь": ["#....", "#....", "#....", "####.", "#...#", "#...#", "####."],
 };
 /** Слово буквами MC, жирное как в игре (§l: буква рисуется дважды со сдвигом на точку); тень — на точку вправо-вниз. */
+const BOLD = 3; // толщина штриха в точках (в игре жирный = 2)
 function mcWord(word, px, color, shadow) {
   let r = "", x0 = 0;
   const dot = (x, y, col) => (r += `<rect x="${x * px}" y="${y * px}" width="${px}" height="${px}" fill="${col}"/>`);
   for (const ch of word) {
     const g = MC[ch];
     for (const [sh, col] of [[1, shadow], [0, color]])
-      g.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") { dot(x0 + x + sh, y + sh, col); dot(x0 + x + 1 + sh, y + sh, col); } }));
-    x0 += 7;
+      g.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") for (let k = 0; k < BOLD; k++) dot(x0 + x + k + sh, y + sh, col); }));
+    x0 += 5 + BOLD;
   }
   return `<svg width="${x0 * px}" height="${8 * px}" shape-rendering="crispEdges">${r}</svg>`;
 }
-const PLAY_LABEL = () => mcWord("ИГРАТЬ", 5, "#081442", "rgba(8, 20, 66, .25)");
+const PLAY_LABEL = () => mcWord("ИГРАТЬ", 6, "#081442", "rgba(8, 20, 66, .25)");
 const COL = { "#": "currentColor", b: "#3478ff", g: "#58c860", w: "#ecf4ff" };
 function pix(rows, px) {
   let r = "";
@@ -216,7 +217,6 @@ async function syncMax() {
 
 async function init() {
   $$(".wbtn button").forEach((b) => { b.innerHTML = pix(IC[b.dataset.win], 2); b.onclick = async () => { await invoke("win", { a: b.dataset.win }); setTimeout(syncMax, 150); }; });
-  $("#playic").innerHTML = pix(IC.play, 4);
   $("#playtext").innerHTML = PLAY_LABEL();
   const top = $("#top");
   top.onmousedown = (e) => { if (e.button === 0 && !e.target.closest("button") && e.detail === 1) invoke("win", { a: "drag" }); };
