@@ -29,7 +29,7 @@ const MC = {
   "Ь": ["#....", "#....", "#....", "####.", "#...#", "#...#", "####."],
 };
 /** Слово буквами MC, жирное как в игре (§l: буква рисуется дважды со сдвигом на точку); тень — на точку вправо-вниз. */
-const BOLD = 3; // толщина штриха в точках (в игре жирный = 2)
+const BOLD = 2; // толщина штриха в точках (в игре жирный = 2)
 function mcWord(word, px, color, shadow) {
   let r = "", x0 = 0;
   const dot = (x, y, col) => (r += `<rect x="${x * px}" y="${y * px}" width="${px}" height="${px}" fill="${col}"/>`);
@@ -41,7 +41,7 @@ function mcWord(word, px, color, shadow) {
   }
   return `<svg width="${x0 * px}" height="${8 * px}" shape-rendering="crispEdges">${r}</svg>`;
 }
-const PLAY_LABEL = () => mcWord("ИГРАТЬ", 6, "#081442", "rgba(8, 20, 66, .25)");
+const PLAY_LABEL = () => mcWord("ИГРАТЬ", 5, "#081442", "rgba(8, 20, 66, .25)");
 const COL = { "#": "currentColor", b: "#3478ff", g: "#58c860", w: "#ecf4ff" };
 function pix(rows, px) {
   let r = "";
