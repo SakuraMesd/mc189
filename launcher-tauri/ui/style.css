@@ -110,7 +110,7 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 
 /* --- пустой слот картинки: пунктир с именем файла и размером --- */
 :where(.slot) { display: block; position: relative; }
-.slot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+:where(.slot) img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .slot.empty img { display: none; }
 .slot.empty { outline: 2px dashed rgba(255, 255, 255, .45); outline-offset: -2px; }
 .slot.empty::after { content: attr(data-file) "\A" attr(data-size); white-space: pre; position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font: 12px Consolas, monospace; color: rgba(255, 255, 255, .8); }
