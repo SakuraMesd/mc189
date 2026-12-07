@@ -1,0 +1,265 @@
+//! Лаунчер Cadance на Tauri: окно — HTML/CSS/JS из ui/, вся работа (скачивание, вход, скины, запуск игры) —
+//! тот же код, что у launcher/ (подключён файлами, не копией). Настройки — общий launcher.json.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(dead_code)]
+
+#[path = "../../launcher/src/auth.rs"]
+mod auth;
+#[path = "../../launcher/src/install.rs"]
+mod install;
+#[path = "../../launcher/src/skin.rs"]
+mod skin;
+
+use install::{LaunchOpts, Paths, Progress, Shared};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// Тот же формат, что у launcher/src/main.rs (файл launcher.json общий для обоих лаунчеров).
+#[derive(Serialize, Deserialize, Clone)]
+struct Config {
+    nick: String,
+    server: String,
+    ram_mb: u32,
+    #[serde(default = "d_java")]
+    java: u32,
+    #[serde(default = "d_gc")]
+    gc: String,
+    #[serde(default)]
+    jfr: bool,
+    #[serde(default)]
+    vrd: u32,
+    #[serde(default)]
+    renderer: bool,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    key_nick: String,
+}
+
+fn d_java() -> u32 {
+    25
+}
+fn d_gc() -> String {
+    "zgc".into()
+}
+
+const DEFAULT_SERVER: &str = "2.152.87.39:25590";
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { nick: String::new(), server: DEFAULT_SERVER.into(), ram_mb: 2048, java: 25, gc: d_gc(), jfr: false, vrd: 0, renderer: false, key: String::new(), key_nick: String::new() }
+    }
+}
+
+fn config_path() -> PathBuf {
+    Paths::new().root.join("launcher.json")
+}
+
+fn load_config() -> Config {
+    let mut c: Config = std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if c.server.trim().is_empty() || c.server == "127.0.0.1:25565" {
+        c.server = DEFAULT_SERVER.into();
+    }
+    // server.txt рядом с exe — адрес по умолчанию для раздачи игрокам
+    if let Ok(exe) = std::env::current_exe() {
+        if let Ok(s) = std::fs::read_to_string(exe.with_file_name("server.txt")) {
+            let s = s.trim();
+            if !s.is_empty() {
+                c.server = s.to_string();
+            }
+        }
+    }
+    c
+}
+
+fn save_config(c: &Config) {
+    let p = config_path();
+    std::fs::create_dir_all(p.parent().unwrap()).ok();
+    std::fs::write(p, serde_json::to_vec_pretty(c).unwrap()).ok();
+}
+
+fn valid_nick(n: &str) -> bool {
+    (3..=16).contains(&n.len()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn has_key(c: &Config) -> bool {
+    !c.key.is_empty() && c.key_nick.eq_ignore_ascii_case(&c.nick)
+}
+
+struct St {
+    prog: Shared,
+    busy: Arc<Mutex<bool>>,
+}
+
+/// Всё, что окну нужно показать (ключ аккаунта в окно не отдаётся).
+#[tauri::command]
+fn state() -> serde_json::Value {
+    let c = load_config();
+    let g = Paths::new().game();
+    json!({
+        "nick": c.nick, "server": c.server, "ram_mb": c.ram_mb, "java": c.java, "gc": c.gc, "jfr": c.jfr, "vrd": c.vrd,
+        "renderer": c.renderer, "has_key": has_key(&c), "nick_ok": valid_nick(&c.nick), "min_pass": auth::MIN_LEN,
+        "skin": skin::current(&g, false), "cape": skin::current(&g, true), "slim": skin::is_slim(&g),
+    })
+}
+
+#[derive(Deserialize)]
+struct Settable {
+    nick: String,
+    server: String,
+    ram_mb: u32,
+    java: u32,
+    gc: String,
+    jfr: bool,
+    vrd: u32,
+    renderer: bool,
+}
+
+#[tauri::command]
+fn save(s: Settable) {
+    let mut c = load_config();
+    c.nick = s.nick.trim().to_string();
+    c.server = s.server.trim().to_string();
+    c.ram_mb = s.ram_mb.clamp(1024, 8192);
+    c.java = if s.java == 8 { 8 } else { 25 };
+    c.gc = if s.gc == "g1" { "g1".into() } else { "zgc".into() };
+    c.jfr = s.jfr;
+    c.vrd = s.vrd;
+    c.renderer = s.renderer;
+    save_config(&c);
+}
+
+/// «Играть»: пароль — если введён сейчас (иначе нужен сохранённый ключ). Дальше ход — в progress().
+#[tauri::command]
+fn play(st: tauri::State<St>, pass: String) -> Result<(), String> {
+    let mut cfg = load_config();
+    if !valid_nick(&cfg.nick) {
+        return Err("Ник: 3–16 символов, латиница, цифры, _".into());
+    }
+    if !pass.is_empty() {
+        if pass.chars().count() < auth::MIN_LEN {
+            return Err(format!("Пароль: не короче {} символов", auth::MIN_LEN));
+        }
+        cfg.key = auth::key(&cfg.nick, &pass);
+        cfg.key_nick = cfg.nick.clone();
+    } else if !has_key(&cfg) {
+        return Err("Укажи пароль в профиле".into());
+    }
+    {
+        let mut b = st.busy.lock().unwrap();
+        if *b {
+            return Ok(());
+        }
+        *b = true;
+    }
+    auth::write(&Paths::new().game(), &cfg.nick, &cfg.key);
+    save_config(&cfg);
+    let (p, busy) = (st.prog.clone(), st.busy.clone());
+    std::thread::spawn(move || {
+        let paths = Paths::new();
+        let r = install::install(&p, &paths, cfg.java).and_then(|inst| {
+            let mut c = install::command(&paths, &inst, &LaunchOpts { nick: cfg.nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc, jfr: cfg.jfr, vrd: cfg.vrd, renderer: cfg.renderer });
+            if let Ok(f) = std::fs::File::create(paths.root.join("last-game.log")) {
+                if let Ok(f2) = f.try_clone() {
+                    c.stdout(f).stderr(f2);
+                }
+            }
+            c.spawn().map_err(|e| format!("не запустить Java: {e}"))?;
+            Ok(())
+        });
+        let m = match r {
+            Ok(()) => "Игра запущена — подключаемся к серверу".to_string(),
+            Err(e) => format!("Ошибка: {e}"),
+        };
+        {
+            let mut g = p.lock().unwrap();
+            g.status = m.clone();
+            g.log.push(m);
+        }
+        *busy.lock().unwrap() = false;
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn progress(st: tauri::State<St>) -> serde_json::Value {
+    let g = st.prog.lock().unwrap();
+    let n = g.log.len();
+    json!({ "busy": *st.busy.lock().unwrap(), "status": g.status, "done": g.done, "total": g.total, "log": &g.log[n.saturating_sub(40)..] })
+}
+
+/// Выбрать PNG скина или плаща (окно выбора файла).
+#[tauri::command]
+fn pick_skin(cape: bool) -> Result<Option<String>, String> {
+    let Some(f) = rfd::FileDialog::new().add_filter("PNG", &["png"]).set_title(if cape { "Плащ (PNG 64×32)" } else { "Скин (PNG 64×64)" }).pick_file() else {
+        return Ok(None);
+    };
+    skin::set(&Paths::new().game(), &f, cape).map(Some)
+}
+
+#[tauri::command]
+fn clear_skin(cape: bool) {
+    skin::clear(&Paths::new().game(), cape);
+}
+
+#[tauri::command]
+fn set_slim(slim: bool) {
+    skin::set_slim(&Paths::new().game(), slim);
+}
+
+/// Файл скина игрока — показать его на главной, пока нет своей картинки персонажа.
+#[tauri::command]
+fn skin_png() -> Option<Vec<u8>> {
+    std::fs::read(skin::dir(&Paths::new().game()).join("skin.png")).ok()
+}
+
+#[tauri::command]
+fn open(what: String) {
+    let p = Paths::new();
+    let target = match what.as_str() {
+        "optifine" => p.optifine_dir(),
+        "bench" => p.game().join("bench"),
+        "game" => p.game(),
+        // официальная страница нужной версии; файл ляжет в «Загрузки», лаунчер найдёт его сам
+        "optifine_dl" => {
+            let _ = std::process::Command::new("explorer").arg("https://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar").spawn();
+            return;
+        }
+        _ => return,
+    };
+    std::fs::create_dir_all(&target).ok();
+    let _ = std::process::Command::new("explorer").arg(target).spawn();
+}
+
+/// Кнопки окна (рамка своя): min | max | close | drag | ismax. Возвращает «развёрнуто ли».
+#[tauri::command]
+fn win(window: tauri::WebviewWindow, a: String) -> bool {
+    let maxed = window.is_maximized().unwrap_or(false);
+    match a.as_str() {
+        "min" => {
+            let _ = window.minimize();
+        }
+        "max" => {
+            let _ = if maxed { window.unmaximize() } else { window.maximize() };
+            return !maxed;
+        }
+        "close" => {
+            let _ = window.close();
+        }
+        "drag" => {
+            let _ = window.start_dragging();
+        }
+        _ => {}
+    }
+    maxed
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(St { prog: Arc::new(Mutex::new(Progress::default())), busy: Arc::new(Mutex::new(false)) })
+        .invoke_handler(tauri::generate_handler![state, save, play, progress, pick_skin, clear_skin, set_slim, skin_png, open, win])
+        .run(tauri::generate_context!())
+        .expect("окно лаунчера");
+}

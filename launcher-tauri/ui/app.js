@@ -1,0 +1,256 @@
+// Окно лаунчера Cadance. Вся работа — в командах Rust (src/main.rs): state, save, play, progress, pick_skin,
+// clear_skin, set_slim, skin_png, open, win. Без Tauri (файл открыт в браузере) — заглушка для вёрстки.
+const T = window.__TAURI__;
+const mockState = { nick: "Player", server: "127.0.0.1:25565", ram_mb: 4096, java: 25, gc: "zgc", jfr: false, vrd: 16, renderer: false, has_key: true, nick_ok: true, min_pass: 4, skin: null, cape: null, slim: false };
+const invoke = T ? T.core.invoke : async (c) => (c === "state" ? mockState : c === "progress" ? { busy: false, status: "", done: 0, total: 0, log: [] } : null);
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+let st = {};
+let busy = false;
+
+// ---- значки точками (пока нет своих картинок) ----
+const IC = {
+  "ic_home.png": [".....#.....", "....###....", "...#####...", "..#######..", ".#########.", "###########", "..#######..", "..###.###..", "..###.###..", "..###.###..", "..........."],
+  "ic_profile.png": ["....###....", "...#####...", "...#####...", "...#####...", "....###....", "...........", "..#######..", ".#########.", ".#########.", ".#########.", "..........."],
+  "ic_settings.png": ["....###....", ".##.###.##.", ".#########.", "..#######..", "####...####", "####...####", "####...####", "..#######..", ".#########.", ".##.###.##.", "....###...."],
+  "logo.png": [".........ww", "...bbbb.ww.", "..bggbbbw..", ".bgggbbwbb.", ".bggbbwbbb.", ".bbbbwbggb.", ".bbbwbbggb.", ".bbwbbbbgb.", "..wbbbbbb..", ".ww.bbbb...", "ww........."],
+  min: [".......", ".......", ".......", ".......", ".......", ".......", "#######"],
+  max: ["#######", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#######"],
+  close: ["#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#"],
+  play: ["#.....", "##....", "###...", "####..", "#####.", "######", "#####.", "####..", "###...", "##....", "#....."],
+};
+const COL = { "#": "currentColor", b: "#3478ff", g: "#58c860", w: "#ecf4ff" };
+function pix(rows, px) {
+  let r = "";
+  rows.forEach((row, y) => [...row].forEach((c, x) => { if (c !== ".") r += `<rect x="${x * px}" y="${y * px}" width="${px}" height="${px}" fill="${COL[c]}"/>`; }));
+  return `<svg width="${rows[0].length * px}" height="${rows.length * px}" shape-rendering="crispEdges">${r}</svg>`;
+}
+
+// ---- слоты картинок: файла нет → значок-заглушка или пунктир с именем ----
+function slots() {
+  $$(".slot").forEach((s) => {
+    const img = s.querySelector("img");
+    img.onerror = () => {
+      s.classList.add("empty");
+      const f = s.dataset.file;
+      if (IC[f]) {
+        s.classList.add("fallback");
+        s.insertAdjacentHTML("beforeend", pix(IC[f], 4));
+      }
+      if (f === "character.png") heroSkin();
+    };
+    img.src = img.dataset.src;
+  });
+}
+
+// Пока нет картинки персонажа — показать скин игрока (вид спереди), если он выбран.
+async function heroSkin() {
+  const hero = $(".hero");
+  hero.classList.remove("skin");
+  if (!hero.classList.contains("empty") || !st.skin) return;
+  const bytes = await invoke("skin_png");
+  if (!bytes) return;
+  const im = new Image();
+  im.onload = () => {
+    if (im.width !== 64 || (im.height !== 64 && im.height !== 32)) return;
+    const g = $("#skin").getContext("2d");
+    g.clearRect(0, 0, 16, 32);
+    const nu = im.height === 64, aw = st.slim && nu ? 3 : 4;
+    const part = (dx, dy, sx, sy, w, h, flip) => {
+      g.save();
+      if (flip) { g.translate(dx + w, dy); g.scale(-1, 1); g.drawImage(im, sx, sy, w, h, 0, 0, w, h); } else g.drawImage(im, sx, sy, w, h, dx, dy, w, h);
+      g.restore();
+    };
+    part(4, 0, 8, 8, 8, 8); part(4, 8, 20, 20, 8, 12); part(4 - aw, 8, 44, 20, aw, 12); part(4, 20, 4, 20, 4, 12);
+    if (nu) {
+      part(12, 8, 36, 52, aw, 12); part(8, 20, 20, 52, 4, 12);
+      part(4, 8, 20, 36, 8, 12); part(4 - aw, 8, 44, 36, aw, 12); part(12, 8, 52, 52, aw, 12); part(4, 20, 4, 36, 4, 12); part(8, 20, 4, 52, 4, 12);
+    } else { part(12, 8, 44, 20, 4, 12, true); part(8, 20, 4, 20, 4, 12, true); }
+    part(4, 0, 40, 8, 8, 8);
+    hero.classList.add("skin");
+  };
+  im.src = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+}
+
+// ---- новости: ui/news.json = [{"title": "...", "image": "news/файл.png"}]; пусто → пустое состояние ----
+async function news() {
+  let list = [];
+  try { list = await (await fetch("news.json")).json(); } catch (e) {}
+  const box = $("#newslist");
+  if (!Array.isArray(list) || !list.length) {
+    box.innerHTML = `<div class="box card none"><p>Пока новостей нет</p><small>Здесь появятся новости сервера</small></div>`;
+    return;
+  }
+  box.innerHTML = "";
+  for (const n of list) {
+    const c = document.createElement("div");
+    c.className = "box card";
+    const im = document.createElement("img");
+    im.onerror = () => im.remove();
+    im.src = "img/" + n.image;
+    const p = document.createElement("p");
+    p.textContent = n.title;
+    c.append(im, p);
+    box.append(c);
+  }
+}
+
+// ---- страницы ----
+function page(name) {
+  $$(".page").forEach((p) => p.classList.toggle("on", p.id === name));
+  $$(".navb").forEach((b) => b.classList.toggle("on", b.dataset.page === name));
+}
+
+// ---- состояние ↔ поля ----
+function fill() {
+  $("#f_nick").value = st.nick;
+  $("#f_pass").placeholder = st.has_key ? "сохранён — вводить не нужно" : "введи пароль (новый ник — придумай)";
+  $("#f_server").value = st.server;
+  $("#f_ram").value = st.ram_mb;
+  $("#o_ram").textContent = st.ram_mb + " МБ";
+  $$('input[name="java"]').forEach((r) => (r.checked = +r.value === (st.java === 8 ? 8 : 25)));
+  $$('input[name="gc"]').forEach((r) => (r.checked = r.value === st.gc));
+  $("#f_jfr").checked = st.jfr;
+  $("#f_vrd").value = String(st.vrd);
+  $("#f_renderer").checked = st.renderer;
+  marks();
+}
+function marks() {
+  const own = (el, v, none) => { el.textContent = v ? "свой, " + v : none; el.classList.toggle("own", !!v); };
+  own($("#skin_cur"), st.skin, "обычный (Стив)");
+  own($("#cape_cur"), st.cape, "нет");
+  $("#skin_clear").hidden = !st.skin;
+  $("#cape_clear").hidden = !st.cape;
+  $("#slim_row").hidden = !st.skin;
+  $("#f_slim").checked = st.slim;
+  $$(".j25").forEach((e) => (e.hidden = st.java === 8));
+  hint();
+}
+function passOk() {
+  const p = $("#f_pass").value;
+  return p ? [...p].length >= st.min_pass : st.has_key;
+}
+/** Подсказка над кнопкой и в профиле: чего не хватает для входа. */
+function hint() {
+  let m = "";
+  if (!st.nick_ok) m = "Ник: 3–16 символов, латиница, цифры, _";
+  else if (!passOk()) m = `Пароль: не короче ${st.min_pass} символов. Первый вход с новым ником его запомнит`;
+  const pm = $("#prof_msg");
+  if (!pm.classList.contains("ok") || m) { pm.classList.remove("ok"); pm.textContent = m; }
+  if (!busy) status(m ? (st.nick_ok ? "Укажи пароль в профиле" : "Укажи ник в профиле") : lastStatus, !!m || lastStatus.startsWith("Ошибка"));
+  return !m;
+}
+let lastStatus = "";
+function status(text, warn, frac) {
+  const s = $("#status");
+  s.hidden = !text;
+  s.classList.toggle("warn", !!warn);
+  $("#statustext").textContent = text;
+  $("#bar").style.width = frac ? `calc(${Math.min(1, frac) * 100}% - 10px)` : "0";
+}
+
+let saveT = 0;
+function changed(e) {
+  if (e && !e.isTrusted) return; // только действия человека, не автозаполнение
+  clearTimeout(saveT);
+  saveT = setTimeout(save, 250);
+}
+async function save() {
+  clearTimeout(saveT);
+  const s = {
+    nick: $("#f_nick").value.trim(), server: $("#f_server").value.trim(), ram_mb: +$("#f_ram").value,
+    java: +($('input[name="java"]:checked') || { value: 25 }).value, gc: ($('input[name="gc"]:checked') || { value: "zgc" }).value,
+    jfr: $("#f_jfr").checked, vrd: +$("#f_vrd").value, renderer: $("#f_renderer").checked,
+  };
+  // пишем файл настроек, только если что-то действительно изменилось
+  if (Object.keys(s).every((k) => s[k] === st[k])) return;
+  await invoke("save", { s });
+  const n = await invoke("state");
+  if (n) st = n;
+  $("#o_ram").textContent = st.ram_mb + " МБ";
+  marks();
+}
+
+// ---- запуск ----
+async function play() {
+  if (busy) return;
+  await save();
+  if (!hint()) return page("profile");
+  try {
+    await invoke("play", { pass: $("#f_pass").value });
+  } catch (e) {
+    lastStatus = String(e);
+    status(lastStatus, true);
+    return;
+  }
+  $("#f_pass").value = "";
+  st.has_key = true;
+  setBusy(true);
+  poll();
+}
+function setBusy(b) {
+  busy = b;
+  $("#play").classList.toggle("busy", b);
+  $("#playtext").textContent = b ? "Подготовка…" : "Играть";
+  $$(".sheet input, .sheet select, .sheet button:not([data-open])").forEach((e) => (e.disabled = b));
+}
+async function poll() {
+  const p = await invoke("progress");
+  if (!p) return;
+  lastStatus = p.status || "";
+  status(lastStatus, lastStatus.startsWith("Ошибка"), p.busy && p.total > 0 ? p.done / p.total : 0);
+  const log = $("#log");
+  log.textContent = p.log.join("\n");
+  log.scrollTop = log.scrollHeight;
+  if (p.busy) setTimeout(poll, 150);
+  else setBusy(false);
+}
+
+// ---- окно ----
+async function syncMax() {
+  document.body.classList.toggle("max", !!(await invoke("win", { a: "ismax" })));
+}
+
+async function init() {
+  $$(".wbtn button").forEach((b) => { b.innerHTML = pix(IC[b.dataset.win], 2); b.onclick = async () => { await invoke("win", { a: b.dataset.win }); setTimeout(syncMax, 150); }; });
+  $("#playic").innerHTML = pix(IC.play, 4);
+  const top = $("#top");
+  top.onmousedown = (e) => { if (e.button === 0 && !e.target.closest("button") && e.detail === 1) invoke("win", { a: "drag" }); };
+  top.ondblclick = async (e) => { if (!e.target.closest("button")) { await invoke("win", { a: "max" }); setTimeout(syncMax, 150); } };
+  window.addEventListener("resize", syncMax);
+  window.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, pre")) e.preventDefault(); });
+  $$(".navb").forEach((b) => (b.onclick = () => page(b.dataset.page)));
+  $("#play").onclick = play;
+
+  st = (await invoke("state")) || mockState;
+  fill();
+  slots();
+  news();
+  syncMax();
+
+  $$("#f_nick, #f_server, #f_ram, #f_jfr, #f_vrd, #f_renderer, input[name=java], input[name=gc]").forEach((e) => e.addEventListener("input", changed));
+  $("#f_ram").addEventListener("input", () => ($("#o_ram").textContent = $("#f_ram").value + " МБ"));
+  $("#f_pass").addEventListener("input", hint);
+  $("#f_slim").onchange = async () => { await invoke("set_slim", { slim: $("#f_slim").checked }); st.slim = $("#f_slim").checked; heroSkin(); };
+  for (const cape of [false, true]) {
+    const id = cape ? "cape" : "skin";
+    $(`#${id}_pick`).onclick = async () => {
+      const pm = $("#prof_msg");
+      try {
+        const r = await invoke("pick_skin", { cape });
+        if (!r) return;
+        pm.className = "msg ok";
+        pm.textContent = "Готово — увидишь в игре после входа на сервер";
+      } catch (e) {
+        pm.className = "msg";
+        pm.textContent = String(e);
+      }
+      st = (await invoke("state")) || st;
+      marks();
+      heroSkin();
+    };
+    $(`#${id}_clear`).onclick = async () => { await invoke("clear_skin", { cape }); st = (await invoke("state")) || st; marks(); heroSkin(); };
+  }
+  $$("[data-open]").forEach((b) => (b.onclick = () => invoke("open", { what: b.dataset.open })));
+}
+init();

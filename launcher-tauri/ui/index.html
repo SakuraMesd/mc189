@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Cadance</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Картинки-слоты: img/<файл>. Пока файла нет — на его месте пунктир с именем и размером (см. ART.md). -->
+<div id="app" class="box">
+  <header id="top">
+    <div class="brand">
+      <span class="slot logo" data-file="logo.png" data-size="256×256"><img data-src="img/logo.png" alt=""></span>
+      <b>Cadance</b>
+    </div>
+    <div class="wbtn">
+      <button data-win="min" title="Свернуть"></button>
+      <button data-win="max" title="Развернуть"></button>
+      <button data-win="close" title="Закрыть"></button>
+    </div>
+  </header>
+
+  <nav id="nav">
+    <button class="box navb on" data-page="home"><span class="slot ic" data-file="ic_home.png" data-size="128×128"><img data-src="img/ic_home.png" alt=""></span><em>Главная</em></button>
+    <button class="box navb" data-page="profile"><span class="slot ic" data-file="ic_profile.png" data-size="128×128"><img data-src="img/ic_profile.png" alt=""></span><em>Профиль</em></button>
+    <button class="box navb" data-page="settings"><span class="slot ic" data-file="ic_settings.png" data-size="128×128"><img data-src="img/ic_settings.png" alt=""></span><em>Настройки</em></button>
+  </nav>
+
+  <main id="stage">
+    <div class="slot bg" data-file="bg.png" data-size="1920×1280"><img data-src="img/bg.png" alt=""></div>
+
+    <section id="home" class="page on">
+      <div class="slot ship" data-file="ship.png" data-size="800×500"><img data-src="img/ship.png" alt=""></div>
+      <div class="slot hero" data-file="character.png" data-size="800×1200"><img data-src="img/character.png" alt=""><canvas id="skin" width="16" height="32"></canvas></div>
+      <div id="status" class="box" hidden><i id="bar"></i><span id="statustext"></span></div>
+      <div class="playwrap">
+        <div class="px shadow"></div>
+        <button id="play" class="box"><i id="playic"></i><span id="playtext">Играть</span></button>
+      </div>
+    </section>
+
+    <section id="profile" class="page">
+      <div class="box sheet">
+        <h2>Профиль</h2>
+        <label>Ник <input id="f_nick" maxlength="16" spellcheck="false"></label>
+        <label>Пароль <input id="f_pass" type="password" autocomplete="off"></label>
+        <div class="row"><span class="k">Скин</span><span id="skin_cur" class="v"></span>
+          <button class="box sm" id="skin_pick">Выбрать PNG…</button><button class="box sm" id="skin_clear">Убрать</button></div>
+        <label class="chk" id="slim_row"><input type="checkbox" id="f_slim"> тонкие руки (как у Алекс)</label>
+        <div class="row"><span class="k">Плащ</span><span id="cape_cur" class="v"></span>
+          <button class="box sm" id="cape_pick">Выбрать PNG…</button><button class="box sm" id="cape_clear">Убрать</button></div>
+        <p id="prof_msg" class="msg"></p>
+      </div>
+    </section>
+
+    <section id="settings" class="page">
+      <div class="box sheet">
+        <h2>Настройки</h2>
+        <label>Сервер <input id="f_server" spellcheck="false"></label>
+        <label>Память <input id="f_ram" type="range" min="1024" max="8192" step="512"><output id="o_ram"></output></label>
+        <div class="row"><span class="k">Java</span>
+          <label class="chk"><input type="radio" name="java" value="25"> 25 (быстрее)</label>
+          <label class="chk"><input type="radio" name="java" value="8"> 8 (запасная)</label></div>
+        <div class="row j25"><span class="k">Сборщик</span>
+          <label class="chk"><input type="radio" name="gc" value="zgc"> ZGC (ровнее)</label>
+          <label class="chk"><input type="radio" name="gc" value="g1"> G1 (выше средний)</label></div>
+        <div class="row j25"><span class="k">Профиль</span><label class="chk"><input type="checkbox" id="f_jfr"> писать JFR в папку bench</label></div>
+        <label class="j25">Вертикаль <select id="f_vrd">
+          <option value="8">8 чанков</option><option value="12">12 чанков</option><option value="16">16 чанков</option>
+          <option value="24">24 чанка</option><option value="32">32 чанка</option><option value="0">как по горизонтали</option></select></label>
+        <div class="row"><span class="k">Рендерер</span><label class="chk"><input type="checkbox" id="f_renderer"> свой (эксперимент; с OptiFine выключится)</label></div>
+        <div class="row btns">
+          <button class="box sm" data-open="optifine">Папка OptiFine</button><button class="box sm" data-open="optifine_dl">Скачать OptiFine</button>
+          <button class="box sm" data-open="bench">Замеры</button><button class="box sm" data-open="game">Папка игры</button></div>
+        <pre id="log"></pre>
+      </div>
+    </section>
+  </main>
+
+  <aside id="news">
+    <h2>Новости</h2>
+    <div id="newslist"></div>
+  </aside>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

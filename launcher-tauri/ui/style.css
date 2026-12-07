@@ -1,0 +1,120 @@
+/* Оформление Cadance. Все рамки и кнопки — кодом (ступенчатые углы), картинки — только в слотах .slot. */
+@font-face { font-family: "Px"; src: url("fonts/rostov.ttf"); }
+
+:root {
+  --navy: #070d2c; --panel: #0a184e; --sheet: #08123e;
+  --edge: #3a80ff; --edge-dim: #1c3a96; --sel: #1848e2;
+  --accent: #8adeff; --ink: #081442; --text: #e2ecff; --muted: #96ace2; --warn: #ffc478;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { font: 17px "Px", "Segoe UI", sans-serif; color: var(--text); user-select: none; -webkit-user-select: none; cursor: default; }
+button, input, select { font: inherit; color: inherit; }
+img { -webkit-user-drag: none; }
+
+/* --- ступенчатые («пиксельно скруглённые») углы: --s — размер ступеньки --- */
+.px, .box, .box::before {
+  --s: 4px;
+  clip-path: polygon(
+    0 calc(2 * var(--s)), var(--s) calc(2 * var(--s)), var(--s) var(--s), calc(2 * var(--s)) var(--s), calc(2 * var(--s)) 0,
+    calc(100% - 2 * var(--s)) 0, calc(100% - 2 * var(--s)) var(--s), calc(100% - var(--s)) var(--s), calc(100% - var(--s)) calc(2 * var(--s)), 100% calc(2 * var(--s)),
+    100% calc(100% - 2 * var(--s)), calc(100% - var(--s)) calc(100% - 2 * var(--s)), calc(100% - var(--s)) calc(100% - var(--s)), calc(100% - 2 * var(--s)) calc(100% - var(--s)), calc(100% - 2 * var(--s)) 100%,
+    calc(2 * var(--s)) 100%, calc(2 * var(--s)) calc(100% - var(--s)), var(--s) calc(100% - var(--s)), var(--s) calc(100% - 2 * var(--s)), 0 calc(100% - 2 * var(--s)));
+}
+/* .box — рамка цвета --e толщиной --b и заливка --f */
+.box { --e: var(--edge-dim); --f: var(--panel); --b: 3px; position: relative; isolation: isolate; background: var(--e); border: 0; padding: 0; }
+.box::before { content: ""; position: absolute; inset: var(--b); background: var(--f); z-index: -1; }
+[hidden] { display: none !important; }
+
+/* --- окно --- */
+#app { --s: 6px; --b: 5px; --f: var(--navy); position: fixed; inset: 0; display: grid; grid-template: 54px 1fr / 104px 1fr 318px; padding: 5px; }
+body.max #app, body.max #app::before { clip-path: none; }
+#app > * { min-width: 0; min-height: 0; }
+
+#top { grid-column: 1 / 4; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 20px; }
+.brand { display: flex; align-items: center; gap: 12px; pointer-events: none; }
+.brand b { font-size: 32px; font-weight: normal; color: #fff; }
+.logo { width: 44px; height: 44px; }
+.wbtn { display: flex; gap: 6px; }
+.wbtn button { width: 40px; height: 34px; background: transparent; border: 0; display: grid; place-items: center; }
+.wbtn button:hover { background: #1a3896; }
+.wbtn button[data-win="close"]:hover { background: #d63a48; }
+
+#nav { display: flex; flex-direction: column; gap: 14px; padding: 14px 6px 0 8px; }
+.navb { --e: transparent; --f: transparent; height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #c4d2f0; cursor: pointer; }
+.navb em { font-style: normal; font-size: 15px; }
+.navb:hover { --e: var(--edge-dim); --f: #0e2064; color: #fff; }
+.navb.on { --e: var(--edge); --f: var(--sel); color: #fff; }
+.ic { width: 44px; height: 44px; }
+
+/* --- центр --- */
+#stage { position: relative; overflow: hidden; border: 2px solid var(--edge-dim); margin-bottom: 6px; background: linear-gradient(160deg, #0a2ab8, #0c34d2 55%, #0a249c); }
+.bg { position: absolute; inset: 0; }
+.bg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.page { position: absolute; inset: 0; display: none; }
+.page.on { display: block; }
+
+.ship { position: absolute; right: 3%; top: 5%; width: 26%; aspect-ratio: 8 / 5; }
+.hero { position: absolute; left: 50%; top: 8%; height: 70%; aspect-ratio: 2 / 3; transform: translateX(-50%); }
+.hero canvas { display: none; height: 100%; margin: 0 auto; image-rendering: pixelated; }
+.hero.skin canvas { display: block; }
+.hero.skin::after { display: none; }
+.hero.skin { outline: none; }
+
+.playwrap { position: absolute; left: 50%; bottom: 34px; width: 360px; height: 80px; transform: translateX(-50%); }
+.playwrap .shadow { --s: 5px; position: absolute; inset: 0; top: 6px; bottom: -6px; background: #143caa; }
+#play { --s: 5px; --b: 5px; --e: #e8f8ff; --f: var(--accent); position: absolute; inset: 0; width: 100%; display: flex; align-items: center; justify-content: center; gap: 22px; color: var(--ink); font-size: 42px; cursor: pointer; }
+#play:hover { --f: #beeeff; }
+#play:active { transform: translateY(3px); }
+#play.busy { --f: #6080b0; font-size: 30px; cursor: default; }
+#play.busy #playic { display: none; }
+
+#status { --f: rgba(6, 14, 50, .92); position: absolute; left: 50%; bottom: 132px; transform: translateX(-50%); width: min(560px, calc(100% - 80px)); height: 36px; display: grid; place-items: center; font-size: 15px; }
+#status[hidden] { display: none; }
+#status #bar { position: absolute; left: 5px; top: 5px; bottom: 5px; width: 0; background: var(--sel); z-index: 1; }
+#status span { z-index: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 24px); }
+#status.warn span { color: var(--warn); }
+
+/* --- страницы профиля и настроек --- */
+#profile, #settings { background: rgba(0, 0, 0, .42); padding: 28px 36px; }
+.sheet { --e: var(--edge); --f: var(--sheet); height: 100%; padding: 22px 26px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.sheet h2 { margin: 0 0 6px; font-size: 30px; font-weight: normal; color: #fff; }
+.sheet label, .sheet .row { display: flex; align-items: center; gap: 12px; min-height: 30px; }
+.sheet label:not(.chk) > input, .sheet select { margin-left: auto; width: 62%; }
+.sheet .k { width: 96px; flex: none; }
+.sheet .v { color: var(--muted); }
+.sheet .v.own { color: #90ee90; }
+.chk { gap: 8px !important; cursor: pointer; }
+input:not([type]), input[type="password"], select { background: #040a24; border: 2px solid var(--edge-dim); padding: 5px 8px; outline: none; user-select: text; -webkit-user-select: text; }
+input:focus, select:focus { border-color: var(--edge); }
+input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color: var(--edge); }
+#o_ram { width: 86px; text-align: right; }
+.sm { --e: var(--edge-dim); --f: #142c78; --s: 2px; --b: 2px; padding: 6px 12px; cursor: pointer; }
+.sm:hover { --f: #1e42aa; }
+.btns { flex-wrap: wrap; }
+.msg { margin: 0; font-size: 13px; color: var(--warn); min-height: 16px; }
+.msg.ok { color: #90ee90; }
+#log { flex: 1; min-height: 40px; margin: 0; overflow: auto; font: 12px Consolas, monospace; color: var(--muted); white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+
+/* --- новости --- */
+#news { padding: 14px 12px 12px 16px; display: flex; flex-direction: column; overflow: hidden; }
+#news h2 { margin: 6px 0 16px 6px; font-size: 34px; font-weight: normal; color: #fff; }
+#newslist { display: flex; flex-direction: column; gap: 16px; overflow: auto; }
+.card { --b: 3px; padding: 3px; flex: none; }
+.card img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
+.card p { margin: 0; padding: 10px 12px 12px; font-size: 19px; color: #fff; }
+.card.none { padding: 46px 16px; text-align: center; }
+.card.none p { padding: 0; }
+.card.none small { display: block; margin-top: 10px; font-size: 13px; color: var(--muted); }
+
+/* --- пустой слот картинки: пунктир с именем файла и размером --- */
+:where(.slot) { display: block; position: relative; }
+.slot img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.slot.empty img { display: none; }
+.slot.empty { outline: 2px dashed rgba(255, 255, 255, .45); outline-offset: -2px; }
+.slot.empty::after { content: attr(data-file) "\A" attr(data-size); white-space: pre; position: absolute; inset: 0; display: grid; place-items: center; text-align: center; font: 12px Consolas, monospace; color: rgba(255, 255, 255, .8); }
+.slot.empty.fallback, .slot.empty.fallback::after { outline: none; content: none; }
+.slot.bg.empty { outline: none; }
+.slot.bg.empty::after { place-items: start; padding: 8px; }
+.slot svg { display: block; margin: auto; }
