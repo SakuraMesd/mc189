@@ -62,15 +62,17 @@ body.max .bg { clip-path: none; }
 .hero { pointer-events: none; }
 .hero canvas { display: block; width: 100%; height: 100%; }
 
-.playwrap { position: absolute; left: 50%; bottom: 34px; width: 360px; height: 80px; transform: translateX(-50%); }
-.playwrap .shadow { --s: 5px; position: absolute; inset: 0; top: 6px; bottom: -6px; background: #143caa; }
-#play { --s: 5px; --b: 5px; --e: #e8f8ff; --f: var(--accent); position: absolute; inset: 0; width: 100%; display: flex; align-items: center; justify-content: center; gap: 22px; color: var(--ink); font-size: 42px; cursor: pointer; }
-#play:hover { --f: #beeeff; }
-#play:active { transform: translateY(3px); }
-#play.busy { --f: #6080b0; font-size: 30px; cursor: default; }
+/* «Играть»: картинка img/play.png; при наведении плавно увеличивается, при уходе мыши — обратно */
+#play { position: absolute; left: 50%; bottom: 26px; width: 380px; aspect-ratio: 1140 / 244; padding: 0 0 2.6% 0; border: 0;
+  background: url("img/play.png") center / 100% 100% no-repeat; display: flex; align-items: center; justify-content: center; gap: 20px;
+  color: var(--ink); font-size: 30px; cursor: pointer; transform: translateX(-50%) scale(1); transition: transform .22s ease, filter .22s ease; }
+#play:hover { transform: translateX(-50%) scale(1.08); filter: brightness(1.06); }
+#play:active { transform: translateX(-50%) scale(1.03); transition-duration: .08s; }
+#play.busy { cursor: default; filter: saturate(.45) brightness(.9); transform: translateX(-50%) scale(1); }
 #play.busy #playic { display: none; }
+#play svg { display: block; }
 
-#status { --f: rgba(6, 14, 50, .92); position: absolute; left: 50%; bottom: 132px; transform: translateX(-50%); width: min(560px, calc(100% - 80px)); height: 36px; display: grid; place-items: center; font-size: 15px; }
+#status { --f: rgba(6, 14, 50, .92); position: absolute; left: 50%; bottom: 124px; transform: translateX(-50%); width: min(560px, calc(100% - 80px)); height: 36px; display: grid; place-items: center; font-size: 15px; }
 #status[hidden] { display: none; }
 #status #bar { position: absolute; left: 5px; top: 5px; bottom: 5px; width: 0; background: var(--sel); z-index: 1; }
 #status span { z-index: 2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(100% - 24px); }

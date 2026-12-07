@@ -19,6 +19,27 @@ const IC = {
   close: ["#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#"],
   play: ["#.....", "##....", "###...", "####..", "#####.", "######", "#####.", "####..", "###...", "##....", "#....."],
 };
+// «ИГРАТЬ» — буквы точками 5×7 в начертании шрифта Minecraft (сам файл шрифта — Mojang, его не вшиваем)
+const MC = {
+  "И": ["#...#", "#...#", "#..##", "#.#.#", "##..#", "#...#", "#...#"],
+  "Г": ["#####", "#....", "#....", "#....", "#....", "#....", "#...."],
+  "Р": ["####.", "#...#", "#...#", "####.", "#....", "#....", "#...."],
+  "А": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+  "Т": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+  "Ь": ["#....", "#....", "#....", "####.", "#...#", "#...#", "####."],
+};
+/** Слово буквами MC: px — размер точки; тень на точку вправо-вниз, как у текста в игре. */
+function mcWord(word, px, color, shadow) {
+  let r = "", x0 = 0;
+  for (const ch of word) {
+    const g = MC[ch];
+    for (const [dx, col] of [[1, shadow], [0, color]])
+      g.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") r += `<rect x="${(x0 + x + dx) * px}" y="${(y + dx) * px}" width="${px}" height="${px}" fill="${col}"/>`; }));
+    x0 += 6;
+  }
+  return `<svg width="${x0 * px}" height="${8 * px}" shape-rendering="crispEdges">${r}</svg>`;
+}
+const PLAY_LABEL = () => mcWord("ИГРАТЬ", 5, "#081442", "rgba(8, 20, 66, .28)");
 const COL = { "#": "currentColor", b: "#3478ff", g: "#58c860", w: "#ecf4ff" };
 function pix(rows, px) {
   let r = "";
@@ -171,7 +192,8 @@ async function play() {
 function setBusy(b) {
   busy = b;
   $("#play").classList.toggle("busy", b);
-  $("#playtext").textContent = b ? "Подготовка…" : "Играть";
+  if (b) $("#playtext").textContent = "Подготовка…";
+  else $("#playtext").innerHTML = PLAY_LABEL();
   $$(".sheet input, .sheet select, .sheet button:not([data-open])").forEach((e) => (e.disabled = b));
 }
 async function poll() {
@@ -194,6 +216,7 @@ async function syncMax() {
 async function init() {
   $$(".wbtn button").forEach((b) => { b.innerHTML = pix(IC[b.dataset.win], 2); b.onclick = async () => { await invoke("win", { a: b.dataset.win }); setTimeout(syncMax, 150); }; });
   $("#playic").innerHTML = pix(IC.play, 4);
+  $("#playtext").innerHTML = PLAY_LABEL();
   const top = $("#top");
   top.onmousedown = (e) => { if (e.button === 0 && !e.target.closest("button") && e.detail === 1) invoke("win", { a: "drag" }); };
   top.ondblclick = async (e) => { if (!e.target.closest("button")) { await invoke("win", { a: "max" }); setTimeout(syncMax, 150); } };
