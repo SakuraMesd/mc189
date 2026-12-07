@@ -58,11 +58,9 @@ body.max .bg { clip-path: none; }
 .page.on { display: block; }
 
 .ship { position: absolute; right: 3%; top: 5%; width: 26%; aspect-ratio: 8 / 5; }
-.hero { position: absolute; left: 50%; top: 8%; height: 70%; aspect-ratio: 2 / 3; transform: translateX(-50%); }
-.hero canvas { display: none; height: 100%; margin: 0 auto; image-rendering: pixelated; }
-.hero.skin canvas { display: block; }
-.hero.skin::after { display: none; }
-.hero.skin { outline: none; }
+.hero { position: absolute; left: 50%; top: 3%; height: 80%; aspect-ratio: 3 / 4; transform: translateX(-50%); }
+.hero canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.hero canvas:active { cursor: grabbing; }
 
 .playwrap { position: absolute; left: 50%; bottom: 34px; width: 360px; height: 80px; transform: translateX(-50%); }
 .playwrap .shadow { --s: 5px; position: absolute; inset: 0; top: 6px; bottom: -6px; background: #143caa; }
@@ -125,4 +123,3 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 #app::after { content: ""; position: absolute; inset: 0; z-index: 50; pointer-events: none; background: var(--edge-dim);
   clip-path: polygon(evenodd, 0px calc(0px + 2 * var(--s)), calc(0px + 1 * var(--s)) calc(0px + 2 * var(--s)), calc(0px + 1 * var(--s)) calc(0px + 1 * var(--s)), calc(0px + 2 * var(--s)) calc(0px + 1 * var(--s)), calc(0px + 2 * var(--s)) 0px, calc(100% - 0px - 2 * var(--s)) 0px, calc(100% - 0px - 2 * var(--s)) calc(0px + 1 * var(--s)), calc(100% - 0px - 1 * var(--s)) calc(0px + 1 * var(--s)), calc(100% - 0px - 1 * var(--s)) calc(0px + 2 * var(--s)), calc(100% - 0px) calc(0px + 2 * var(--s)), calc(100% - 0px) calc(100% - 0px - 2 * var(--s)), calc(100% - 0px - 1 * var(--s)) calc(100% - 0px - 2 * var(--s)), calc(100% - 0px - 1 * var(--s)) calc(100% - 0px - 1 * var(--s)), calc(100% - 0px - 2 * var(--s)) calc(100% - 0px - 1 * var(--s)), calc(100% - 0px - 2 * var(--s)) calc(100% - 0px), calc(0px + 2 * var(--s)) calc(100% - 0px), calc(0px + 2 * var(--s)) calc(100% - 0px - 1 * var(--s)), calc(0px + 1 * var(--s)) calc(100% - 0px - 1 * var(--s)), calc(0px + 1 * var(--s)) calc(100% - 0px - 2 * var(--s)), 0px calc(100% - 0px - 2 * var(--s)), 0px calc(0px + 2 * var(--s)), var(--b) calc(var(--b) + 2 * var(--s)), calc(var(--b) + 1 * var(--s)) calc(var(--b) + 2 * var(--s)), calc(var(--b) + 1 * var(--s)) calc(var(--b) + 1 * var(--s)), calc(var(--b) + 2 * var(--s)) calc(var(--b) + 1 * var(--s)), calc(var(--b) + 2 * var(--s)) var(--b), calc(100% - var(--b) - 2 * var(--s)) var(--b), calc(100% - var(--b) - 2 * var(--s)) calc(var(--b) + 1 * var(--s)), calc(100% - var(--b) - 1 * var(--s)) calc(var(--b) + 1 * var(--s)), calc(100% - var(--b) - 1 * var(--s)) calc(var(--b) + 2 * var(--s)), calc(100% - var(--b)) calc(var(--b) + 2 * var(--s)), calc(100% - var(--b)) calc(100% - var(--b) - 2 * var(--s)), calc(100% - var(--b) - 1 * var(--s)) calc(100% - var(--b) - 2 * var(--s)), calc(100% - var(--b) - 1 * var(--s)) calc(100% - var(--b) - 1 * var(--s)), calc(100% - var(--b) - 2 * var(--s)) calc(100% - var(--b) - 1 * var(--s)), calc(100% - var(--b) - 2 * var(--s)) calc(100% - var(--b)), calc(var(--b) + 2 * var(--s)) calc(100% - var(--b)), calc(var(--b) + 2 * var(--s)) calc(100% - var(--b) - 1 * var(--s)), calc(var(--b) + 1 * var(--s)) calc(100% - var(--b) - 1 * var(--s)), calc(var(--b) + 1 * var(--s)) calc(100% - var(--b) - 2 * var(--s)), var(--b) calc(100% - var(--b) - 2 * var(--s)), var(--b) calc(var(--b) + 2 * var(--s)), 0px calc(0px + 2 * var(--s))); }
 body.max #app::after { display: none; }
-.hero.skin, .hero.skin::after { outline: none !important; content: none !important; }

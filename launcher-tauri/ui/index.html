@@ -31,7 +31,8 @@
   <main id="stage">
     <section id="home" class="page on">
       <div class="slot ship" data-file="ship.png" data-size="800×500"><img data-src="img/ship.png" alt=""></div>
-      <div class="slot hero" data-file="character.png" data-size="800×1200"><img data-src="img/character.png" alt=""><canvas id="skin" width="16" height="32"></canvas></div>
+      <!-- 3D-модель игрока с его скином (hero3d.js) -->
+      <div class="hero"><canvas id="hero3d"></canvas></div>
       <div id="status" class="box" hidden><i id="bar"></i><span id="statustext"></span></div>
       <div class="playwrap">
         <div class="px shadow"></div>
@@ -84,6 +85,7 @@
     <div id="newslist"></div>
   </aside>
 </div>
+<script src="hero3d.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

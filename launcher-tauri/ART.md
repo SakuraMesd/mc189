@@ -7,7 +7,6 @@
 | Файл | Размер | Фон | Где |
 |---|---|---|---|
 | `bg.png` | 1920×1080 | непрозрачный | фон на всё окно (панели поверх полупрозрачные) |
-| `character.png` | 800×1200 | прозрачный | персонаж в центре |
 | `ship.png` | 800×500 | прозрачный | корабль справа сверху |
 | `logo.png` | 256×256 | прозрачный | логотип слева от «Cadance» |
 | `ic_home.png`, `ic_profile.png`, `ic_settings.png` | 128×128 | прозрачный | значки навигации |
@@ -42,16 +41,8 @@ bottom edges. The whole center and the right side of the image must stay EMPTY (
 character and a button will be placed there. No characters, no ships, no text.
 ```
 
-## 2. character.png — персонаж (800×1200, прозрачный фон)
-```
-[общий блок стиля]
-Image: a single character, 2:3, 800x1200, TRANSPARENT background. A Minecraft-style blocky astronaut standing
-straight, full body, front view with a slight 3D volume (you can see a little of the top and side of the cubes),
-arms slightly away from the body. White space suit with royal blue stripes on shoulders, forearms, knees and belt,
-dark grey gloves and boots, a small blue ringed-planet emblem on the chest. Square helmet with an open visor,
-blocky face with dark brown hair and simple square eyes. The character fills about 90% of the image height and is
-centered. No ground, no shadow on the ground, no background, no stars.
-```
+## 2. Персонаж — НЕ нужен
+В центре стоит 3D-модель игрока с его скином (рисует код, `ui/hero3d.js`); без своего скина — космонавт по умолчанию.
 
 ## 3. ship.png — корабль (800×500, прозрачный фон)
 ```

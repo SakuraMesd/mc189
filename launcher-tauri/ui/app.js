@@ -37,38 +37,18 @@ function slots() {
         s.classList.add("fallback");
         s.insertAdjacentHTML("beforeend", pix(IC[f], 4));
       }
-      if (f === "character.png") heroSkin();
     };
     img.src = img.dataset.src;
   });
 }
 
-// Пока нет картинки персонажа — показать скин игрока (вид спереди), если он выбран.
+// 3D-модель на главной: скин игрока, если выбран; иначе свой космонавт по умолчанию.
 async function heroSkin() {
-  const hero = $(".hero");
-  hero.classList.remove("skin");
-  if (!hero.classList.contains("empty") || !st.skin) return;
-  const bytes = await invoke("skin_png");
-  if (!bytes) return;
+  const bytes = st.skin ? await invoke("skin_png") : null;
+  if (!bytes) return Hero.setSkin(null, false);
   const im = new Image();
-  im.onload = () => {
-    if (im.width !== 64 || (im.height !== 64 && im.height !== 32)) return;
-    const g = $("#skin").getContext("2d");
-    g.clearRect(0, 0, 16, 32);
-    const nu = im.height === 64, aw = st.slim && nu ? 3 : 4;
-    const part = (dx, dy, sx, sy, w, h, flip) => {
-      g.save();
-      if (flip) { g.translate(dx + w, dy); g.scale(-1, 1); g.drawImage(im, sx, sy, w, h, 0, 0, w, h); } else g.drawImage(im, sx, sy, w, h, dx, dy, w, h);
-      g.restore();
-    };
-    part(4, 0, 8, 8, 8, 8); part(4, 8, 20, 20, 8, 12); part(4 - aw, 8, 44, 20, aw, 12); part(4, 20, 4, 20, 4, 12);
-    if (nu) {
-      part(12, 8, 36, 52, aw, 12); part(8, 20, 20, 52, 4, 12);
-      part(4, 8, 20, 36, 8, 12); part(4 - aw, 8, 44, 36, aw, 12); part(12, 8, 52, 52, aw, 12); part(4, 20, 4, 36, 4, 12); part(8, 20, 4, 52, 4, 12);
-    } else { part(12, 8, 44, 20, 4, 12, true); part(8, 20, 4, 20, 4, 12, true); }
-    part(4, 0, 40, 8, 8, 8);
-    hero.classList.add("skin");
-  };
+  im.onload = () => Hero.setSkin(im.width === 64 && (im.height === 64 || im.height === 32) ? im : null, st.slim);
+  im.onerror = () => Hero.setSkin(null, false);
   im.src = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
 }
 
@@ -225,6 +205,7 @@ async function init() {
   st = (await invoke("state")) || mockState;
   fill();
   slots();
+  if (Hero.init($("#hero3d"))) heroSkin();
   news();
   syncMax();
 
