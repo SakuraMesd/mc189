@@ -28,18 +28,19 @@ const MC = {
   "Т": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
   "Ь": ["#....", "#....", "#....", "####.", "#...#", "#...#", "####."],
 };
-/** Слово буквами MC: px — размер точки; тень на точку вправо-вниз, как у текста в игре. */
+/** Слово буквами MC, жирное как в игре (§l: буква рисуется дважды со сдвигом на точку); тень — на точку вправо-вниз. */
 function mcWord(word, px, color, shadow) {
   let r = "", x0 = 0;
+  const dot = (x, y, col) => (r += `<rect x="${x * px}" y="${y * px}" width="${px}" height="${px}" fill="${col}"/>`);
   for (const ch of word) {
     const g = MC[ch];
-    for (const [dx, col] of [[1, shadow], [0, color]])
-      g.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") r += `<rect x="${(x0 + x + dx) * px}" y="${(y + dx) * px}" width="${px}" height="${px}" fill="${col}"/>`; }));
-    x0 += 6;
+    for (const [sh, col] of [[1, shadow], [0, color]])
+      g.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") { dot(x0 + x + sh, y + sh, col); dot(x0 + x + 1 + sh, y + sh, col); } }));
+    x0 += 7;
   }
   return `<svg width="${x0 * px}" height="${8 * px}" shape-rendering="crispEdges">${r}</svg>`;
 }
-const PLAY_LABEL = () => mcWord("ИГРАТЬ", 5, "#081442", "rgba(8, 20, 66, .28)");
+const PLAY_LABEL = () => mcWord("ИГРАТЬ", 5, "#081442", "rgba(8, 20, 66, .25)");
 const COL = { "#": "currentColor", b: "#3478ff", g: "#58c860", w: "#ecf4ff" };
 function pix(rows, px) {
   let r = "";
