@@ -37,6 +37,26 @@ MATERIALS = [
     ("healing_herb", 5024, "Лечебная трава", "plant", (70, 220, 120), "Целебная трава планет."),
     ("toxic_mushroom", 5025, "Ядовитый гриб", "mushroom", (170, 80, 220), "Ядовит. Нужен для зелий."),
 ]
+
+# ---- слитки (CRAFT-V1 §2): по одному на каждое raw_* из MATERIALS; id 5030.. (только добавлять, не менять) ----
+INGOT_IDS = {  # ключ сырья -> id слитка
+    "raw_platinum": 5030, "raw_silver": 5031, "raw_space_iron": 5032, "raw_uranium": 5033, "raw_brass": 5034,
+    "raw_copper": 5035, "raw_gold": 5036, "raw_tungsten": 5037, "raw_cobalt": 5038, "raw_titanium": 5039,
+    "raw_rare_earth": 5040, "raw_nickel": 5041,
+}
+INGOT_NAMES = {
+    "raw_platinum": "Платиновый слиток", "raw_silver": "Серебряный слиток", "raw_space_iron": "Железный слиток",
+    "raw_uranium": "Урановый слиток", "raw_brass": "Латунный слиток", "raw_copper": "Медный слиток",
+    "raw_gold": "Золотой слиток", "raw_tungsten": "Вольфрамовый слиток", "raw_cobalt": "Кобальтовый слиток",
+    "raw_titanium": "Титановый слиток", "raw_rare_earth": "Редкоземельный слиток", "raw_nickel": "Никелевый слиток",
+}
+# ---- компоненты для крафта (id 5050..) ----
+COMPONENTS = [
+    ("machine_frame", 5050, "Рама механизма", "scrap", (150, 160, 175), "Основа для инструментов и машин."),
+    ("circuit_board", 5051, "Плата управления", "chip", (40, 150, 90), "Электроника из наночипа и меди."),
+    ("laser_emitter", 5052, "Лазерный излучатель", "core", (255, 80, 80), "Фокусирует луч бура."),
+    ("heavy_head", 5053, "Тяжёлая головка", "lump", (120, 125, 140), "Литая ударная часть молота."),
+]
 ORES = {  # блок руды -> ключ предмета
     206: "raw_platinum", 207: "raw_silver", 208: "raw_space_iron", 209: "raw_uranium", 210: "space_coal",
     211: "raw_brass", 212: "raw_copper", 213: "raw_gold", 214: "raw_tungsten", 215: "raw_cobalt", 216: "flint_chunk",
@@ -169,6 +189,10 @@ def build(shape, key, col):
         m.cube("отрезок", [2, 6, 6], [14, 10, 10], ("z", 20))
         m.cube("муфта1", [2, 5, 5], [4, 11, 11], ("z", 20), [8, 8, 8])
         m.cube("муфта2", [12, 5, 5], [14, 11, 11], ("z", 20), [8, 8, 8])
+    elif shape == "ingot":
+        m.cube("основание", [3, 3, 5], [13, 6, 11])
+        m.cube("верх", [4, 6, 6], [12, 8, 10])
+        m.cube("скос1", [3, 3, 4.5], [13, 5, 5])
     elif shape == "plant":
         m.cube("стебель", [7.5, 1, 7.5], [8.5, 9, 8.5])
         m.cube("лист1", [3, 7, 7.5], [8, 8, 8.5], ("z", 25))
@@ -225,6 +249,22 @@ def main():
     os.makedirs(MODELS, exist_ok=True)
     items = []
     for key, iid, name, shape, col, desc in MATERIALS:
+        m, disp = build(shape, key, col)
+        png = texture(shape, col, random.Random(key + "t"))
+        fn = key + ".bbmodel"
+        json.dump(m.dump(png, disp), open(os.path.join(MODELS, fn), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        items.append({"key": key, "id": iid, "name": name, "kind": "material", "stack": 64, "model": fn, "desc": desc})
+    colors = {k: c for k, _, _, _, c, _ in MATERIALS}
+    for rk, iid in INGOT_IDS.items():
+        key = rk[4:] + "_ingot"
+        col = tuple(min(255, int(v * 1.1) + 12) for v in colors[rk])
+        m, disp = build("ingot", key, col)
+        png = texture("crystal", col, random.Random(key + "t"))
+        fn = key + ".bbmodel"
+        json.dump(m.dump(png, disp), open(os.path.join(MODELS, fn), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        items.append({"key": key, "id": iid, "name": INGOT_NAMES[rk], "kind": "material", "stack": 64, "model": fn,
+                      "desc": "Выплавлен из сырья. Основа крафта."})
+    for key, iid, name, shape, col, desc in COMPONENTS:
         m, disp = build(shape, key, col)
         png = texture(shape, col, random.Random(key + "t"))
         fn = key + ".bbmodel"

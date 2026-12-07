@@ -105,7 +105,7 @@ impl Inv {
         self.add_into(it, &order)
     }
 
-    fn add_into(&mut self, it: Item, order: &[usize]) -> u8 {
+    pub fn add_into(&mut self, it: Item, order: &[usize]) -> u8 {
         let mut left = it.1;
         let max = max_stack(it.0);
         for &i in order {

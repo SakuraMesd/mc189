@@ -1,0 +1,411 @@
+{
+ "meta": {
+  "format_version": "4.10",
+  "model_format": "java_block",
+  "box_uv": false
+ },
+ "name": "copper_ingot",
+ "model_identifier": "",
+ "visible_box": [
+  1,
+  1,
+  0
+ ],
+ "variable_placeholders": "",
+ "variable_placeholder_buttons": [],
+ "timeline_setups": [],
+ "unhandled_marks": [],
+ "resolution": {
+  "width": 16,
+  "height": 16
+ },
+ "elements": [
+  {
+   "name": "основание",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    3,
+    3,
+    5
+   ],
+   "to": [
+    13,
+    6,
+    11
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    4.5,
+    8.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "9930e634-bc90-4e65-a8d1-b2486a2a502f"
+  },
+  {
+   "name": "верх",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    4,
+    6,
+    6
+   ],
+   "to": [
+    12,
+    8,
+    10
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    7.0,
+    8.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "3c0ac4b4-fb54-464f-a251-8417fb873c9f"
+  },
+  {
+   "name": "скос1",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    3,
+    3,
+    4.5
+   ],
+   "to": [
+    13,
+    5,
+    5
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    4.0,
+    4.75
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "a42af92b-1d2f-4fc4-9bd8-fff77975e257"
+  }
+ ],
+ "outliner": [
+  "9930e634-bc90-4e65-a8d1-b2486a2a502f",
+  "3c0ac4b4-fb54-464f-a251-8417fb873c9f",
+  "a42af92b-1d2f-4fc4-9bd8-fff77975e257"
+ ],
+ "textures": [
+  {
+   "path": "",
+   "name": "copper_ingot.png",
+   "folder": "",
+   "namespace": "",
+   "id": "0",
+   "width": 16,
+   "height": 16,
+   "uv_width": 16,
+   "uv_height": 16,
+   "particle": true,
+   "use_as_default": true,
+   "layers_enabled": false,
+   "sync_to_project": "",
+   "render_mode": "default",
+   "render_sides": "auto",
+   "frame_time": 1,
+   "frame_order_type": "loop",
+   "frame_order": "",
+   "frame_interpolate": false,
+   "visible": true,
+   "internal": true,
+   "saved": true,
+   "uuid": "c4be0142-ca60-4de8-b391-85d26347d124",
+   "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAC/ElEQVR4nCWTXW8SaRTHfzPMUBgYWyAmA6QwwDbdtNE0GnxNvWjSRBOvrBd+kb3bC7+BF/s1tsYYb0w0NL2yVSPVWJdaaNkVoRT6EmgptDCb5/gkk7l4nnPO/+1o3vpfXr1QIBQKcXR0RMp1wXEoFQqk02kODw/pdrtM3bjBQblMIBDA5/MxHA6xXBe9ubqKYRj0ej3C4TCkUvTKZTKZDAHLYnx8nKn796kWi0xMTDAYDDg5OcFKp6m8e4d+fn4uhWpS9No1Bltb+P1+abpbqWDF49RWV5mcnKRSqWCaJtFkkp8bG2RzOQxd17m4uOD3fJ7y27dSrOjs7+8zvbTE7qtXAtfzPCKRCKHZWVofPpBIJsHzfiGw79yBbpdEIsFkOi08pxcWGG5skEqlpLBarRK7dYt+qST33mhEp9NB8/7+wzv48UMojEYjFKLcw4fU3rwR/mHblsdaJMLo4ADdMLgYDNjZ2WFqYQH9tNUSUdTJZrPkHj2iUShg2zatVot/q1W0K1cora3RbrdB034VLy1RXllBPzs7E4EUT9/MDNvLy8RiMcbGxuRL5fNsv3gh9NRp1GpMPX7M7suXuK6LVvpz0VOWmdevM/z0SSgoRMp7x3UZnZ6KdUp9pVdgZobDjx+luWXb6Epd8+pVvi8vS7HKg2VZOPk8W58/o/t84oCCHbh8md7XrwSDQfb29tjZ3kafXlyEb98kC0rEZrOJns3yc22NaDQqGigEv83NQadD0LJEC+VE5uZNtPLTB57irKaafj8YBt83N4nH4wJ7LBCQdP7z+rUgVIPU35mf56RYRFdW1et1mYJp0qzVZAfCly4JHaJRKVYi5nI5+v0+zt271FZWaDQa6GqB1GUomWTQ7Ure/cEgneNjJubnKa+vS5gUbxWmzNwc/c1NCZcarrWePfFi9+4x+vJFhFKb5jgOAdvmuNWSWCvIym4rk6FeLAp/ddQwIzY7S+n5czRNE+jCORLBa7dFFwVZCZu5fZv/3r+XjKgGumlCIsH/SapXFWjtnEUAAAAASUVORK5CYII="
+  }
+ ],
+ "display": {
+  "thirdperson_righthand": {
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "translation": [
+    0,
+    3,
+    1
+   ],
+   "scale": [
+    0.55,
+    0.55,
+    0.55
+   ]
+  },
+  "firstperson_righthand": {
+   "rotation": [
+    0,
+    -90,
+    25
+   ],
+   "translation": [
+    1.13,
+    3.2,
+    1.13
+   ],
+   "scale": [
+    0.68,
+    0.68,
+    0.68
+   ]
+  },
+  "gui": {
+   "rotation": [
+    30,
+    225,
+    0
+   ],
+   "translation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.8,
+    0.8
+   ]
+  },
+  "ground": {
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "translation": [
+    0,
+    3,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  },
+  "fixed": {
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "translation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.9,
+    0.9,
+    0.9
+   ]
+  }
+ }
+}

@@ -68,7 +68,7 @@ pub const SKILLS: [Skill; 13] = [
     Skill { id: "mining", name: "Шахтёрство", branch: Branch::Gathering, live: true, source: "Ломание в выживании непоставленных блоков: земля, камень, руды", desc: "Руды дают больше, а кирка работает быстрее." },
     Skill { id: "gathering", name: "Сбор растений", branch: Branch::Gathering, live: true, source: "Брёвна, листва, цветы, грибы, урожай (только не поставленные игроками)", desc: "Растения иногда дают двойную добычу." },
     Skill { id: "hunting", name: "Охота", branch: Branch::Gathering, live: false, source: "Появится вместе с боем", desc: "Охота на существ." },
-    Skill { id: "engineering", name: "Инженерия", branch: Branch::Crafts, live: false, source: "Появится вместе с ремеслом", desc: "Детали и модули кораблей." },
+    Skill { id: "engineering", name: "Инженерия", branch: Branch::Crafts, live: true, source: "Ремонт инструментов на станции ремонта: опыт за восстановленную прочность (от 5 за ремонт)", desc: "Детали, модули кораблей и ремонт техники." },
     Skill { id: "gunsmith", name: "Оружейник", branch: Branch::Crafts, live: false, source: "Появится вместе с ремеслом", desc: "Изготовление оружия." },
     Skill { id: "cooking", name: "Кулинария", branch: Branch::Crafts, live: false, source: "Появится вместе с ремеслом", desc: "Еда и напитки." },
     Skill { id: "chemistry", name: "Химия", branch: Branch::Crafts, live: false, source: "Появится вместе с ремеслом", desc: "Топливо, зелья и составы." },
@@ -975,7 +975,8 @@ mod tests {
         assert!(v["detail"]["slots"].as_array().unwrap().iter().any(|s| s["label"] == "на 80 ур.: Спешка" && s["dim"] == true));
         let v = window(Some("Kto"), &xp, "craft", "mining");
         assert_eq!(v["selected"], "engineering");
-        assert_eq!(v["items"][0]["sub"], "Скоро");
+        assert_eq!(v["items"][0]["sub"], "Уровень 1 · 0 %"); // Инженерия живая
+        assert_eq!(v["items"][1]["sub"], "Скоро");
         assert_eq!(v["title"], "НАВЫКИ: Kto");
     }
 }

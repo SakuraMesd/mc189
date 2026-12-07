@@ -235,6 +235,150 @@
    "desc": "Ядовит. Нужен для зелий."
   },
   {
+   "key": "platinum_ingot",
+   "id": 5030,
+   "name": "Платиновый слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "platinum_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "silver_ingot",
+   "id": 5031,
+   "name": "Серебряный слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "silver_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "space_iron_ingot",
+   "id": 5032,
+   "name": "Железный слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "space_iron_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "uranium_ingot",
+   "id": 5033,
+   "name": "Урановый слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "uranium_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "brass_ingot",
+   "id": 5034,
+   "name": "Латунный слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "brass_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "copper_ingot",
+   "id": 5035,
+   "name": "Медный слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "copper_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "gold_ingot",
+   "id": 5036,
+   "name": "Золотой слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "gold_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "tungsten_ingot",
+   "id": 5037,
+   "name": "Вольфрамовый слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "tungsten_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "cobalt_ingot",
+   "id": 5038,
+   "name": "Кобальтовый слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "cobalt_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "titanium_ingot",
+   "id": 5039,
+   "name": "Титановый слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "titanium_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "rare_earth_ingot",
+   "id": 5040,
+   "name": "Редкоземельный слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "rare_earth_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "nickel_ingot",
+   "id": 5041,
+   "name": "Никелевый слиток",
+   "kind": "material",
+   "stack": 64,
+   "model": "nickel_ingot.bbmodel",
+   "desc": "Выплавлен из сырья. Основа крафта."
+  },
+  {
+   "key": "machine_frame",
+   "id": 5050,
+   "name": "Рама механизма",
+   "kind": "material",
+   "stack": 64,
+   "model": "machine_frame.bbmodel",
+   "desc": "Основа для инструментов и машин."
+  },
+  {
+   "key": "circuit_board",
+   "id": 5051,
+   "name": "Плата управления",
+   "kind": "material",
+   "stack": 64,
+   "model": "circuit_board.bbmodel",
+   "desc": "Электроника из наночипа и меди."
+  },
+  {
+   "key": "laser_emitter",
+   "id": 5052,
+   "name": "Лазерный излучатель",
+   "kind": "material",
+   "stack": 64,
+   "model": "laser_emitter.bbmodel",
+   "desc": "Фокусирует луч бура."
+  },
+  {
+   "key": "heavy_head",
+   "id": 5053,
+   "name": "Тяжёлая головка",
+   "kind": "material",
+   "stack": 64,
+   "model": "heavy_head.bbmodel",
+   "desc": "Литая ударная часть молота."
+  },
+  {
    "key": "laser_drill",
    "id": 5100,
    "name": "Лазерный бур",

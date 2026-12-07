@@ -26,7 +26,7 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Тестовый сервер — локально на порту 25599 с временным миром, гасить по PID с порта, не по имени.
 - Тест-бот `mc189-bot <адрес>` (`MC189_BOT_MODULES=1` — проверить модуль hello). На боевом — только если тест сам убирает за собой.
   Боту нужны права: локально — perms.json с ops [bota, botb, botc, bott, botv, bote, botfix, botw, bots]; на боевом — перед тестом
-  `tools/console.sh "op BotA" …` (BotA BotB BotC BotT BotV BotE BotFix BotW BotS), после — `deop` и `mc189-bot <адрес> --cleanup`. Не трогать операторов юзера.
+  `tools/console.sh "op BotA" …` (BotA BotB BotC BotT BotV BotE BotFix BotW BotS), после — `mc189-bot <адрес> --cleanup` (BotFix ещё оператор: уборке нужен /y), потом `deop`. Не трогать операторов юзера.
   С 5 дек вход по паролю (accounts.json на сервере): боты регистрируются сами своим ключом; аккаунты юзера не трогать.
   Пароль ботов на БОЕВОМ — секрет вне git: файл ~/.mc189-bot-pass (на ПК лежит; на Mac — скопировать с ПК), запуск:
   `MC189_BOT_PASS=$(cat ~/.mc189-bot-pass) mc189-bot 2.152.87.39:25590` (и так же `--cleanup`). Локально — без переменной.

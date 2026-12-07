@@ -1,0 +1,411 @@
+{
+ "meta": {
+  "format_version": "4.10",
+  "model_format": "java_block",
+  "box_uv": false
+ },
+ "name": "rare_earth_ingot",
+ "model_identifier": "",
+ "visible_box": [
+  1,
+  1,
+  0
+ ],
+ "variable_placeholders": "",
+ "variable_placeholder_buttons": [],
+ "timeline_setups": [],
+ "unhandled_marks": [],
+ "resolution": {
+  "width": 16,
+  "height": 16
+ },
+ "elements": [
+  {
+   "name": "основание",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    3,
+    3,
+    5
+   ],
+   "to": [
+    13,
+    6,
+    11
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    4.5,
+    8.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "cab68785-6068-4202-9222-9c1458438170"
+  },
+  {
+   "name": "верх",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    4,
+    6,
+    6
+   ],
+   "to": [
+    12,
+    8,
+    10
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    7.0,
+    8.0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "cb7bf6b4-709d-4774-a97d-4139e8efdedb"
+  },
+  {
+   "name": "скос1",
+   "box_uv": false,
+   "rescale": false,
+   "locked": false,
+   "light_emission": 0,
+   "render_order": "default",
+   "allow_mirror_modeling": true,
+   "from": [
+    3,
+    3,
+    4.5
+   ],
+   "to": [
+    13,
+    5,
+    5
+   ],
+   "autouv": 0,
+   "color": 0,
+   "origin": [
+    8.0,
+    4.0,
+    4.75
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "east": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "south": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "west": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    },
+    "down": {
+     "uv": [
+      0,
+      0,
+      16,
+      16
+     ],
+     "texture": 0
+    }
+   },
+   "type": "cube",
+   "uuid": "204c4f87-7f9c-4729-a194-dd73662b1699"
+  }
+ ],
+ "outliner": [
+  "cab68785-6068-4202-9222-9c1458438170",
+  "cb7bf6b4-709d-4774-a97d-4139e8efdedb",
+  "204c4f87-7f9c-4729-a194-dd73662b1699"
+ ],
+ "textures": [
+  {
+   "path": "",
+   "name": "rare_earth_ingot.png",
+   "folder": "",
+   "namespace": "",
+   "id": "0",
+   "width": 16,
+   "height": 16,
+   "uv_width": 16,
+   "uv_height": 16,
+   "particle": true,
+   "use_as_default": true,
+   "layers_enabled": false,
+   "sync_to_project": "",
+   "render_mode": "default",
+   "render_sides": "auto",
+   "frame_time": 1,
+   "frame_order_type": "loop",
+   "frame_order": "",
+   "frame_interpolate": false,
+   "visible": true,
+   "internal": true,
+   "saved": true,
+   "uuid": "51a10ab5-6a4d-4177-9923-37781964cac6",
+   "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAACvElEQVR4nD1T3UsqcRA9a2pmfqXlLmWGEd67NyEygz6MhP7V3nqrniIjhDaTCMpuamZoKmZqm5qope1lJrq+7cxvzjlzzii0tJZ2kDvA1NQUBEEA/XxWH4rdInK5HCYnJzE+Pg7RKiJTzGBsbAxWq5V7O392IMT6MY2GKpUKhsMhwvNhKHkFer0e09PTKJVKWPAuIFvIYjAYwGAwwGKxYNO5iePyMXTPz8/odDrc8M/7kW6leZDUEGjIG0Iyk8Ts7CwTjI6OYsO5gbPXM7RaLQhHzSNN0zTIdhnnhXOWS2Bcc8hIFBO8ltvtRq/XQ8gewm3/lmv0Tvfy8gLRLiLbyeLz85PltdttOB1OlIYlZvn6+kI+n2eS6FMUzWYT/X4fb29v0C0tLKGiVqCqKgPQSlueLahNFR8fH8z8/v6OwK8Aoqkom03+1Go1rDpXIexmdzWTyQS73c5ebEvbUBoKyyN1BCrLMqrVKiYmJpjAaDTCJ/mQSCagpw8adDqdkCQJ171rOBwOVkQDskuG8qCwGkqBekFbEFetq28PBEFgWQ6zgxkJLJVKoV6vY921jlg6BpvNxj4QqGSTkB6kUS6XYTabv1Pw2Dx4rD/+j5MalMDF0wUfEplFIKJFRDwZh8fj4Tf0VlA1VdvP7DMD+UCG+f1+vjTKnKKj4WX3Mm4aNxwfrd3tdrHiXoHubnjHK1CRHI/4IzxMd/AToeSWcPT3iMGoTrcSdocRvY9CTwVymm58Tj/HD0VRZFaS7nV70eg0+D5IHZPpjIi/xlmNcFg71CiiyGIED80HPl8CpP2Cv4Mo1AqgmOmM6U/kGfHgvn3PNSLXE8va4hqUrMIqvF4vS6V730vucbSUCClwjbhwkjrhyGk1qgtVraqdFk458x/2QCDAiZBRRODz+SCOiLjMX2JmZgY6nY4BTAYT/gE3mobUfMDa6gAAAABJRU5ErkJggg=="
+  }
+ ],
+ "display": {
+  "thirdperson_righthand": {
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "translation": [
+    0,
+    3,
+    1
+   ],
+   "scale": [
+    0.55,
+    0.55,
+    0.55
+   ]
+  },
+  "firstperson_righthand": {
+   "rotation": [
+    0,
+    -90,
+    25
+   ],
+   "translation": [
+    1.13,
+    3.2,
+    1.13
+   ],
+   "scale": [
+    0.68,
+    0.68,
+    0.68
+   ]
+  },
+  "gui": {
+   "rotation": [
+    30,
+    225,
+    0
+   ],
+   "translation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.8,
+    0.8,
+    0.8
+   ]
+  },
+  "ground": {
+   "rotation": [
+    0,
+    0,
+    0
+   ],
+   "translation": [
+    0,
+    3,
+    0
+   ],
+   "scale": [
+    0.5,
+    0.5,
+    0.5
+   ]
+  },
+  "fixed": {
+   "rotation": [
+    0,
+    90,
+    0
+   ],
+   "translation": [
+    0,
+    0,
+    0
+   ],
+   "scale": [
+    0.9,
+    0.9,
+    0.9
+   ]
+  }
+ }
+}

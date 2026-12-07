@@ -2236,10 +2236,217 @@ async fn main() -> Result<()> {
             }
             println!("26) TACZ: /item give taczfork:ak-47 и …-patron (×{pats}) — ок; АК-47 урон 30 → {} {lore}", tag["display"]["Name"]);
         }
+        // 27. крафт (docs/CRAFT-V1.md): 2×2 — машинная рама из слитков (клик и shift-клик по результату);
+        //     верстак (блок 58, ПКМ) 3×3 — тяжёлая головка по рисунку, результат забирается, закрытие возвращает вещи.
+        async fn read_win(s: &mut Bot, wid: u8) -> Result<(Vec<Slot>, Slot)> {
+            let t0 = tokio::time::Instant::now();
+            let (mut w, mut cur): (Option<Vec<Slot>>, Option<Slot>) = (None, None);
+            while t0.elapsed() < Duration::from_secs(3) && !(w.is_some() && cur.is_some()) {
+                let Ok(p) = tokio::time::timeout(Duration::from_millis(500), s.recv()).await else { continue };
+                let p = p?;
+                let mut r = Reader::new(&p);
+                match r.varint()? {
+                    0x30 => {
+                        if r.u8()? == wid {
+                            let n = r.i16()?;
+                            w = Some((0..n).map(|_| slot_nbt(&mut r)).collect::<Result<Vec<_>>>()?);
+                            cur = None;
+                        }
+                    }
+                    0x2F => {
+                        if r.i8()? == -1 && r.i16()? == -1 && w.is_some() {
+                            cur = Some(slot_nbt(&mut r)?);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok((w.context("окно не пришло")?, cur.context("курсор не пришёл")?))
+        }
+        async fn click_read(s: &mut Bot, wid: u8, slot: i16, button: u8, mode: u8) -> Result<(Vec<Slot>, Slot)> {
+            s.send(Buf::packet(0x0E).u8(wid).i16(slot).u8(button).i16(1).u8(mode).i16(-1).take()).await?;
+            read_win(s, wid).await
+        }
+        let ic = |sl: &Slot| sl.as_ref().map(|i| (i.0, i.1));
+        let creative_set = |slot: i16, id: i16, n: u8| {
+            let mut b = Buf::default();
+            b.i16(id).u8(n).i16(0).u8(0);
+            Buf::packet(0x10).i16(slot).bytes(&b.0).take()
+        };
+        // --- 2×2
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for i in 1..=4 {
+            s.send(creative_set(i, 5032, 3)).await?;
+        }
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let (w, cur) = click_read(&mut s, 0, 0, 0, 0).await?;
+        if ic(&cur) != Some((5050, 1)) || ic(&w[1]) != Some((5032, 2)) {
+            bail!("крафт 2×2: курсор {:?}, сетка {:?} — ждали машинную раму ×1 и слитки ×2", ic(&cur), ic(&w[1]));
+        }
+        let (w, cur) = click_read(&mut s, 0, 0, 0, 1).await?;
+        let frames: u32 = w.iter().flatten().filter(|i| i.0 == 5050).map(|i| i.1 as u32).sum();
+        if frames != 2 || ic(&cur) != Some((5050, 1)) || (0..=4).any(|i| w[i].is_some()) {
+            bail!("shift-крафт 2×2: рам в окне {frames} (ждали 2), курсор {:?}, сетка/результат {:?}", ic(&cur), (0..=4).map(|i| ic(&w[i])).collect::<Vec<_>>());
+        }
+        println!("27) крафт 2×2: рама ×1 с курсора, shift — ещё ×2, ингредиенты потрачены");
+        clear_inv(&mut s).await?;
+        // --- верстак
+        let tb = ore;
+        let mut tbl = Buf::default();
+        tbl.i16(58).u8(1).i16(0).u8(0);
+        s.send(Buf::packet(0x08).position(tb.0, tb.1 - 1, tb.2).u8(1).bytes(&tbl.0).u8(8).u8(16).u8(8).take()).await?;
+        s.send(creative_set(9, 5037, 4)).await?;
+        s.send(creative_set(10, 5041, 4)).await?;
+        s.send(creative_set(11, 5038, 3)).await?;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x08).position(tb.0, tb.1, tb.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        let (w, _) = read_win(&mut s, 2).await.context("ПКМ по блоку 58 — окно верстака не открылось")?;
+        if w.len() != 46 {
+            bail!("окно верстака: {} ячеек, ждали 46", w.len());
+        }
+        // Т на 1,3,7,9; Н на 2,4,6,8; К в центр (5): рисунок TNT/NCN/TNT
+        click_read(&mut s, 2, 10, 0, 0).await?;
+        for c in [1, 3, 7, 9] {
+            click_read(&mut s, 2, c, 1, 0).await?;
+        }
+        click_read(&mut s, 2, 11, 0, 0).await?;
+        for c in [2, 4, 6, 8] {
+            click_read(&mut s, 2, c, 1, 0).await?;
+        }
+        click_read(&mut s, 2, 12, 0, 0).await?;
+        click_read(&mut s, 2, 5, 1, 0).await?;
+        let (w, _) = click_read(&mut s, 2, 12, 0, 0).await?; // остаток кобальта обратно
+        if ic(&w[0]) != Some((5053, 1)) {
+            bail!("верстак: по рисунку результат {:?}, ждали тяжёлую головку (5053)", ic(&w[0]));
+        }
+        let (w, cur) = click_read(&mut s, 2, 0, 0, 0).await?;
+        if ic(&cur) != Some((5053, 1)) || (1..=9).any(|i| w[i].is_some()) || w[0].is_some() {
+            bail!("верстак: после взятия курсор {:?}, сетка {:?}", ic(&cur), (0..=9).map(|i| ic(&w[i])).collect::<Vec<_>>());
+        }
+        let (w, _) = click_read(&mut s, 2, 10, 0, 0).await?;
+        if ic(&w[10]) != Some((5053, 1)) || ic(&w[12]) != Some((5038, 2)) {
+            bail!("верстак: головка в рюкзаке {:?}, кобальт {:?} (ждали (5053,1), (5038,2))", ic(&w[10]), ic(&w[12]));
+        }
+        println!("27) верстак 3×3: головка по рисунку, ингредиенты потрачены, результат взят");
+        // закрытие возвращает сетку и курсор
+        click_read(&mut s, 2, 12, 0, 0).await?;
+        click_read(&mut s, 2, 1, 1, 0).await?;
+        s.send(Buf::packet(0x0D).u8(2).take()).await?;
+        let (w, cur) = read_win(&mut s, 0).await?;
+        let cobalt: u32 = w.iter().flatten().filter(|i| i.0 == 5038).map(|i| i.1 as u32).sum();
+        if cobalt != 2 || cur.is_some() {
+            bail!("закрытие верстака: кобальта в рюкзаке {cobalt} (ждали 2), курсор {:?}", ic(&cur));
+        }
+        println!("27) закрытие верстака вернуло вещи из сетки и курсора в рюкзак");
+        // --- печь (блок 61): сырой титан + уголь → титановый слиток
+        clear_inv(&mut s).await?;
+        s.send(Buf::packet(0x07).i8(0).position(tb.0, tb.1, tb.2).i8(1).take()).await?; // верстак долой
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut fur = Buf::default();
+        fur.i16(61).u8(1).i16(0).u8(0);
+        s.send(Buf::packet(0x08).position(tb.0, tb.1 - 1, tb.2).u8(1).bytes(&fur.0).u8(8).u8(16).u8(8).take()).await?;
+        s.send(creative_set(9, 5011, 1)).await?;
+        s.send(creative_set(10, 263, 1)).await?;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x08).position(tb.0, tb.1, tb.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        let (w, _) = read_win(&mut s, 3).await.context("ПКМ по блоку 61 — окно печи не открылось")?;
+        if w.len() != 39 {
+            bail!("окно печи: {} ячеек, ждали 39", w.len());
+        }
+        click_read(&mut s, 3, 3, 0, 0).await?; // сырьё на курсор
+        click_read(&mut s, 3, 0, 0, 0).await?; // на вход
+        click_read(&mut s, 3, 4, 0, 0).await?; // уголь на курсор
+        let (w, cur) = click_read(&mut s, 3, 1, 0, 0).await?; // в топливо
+        if ic(&w[0]) != Some((5011, 1)) || ic(&w[1]) != Some((263, 1)) || cur.is_some() {
+            bail!("печь: вход {:?}, топливо {:?}, курсор {:?}", ic(&w[0]), ic(&w[1]), ic(&cur));
+        }
+        // ждём слиток в выходе (печь сама присылает ячейки и свойства), заодно смотрим смену блока на горящий
+        let t0 = tokio::time::Instant::now();
+        let (mut ingot, mut lit) = (false, false);
+        while t0.elapsed() < Duration::from_secs(25) && !ingot {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(500), s.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x2F => {
+                    if r.i8()? == 3 && r.i16()? == 2 {
+                        ingot = ic(&slot_nbt(&mut r)?) == Some((5039, 1));
+                    }
+                }
+                0x23 => {
+                    let _ = r.position()?;
+                    lit |= r.varint()? >> 4 == 62;
+                }
+                _ => {}
+            }
+        }
+        if !ingot {
+            bail!("печь: за 25 с слиток (5039) в выходе не появился");
+        }
+        println!("28) печь: сырой титан + уголь → титановый слиток за {:.0} с, блок горел: {}", t0.elapsed().as_secs_f32(), if lit { "да" } else { "не замечено" });
+        click_read(&mut s, 3, 3, 0, 0).await?; // (пустая ячейка рюкзака — ничего не делает)
+        let (w, cur) = click_read(&mut s, 3, 2, 0, 0).await?; // забрать слиток
+        if ic(&cur) != Some((5039, 1)) || w[2].is_some() || w[1].is_some() {
+            bail!("печь: курсор {:?}, выход {:?}, топливо {:?} (ждали слиток на курсоре, уголь сгорел)", ic(&cur), ic(&w[2]), ic(&w[1]));
+        }
+        s.send(Buf::packet(0x0D).u8(3).take()).await?; // закрыть: курсор — в рюкзак
+        let (w, cur) = read_win(&mut s, 0).await?;
+        let got: u32 = w.iter().flatten().filter(|i| i.0 == 5039).map(|i| i.1 as u32).sum();
+        if got != 1 || cur.is_some() {
+            bail!("закрытие печи: слитков в рюкзаке {got} (ждали 1), курсор {:?}", ic(&cur));
+        }
+        println!("28) слиток забран из выхода, закрытие вернуло курсор в рюкзак");
+        // --- станция ремонта (блок 834): сломанный бур (урон = прочность) + 4 титановых слитка → чинится наполовину
+        clear_inv(&mut s).await?;
+        s.send(Buf::packet(0x07).i8(0).position(tb.0, tb.1, tb.2).i8(1).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut st = Buf::default();
+        st.i16(834).u8(1).i16(0).u8(0);
+        s.send(Buf::packet(0x08).position(tb.0, tb.1 - 1, tb.2).u8(1).bytes(&st.0).u8(8).u8(16).u8(8).take()).await?;
+        let mut broken = Buf::default();
+        broken.i16(5100).u8(1).i16(1200).u8(0);
+        s.send(Buf::packet(0x10).i16(9).bytes(&broken.0).take()).await?;
+        s.send(creative_set(10, 5039, 4)).await?;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x08).position(tb.0, tb.1, tb.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        let (w, _) = read_win(&mut s, 4).await.context("ПКМ по блоку 834 — окно станции ремонта не открылось")?;
+        if w.len() != 41 {
+            bail!("окно станции ремонта: {} ячеек, ждали 41", w.len());
+        }
+        click_read(&mut s, 4, 5, 0, 0).await?; // бур на курсор
+        click_read(&mut s, 4, 0, 0, 0).await?; // в ячейку инструмента
+        click_read(&mut s, 4, 6, 0, 0).await?; // слитки на курсор
+        let (w, cur) = click_read(&mut s, 4, 1, 0, 0).await?; // в ячейку материала
+        let dm = |sl: &Slot| sl.as_ref().map(|i| (i.0, i.2));
+        if dm(&w[0]) != Some((5100, 1200)) || ic(&w[1]) != Some((5039, 4)) || dm(&w[4]) != Some((5100, 600)) || cur.is_some() {
+            bail!("станция: инструмент {:?}, материал {:?}, результат {:?}, курсор {:?} — ждали бур(1200), слитки 4, результат бур(600)", dm(&w[0]), ic(&w[1]), dm(&w[4]), ic(&cur));
+        }
+        let (w, cur) = click_read(&mut s, 4, 4, 0, 0).await?; // забрать результат
+        if dm(&cur) != Some((5100, 600)) || w[0].is_some() || ic(&w[1]) != Some((5039, 2)) || w[4].is_some() {
+            bail!("станция после ремонта: курсор {:?}, инструмент {:?}, материал {:?}", dm(&cur), dm(&w[0]), ic(&w[1]));
+        }
+        println!("29) станция ремонта: сломанный бур (1200/1200) починен до 600, потрачено 2 слитка");
+        s.send(Buf::packet(0x0D).u8(4).take()).await?; // закрыть: курсор и ячейки — в рюкзак
+        let (w, cur) = read_win(&mut s, 0).await?;
+        let drill = w.iter().flatten().find(|i| i.0 == 5100).map(|i| i.2);
+        let ing: u32 = w.iter().flatten().filter(|i| i.0 == 5039).map(|i| i.1 as u32).sum();
+        if drill != Some(600) || ing != 2 || cur.is_some() {
+            bail!("закрытие станции: бур {:?}, слитков {ing} (ждали 600 и 2), курсор {:?}", drill, ic(&cur));
+        }
+        println!("29) закрытие станции вернуло бур и остаток материала в рюкзак");
+        // уборка
+        clear_inv(&mut s).await?;
+        s.send(Buf::packet(0x07).i8(0).position(tb.0, tb.1, tb.2).i8(1).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
         println!("26) свои предметы — ок; уборка сделана");
     }
 
-    // 27. модуль tacz189 (MC189_BOT_GUNS=1, сервер с module/libtacz189): BotS (стрелок) и BotT (цель), оба операторы.
+    // 30. модуль tacz189 (MC189_BOT_GUNS=1, сервер с module/libtacz189): BotS (стрелок) и BotT (цель), оба операторы.
     //     /gun give → AK-47 (магазин 30 в «уроне»); одиночный: ПКМ → у BotT падает здоровье, магазин 29;
     //     Q → перезарядка (не выброс): через 1.55 с магазин 31 (закрытый затвор), патроны −2; авто: MC189|Gun
     //     нажат/отпущен → очередь. Затем клиент с поддержкой (docs/TACZ-CLIENT.md): MC189|Gun [6] HELLO → STATE;
@@ -2322,7 +2529,7 @@ async fn tacz_step(addr: &str) -> Result<()> {
     }
     s.send(Buf::packet(0x01).string("/gun ammo 64").take()).await?;
     let (aslot, _, an) = slot_until(&mut s, &mut ss, AMMO, |_, _| true).await.context("патроны не выданы")?;
-    println!("27) /gun give: AK-47 в ячейке {gslot} (магазин {mag}), патроны {an} в ячейке {aslot}");
+    println!("30) /gun give: AK-47 в ячейке {gslot} (магазин {mag}), патроны {an} в ячейке {aslot}");
     // одиночный режим: один ПКМ — один выстрел
     s.send(Buf::packet(0x01).string("/gun mode").take()).await?;
     chat_has(&mut s, &mut ss, "одиночный").await?;
@@ -2335,7 +2542,7 @@ async fn tacz_step(addr: &str) -> Result<()> {
     if mag != 29 || hp > 13.0 {
         bail!("выстрел: магазин {mag} (ждали 29), здоровье цели {hp} (ждали ≤ 13)");
     }
-    println!("27) выстрел: магазин 29, у BotT здоровье {hp}");
+    println!("30) выстрел: магазин 29, у BotT здоровье {hp}");
     // Q — перезарядка, предмет не выпадает; через 1.55 с магазин 31, патронов на 2 меньше
     s.send(Buf::packet(0x07).i8(4).position(0, 0, 0).i8(0).take()).await?;
     tokio::time::sleep(Duration::from_millis(1800)).await;
@@ -2355,7 +2562,7 @@ async fn tacz_step(addr: &str) -> Result<()> {
     if mag != 31 || ammo_left != an - 2 {
         bail!("перезарядка: магазин {mag}, патронов {ammo_left} — ждали 31 и {}", an - 2);
     }
-    println!("27) перезарядка Q: магазин 31 (патрон в патроннике), предмет не выброшен");
+    println!("30) перезарядка Q: магазин 31 (патрон в патроннике), предмет не выброшен");
     // автоогонь: цель — в творческий (урон не идёт), MC189|Gun нажат 0.45 с → очередь
     t.send(Buf::packet(0x01).string("/gm 1").take()).await?;
     s.send(Buf::packet(0x01).string("/gun mode").take()).await?;
@@ -2367,7 +2574,7 @@ async fn tacz_step(addr: &str) -> Result<()> {
     tokio::time::sleep(Duration::from_millis(100)).await;
     s.send(Buf::packet(0x03).bool(true).take()).await?;
     let (_, mag, _) = slot_until(&mut s, &mut ss, GUN, |d, _| d <= 28).await.context("автоогонь")?;
-    println!("27) автоогонь 0.45 с: магазин {mag} (было 31)");
+    println!("30) автоогонь 0.45 с: магазин {mag} (было 31)");
 
     // --- клиент с поддержкой (docs/TACZ-CLIENT.md): HELLO → эффекты каналом MC189|GunFx, без action bar ---
     let gun = |a: u8| Buf::packet(0x17).string("MC189|Gun").bytes(&[a]).take();
@@ -2422,12 +2629,12 @@ async fn tacz_step(addr: &str) -> Result<()> {
     if st0[1] != 0 || st0[2] != 0 {
         bail!("HELLO → STATE {st0:?}: ждали режим 0 (авто) и без перезарядки");
     }
-    println!("27) HELLO: STATE режим авто, перезарядки нет, прицел {}", st0[7]);
+    println!("30) HELLO: STATE режим авто, перезарядки нет, прицел {}", st0[7]);
     s.send(gun(3)).await?;
     state_until(&mut s, 2000, |f| f[1] == 1).await.context("режим [3] → STATE одиночный")?;
     s.send(gun(4)).await?;
     state_until(&mut s, 2000, |f| f[7] == 1 && f[1] == 1).await.context("прицел [4] → STATE прицел 1")?;
-    println!("27) MC189|Gun [3] → STATE одиночный, [4] → STATE прицел");
+    println!("30) MC189|Gun [3] → STATE одиночный, [4] → STATE прицел");
     // ПКМ (0x08) с оружием у клиента с HELLO не стреляет
     s.send(use_air()).await?;
     if until_fx(&mut s, 700, |id, d| Ok(fx_of(id, d).is_some_and(|f| f[0] == 1))).await? {
@@ -2475,7 +2682,7 @@ async fn tacz_step(addr: &str) -> Result<()> {
         bail!("BULLET: eid {beid} (SHOT {seid}), пуля {bid}, ({bx0:.2},{by0:.2},{bz0:.2})→({bx1:.2},{by1:.2},{bz1:.2}), флаги {flags}");
     }
     println!(
-        "27) HELLO выстрел [1]/[0]: SHOT eid {seid}, BULLET #{bid} ({bx0:.2},{by0:.2},{bz0:.2})→({bx1:.2},{by1:.2},{bz1:.2}) флаги {flags}, HIT голова {} убил {}, звук tacz189:ak47.shoot",
+        "30) HELLO выстрел [1]/[0]: SHOT eid {seid}, BULLET #{bid} ({bx0:.2},{by0:.2},{bz0:.2})→({bx1:.2},{by1:.2},{bz1:.2}) флаги {flags}, HIT голова {} убил {}, звук tacz189:ak47.shoot",
         hit[1], hit[2]
     );
     // BotT без HELLO: ванильный звук выстрела, MC189|GunFx не получает
@@ -2501,7 +2708,7 @@ async fn tacz_step(addr: &str) -> Result<()> {
     if !t_snd {
         bail!("BotT (без HELLO) не услышал ванильный выстрел fireworks.blast");
     }
-    println!("27) BotT (старый клиент): ванильный звук fireworks.blast, без MC189|GunFx");
+    println!("30) BotT (старый клиент): ванильный звук fireworks.blast, без MC189|GunFx");
     // R → [2] → STATE перезарядка 1 (тактическая) с мс > 0 и звук tacz189:ak47.reload_tactical; потом STATE без перезарядки
     s.send(gun(2)).await?;
     let mut rsnd = false;
@@ -2522,11 +2729,11 @@ async fn tacz_step(addr: &str) -> Result<()> {
         bail!("R [2]: звук {rsnd}, мс до конца {ms}");
     }
     state_until(&mut s, 3500, |f| f[2] == 0).await.context("конец перезарядки → STATE")?;
-    println!("27) R [2] → STATE перезарядка тактическая ({ms} мс), звук tacz189:ak47.reload_tactical, затем STATE без перезарядки");
+    println!("30) R [2] → STATE перезарядка тактическая ({ms} мс), звук tacz189:ak47.reload_tactical, затем STATE без перезарядки");
     // ещё секунду — строки над хотбаром нет (until_fx падает, если придёт)
     s.send(gun(5)).await?;
     until_fx(&mut s, 1200, |_, _| Ok(false)).await?;
-    println!("27) HELLO: строки над хотбаром нет");
+    println!("30) HELLO: строки над хотбаром нет");
     // уборка
     s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -2534,6 +2741,6 @@ async fn tacz_step(addr: &str) -> Result<()> {
         s.send(Buf::packet(0x10).i16(sl).i16(-1).take()).await?;
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
-    println!("27) оружие: выдача, выстрел, урон, перезарядка, автоогонь — ок; уборка сделана");
+    println!("30) оружие: выдача, выстрел, урон, перезарядка, автоогонь — ок; уборка сделана");
     Ok(())
 }
