@@ -5,7 +5,8 @@ const Hero = (() => {
   let gl, prog, loc, buf, tex, canvas;
   let bones = []; // {start, count, pivot:[x,y,z]}
   let texH = 64, ready = false;
-  let yaw = 0.42, look = [0, 0], lookT = [0, 0], drag = null;
+  const yaw = 0.42; // разворот корпуса (мышью не крутится)
+  let look = [0, 0], lookT = [0, 0];
 
   // ---- матрицы 4×4 (по столбцам) ----
   const mul = (a, b) => {
@@ -119,19 +120,23 @@ const Hero = (() => {
     gl.enable(gl.DEPTH_TEST);
     gl.clearColor(0, 0, 0, 0);
 
-    // голова слегка следит за курсором; модель можно повернуть, потянув мышью
+    // голова смотрит на курсор
     window.addEventListener("pointermove", (e) => {
       const r = canvas.getBoundingClientRect();
-      if (drag) { yaw = drag.yaw + (e.clientX - drag.x) * 0.012; return; }
-      lookT = [Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / 420)), Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height * 0.25)) / 420))];
+      // курсор → точка в мире (в единицах модели) относительно центра головы: голова смотрит ровно на неё
+      const k = VIEW_H / r.height; // единиц модели на пиксель на глубине модели
+      const headY = r.top + r.height / 2 - (28 - EYE_Y) / k;
+      // плоскость курсора ближе к камере, чем модель, — там в пикселе меньше единиц
+      const kc = k * (DIST - LOOK_Z) / DIST;
+      lookT = [(e.clientX - (r.left + r.width / 2)) * kc, (headY - e.clientY) * kc];
     });
-    canvas.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, yaw }; canvas.setPointerCapture(e.pointerId); });
-    const up = () => (drag = null);
-    canvas.addEventListener("pointerup", up);
-    canvas.addEventListener("pointercancel", up);
     requestAnimationFrame(frame);
     return true;
   }
+
+  const DIST = 86, FOV = 26 * Math.PI / 180, EYE_Y = 16.4, VIEW_H = 2 * DIST * Math.tan(FOV / 2);
+  const LOOK_Z = 26; // на таком расстоянии перед лицом «висит» курсор
+  const clamp = (v, m) => Math.max(-m, Math.min(m, v));
 
   function frame(ms) {
     requestAnimationFrame(frame);
@@ -142,18 +147,22 @@ const Hero = (() => {
     gl.viewport(0, 0, w, h);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const t = ms / 1000, s = Math.sin, d = Math.PI / 180;
-    look[0] += (lookT[0] - look[0]) * 0.08;
-    look[1] += (lookT[1] - look[1]) * 0.08;
+    look[0] += (lookT[0] - look[0]) * 0.18;
+    look[1] += (lookT[1] - look[1]) * 0.18;
 
     // камера чуть сверху, смотрит на середину роста
-    const VP = chain(Persp(26 * d, w / h, 1, 400), Tr(0, 0, -86), RX(7 * d), Tr(0, -16.4, 0));
+    const VP = chain(Persp(FOV, w / h, 1, 400), Tr(0, 0, -DIST), RX(7 * d), Tr(0, -EYE_Y, 0));
     // корпус: лёгкий разворот, покачивание и «дыхание» (верх тела чуть поднимается)
-    const root = chain(RY(yaw + 2.2 * d * s(t * 0.45)), RZ(0.8 * d * s(t * 0.6)));
+    const bodyYaw = yaw + 2.2 * d * s(t * 0.45);
+    const root = chain(RY(bodyYaw), RZ(0.8 * d * s(t * 0.6)));
+    // голова: направление на курсор в мире минус поворот корпуса (шея не выворачивается дальше 75°)
+    const headYaw = clamp(Math.atan2(look[0], LOOK_Z) - bodyYaw, 75 * d);
+    const headPitch = clamp(Math.atan2(-look[1], LOOK_Z), 50 * d);
     const breath = 0.16 * s(t * 1.7);
     const up = Tr(0, breath, 0);
     const pose = [
-      // 0 голова: медленно осматривается + следит за курсором
-      chain(up, RY((9 * s(t * 0.5) + look[0] * 24) * d - (drag ? 0 : 0)), RX((3 * s(t * 0.72 + 1) + look[1] * 12 - 2) * d)),
+      // 0 голова: смотрит точно на курсор
+      chain(up, RY(headYaw), RX(headPitch)),
       up, // 1 тело
       chain(up, RZ((-4.5 - 1.6 * s(t * 1.7)) * d), RX((3 + 2.6 * s(t * 0.85)) * d)), // 2 правая рука: чуть отведена, покачивается
       chain(up, RZ((5.5 + 1.6 * s(t * 1.7)) * d), RX((-2 - 2.6 * s(t * 0.85)) * d)), // 3 левая рука
