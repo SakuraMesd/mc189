@@ -58,7 +58,7 @@ body.max .bg { clip-path: none; }
 .page.on { display: block; }
 
 .ship { position: absolute; right: 3%; top: 5%; width: 26%; aspect-ratio: 8 / 5; }
-.hero { position: absolute; left: 50%; top: 4%; height: 150%; aspect-ratio: 3 / 4; transform: translateX(-50%); }
+.hero { position: absolute; left: 50%; top: 5%; height: 130%; aspect-ratio: 3 / 4; transform: translateX(-50%); }
 .hero canvas { display: block; width: 100%; height: 100%; cursor: grab; }
 .hero canvas:active { cursor: grabbing; }
 
