@@ -35,7 +35,7 @@ body.max #app, body.max #app::before { clip-path: none; }
 #top { grid-column: 1 / 4; background: var(--veil); display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 20px; }
 .brand { display: flex; align-items: center; gap: 10px; pointer-events: none; }
 .brand b { font-size: 32px; font-weight: normal; color: #fff; }
-.logo { width: 72px; height: 52px; }
+.logo { width: 52px; height: 52px; }
 .wbtn { display: flex; gap: 6px; }
 .wbtn button { width: 40px; height: 34px; background: transparent; border: 0; display: grid; place-items: center; }
 .wbtn button:hover { background: #1a3896; }
