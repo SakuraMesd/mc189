@@ -287,7 +287,62 @@ fn win(window: tauri::WebviewWindow, a: String) -> bool {
     maxed
 }
 
+/// `Cadance --prepare-only [--java 8|25] [--verify]` — без окна, как у launcher/: всё скачать и напечатать команду
+/// запуска; с `--verify` ещё и прогнать классы игры через загрузчик модов (окно игры не открывается).
+fn prepare_only(argv: &[String]) -> ! {
+    let java_major = argv.iter().position(|a| a == "--java").and_then(|i| argv.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(25);
+    let p: Shared = Arc::new(Mutex::new(Progress::default()));
+    let paths = Paths::new();
+    let pp = p.clone();
+    let printer = std::thread::spawn(move || {
+        let mut seen = 0;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let g = pp.lock().unwrap();
+            for l in &g.log[seen..] {
+                println!("{l}");
+            }
+            seen = g.log.len();
+            if g.status == "__end" {
+                break;
+            }
+        }
+    });
+    let r = install::install(&p, &paths, java_major);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    p.lock().unwrap().status = "__end".into();
+    let _ = printer.join();
+    match r {
+        Ok(inst) => {
+            let cfg = load_config();
+            let nick = if valid_nick(&cfg.nick) { cfg.nick.clone() } else { "Player".into() };
+            let c = install::command(&paths, &inst, &LaunchOpts { nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc.clone(), jfr: cfg.jfr, vrd: cfg.vrd, renderer: cfg.renderer });
+            println!("OptiFine: {}", inst.optifine.as_ref().map(|p| p.display().to_string()).unwrap_or("нет".into()));
+            println!("{:?}", c);
+            if argv.iter().any(|a| a == "--verify") {
+                // java.exe вместо javaw, чтобы видеть вывод; игра не стартует
+                let mut v = std::process::Command::new(inst.java.with_file_name("java.exe"));
+                v.args(c.get_args()).arg("--mc189-verify");
+                if let Some(d) = c.get_current_dir() {
+                    v.current_dir(d);
+                }
+                let st = v.status().expect("java");
+                std::process::exit(st.code().unwrap_or(1));
+            }
+            std::process::exit(0)
+        }
+        Err(e) => {
+            eprintln!("ОШИБКА: {e}");
+            std::process::exit(1)
+        }
+    }
+}
+
 fn main() {
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.iter().any(|a| a == "--prepare-only") {
+        prepare_only(&argv);
+    }
     tauri::Builder::default()
         .manage(St { prog: Arc::new(Mutex::new(Progress::default())), busy: Arc::new(Mutex::new(false)) })
         .invoke_handler(tauri::generate_handler![state, login, logout, save, play, progress, pick_skin, clear_skin, set_slim, skin_png, cape_png, open, win])
