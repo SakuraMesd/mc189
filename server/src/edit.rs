@@ -197,6 +197,23 @@ impl<'a> Reader<'a> {
 
 pub type Change = (i32, i32, i32, BlockState);
 
+fn sphere_changes(center: (i32, i32, i32), radius: i32, block: BlockState, hollow: bool) -> Vec<Change> {
+    if !(1..=32).contains(&radius) { return Vec::new(); }
+    let mut out = Vec::new();
+    for dx in -radius..=radius {
+        for dy in -radius..=radius {
+            for dz in -radius..=radius {
+                let d = dx * dx + dy * dy + dz * dz;
+                if d > radius * radius || (hollow && d <= (radius - 1) * (radius - 1)) { continue; }
+                if let (Some(x), Some(y), Some(z)) = (center.0.checked_add(dx), center.1.checked_add(dy), center.2.checked_add(dz)) {
+                    out.push((x, y, z, block));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Состояние редактора у игрока.
 #[derive(Default)]
 pub struct Session {
@@ -205,6 +222,8 @@ pub struct Session {
     pub clip: Option<Clip>,
     pub panel_open: bool,
     pub confirm_action: Option<String>,
+    pub brush: Option<(BlockState, i32)>,
+    brush_last: Option<std::time::Instant>,
     undo: Vec<(usize, Vec<Change>)>,
     redo: Vec<(usize, Vec<Change>)>,
 }
@@ -254,6 +273,8 @@ impl Conn {
         self.edit.pos2 = None;
         self.edit.panel_open = false;
         self.edit.confirm_action = None;
+        self.edit.brush = None;
+        self.edit.brush_last = None;
         self.edit_selection_sync();
     }
     fn sel(&self) -> Option<((i32, i32, i32), (i32, i32, i32))> {
@@ -286,6 +307,20 @@ impl Conn {
         self.msg(&format!("§d{what}: изменено блоков {real}"));
     }
 
+    /// Кисть работает только по реальному блоку рядом с игроком; false — обычное выделение.
+    pub fn edit_brush_click(&mut self, x: i32, y: i32, z: i32) -> bool {
+        let Some((block, radius)) = self.edit.brush else { return false };
+        let (px, py, pz) = self.cur_pos();
+        let distance = (px - (x as f64 + 0.5)).powi(2) + (py + 1.62 - (y as f64 + 0.5)).powi(2) + (pz - (z as f64 + 0.5)).powi(2);
+        if !distance.is_finite() || distance > 64.0 { self.msg("§cКисть: блок слишком далеко"); return true; }
+        if self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) == AIR { self.msg("§cКисть: наведитесь на блок"); return true; }
+        let now = std::time::Instant::now();
+        if self.edit.brush_last.is_some_and(|t| now.duration_since(t) < std::time::Duration::from_millis(250)) { return true; }
+        self.edit.brush_last = Some(now);
+        self.commit(sphere_changes((x, y, z), radius, block, false), "Кисть");
+        true
+    }
+
     /// Нажатие топориком: левая кнопка — точка 1, правая — точка 2.
     pub fn wand_click(&mut self, left: bool, x: i32, y: i32, z: i32) {
         let p = (x, y, z);
@@ -303,6 +338,25 @@ impl Conn {
             return true;
         }
         match name {
+            "sphere" | "hsphere" => {
+                let Some(block) = args.first().and_then(|s| parse_block(s)) else { self.msg("§c//sphere <блок> <радиус 1..32>; //hsphere — полый шар"); return true };
+                let Some(radius) = args.get(1).and_then(|s| s.parse::<i32>().ok()).filter(|n| (1..=32).contains(n)) else { self.msg("§cРадиус шара: 1..32"); return true };
+                self.commit(sphere_changes(self.feet(), radius, block, name == "hsphere"), if name == "sphere" { "Шар" } else { "Полый шар" });
+            }
+            "brush" => {
+                if args.first().copied() == Some("off") {
+                    self.edit.brush = None;
+                    self.edit.brush_last = None;
+                    self.msg("§dКисть выключена, ПКМ снова выбирает вторую точку");
+                } else {
+                    let Some(block) = args.first().and_then(|s| parse_block(s)) else { self.msg("§c//brush <блок> [радиус 1..5] | //brush off"); return true };
+                    let radius = match args.get(1) { None => Some(2), Some(s) => s.parse::<i32>().ok().filter(|n| (1..=5).contains(n)) };
+                    let Some(radius) = radius else { self.msg("§cРадиус кисти: 1..5"); return true };
+                    self.edit.brush = Some((block, radius));
+                    self.edit.brush_last = None;
+                    self.msg(&format!("§dКисть: {}, радиус {radius}. ПКМ топориком по блоку; выключить: //brush off", block_name(block)));
+                }
+            }
             "wand" => {
                 let slot = (self.held + 36) as i16;
                 let mut item = crate::proto::Buf::default();
@@ -557,6 +611,8 @@ impl Conn {
                 for l in [
                     "§d//wand §7— топорик (ЛКМ точка 1, ПКМ точка 2); §d//pos1 //pos2 §7— по ногам; §d//sel §7— снять; §d//size",
                     "§d//expand <n> [направление] §7— расширить выделение",
+                    "§d//brush <блок> [1..5] §7— кисть топориком, ПКМ; §d//brush off §7— выключить",
+                    "§d//sphere <блок> <радиус> §7| §d//hsphere <блок> <радиус> §7— шар или оболочка вокруг ног",
                     "§d//set <блок> §7| §d//walls <блок> §7| §d//replace <что> <на что> §7| §d//count <блок>",
                     "§d//copy §7| §d//cut §7| §d//paste [-a без воздуха] [-s выделить] §7| §d//rotate 90|180|270",
                     "§d//move <n> [напр.] §7| §d//stack <n> [напр.] §7| §d//undo §7| §d//redo",
@@ -570,5 +626,21 @@ impl Conn {
         }
         self.edit_selection_sync();
         true
+    }
+}
+
+#[cfg(test)]
+mod brush_tests {
+    use super::*;
+    #[test]
+    fn sphere_is_bounded_and_handles_extreme_coordinates() {
+        let sphere = sphere_changes((0, 0, 0), 2, 16, false);
+        assert_eq!(sphere.len(), 33);
+        assert!(sphere.iter().all(|&(x,y,z,b)| x*x + y*y + z*z <= 4 && b == 16));
+        assert!(sphere_changes((0, 0, 0), 33, 16, false).is_empty());
+        assert!(sphere_changes((i32::MAX, 0, 0), 1, 16, false).len() < 7);
+        let shell = sphere_changes((0, 0, 0), 2, 16, true);
+        assert_eq!(shell.len(), 26);
+        assert!(!shell.iter().any(|&(x,y,z,_)| (x,y,z) == (0,0,0)));
     }
 }

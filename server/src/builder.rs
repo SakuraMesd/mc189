@@ -13,8 +13,13 @@ const TOOLS: &[(&str, &str, &str, &str, &[&str])] = &[
     ("rotate", "Повернуть буфер", "Поворот на 90 градусов", "rotate", &["90"]),
     ("undo", "Отменить", "Отменить последнее изменение в этом мире", "undo", &[]),
     ("redo", "Повторить", "Повторить отменённое изменение", "redo", &[]),
+    ("brush_stone", "Кисть: камень", "Включить каменную кисть радиусом 2 для ПКМ топориком", "brush", &["stone", "2"]),
+    ("brush_held", "Кисть: блок в руке", "Включить кисть блоком из выбранной ячейки, затем взять топор", "held_brush", &[]),
+    ("brush_off", "Выключить кисть", "Вернуть ПКМ топорика к выделению второй точки", "brush", &["off"]),
     ("held", "Заполнить блоком в руке", "Заполнить выделение выбранным в хотбаре блоком", "held_set", &[]),
     ("held_walls", "Стены из блока в руке", "Построить стены из выбранного в хотбаре блока", "held_walls", &[]),
+    ("held_sphere", "Шар из блока в руке", "Создать шар радиусом 3 вокруг ног", "held_sphere", &[]),
+    ("held_hsphere", "Полый шар из блока в руке", "Создать оболочку радиусом 3 вокруг ног", "held_hsphere", &[]),
     ("stone", "Заполнить камнем", "Заменить все блоки выделения камнем", "set", &["stone"]),
     ("dirt", "Заполнить землёй", "Заменить все блоки выделения землёй", "set", &["dirt"]),
     ("air", "Очистить область", "Заменить все блоки выделения воздухом", "set", &["air"]),
@@ -24,22 +29,22 @@ fn tool(key: &str) -> Option<&'static (&'static str, &'static str, &'static str,
     TOOLS.iter().find(|t| t.0 == key)
 }
 
-fn destructive(key: &str) -> bool { matches!(key, "stone" | "dirt" | "air" | "paste" | "paste_solid" | "held" | "held_walls") }
+fn destructive(key: &str) -> bool { matches!(key, "stone" | "dirt" | "air" | "paste" | "paste_solid" | "held" | "held_walls" | "held_sphere" | "held_hsphere") }
 
-fn panel(selected: &str, a: Option<(i32, i32, i32)>, b: Option<(i32, i32, i32)>, copied: bool, confirm: bool) -> Value {
+fn panel(selected: &str, a: Option<(i32, i32, i32)>, b: Option<(i32, i32, i32)>, copied: bool, confirm: bool, brush: Option<(crate::world::BlockState, i32)>) -> Value {
     let t = tool(selected).unwrap_or(&TOOLS[0]);
     let point = |p: Option<(i32, i32, i32)>| p.map_or("не задана".to_string(), |(x, y, z)| format!("{x}, {y}, {z}"));
     json!({"id":"builder", "type":"list", "title":"СТРОИТЕЛЬ", "subtitle":"Инструменты редактирования мира",
         "items": TOOLS.iter().map(|t| json!({"key":t.0,"title":t.1,"sub":t.2})).collect::<Vec<_>>(),
         "selected": t.0,
-        "detail":{"title":t.1,"text":t.2,"rows":[["Точка 1",point(a)],["Точка 2",point(b)],["Буфер",if copied {"есть"} else {"пуст"}]]},
+        "detail":{"title":t.1,"text":t.2,"rows":[["Точка 1",point(a)],["Точка 2",point(b)],["Буфер",if copied {"есть"} else {"пуст"}.to_string()],["Кисть",brush.map_or("выключена".to_string(), |(b,r)| format!("{} · радиус {r}", crate::edit::block_name(b)))]]},
         "buttons":[{"id":"apply","label":if confirm {"Подтвердить"} else {"Применить"},"style":if confirm {"danger"} else {"primary"}},{"id":"close","label":"Закрыть"}],
         "hint":"Выделение: //wand и ЛКМ/ПКМ · Esc — закрыть"})
 }
 
 impl Conn {
     fn builder_show(&self, selected: &str) {
-        let json = ui::window_text(&panel(selected, self.edit.pos1, self.edit.pos2, self.edit.clip.is_some(), self.edit.confirm_action.as_deref() == Some(selected)));
+        let json = ui::window_text(&panel(selected, self.edit.pos1, self.edit.pos2, self.edit.clip.is_some(), self.edit.confirm_action.as_deref() == Some(selected), self.edit.brush));
         self.send(ui::show_msg(&json));
     }
 
@@ -67,12 +72,14 @@ impl Conn {
             return;
         }
         self.edit.confirm_action = None;
-        if t.3 == "held_set" || t.3 == "held_walls" {
+        if t.3 == "held_set" || t.3 == "held_walls" || t.3 == "held_brush" || t.3 == "held_sphere" || t.3 == "held_hsphere" {
             let held = self.inv.s.get(crate::inventory::HOTBAR + self.held).copied().flatten();
             if let Some((id, _, meta, _)) = held {
                 let block = format!("{id}:{meta}");
                 if crate::edit::parse_block(&block).is_some() {
-                    self.edit_command(if t.3 == "held_set" { "set" } else { "walls" }, &[&block]);
+                    let command = match t.3 { "held_set" => "set", "held_walls" => "walls", "held_sphere" => "sphere", "held_hsphere" => "hsphere", _ => "brush" };
+                    if command == "sphere" || command == "hsphere" { self.edit_command(command, &[&block, "3"]); }
+                    else { self.edit_command(command, &[&block]); }
                 } else { self.msg("§cВ руке нужен блок с допустимым состоянием"); }
             } else { self.msg("§cВозьмите блок в руку"); }
         } else {
@@ -87,12 +94,12 @@ mod tests {
     use super::*;
     #[test]
     fn panel_uses_whitelisted_tools_and_selection() {
-        let p = panel("copy", Some((1, -90000, 3)), None, false, false);
+        let p = panel("copy", Some((1, -90000, 3)), None, false, false, None);
         assert_eq!(p["selected"], "copy");
         assert_eq!(p["detail"]["rows"][0][1], "1, -90000, 3");
         assert!(tool("schem delete anything").is_none());
-        assert_eq!(panel("unknown", None, None, false, false)["selected"], "pos1");
-        assert_eq!(panel("air", None, None, false, true)["buttons"][0]["label"], "Подтвердить");
+        assert_eq!(panel("unknown", None, None, false, false, None)["selected"], "pos1");
+        assert_eq!(panel("air", None, None, false, true, None)["buttons"][0]["label"], "Подтвердить");
         for t in TOOLS { assert_eq!(TOOLS.iter().filter(|x| x.0 == t.0).count(), 1); }
     }
 }

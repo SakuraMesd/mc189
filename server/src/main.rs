@@ -1599,7 +1599,7 @@ impl Conn {
     /// Установка блока / правый клик (0x08). item — что в руке (в выживании — по серверу).
     fn on_place(&mut self, r: &mut Reader, x: i32, y: i32, z: i32, face: u8, item: Option<inventory::Item>) -> Result<()> {
         if item.is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
-            self.wand_click(false, x, y, z);
+            if face <= 5 && !self.edit_brush_click(x, y, z) { self.wand_click(false, x, y, z); }
             self.resync_block(x, y, z);
             return Ok(());
         }
