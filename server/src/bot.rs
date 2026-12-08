@@ -2463,7 +2463,28 @@ async fn main() -> Result<()> {
         building_step(&addr).await?;
     }
 
+    if std::env::var("MC189_BOT_INFOWINDOWS").is_ok() {
+        infowindows_step(&addr).await?;
+    }
+
     println!("ВСЁ ОК");
+    Ok(())
+}
+
+async fn infowindows_step(addr: &str) -> Result<()> {
+    let mut bot = Bot::login(addr, "BotS").await?;
+    let mut stats = Stats::default();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bot.send(Buf::packet(0x01).string("/info welcome").take()).await?;
+    let payload = wait_payload(&mut bot, &mut stats, "MC189|Ui").await?;
+    let mut reader = Reader::new(&payload);
+    if reader.u8()? != 1 { bail!("/info: ожидался UI SHOW"); }
+    let json = reader.string(30000)?;
+    let value: serde_json::Value = serde_json::from_str(&json)?;
+    if value["id"] != "info_welcome" || value["detail"]["text"].as_str().unwrap_or("").is_empty() {
+        bail!("/info: неверное содержимое окна");
+    }
+    println!("32) /info welcome: информационное окно SHOW получено");
     Ok(())
 }
 
