@@ -675,6 +675,7 @@ public final class Ships {
     /** Вшито в конец RenderGlobal.renderEntities(viewer, camera, partial): камера — матрица вида, мир — от ног наблюдателя. */
     public static void render(float pt) {
         Nav.capture(pt); // матрицы камеры — для меток навигации в HUD
+        BuilderSelection.render(pt);
         if (renderFailed || (ships.isEmpty() && pilot == null)) return;
         ensure();
         if (failed) return;

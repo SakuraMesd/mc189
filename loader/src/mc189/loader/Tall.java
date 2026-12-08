@@ -194,6 +194,7 @@ public final class Tall {
                 sendBytes(handler, "MC189|Auth", Auth.answer(d)); // пароль — до всего остального
                 sendHi(handler);
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
+                BuilderSelection.clear();
                 byte[] skin = Skins.mine();
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
                 Items.hello(handler); // свои предметы: хэш пакета из кэша (docs/ITEMS-V1.md §7)
@@ -206,6 +207,8 @@ public final class Tall {
                 Guns.onFx(d);
             } else if (ch.equals("MC189|Ui")) {
                 Screens.onPayload(d);
+            } else if (ch.equals("MC189|EditSel")) {
+                BuilderSelection.onPayload(d);
             } else if (ch.equals("MC189|Skin")) {
                 Skins.onSkin(d);
             } else if (ch.equals("MC189|Win")) {

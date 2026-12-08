@@ -203,6 +203,8 @@ pub struct Session {
     pub pos1: Option<(i32, i32, i32)>,
     pub pos2: Option<(i32, i32, i32)>,
     pub clip: Option<Clip>,
+    pub panel_open: bool,
+    pub confirm_action: Option<String>,
     undo: Vec<(usize, Vec<Change>)>,
     redo: Vec<(usize, Vec<Change>)>,
 }
@@ -234,6 +236,26 @@ fn schem_path(name: &str) -> Option<std::path::PathBuf> {
 }
 
 impl Conn {
+    /// Мировые координаты точек, чтобы клиент мог нарисовать рамку в высоком мире.
+    fn selection_packet(&self) -> Vec<u8> {
+        let mut b = crate::proto::Buf::packet(0x3f);
+        b.string("MC189|EditSel");
+        for p in [self.edit.pos1, self.edit.pos2] {
+            b.u8(u8::from(p.is_some()));
+            if let Some((x, y, z)) = p { b.i32(x).i32(y).i32(z); }
+        }
+        b.take()
+    }
+
+    pub fn edit_selection_sync(&self) { self.send(self.selection_packet()); }
+
+    pub fn edit_world_changed(&mut self) {
+        self.edit.pos1 = None;
+        self.edit.pos2 = None;
+        self.edit.panel_open = false;
+        self.edit.confirm_action = None;
+        self.edit_selection_sync();
+    }
     fn sel(&self) -> Option<((i32, i32, i32), (i32, i32, i32))> {
         let (a, b) = (self.edit.pos1?, self.edit.pos2?);
         Some(((a.0.min(b.0), a.1.min(b.1), a.2.min(b.2)), (a.0.max(b.0), a.1.max(b.1), a.2.max(b.2))))
@@ -268,6 +290,7 @@ impl Conn {
     pub fn wand_click(&mut self, left: bool, x: i32, y: i32, z: i32) {
         let p = (x, y, z);
         if left { self.edit.pos1 = Some(p) } else { self.edit.pos2 = Some(p) }
+        self.edit_selection_sync();
         let size = self.sel().map(|(a, b)| format!(" ({} блоков)", (b.0 - a.0 + 1) as i64 * (b.1 - a.1 + 1) as i64 * (b.2 - a.2 + 1) as i64)).unwrap_or_default();
         self.msg(&format!("§dТочка {}: {x} {y} {z}{size}", if left { 1 } else { 2 }));
     }
@@ -545,6 +568,7 @@ impl Conn {
             }
             _ => return false,
         }
+        self.edit_selection_sync();
         true
     }
 }
