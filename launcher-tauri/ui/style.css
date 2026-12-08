@@ -42,10 +42,15 @@ body.max #app, body.max #app::before { clip-path: none; }
 .wbtn button[data-win="close"]:hover { background: #d63a48; }
 
 #nav { grid-area: 2 / 1 / 4 / 2; background: var(--veil); display: flex; flex-direction: column; gap: 14px; padding: 14px 6px 0 8px; }
-.navb { --e: transparent; --f: transparent; height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #c4d2f0; cursor: pointer; }
+.navb { height: 96px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #c4d2f0; cursor: pointer; }
 .navb em { font-style: normal; font-size: 15px; }
-.navb:hover { --e: var(--edge-dim); --f: #0e2064; color: #fff; }
-.navb.on { --e: var(--edge); --f: var(--sel); color: #fff; }
+/* подложка кнопки — картинка img/nav_on.png: выбранная — целиком, под мышью — полупрозрачная */
+.navb { clip-path: none; background: none; padding: 0 0 4px 0; transition: transform .15s ease; }
+.navb::before { inset: 0; clip-path: none; background: url("img/nav_on.png") center / 100% 100% no-repeat; opacity: 0; transition: opacity .15s ease; }
+.navb:hover { color: #fff; }
+.navb:hover::before { opacity: .42; }
+.navb.on { color: #fff; }
+.navb.on::before { opacity: 1; }
 .ic { width: 44px; height: 44px; }
 
 /* --- центр --- */
