@@ -2457,7 +2457,52 @@ async fn main() -> Result<()> {
         tacz_step(&addr).await?;
     }
 
+    // 31. модуль building (MC189_BOT_BUILDING=1, сервер с module/libbuilding): /blocks — список из 5 блоков;
+    //     /blocks give iron 3 (BotS — оператор) → Set Slot с блоком 1043 ×3. Уборка: творческий режим, ячейка пуста.
+    if std::env::var("MC189_BOT_BUILDING").is_ok() {
+        building_step(&addr).await?;
+    }
+
     println!("ВСЁ ОК");
+    Ok(())
+}
+
+/// Шаг 31: строительные блоки модуля building.
+async fn building_step(addr: &str) -> Result<()> {
+    const IRON: i16 = 1043;
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut st = Stats::default();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    s.send(Buf::packet(0x01).string("/blocks").take()).await?;
+    let mut seen = 0;
+    while seen < 5 {
+        let c = s.wait_for(0x02, &mut st).await.context("/blocks: нет ответа — модуль building не загружен?")?;
+        let t = String::from_utf8_lossy(&c).to_string();
+        if t.contains("обшивка") && t.contains("id 104") {
+            seen += 1;
+        }
+    }
+    println!("31) /blocks: в списке 5 строительных блоков");
+    s.send(Buf::packet(0x01).string("/blocks give iron 3").take()).await?;
+    let slot = loop {
+        let p = s.wait_for(0x2F, &mut st).await.context("/blocks give: блок не выдан")?;
+        let mut r = Reader::new(&p);
+        let (w, slot) = (r.i8()?, r.i16()?);
+        if let Some((i, n, _, _)) = r.slot()? {
+            if w == 0 && i == IRON && n == 3 {
+                break slot;
+            }
+        }
+    };
+    println!("31) /blocks give iron 3: блок {IRON} ×3 в ячейке {slot}");
+    // уборка
+    s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.send(Buf::packet(0x10).i16(slot).i16(-1).take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    println!("31) строительные блоки — ок; уборка сделана");
     Ok(())
 }
 

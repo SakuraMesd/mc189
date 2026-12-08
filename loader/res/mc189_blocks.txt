@@ -665,3 +665,8 @@
 1040;mc189_biomass;Биомасса;0;0;plant;cutout;;plant
 1041;mc189_healing_herb;Лечебная трава;0;0;plant;cutout;;plant
 1042;mc189_toxic_mushroom;Ядовитый гриб;4;0;plant;cutout;;plant
+1043;mc189_build_iron;Железная обшивка;0;1;cube;solid;;metal
+1044;mc189_build_titanium;Титановая обшивка;0;1;cube;solid;;metal
+1045;mc189_build_steel;Стальная обшивка;0;1;cube;solid;;metal
+1046;mc189_build_copper;Медная обшивка;0;1;cube;solid;;metal
+1047;mc189_build_emerald;Изумрудная обшивка;0;1;cube;solid;;metal

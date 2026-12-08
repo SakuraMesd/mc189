@@ -1,0 +1,11 @@
+[package]
+name = "building"
+version = "0.1.0"
+edition = "2021"
+description = "Модуль сервера MC189: строительные блоки (обшивка из железа, титана, стали, меди, изумруда) — список и выдача"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mc189-module-api = { path = "../../module-api" }
