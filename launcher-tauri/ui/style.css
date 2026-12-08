@@ -84,7 +84,10 @@ body.max .bg { clip-path: none; }
 
 /* --- страницы профиля и настроек --- */
 #profile, #settings { background: rgba(0, 0, 0, .42); padding: 28px 36px; }
-.sheet { --e: var(--edge); --f: var(--sheet); height: 100%; padding: 22px 26px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+/* панель — картинка img/panel.png, растянутая «девятью кусками»: углы 52 px не тянутся, стороны и середина тянутся */
+.panel { clip-path: none; background: none; border: 26px solid transparent; border-image: url("img/panel.png") 52 fill / 26px stretch; }
+.panel::before { display: none; }
+.sheet { height: 100%; padding: 4px 8px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
 .sheet h2 { margin: 0 0 6px; font-size: 30px; font-weight: normal; color: #fff; }
 .sheet label, .sheet .row { display: flex; align-items: center; gap: 12px; min-height: 30px; }
 .sheet label:not(.chk) > input, .sheet select { margin-left: auto; width: 62%; }
@@ -107,10 +110,10 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 #news { grid-area: 2 / 3 / 4 / 4; background: var(--veil); padding: 14px 12px 12px 16px; display: flex; flex-direction: column; overflow: hidden; }
 #news h2 { margin: 6px 0 16px 6px; font-size: 34px; font-weight: normal; color: #fff; }
 #newslist { display: flex; flex-direction: column; gap: 16px; overflow: auto; }
-.card { --b: 3px; padding: 3px; flex: none; }
+.card { padding: 0; flex: none; }
 .card img { display: block; width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
 .card p { margin: 0; padding: 10px 12px 12px; font-size: 19px; color: #fff; }
-.card.none { padding: 46px 16px; text-align: center; }
+.card.none { padding: 26px 0; text-align: center; }
 .card.none p { padding: 0; }
 .card.none small { display: block; margin-top: 10px; font-size: 13px; color: var(--muted); }
 

@@ -82,13 +82,13 @@ async function news() {
   try { list = await (await fetch("news.json")).json(); } catch (e) {}
   const box = $("#newslist");
   if (!Array.isArray(list) || !list.length) {
-    box.innerHTML = `<div class="box card none"><p>Пока новостей нет</p><small>Здесь появятся новости сервера</small></div>`;
+    box.innerHTML = `<div class="box panel card none"><p>Пока новостей нет</p><small>Здесь появятся новости сервера</small></div>`;
     return;
   }
   box.innerHTML = "";
   for (const n of list) {
     const c = document.createElement("div");
-    c.className = "box card";
+    c.className = "box panel card";
     const im = document.createElement("img");
     im.onerror = () => im.remove();
     im.src = "img/" + n.image;
