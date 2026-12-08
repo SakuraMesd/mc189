@@ -123,6 +123,7 @@ const Hero = (() => {
     // голова смотрит на курсор
     window.addEventListener("pointermove", (e) => {
       const r = canvas.getBoundingClientRect();
+      if (!r.height) return; // холст скрыт (открыта другая страница): размер 0 — делить нельзя
       // курсор → точка в мире (в единицах модели) относительно центра головы: голова смотрит ровно на неё
       const k = VIEW_H / r.height; // единиц модели на пиксель на глубине модели
       const headY = r.top + r.height / 2 - (28 - EYE_Y) / k;
@@ -147,8 +148,11 @@ const Hero = (() => {
     gl.viewport(0, 0, w, h);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     const t = ms / 1000, s = Math.sin, d = Math.PI / 180;
-    look[0] += (lookT[0] - look[0]) * 0.18;
-    look[1] += (lookT[1] - look[1]) * 0.18;
+    for (const i of [0, 1]) {
+      if (!Number.isFinite(lookT[i])) lookT[i] = 0;
+      if (!Number.isFinite(look[i])) look[i] = 0; // страховка: испорченное значение не должно «съесть» голову
+      look[i] += (lookT[i] - look[i]) * 0.18;
+    }
 
     // камера чуть сверху, смотрит на середину роста
     const VP = chain(Persp(FOV, w / h, 1, 400), Tr(0, 0, -DIST), RX(7 * d), Tr(0, -EYE_Y, 0));
