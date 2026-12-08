@@ -35,7 +35,7 @@ body.max #app, body.max #app::before { clip-path: none; }
 #top { grid-column: 1 / 4; background: var(--veil); display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 20px; }
 .brand { display: flex; align-items: center; gap: 12px; pointer-events: none; }
 .brand b { font-size: 32px; font-weight: normal; color: #fff; }
-.logo { width: 44px; height: 44px; }
+.logo { width: 46px; height: 46px; }
 .wbtn { display: flex; gap: 6px; }
 .wbtn button { width: 40px; height: 34px; background: transparent; border: 0; display: grid; place-items: center; }
 .wbtn button:hover { background: #1a3896; }
@@ -57,7 +57,6 @@ body.max .bg { clip-path: none; }
 .page { position: absolute; inset: 0; display: none; }
 .page.on { display: block; }
 
-.ship { position: absolute; right: 3%; top: 5%; width: 26%; aspect-ratio: 8 / 5; }
 .hero { position: absolute; left: 50%; top: 5%; height: 130%; aspect-ratio: 3 / 4; transform: translateX(-50%); }
 .hero { pointer-events: none; }
 .hero canvas { display: block; width: 100%; height: 100%; }
