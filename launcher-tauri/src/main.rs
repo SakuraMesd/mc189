@@ -117,10 +117,45 @@ struct Settable {
     renderer: bool,
 }
 
+/// Вход (отдельный экран): ник + пароль → ключ аккаунта в launcher.json. Сам пароль не хранится.
+/// Проверяет пароль сервер при заходе в игру (первый вход с новым ником его регистрирует) — здесь только формат.
+#[tauri::command]
+fn login(nick: String, pass: String) -> Result<(), String> {
+    let nick = nick.trim().to_string();
+    if !valid_nick(&nick) {
+        return Err("Ник: 3–16 символов, латиница, цифры, _".into());
+    }
+    if pass.chars().count() < auth::MIN_LEN {
+        return Err(format!("Пароль: не короче {} символов", auth::MIN_LEN));
+    }
+    let mut c = load_config();
+    c.key = auth::key(&nick, &pass);
+    c.key_nick = nick.clone();
+    c.nick = nick;
+    auth::write(&Paths::new().game(), &c.nick, &c.key);
+    save_config(&c);
+    Ok(())
+}
+
+/// Выйти из аккаунта на этом компьютере: забыть ключ (ник остаётся подсказкой на экране входа).
+#[tauri::command]
+fn logout(st: tauri::State<St>) -> Result<(), String> {
+    if *st.busy.lock().unwrap() {
+        return Err("Идёт запуск игры — подожди".into());
+    }
+    let mut c = load_config();
+    c.key.clear();
+    c.key_nick.clear();
+    auth::write(&Paths::new().game(), &c.nick, "");
+    save_config(&c);
+    Ok(())
+}
+
 #[tauri::command]
 fn save(s: Settable) {
     let mut c = load_config();
-    c.nick = s.nick.trim().to_string();
+    // ник меняется только через вход (login): ключ аккаунта привязан к нику
+    let _ = &s.nick;
     c.server = s.server.trim().to_string();
     c.ram_mb = s.ram_mb.clamp(1024, 8192);
     c.java = if s.java == 8 { 8 } else { 25 };
@@ -131,21 +166,12 @@ fn save(s: Settable) {
     save_config(&c);
 }
 
-/// «Играть»: пароль — если введён сейчас (иначе нужен сохранённый ключ). Дальше ход — в progress().
+/// «Играть»: нужен выполненный вход (login). Дальше ход — в progress().
 #[tauri::command]
-fn play(st: tauri::State<St>, pass: String) -> Result<(), String> {
-    let mut cfg = load_config();
-    if !valid_nick(&cfg.nick) {
-        return Err("Ник: 3–16 символов, латиница, цифры, _".into());
-    }
-    if !pass.is_empty() {
-        if pass.chars().count() < auth::MIN_LEN {
-            return Err(format!("Пароль: не короче {} символов", auth::MIN_LEN));
-        }
-        cfg.key = auth::key(&cfg.nick, &pass);
-        cfg.key_nick = cfg.nick.clone();
-    } else if !has_key(&cfg) {
-        return Err("Укажи пароль в профиле".into());
+fn play(st: tauri::State<St>) -> Result<(), String> {
+    let cfg = load_config();
+    if !valid_nick(&cfg.nick) || !has_key(&cfg) {
+        return Err("Сначала войди в аккаунт".into());
     }
     {
         let mut b = st.busy.lock().unwrap();
@@ -209,10 +235,15 @@ fn set_slim(slim: bool) {
     skin::set_slim(&Paths::new().game(), slim);
 }
 
-/// Файл скина игрока — показать его на главной, пока нет своей картинки персонажа.
+/// Файлы скина и плаща игрока — для 3D-модели в окне.
 #[tauri::command]
 fn skin_png() -> Option<Vec<u8>> {
     std::fs::read(skin::dir(&Paths::new().game()).join("skin.png")).ok()
+}
+
+#[tauri::command]
+fn cape_png() -> Option<Vec<u8>> {
+    std::fs::read(skin::dir(&Paths::new().game()).join("cape.png")).ok()
 }
 
 #[tauri::command]
@@ -259,7 +290,7 @@ fn win(window: tauri::WebviewWindow, a: String) -> bool {
 fn main() {
     tauri::Builder::default()
         .manage(St { prog: Arc::new(Mutex::new(Progress::default())), busy: Arc::new(Mutex::new(false)) })
-        .invoke_handler(tauri::generate_handler![state, save, play, progress, pick_skin, clear_skin, set_slim, skin_png, open, win])
+        .invoke_handler(tauri::generate_handler![state, login, logout, save, play, progress, pick_skin, clear_skin, set_slim, skin_png, cape_png, open, win])
         .run(tauri::generate_context!())
         .expect("окно лаунчера");
 }

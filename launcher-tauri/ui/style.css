@@ -133,3 +133,44 @@ input[type="range"], input[type="checkbox"], input[type="radio"] { accent-color:
 #app::after { content: ""; position: absolute; inset: 0; z-index: 50; pointer-events: none; background: var(--edge-dim);
   clip-path: polygon(evenodd, 0px calc(0px + 2 * var(--s)), calc(0px + 1 * var(--s)) calc(0px + 2 * var(--s)), calc(0px + 1 * var(--s)) calc(0px + 1 * var(--s)), calc(0px + 2 * var(--s)) calc(0px + 1 * var(--s)), calc(0px + 2 * var(--s)) 0px, calc(100% - 0px - 2 * var(--s)) 0px, calc(100% - 0px - 2 * var(--s)) calc(0px + 1 * var(--s)), calc(100% - 0px - 1 * var(--s)) calc(0px + 1 * var(--s)), calc(100% - 0px - 1 * var(--s)) calc(0px + 2 * var(--s)), calc(100% - 0px) calc(0px + 2 * var(--s)), calc(100% - 0px) calc(100% - 0px - 2 * var(--s)), calc(100% - 0px - 1 * var(--s)) calc(100% - 0px - 2 * var(--s)), calc(100% - 0px - 1 * var(--s)) calc(100% - 0px - 1 * var(--s)), calc(100% - 0px - 2 * var(--s)) calc(100% - 0px - 1 * var(--s)), calc(100% - 0px - 2 * var(--s)) calc(100% - 0px), calc(0px + 2 * var(--s)) calc(100% - 0px), calc(0px + 2 * var(--s)) calc(100% - 0px - 1 * var(--s)), calc(0px + 1 * var(--s)) calc(100% - 0px - 1 * var(--s)), calc(0px + 1 * var(--s)) calc(100% - 0px - 2 * var(--s)), 0px calc(100% - 0px - 2 * var(--s)), 0px calc(0px + 2 * var(--s)), var(--b) calc(var(--b) + 2 * var(--s)), calc(var(--b) + 1 * var(--s)) calc(var(--b) + 2 * var(--s)), calc(var(--b) + 1 * var(--s)) calc(var(--b) + 1 * var(--s)), calc(var(--b) + 2 * var(--s)) calc(var(--b) + 1 * var(--s)), calc(var(--b) + 2 * var(--s)) var(--b), calc(100% - var(--b) - 2 * var(--s)) var(--b), calc(100% - var(--b) - 2 * var(--s)) calc(var(--b) + 1 * var(--s)), calc(100% - var(--b) - 1 * var(--s)) calc(var(--b) + 1 * var(--s)), calc(100% - var(--b) - 1 * var(--s)) calc(var(--b) + 2 * var(--s)), calc(100% - var(--b)) calc(var(--b) + 2 * var(--s)), calc(100% - var(--b)) calc(100% - var(--b) - 2 * var(--s)), calc(100% - var(--b) - 1 * var(--s)) calc(100% - var(--b) - 2 * var(--s)), calc(100% - var(--b) - 1 * var(--s)) calc(100% - var(--b) - 1 * var(--s)), calc(100% - var(--b) - 2 * var(--s)) calc(100% - var(--b) - 1 * var(--s)), calc(100% - var(--b) - 2 * var(--s)) calc(100% - var(--b)), calc(var(--b) + 2 * var(--s)) calc(100% - var(--b)), calc(var(--b) + 2 * var(--s)) calc(100% - var(--b) - 1 * var(--s)), calc(var(--b) + 1 * var(--s)) calc(100% - var(--b) - 1 * var(--s)), calc(var(--b) + 1 * var(--s)) calc(100% - var(--b) - 2 * var(--s)), var(--b) calc(100% - var(--b) - 2 * var(--s)), var(--b) calc(var(--b) + 2 * var(--s)), 0px calc(0px + 2 * var(--s))); }
 body.max #app::after { display: none; }
+
+/* --- профиль: слева витрина с моделью, справа аккаунт и внешний вид --- */
+.prof { overflow: hidden; }
+.profgrid { flex: 1; min-height: 0; display: grid; grid-template-columns: 210px 1fr; gap: 22px; }
+.pview { position: relative; min-height: 0; display: flex; flex-direction: column; background: linear-gradient(180deg, rgba(20, 60, 190, .55), rgba(6, 14, 50, .85)); border: 2px solid var(--edge-dim); }
+.pview canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+.pname { flex: none; padding: 8px 6px 10px; text-align: center; font-size: 20px; color: #fff; background: rgba(4, 10, 36, .7); border-top: 2px solid var(--edge-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pform { min-width: 0; display: flex; flex-direction: column; gap: 9px; overflow: auto; }
+.pform h3 { margin: 4px 0 2px; padding-bottom: 5px; font-size: 15px; font-weight: normal; color: var(--accent); border-bottom: 2px solid var(--edge-dim); }
+.pform h3:not(:first-child) { margin-top: 12px; }
+.pform .k { width: 78px; }
+.pform .val { font-weight: normal; font-size: 19px; color: #fff; }
+
+/* --- экран входа: один на всё окно под шапкой --- */
+#auth { grid-area: 2 / 1 / 4 / 4; display: none; place-items: center; background: rgba(4, 9, 34, .55); }
+body.auth #auth { display: grid; }
+body.auth #nav, body.auth #stage, body.auth #foot, body.auth #news { display: none; }
+.authbox { width: 430px; padding: 10px 18px 14px; display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.authlogo { width: 92px; height: 92px; align-self: center; margin-top: -4px; }
+.authbox h2 { margin: 0 0 4px; text-align: center; font-size: 30px; font-weight: normal; color: #fff; }
+.authbox label { display: flex; align-items: center; gap: 12px; }
+.authbox .k { width: 78px; flex: none; }
+.authbox input { flex: 1; min-width: 0; font-size: 19px; padding: 7px 10px; }
+.authbox small { text-align: center; font-size: 12px; line-height: 1.35; color: var(--muted); }
+.authbox .msg { text-align: center; }
+/* кнопка «ВОЙТИ» — та же картинка, что у «ИГРАТЬ» */
+.playbtn { align-self: center; width: 300px; aspect-ratio: 1140 / 244; padding: 0 0 0.54% 0; border: 0; background: url("img/play.png") center / 100% 100% no-repeat;
+  display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform .22s ease, filter .22s ease; }
+.playbtn:hover { transform: scale(1.06); filter: brightness(1.06); }
+.playbtn:active { transform: scale(1.02); transition-duration: .08s; }
+.playbtn svg { display: block; overflow: visible; }
+.profgrid { grid-template-columns: 190px 1fr; }
+.pform .k { width: 58px; }
+.pform .row .sm:first-of-type { margin-left: auto; }
+.pform .row.left .sm:first-of-type { margin-left: 0; }
+/* полосы прокрутки — тонкие, в цвет рамок */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--edge-dim); }
+::-webkit-scrollbar-thumb:hover { background: var(--edge); }
+::-webkit-scrollbar-button { display: none; }

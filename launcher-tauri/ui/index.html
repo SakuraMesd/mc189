@@ -22,6 +22,19 @@
     </div>
   </header>
 
+  <!-- экран входа: показывается один (без навигации, сцены и новостей), пока нет сохранённого аккаунта -->
+  <section id="auth">
+    <form class="box panel authbox" id="authform" autocomplete="off">
+      <span class="slot authlogo" data-file="logo.png" data-size="256×256"><img data-src="img/logo.png" alt=""></span>
+      <h2>Вход в Cadance</h2>
+      <label><span class="k">Ник</span><input id="a_nick" maxlength="16" spellcheck="false"></label>
+      <label><span class="k">Пароль</span><input id="a_pass" type="password" autocomplete="off"></label>
+      <p id="a_msg" class="msg"></p>
+      <button class="playbtn" id="a_go" type="submit"><span id="a_gotext"></span></button>
+      <small>Нового ника ещё нет на сервере? Он зарегистрируется с этим паролем при первом входе в игру.</small>
+    </form>
+  </section>
+
   <nav id="nav">
     <button class="box navb on" data-page="home"><span class="slot ic" data-file="ic_home.png" data-size="128×128"><img data-src="img/ic_home.png" alt=""></span><em>Главная</em></button>
     <button class="box navb" data-page="profile"><span class="slot ic" data-file="ic_profile.png" data-size="128×128"><img data-src="img/ic_profile.png" alt=""></span><em>Профиль</em></button>
@@ -37,17 +50,27 @@
       <button id="play"><span id="playtext"></span></button>
     </section>
 
+    <!-- профиль: слева витрина — 3D-модель в полный рост медленно вращается; справа аккаунт и внешний вид -->
     <section id="profile" class="page">
-      <div class="box panel sheet">
+      <div class="box panel sheet prof">
         <h2>Профиль</h2>
-        <label>Ник <input id="f_nick" maxlength="16" spellcheck="false"></label>
-        <label>Пароль <input id="f_pass" type="password" autocomplete="off"></label>
-        <div class="row"><span class="k">Скин</span><span id="skin_cur" class="v"></span>
-          <button class="box sm" id="skin_pick">Выбрать PNG…</button><button class="box sm" id="skin_clear">Убрать</button></div>
-        <label class="chk" id="slim_row"><input type="checkbox" id="f_slim"> тонкие руки (как у Алекс)</label>
-        <div class="row"><span class="k">Плащ</span><span id="cape_cur" class="v"></span>
-          <button class="box sm" id="cape_pick">Выбрать PNG…</button><button class="box sm" id="cape_clear">Убрать</button></div>
-        <p id="prof_msg" class="msg"></p>
+        <div class="profgrid">
+          <div class="pview">
+            <canvas id="hero_prof"></canvas>
+            <div class="pname" id="p_name"></div>
+          </div>
+          <div class="pform">
+            <h3>Аккаунт</h3>
+            <div class="row"><span class="k">Ник</span><b id="acc_nick" class="val"></b></div>
+            <div class="row"><span class="k">Пароль</span><span class="v own">сохранён на этом компьютере</span></div>
+            <div class="row left"><button class="box sm" id="logout">Выйти из аккаунта</button></div>
+            <h3>Внешний вид</h3>
+            <div class="row"><span class="k">Скин</span><span id="skin_cur" class="v"></span><button class="box sm" id="skin_pick">Выбрать…</button><button class="box sm" id="skin_clear">Убрать</button></div>
+            <label class="chk" id="slim_row"><input type="checkbox" id="f_slim"> тонкие руки (как у Алекс)</label>
+            <div class="row"><span class="k">Плащ</span><span id="cape_cur" class="v"></span><button class="box sm" id="cape_pick">Выбрать…</button><button class="box sm" id="cape_clear">Убрать</button></div>
+            <p id="prof_msg" class="msg"></p>
+          </div>
+        </div>
       </div>
     </section>
 
