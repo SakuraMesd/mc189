@@ -39,7 +39,8 @@ function mcWord(word, px, color, shadow) {
       g.forEach((row, y) => [...row].forEach((c, x) => { if (c === "#") for (let k = 0; k < BOLD; k++) dot(x0 + x + k + sh, y + sh, col); }));
     x0 += 5 + BOLD;
   }
-  return `<svg width="${x0 * px}" height="${8 * px}" shape-rendering="crispEdges">${r}</svg>`;
+  // размер — ровно по буквам (без тени и хвостового зазора), тень рисуется за краем: так слово центрируется точно
+  return `<svg width="${(x0 - 1) * px}" height="${7 * px}" overflow="visible" shape-rendering="crispEdges">${r}</svg>`;
 }
 const PLAY_LABEL = () => mcWord("ИГРАТЬ", 5, "#081442", "rgba(8, 20, 66, .25)");
 const COL = { "#": "currentColor", b: "#3478ff", g: "#58c860", w: "#ecf4ff" };
