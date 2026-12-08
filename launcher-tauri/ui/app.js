@@ -217,7 +217,14 @@ async function syncMax() {
 }
 
 async function init() {
-  $$(".wbtn button").forEach((b) => { b.innerHTML = pix(IC[b.dataset.win], 2); b.onclick = async () => { await invoke("win", { a: b.dataset.win }); setTimeout(syncMax, 150); }; });
+  $$(".wbtn button").forEach((b) => {
+    // значок — картинка img/w_<имя>.png; если файла нет — точками
+    const im = new Image();
+    im.onerror = () => (b.innerHTML = pix(IC[b.dataset.win], 2));
+    im.src = "img/w_" + b.dataset.win + ".png";
+    b.append(im);
+    b.onclick = async () => { await invoke("win", { a: b.dataset.win }); setTimeout(syncMax, 150); };
+  });
   $("#playtext").innerHTML = PLAY_LABEL();
   const top = $("#top");
   top.onmousedown = (e) => { if (e.button === 0 && !e.target.closest("button") && e.detail === 1) invoke("win", { a: "drag" }); };
