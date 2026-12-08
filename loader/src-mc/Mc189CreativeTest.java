@@ -62,7 +62,7 @@ public class Mc189CreativeTest {
     public static int logic(List<String> out) throws Exception {
         int fail = 0;
         yz[] a = yz.a;
-        boolean arr = a.length == 13, vanilla = true;
+        boolean arr = a.length == 14, vanilla = true;
         StringBuilder names = new StringBuilder();
         for (int i = 0; i < a.length; i++) {
             if (a[i] == null || a[i].a() != i) arr = false;
@@ -73,6 +73,20 @@ public class Mc189CreativeTest {
         fail += ok(out, arr && vanilla && t != null && a.length > 12 && a[12] == t && "tacz".equals(t.b()) && "TaCZ".equals(t.c()),
                 "массив вкладок " + a.length + " [" + names + "], ванильные 0..11 на местах " + vanilla + ", [12] = "
                         + (t == null ? "нет" : t.getClass().getName() + " «" + t.c() + "»"));
+        // вкладка «Cadance» (индекс 13): свои блоки проекта mc189_*, вторая колонка верхнего ряда 2-й страницы
+        Mc189Tab bt = Mc189Tab.BLOCKS;
+        List<zx> own = new ArrayList<zx>();
+        if (bt != null) bt.a(own);
+        int build = 0;
+        for (zx st : own) {
+            int id = zw.b(st.b());
+            if (id >= 1043 && id <= 1047) build++;
+        }
+        fail += ok(out, bt != null && a.length > 13 && a[13] == bt && "cadance".equals(bt.b()) && "Cadance".equals(bt.c())
+                        && Mc189Creative.pageOf(bt) == 1 && bt.l() == 1 && bt.m() && build == 5 && own.size() >= 5
+                        && bt.d() != null && zw.b(bt.d().b()) == Mc189Tab.BLOCKS_ICON,
+                "вкладка Cadance: [13] = " + (bt == null ? "нет" : "«" + bt.c() + "»") + ", своих блоков в ней " + own.size()
+                        + " (обшивка 1043..1047: " + build + "), значок — блок " + (bt == null || bt.d() == null ? -1 : zw.b(bt.d().b())));
         int pg = t == null ? -1 : Mc189Creative.pageOf(t);
         boolean firstPage = true;
         for (int i = 0; i < 12; i++) if (Mc189Creative.pageOf(a[i]) != 0) firstPage = false;

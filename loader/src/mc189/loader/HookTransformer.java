@@ -413,8 +413,8 @@ public class HookTransformer implements IClassTransformer {
     static final Map<String, Boolean> injectedCreative = new ConcurrentHashMap<String, Boolean>();
 
     /**
-     * CreativeTabs (yz) <clinit>: массив вкладок 12 → 13 («bipush 12; anewarray yz; putstatic a»), в конце —
-     * Mc189Tab.init() (вкладка TaCZ с индексом 12). Ванильные вкладки 0..11 не меняются.
+     * CreativeTabs (yz) <clinit>: массив вкладок 12 → 14 («bipush 12; anewarray yz; putstatic a»), в конце —
+     * Mc189Tab.init() (вкладки TaCZ с индексом 12 и «Cadance» с индексом 13). Ванильные вкладки 0..11 не меняются.
      */
     private boolean patchTabs(ClassNode cn) {
         boolean changed = false;
@@ -426,7 +426,7 @@ public class HookTransformer implements IClassTransformer {
                         && ((FieldInsnNode) in.getNext()).name.equals("a")) {
                     AbstractInsnNode size = in.getPrevious();
                     if (size instanceof IntInsnNode && size.getOpcode() == Opcodes.BIPUSH && ((IntInsnNode) size).operand == 12) {
-                        ((IntInsnNode) size).operand = 13;
+                        ((IntInsnNode) size).operand = 14;
                         injectedCreative.put("tabs", true);
                         changed = true;
                     }

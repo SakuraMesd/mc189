@@ -23,7 +23,7 @@ final class VerifyCreative {
         StringBuilder miss = new StringBuilder();
         for (String h : HOOKS) if (!Boolean.TRUE.equals(HookTransformer.injectedCreative.get(h))) miss.append(" ").append(h);
         p("вставки CreativeTabs/GuiContainerCreative " + (HOOKS.length - (miss.length() == 0 ? 0 : miss.toString().trim().split(" ").length)) + "/" + HOOKS.length
-                + (miss.length() == 0 ? " (массив 12→13, Mc189Tab.init, drawTab, isMouseOverTab, подсказка, initGui, actionPerformed, drawScreen)" : " НЕТ:" + miss));
+                + (miss.length() == 0 ? " (массив 12→14, Mc189Tab.init, drawTab, isMouseOverTab, подсказка, initGui, actionPerformed, drawScreen)" : " НЕТ:" + miss));
         if (miss.length() > 0) fail++;
         try {
             List<String> out = new ArrayList<String>();
@@ -102,15 +102,16 @@ final class VerifyCreative {
             int slot0 = count2(img, 0x8B8B8B, S, left + 9, top + 18, 16, 16), slot1 = count2(img, 0x8B8B8B, S, left + 27, top + 18, 16, 16);
             int btnL = count(img, bg, S, left, top - 50, 20, 20), btnR = count(img, bg, S, left + 195 - 20, top - 50, 20, 20);
             boolean hiddenOk = true;
-            for (int c = 1; c < 5; c++) if (top6[c] > 0 || bot6[c] > 0) hiddenOk = false;
+            // на 2-й странице сверху две свои вкладки: TaCZ (колонка 0) и «Cadance» (колонка 1); остальные места пусты
+            for (int c = 1; c < 5; c++) if ((c > 1 && top6[c] > 0) || bot6[c] > 0) hiddenOk = false;
             if (bot6[0] > 0) hiddenOk = false;
             int min = 20 * 20 * S * S / 3;
             int tz = 0; // предметов TaCZ в пакете (настоящий пакет сервера может быть ещё без них)
             for (com.google.gson.JsonObject d : Items.defs.values()) if ("tacz".equals(Items.str(d, "tab", null))) tz++;
             boolean slots = (tz < 1 || slot0 > 0) && (tz < 2 || slot1 > 0);
-            boolean good = hiddenOk && top6[0] > min && top6[5] > min && bot6[5] > min && label > 0 && slots && btnL > min && btnR > min && draws == 1;
-            p("окно на странице 2 → " + out + ": точек вкладки TaCZ " + top6[0] + ", поиска " + top6[5] + ", инвентаря " + bot6[5]
-                    + ", скрытых (колонки 1..4 сверху, 0..4 снизу) " + (hiddenOk ? "пусто" : "НЕ ПУСТО " + java.util.Arrays.toString(top6) + java.util.Arrays.toString(bot6))
+            boolean good = hiddenOk && top6[0] > min && top6[1] > min && top6[5] > min && bot6[5] > min && label > 0 && slots && btnL > min && btnR > min && draws == 1;
+            p("окно на странице 2 → " + out + ": точек вкладки TaCZ " + top6[0] + ", Cadance " + top6[1] + ", поиска " + top6[5] + ", инвентаря " + bot6[5]
+                    + ", скрытых (колонки 2..4 сверху, 0..4 снизу) " + (hiddenOk ? "пусто" : "НЕ ПУСТО " + java.util.Arrays.toString(top6) + java.util.Arrays.toString(bot6))
                     + "; «2/2» " + label + ", кнопки " + btnL + "/" + btnR + ", предметов TaCZ в пакете " + tz + ", в слотах 1–2 " + slot0 + "/" + slot1 + (good ? " — верно" : " — НЕВЕРНО"));
             return good;
         } catch (Throwable e) {

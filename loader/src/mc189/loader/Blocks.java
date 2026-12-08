@@ -104,6 +104,12 @@ public final class Blocks {
             Method uname = m(block, "c", String.class), tab = m(block, "a", tabs), light = m(block, "a", float.class);
             Method reg = m(block, "a", int.class, String.class, block), defState = m(block, "Q");
             Object tabBlock = f(tabs, "b"), tabDeco = f(tabs, "c");
+            // свои блоки проекта (mc189_*) — в свою вкладку «Cadance» (Mc189Tab.BLOCKS); нет её — как раньше
+            Object tabOwn = null;
+            try {
+                tabOwn = Class.forName("Mc189Tab", true, cl()).getField("BLOCKS").get(null);
+            } catch (Throwable ignored) {
+            }
             Map<String, Class<?>> kinds = new java.util.HashMap<String, Class<?>>();
             kinds.put("cube", mc("Mc189Block"));
             kinds.put("pillar", mc("Mc189Pillar"));
@@ -166,7 +172,7 @@ public final class Blocks {
                         step.invoke(b, f(block, (String) mat[1]));
                     }
                     uname.invoke(b, d.name);
-                    tab.invoke(b, DECO.contains(d.kind) ? tabDeco : tabBlock);
+                    tab.invoke(b, tabOwn != null && d.name.startsWith("mc189_") ? tabOwn : DECO.contains(d.kind) ? tabDeco : tabBlock);
                     if (d.light > 0) light.invoke(b, d.light / 15f);
                     reg.invoke(null, d.id, d.name, b);
                     d.block = b;
