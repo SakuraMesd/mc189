@@ -3,6 +3,7 @@
 #   ./tools/deploy.sh            — ядро + модули из текущего коммита, перезапуск сервера
 #   ./tools/deploy.sh modules    — только модули, без перезапуска
 # Выкладывается ЗАКОММИЧЕННОЕ: ветка сначала пушится в git на RU, сервер собирает ровно этот коммит.
+# Только из main и только если в коммите есть весь main с RU (см. проверки ниже).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MODE=${1:-all}
@@ -10,6 +11,18 @@ if [ -n "$(git status --porcelain -- server module-api modules Cargo.toml Cargo.
   echo "Есть незакоммиченные правки сервера/модулей — закоммить, потом выкладывай:"; git status --short -- server module-api modules tools; exit 1
 fi
 BR=$(git rev-parse --abbrev-ref HEAD); REV=$(git rev-parse HEAD)
+# Защита от «выложил не то»: сервер собирается ровно из этого коммита, поэтому
+#  1) выкладываем только main (ветку — лишь осознанно: MC189_DEPLOY_BRANCH=1 ./tools/deploy.sh …);
+#  2) в коммите должно быть всё, что уже есть в main на RU, — иначе чужая работа пропадёт с сервера
+#     (так 7 дек после выкладки main без ветки оружия исчезли команды /gun).
+git fetch -q origin main
+if [ "$BR" != "main" ] && [ "${MC189_DEPLOY_BRANCH:-}" != "1" ]; then
+  echo "Выкладка только из main (сейчас ветка $BR). Влей работу в main и выкладывай оттуда."
+  echo "Осознанно выложить ветку: MC189_DEPLOY_BRANCH=1 ./tools/deploy.sh $MODE"; exit 1
+fi
+if ! git merge-base --is-ancestor origin/main HEAD; then
+  echo "В main на RU есть коммиты, которых нет в $BR — их работа пропала бы с сервера. Сначала: git pull --rebase origin main"; exit 1
+fi
 git push -q origin "HEAD:refs/heads/$BR"
 # зеркало на GitHub (агенты веб-версии Claude) — если настроено, ошибки не мешают выкладке
 if git remote | grep -qx github; then git push -q github "HEAD:refs/heads/$BR" || echo "!! GitHub: не отправилось (выкладка идёт дальше)"; fi
