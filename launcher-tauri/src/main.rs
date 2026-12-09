@@ -377,7 +377,13 @@ fn prepare_only(argv: &[String]) -> ! {
     }
 }
 
+/// OptiFine, вшитый при сборке (build.rs); пусто — сборка без него.
+static OPTIFINE_JAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/optifine.jar"));
+
 fn main() {
+    if !OPTIFINE_JAR.is_empty() {
+        let _ = install::BUNDLED_OPTIFINE.set(OPTIFINE_JAR);
+    }
     let argv: Vec<String> = std::env::args().collect();
     if argv.iter().any(|a| a == "--prepare-only") {
         prepare_only(&argv);

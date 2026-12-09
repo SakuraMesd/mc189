@@ -26,3 +26,6 @@
 /docs/ui-skills-test.png
 /docs/planets/*_top.png
 /docs/planets/*_cut.png
+
+# OptiFine для вшивания в Cadance (не раздаём через git; разрешение автора — у юзера)
+/launcher-tauri/optifine/

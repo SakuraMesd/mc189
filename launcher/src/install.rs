@@ -794,8 +794,12 @@ fn extract_natives(jar: &Path, dest: &Path) -> Res<()> {
 
 // ---------- OptiFine ----------
 
-/// OptiFine нельзя раздавать самим (лицензия), поэтому берём jar, который игрок
-/// скачал с optifine.net: из папки optifine лаунчера или из «Загрузок».
+/// Вшитый в лаунчер OptiFine_1.8.9_HD_U_M5.jar (Cadance для игроков; разрешение автора OptiFine получено юзером по почте
+/// 9 дек 2026). Ставит лаунчер при старте; в git файла нет — он подкладывается при сборке (launcher-tauri/build.rs).
+pub static BUNDLED_OPTIFINE: std::sync::OnceLock<&'static [u8]> = std::sync::OnceLock::new();
+
+/// OptiFine: вшитый в лаунчер (если есть), иначе jar, который игрок скачал с optifine.net:
+/// из папки optifine лаунчера или из «Загрузок».
 fn find_optifine(p: &Shared, paths: &Paths, java: &Path, client_jar: &Path) -> Option<PathBuf> {
     let dir = paths.optifine_dir();
     std::fs::create_dir_all(&dir).ok();
@@ -808,6 +812,16 @@ fn find_optifine(p: &Shared, paths: &Paths, java: &Path, client_jar: &Path) -> O
         n.starts_with("optifine") && n.contains("1.8.9") && n.ends_with(".jar") && !n.contains("ready")
     };
     let mut src = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).find(|p| is_of(p));
+    if src.is_none() {
+        if let Some(bytes) = BUNDLED_OPTIFINE.get() {
+            let to = dir.join("OptiFine_1.8.9_HD_U_M5.jar");
+            let tmp = dir.join("OptiFine_1.8.9_HD_U_M5.jar.part");
+            if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &to).is_ok() {
+                log(p, "OptiFine: вшитый в лаунчер");
+                src = Some(to);
+            }
+        }
+    }
     if src.is_none() {
         if let Ok(home) = std::env::var("USERPROFILE") {
             src = std::fs::read_dir(Path::new(&home).join("Downloads"))

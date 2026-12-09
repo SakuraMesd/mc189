@@ -39,7 +39,9 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
   (печёт все модели как игра). id в `loader/res/mc189_blocks.txt` не менять никогда — на них стоят миры.
 
 ## Нельзя
-- Раздавать OptiFine (лицензия): лаунчер берёт jar, скачанный игроком с optifine.net.
+- Класть OptiFine в git. Исключение — Cadance для игроков: в него вшит OptiFine_1.8.9_HD_U_M5.jar (автор OptiFine разрешил
+  юзеру по почте, 9 дек 2026). Jar подкладывается при сборке в launcher-tauri/optifine/ (в .gitignore, см. launcher-tauri/build.rs).
+  Остальные лаунчеры по-прежнему берут jar, скачанный игроком с optifine.net.
 - Класть в git/лаунчер файлы Mojang (client.jar, текстуры): их качает лаунчер или build-loader у себя.
 - Тратить токены на многоагентные проверки (Workflow) без прямой просьбы.
 
