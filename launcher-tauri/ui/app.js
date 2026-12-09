@@ -248,7 +248,10 @@ async function poll() {
   log.textContent = p.log.join("\n");
   log.scrollTop = log.scrollHeight;
   if (p.busy) setTimeout(poll, 150);
-  else setBusy(false);
+  else {
+    if (busy) setBusy(false);
+    if (p.wait) setTimeout(poll, 700); // игра запущена — ждём «Вы подключены»
+  }
 }
 
 // ---- окно ----

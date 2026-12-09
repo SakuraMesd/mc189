@@ -91,6 +91,8 @@ fn has_key(c: &Config) -> bool {
 struct St {
     prog: Shared,
     busy: Arc<Mutex<bool>>,
+    /// игра запущена, ждём входа в мир (окно продолжает спрашивать progress)
+    wait: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Всё, что окну нужно показать (ключ аккаунта в окно не отдаётся).
@@ -182,7 +184,7 @@ fn play(st: tauri::State<St>) -> Result<(), String> {
     }
     auth::write(&Paths::new().game(), &cfg.nick, &cfg.key);
     save_config(&cfg);
-    let (p, busy) = (st.prog.clone(), st.busy.clone());
+    let (p, busy, wait) = (st.prog.clone(), st.busy.clone(), st.wait.clone());
     std::thread::spawn(move || {
         let paths = Paths::new();
         let r = install::install(&p, &paths, cfg.java).and_then(|inst| {
@@ -192,28 +194,64 @@ fn play(st: tauri::State<St>) -> Result<(), String> {
                     c.stdout(f).stderr(f2);
                 }
             }
-            c.spawn().map_err(|e| format!("не запустить Java: {e}"))?;
-            Ok(())
+            let child = c.spawn().map_err(|e| format!("не запустить Java: {e}"))?;
+            Ok(child)
         });
-        let m = match r {
-            Ok(()) => "Игра запущена — подключаемся к серверу".to_string(),
-            Err(e) => format!("Ошибка: {e}"),
-        };
-        {
+        let set = |m: String| {
             let mut g = p.lock().unwrap();
             g.status = m.clone();
             g.log.push(m);
+        };
+        let child = match r {
+            Ok(ch) => {
+                set("Игра запущена — подключаемся к серверу".to_string());
+                Some(ch)
+            }
+            Err(e) => {
+                set(format!("Ошибка: {e}"));
+                None
+            }
+        };
+        if child.is_some() {
+            wait.store(true, std::sync::atomic::Ordering::SeqCst);
         }
         *busy.lock().unwrap() = false;
+        if let Some(ch) = child {
+            watch_join(ch, &Paths::new().root.join("last-game.log"), set);
+        }
+        wait.store(false, std::sync::atomic::Ordering::SeqCst);
     });
     Ok(())
+}
+
+/// Ждать входа в мир: загрузчик печатает `[mc189] JOINED` в stdout игры (он пишется в last-game.log).
+/// Игра закрылась раньше — так и пишем; ждём не дольше 10 минут (медленный ПК, долгий выбор пароля).
+fn watch_join(mut child: std::process::Child, log: &std::path::Path, set: impl Fn(String)) {
+    const MARK: &[u8] = b"[mc189] JOINED";
+    let t0 = std::time::Instant::now();
+    let mut seen = 0usize;
+    while t0.elapsed() < std::time::Duration::from_secs(600) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if let Ok(b) = std::fs::read(log) {
+            let from = seen.saturating_sub(MARK.len());
+            if b.len() > from && b[from..].windows(MARK.len()).any(|w| w == MARK) {
+                set("Вы подключены, приятной игры!".to_string());
+                return;
+            }
+            seen = b.len();
+        }
+        if let Ok(Some(_)) = child.try_wait() {
+            set("Игра закрыта".to_string());
+            return;
+        }
+    }
 }
 
 #[tauri::command]
 fn progress(st: tauri::State<St>) -> serde_json::Value {
     let g = st.prog.lock().unwrap();
     let n = g.log.len();
-    json!({ "busy": *st.busy.lock().unwrap(), "status": g.status, "done": g.done, "total": g.total, "log": &g.log[n.saturating_sub(40)..] })
+    json!({ "busy": *st.busy.lock().unwrap(), "wait": st.wait.load(std::sync::atomic::Ordering::SeqCst), "status": g.status, "done": g.done, "total": g.total, "log": &g.log[n.saturating_sub(40)..] })
 }
 
 /// Выбрать PNG скина или плаща (окно выбора файла).
@@ -344,8 +382,43 @@ fn main() {
         prepare_only(&argv);
     }
     tauri::Builder::default()
-        .manage(St { prog: Arc::new(Mutex::new(Progress::default())), busy: Arc::new(Mutex::new(false)) })
+        .manage(St { prog: Arc::new(Mutex::new(Progress::default())), busy: Arc::new(Mutex::new(false)), wait: Default::default() })
         .invoke_handler(tauri::generate_handler![state, login, logout, save, play, progress, pick_skin, clear_skin, set_slim, skin_png, cape_png, open, win])
         .run(tauri::generate_context!())
         .expect("окно лаунчера");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::watch_join;
+    use std::sync::{Arc, Mutex};
+
+    fn run(write_mark: bool) -> Vec<String> {
+        let dir = std::env::temp_dir().join(format!("cadance-join-{}-{write_mark}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let log = dir.join("last-game.log");
+        std::fs::write(&log, b"[OptiFine] start\n").unwrap();
+        // дочерний процесс живёт ~3 с; отметку дописываем через 1 с
+        let child = std::process::Command::new("cmd").args(["/C", "ping -n 4 127.0.0.1 >NUL"]).spawn().unwrap();
+        if write_mark {
+            let l = log.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+                let mut b = std::fs::read(&l).unwrap();
+                b.extend_from_slice(b"[tall] ...\n[mc189] JOINED\n");
+                std::fs::write(&l, b).unwrap();
+            });
+        }
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g = got.clone();
+        watch_join(child, &log, move |m| g.lock().unwrap().push(m));
+        let v = got.lock().unwrap().clone();
+        v
+    }
+
+    #[test]
+    fn joined_and_closed() {
+        assert_eq!(run(true), vec!["Вы подключены, приятной игры!".to_string()]);
+        assert_eq!(run(false), vec!["Игра закрыта".to_string()]);
+    }
 }

@@ -193,6 +193,7 @@ public final class Tall {
             byte[] d = new byte[(Integer) mBufReadable.invoke(buf)];
             mBufReadBytes.invoke(buf, (Object) d);
             if (ch.equals("MC189|Hello")) {
+                joined = false;
                 HoBuild.reset();
                 sendBytes(handler, "MC189|Auth", Auth.answer(d)); // пароль — до всего остального
                 sendHi(handler);
@@ -248,6 +249,12 @@ public final class Tall {
             } else if (ch.equals("MC189|Rocks")) {
                 Space.onRocks(d);
             } else if (ch.equals("MC189|World")) {
+                if (!joined) {
+                    // пароль принят, игрок в мире: лаунчер ищет эту строку в last-game.log («Вы подключены»)
+                    joined = true;
+                    System.out.println(JOINED_MARK);
+                    System.out.flush();
+                }
                 Space.active = i32(d, 0) == 1;
                 if (!Space.active) Space.clearRocks();
                 Planet.onWorld(i32(d, 0));
@@ -264,6 +271,11 @@ public final class Tall {
         }
         return true;
     }
+
+    /** Строка в stdout игры после входа в мир (её ждёт лаунчер Cadance). */
+    public static final String JOINED_MARK = "[mc189] JOINED";
+    /** В этом подключении отметка уже напечатана. */
+    static volatile boolean joined;
 
     /** Соединение (NetHandlerPlayClient), по которому пришёл MC189|Hello; null — не наш сервер или уже вышли. */
     static volatile java.lang.ref.WeakReference<Object> session;
