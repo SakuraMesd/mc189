@@ -564,6 +564,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadance-stub"
+version = "0.1.0"
+dependencies = [
+ "embed-resource",
+ "flate2",
+]
+
+[[package]]
 name = "cairo-rs"
 version = "0.22.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2073,6 +2081,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hobuild"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+]
+
+[[package]]
 name = "html5ever"
 version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2206,13 +2221,6 @@ checksum = "d75e94d66081e4d8dcd098bd8dc5254800fea14a26389b298410158d834de167"
 dependencies = [
  "byteorder",
  "png",
-]
-
-[[package]]
-name = "hobuild"
-version = "0.1.0"
-dependencies = [
- "mc189-module-api",
 ]
 
 [[package]]

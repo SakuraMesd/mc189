@@ -62,8 +62,9 @@ fn load_config() -> Config {
     if c.server.trim().is_empty() || c.server == "127.0.0.1:25565" {
         c.server = DEFAULT_SERVER.into();
     }
-    // server.txt рядом с exe — адрес по умолчанию для раздачи игрокам
-    if let Ok(exe) = std::env::current_exe() {
+    // server.txt рядом с exe — адрес по умолчанию для раздачи игрокам (у игроков exe — распаковщик stub/, он передаёт свой путь)
+    let exe = std::env::var_os("CADANCE_EXE").map(std::path::PathBuf::from).ok_or(()).or_else(|_| std::env::current_exe().map_err(|_| ()));
+    if let Ok(exe) = exe {
         if let Ok(s) = std::fs::read_to_string(exe.with_file_name("server.txt")) {
             let s = s.trim();
             if !s.is_empty() {

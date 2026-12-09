@@ -1,0 +1,16 @@
+[package]
+name = "cadance-stub"
+version = "0.1.0"
+edition = "2021"
+description = "Cadance.exe для игроков: один файл. Внутри — сжатые CadanceApp.exe и WebView2Loader.dll, при запуске распаковываются в %LOCALAPPDATA%\\Cadance\\app\\<хэш>"
+
+[[bin]]
+name = "Cadance"
+path = "main.rs"
+
+[dependencies]
+flate2 = "1"
+
+[build-dependencies]
+flate2 = "1"
+embed-resource = "3"

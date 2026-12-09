@@ -28,7 +28,7 @@
   имя, что принимает и что возвращает. Пока её нет, в `app.js` сделай заглушку в `mock` (см. §4), Claude допишет Rust.
 
 ## 3. Как устроено
-Tauri 2: окно — это WebView с файлами `launcher-tauri/ui/`, которые вшиваются в `Cadance.exe` при сборке.
+Tauri 2: окно — это WebView с файлами `launcher-tauri/ui/`, которые вшиваются в `CadanceApp.exe` при сборке. Игрокам раздаётся один файл `Cadance.exe` (`launcher-tauri/stub`): внутри сжатые CadanceApp.exe и WebView2Loader.dll, при запуске распаковываются в `%LOCALAPPDATA%Cadancepp<хэш>`. Сборка для игроков: `cargo build --release -p cadance-launcher` и затем `cargo build --release -p cadance-stub`. Иконка — `icons/icon.ico` из `ui/img/logo.png`.
 Вся работа (вход, запуск игры, скины) — команды Rust, окно зовёт их через `invoke(имя, аргументы)`.
 
 ### Файлы интерфейса
