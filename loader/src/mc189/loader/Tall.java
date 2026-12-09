@@ -31,6 +31,9 @@ public final class Tall {
 
     static Class<?> cMc, cWorld, cWorldClient, cChunkProv, cChunk, cSec, cNibble, cEntity, cLiving, cOtherMP, cPlayerSP,
             cMulti, cBox, cPos, cTE, cRG, cVF, cRC, cCompiled, cS3F, cC17, cPB, cHandler, cEffects, cCtrl, cPacket, cFacing;
+    /** id биома «джунгли» в 1.8.9 */
+    static final byte JUNGLE = 21;
+    static java.lang.reflect.Method mBiomes;
     static Field fMcInst, fMcWorld, fMcPlayer, fMcRG, fMcEffects, fMcCtrl, fMcView, fWcProv, fProvList, fProvBlank, fWorldEntities,
             fChStorage, fChEntities, fChTE, fChPrecip, fChHeight, fChHeightMin, fChTerrain, fChLight, fSecY, fSecSky, fNibData,
             fPosY, fPrevY, fLastY, fServerY, fChunkY, fLivingNewY, fOtherY, fSpReportedY,
@@ -76,7 +79,7 @@ public final class Tall {
             fTaskStatus = fld(cls(cl, "bhn", miss), "g", miss);
             fS3FChannel = fld(cS3F, "a", miss); fS3FData = fld(cS3F, "b", miss);
 
-            mHeight = mth(cChunk, "a", miss); mSecData = mth(cSec, "g", miss); mSecRecount = mth(cSec, "e", miss);
+            mHeight = mth(cChunk, "a", miss); mBiomes = mth(cChunk, "k", miss); mSecData = mth(cSec, "g", miss); mSecRecount = mth(cSec, "e", miss);
             mSecEmpty = mth(cSec, "a", miss);
             mBox = mth(cEntity, "aR", miss); mSetBox = mth(cEntity, "a", miss, cBox);
             mBoxOffset = mth(cBox, "c", miss, double.class, double.class, double.class);
@@ -522,6 +525,9 @@ public final class Tall {
                 }
                 Object[] st = (Object[]) fChStorage.get(ch);
                 if (p.type == Pending.COL) Arrays.fill(st, null);
+                // режим sao: биом всех столбцов — джунгли (сочная трава и листва); сервер биомы не шлёт, без этого клиент
+                // берёт биом своего генератора «flat» — трава серо-бирюзовая
+                if (sky && mBiomes != null && p.type == Pending.COL) Arrays.fill((byte[]) mBiomes.invoke(ch), JUNGLE);
                 int shift = p.base - (wy >> 4); // секции считались от окна на момент прихода
                 int n = p.d[8] & 0xFF, at = 9, lo = Integer.MAX_VALUE, hi = -1;
                 for (int s = 0; s < n; s++, at += 8193) {
