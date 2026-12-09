@@ -167,8 +167,8 @@ pub fn preload() {
     let _ = tables();
 }
 
-/// Сундук руины на позиции (мир, x, y, z): таблица и зерно (чистая функция генератора): в космосе (старые воксельные
-/// планеты) и в мирах планет. Ключ разный (номер мира), так что один сундук лута дважды не даёт.
+/// Сундук руины на позиции (мир, x, y, z): таблица и зерно (чистая функция генератора): в мирах планет (в космосе блочных
+/// планет больше нет). Ключ разный (номер мира), так что один сундук лута дважды не даёт.
 pub fn chest_at(key: (usize, i32, i32, i32)) -> Option<(String, u64)> {
     gen::chest_at_world(key.0, key.1, key.2, key.3)
 }
@@ -180,34 +180,21 @@ pub fn ruin_perm(_args: &[&str]) -> Option<&'static str> {
 impl crate::Conn {
     pub fn ruin_command(&mut self, args: &[&str]) {
         use crate::space_ruins::Src;
-        let (x, y, z) = self.cur_pos();
+        let (x, _, z) = self.cur_pos();
         let here = crate::planet_world::planet_of(self.wid);
         if self.wid != crate::SPACE && here.is_none() {
             return self.msg("§cРуины есть в космосе (/space) и на планетах (/planet tp <имя>)");
         }
         let named = args.get(1).map(|n| n.to_lowercase());
-        // /ruin near|tp [планета]: в космосе с названием — от центра верхней грани этой планеты, иначе — от игрока;
-        // в мире планеты — от игрока, по этой планете
-        let (b, from) = if let Some(rank) = here {
-            let p = crate::planet_world::get(rank);
-            if named.is_some_and(|n| p.name.to_lowercase() != n && crate::space::translit_of(p.name) != n) {
-                return self.msg("§cТы на другой планете: руины ищутся здесь, на другую — /planet tp <имя>");
-            }
-            (Src::World(p), (x.floor() as i32, z.floor() as i32))
-        } else {
-            match named {
-                Some(n) => {
-                    let Some(b) = crate::space::planets().find(|b| b.name.to_lowercase() == n || crate::space::translit_of(b.name) == n) else {
-                        return self.msg("§cНет такой планеты. Названия — в /nav");
-                    };
-                    (Src::Space(b), (b.x, b.z))
-                }
-                None => match gen::planet_for(x, y, z) {
-                    Some(b) => (Src::Space(b), (x.floor() as i32, z.floor() as i32)),
-                    None => return self.msg("§cТы не на планете (подлети ближе к верхней грани или добавь название: /ruin near Гея)"),
-                },
-            }
+        // /ruin near|tp: в мире планеты — по этой планете, от игрока (в космосе блочных планет больше нет)
+        let Some(rank) = here else {
+            return self.msg("§cРуины теперь только на планетах: /planet tp <имя>");
         };
+        let p = crate::planet_world::get(rank);
+        if named.is_some_and(|n| p.name.to_lowercase() != n && crate::space::translit_of(p.name) != n) {
+            return self.msg("§cТы на другой планете: руины ищутся здесь, на другую — /planet tp <имя>");
+        }
+        let (b, from) = (Src::World(p), (x.floor() as i32, z.floor() as i32));
         let Some((s, d)) = gen::nearest(b, from.0, from.1, 40) else {
             return self.msg("§7Руин в пределах 5000 блоков от этой точки нет");
         };

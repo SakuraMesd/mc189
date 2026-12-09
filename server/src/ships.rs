@@ -495,7 +495,7 @@ fn find_mark<'a>(marks: &'a [Mark], q: &str) -> Option<&'a Mark> {
 
 /// Длина мини-варпа, блоки.
 const WARP_JUMP: f64 = 5000.0;
-/// Отрезок прыжка не входит в сферу «радиус тела + 400».
+/// Отрезок прыжка не входит ближе 400 блоков к поверхности модели тела (s = 400).
 const BODY_MARGIN: f64 = 400.0;
 /// Граница карты космоса для конца прыжка по X/Z и запас по высоте.
 const WARP_XZ: f64 = 199_000.0;
@@ -527,7 +527,7 @@ fn along(p: [f64; 3], d: [f64; 3], t: f64) -> [f64; 3] {
 
 /// Отрезок мини-варпа (без проверки блоков): (направление, длина).
 /// Направление — на центр цели, нет цели — нос; длина 5000, к близкой цели — до стоп-радиуса; отрезок обрезается
-/// у входа в сферу (радиус + 400) любого тела bodies (центр, радиус) и у края карты. Err — прыгать некуда.
+/// на s = 400 от модели любого тела bodies (центр, радиус; по шагу вдоль отрезка) и у края карты. Err — прыгать некуда.
 fn warp_path(from: [f64; 3], nose: [f64; 3], target: Option<&Mark>, bodies: &[([f64; 3], f64)]) -> Result<([f64; 3], f64), &'static str> {
     let mut len = WARP_JUMP;
     let dir = match target {
@@ -549,28 +549,31 @@ fn warp_path(from: [f64; 3], nose: [f64; 3], target: Option<&Mark>, bodies: &[([
             [nose[0] / n, nose[1] / n, nose[2] / n]
         }
     };
-    // тела: вход в сферу на отрезке. Начало уже внутри сферы (у самой планеты): от тела — можно (уйти с орбиты),
-    // к телу — нельзя (иначе прыжок прошёл бы сквозь планету)
+    // тела: остановка на s = 400 (расстояние до поверхности МОДЕЛИ, скруглённого куба, PLANETS-V3 D.4), а не по шару:
+    // по диагонали модель достаёт до 1.44 r. Начало уже в оболочке (s ≤ 400, у самой планеты): от тела — можно
+    // (уйти с орбиты), на тело (путь дошёл бы до s ≤ 0) — нельзя.
     for (c, r) in bodies {
-        let rr = r + BODY_MARGIN;
-        let oc = sub(from, *c);
-        let cc = dot(oc, oc) - rr * rr;
-        if cc <= 0.0 {
-            // летим к центру (или по касательной внутрь поверхности)? — путь пересекает само тело
-            let b = dot(oc, dir);
-            let cs = dot(oc, oc) - r * r;
-            if b < 0.0 && b * b - cs >= 0.0 {
-                return Err("Впереди планета — развернись");
+        let s_at = |t: f64| crate::space::shell_s(*c, *r, along(from, dir, t));
+        if s_at(0.0) <= BODY_MARGIN {
+            let mut t = 0.0;
+            while t < len {
+                let s = s_at(t);
+                if s <= 0.0 {
+                    return Err("Впереди планета — развернись");
+                }
+                t += s.max(0.5);
             }
             continue;
         }
-        let b = dot(oc, dir);
-        let disc = b * b - cc;
-        if disc < 0.0 {
-            continue;
+        let mut t = 0.0;
+        for _ in 0..4000 {
+            let gap = s_at(t) - BODY_MARGIN;
+            if gap <= 0.02 || t >= len {
+                break;
+            }
+            t += gap; // s меняется не быстрее 1 на блок — дальше этого шага граница не лежит
         }
-        let t = -b - disc.sqrt();
-        if t >= 0.0 && t < len {
+        if t < len && s_at(t) - BODY_MARGIN <= 0.02 {
             len = t;
         }
     }
@@ -2424,7 +2427,7 @@ mod tests {
         // старт внутри сферы (на орбите) — тело не мешает улететь
         let (_, len) = warp_path([0.0, 0.0, 1800.0], [0.0, 0.0, -1.0], None, &[body]).unwrap();
         assert_eq!(len, WARP_JUMP);
-        // старт внутри сферы носом в планету — сквозь неё нельзя (ревью 5 дек)
+        // старт внутри оболочки носом в планету — сквозь неё нельзя (ревью 5 дек)
         assert!(warp_path([0.0, 0.0, 1800.0], [0.0, 0.0, 1.0], None, &[body]).is_err());
         // внутри сферы по касательной мимо самого тела — можно
         assert!(warp_path([0.0, 1300.0, 3000.0], [1.0, 0.0, 0.0], None, &[body]).is_ok());
@@ -2432,6 +2435,35 @@ mod tests {
         let (_, len) = warp_path([198_000.0, 0.0, 0.0], [1.0, 0.0, 0.0], None, &[]).unwrap();
         assert!((len - 1000.0).abs() < 1e-6);
         assert!(warp_path([199_000.0, 0.0, 0.0], [1.0, 0.0, 0.0], None, &[]).is_err());
+    }
+
+    #[test]
+    fn warp_stops_at_model_shell_s400() {
+        let body = ([0.0, 0.0, 0.0], 1000.0);
+        let s_of = |p: [f64; 3]| crate::space::shell_s(body.0, body.1, p);
+        // по диагонали: модель достаёт до 1.44 r, остановка по шару r + 400 вошла бы внутрь (s < 0)
+        let k = 5_000.0 / 3f64.sqrt();
+        let from = [k, k, k];
+        let nose = [-1.0, -1.0, -1.0];
+        let (dir, len) = warp_path(from, nose, None, &[body]).unwrap();
+        let end = along(from, dir, len);
+        assert!((s_of(end) - 400.0).abs() < 0.1, "s = {}", s_of(end));
+        let r_end = dot(end, end).sqrt();
+        assert!(r_end > 1400.0 + 400.0, "остановка не по шару: {r_end}");
+        // по оси — как раньше: центр на 1400
+        let (dir, len) = warp_path([0.0, 0.0, 4000.0], [0.0, 0.0, -1.0], None, &[body]).unwrap();
+        assert!((along([0.0, 0.0, 4000.0], dir, len)[2] - 1400.0).abs() < 0.1);
+        // под углом: точка остановки всегда на s = 400 и не дальше пути
+        for ang in [0.2f64, 0.5, 0.8, 1.1] {
+            let from = [9000.0, 0.0, 0.0];
+            let nose = [-ang.cos(), ang.sin() * 0.3, -ang.sin() * 0.2];
+            let (dir, len) = warp_path(from, nose, None, &[body]).unwrap();
+            let e = along(from, dir, len);
+            assert!(s_of(e) >= 399.9, "угол {ang}: s = {}", s_of(e));
+            if len < WARP_JUMP - 1.0 {
+                assert!((s_of(e) - 400.0).abs() < 0.1, "угол {ang}: s = {}", s_of(e));
+            }
+        }
     }
 
     #[test]

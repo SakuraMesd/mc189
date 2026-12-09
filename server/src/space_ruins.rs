@@ -62,7 +62,7 @@ impl<'a> Src<'a> {
     /// (y верхнего твёрдого блока, сдвиг h) — None, если столбец мимо планеты.
     pub fn surface(self, x: i32, z: i32) -> Option<(i32, f64)> {
         match self {
-            Src::Space(b) => space::surface_y(b, x, z),
+            Src::Space(b) => crate::space_legacy::surface_y(b, x, z),
             Src::World(p) => Some(p.column_h(x, z)),
         }
     }
@@ -425,7 +425,8 @@ pub fn stamp(b: Src, x0: i32, y0: i32, z0: i32, c: &mut [BlockState]) {
     }
 }
 
-/// Планета, на чьей верхней грани лежит точка (по ящику вокруг планеты).
+/// Планета, на чьей верхней грани лежит точка (по ящику вокруг планеты). Старый космос — только тесты и перенос мира.
+#[cfg(test)]
 fn planet_at(x: i32, y: i32, z: i32) -> Option<&'static Body> {
     space::planets().find(|b| {
         let r = b.r + b.amp + 16;
@@ -433,17 +434,15 @@ fn planet_at(x: i32, y: i32, z: i32) -> Option<&'static Body> {
     })
 }
 
-/// Сундук руины на этой позиции мира космоса: (таблица лута "вид:опасность", зерно). Чистая функция.
+/// Сундук руины на этой позиции СТАРОГО мира космоса (блочные планеты до v3): (таблица лута "вид:опасность", зерно).
+#[cfg(test)]
 pub fn chest_at(x: i32, y: i32, z: i32) -> Option<(String, u64)> {
     let b = planet_at(x, y, z)?;
     chest_in(Src::Space(b), x, y, z)
 }
 
-/// Сундук руины в мире с номером wid (космос — по старым воксельным планетам, мир планеты — по плоской поверхности).
+/// Сундук руины в мире с номером wid (мир планеты — по плоской поверхности; в космосе руин нет).
 pub fn chest_at_world(wid: usize, x: i32, y: i32, z: i32) -> Option<(String, u64)> {
-    if wid == crate::SPACE {
-        return chest_at(x, y, z);
-    }
     let p = planet_world::get(planet_world::planet_of(wid)?);
     chest_in(Src::World(p), crate::wrap::canon_i(wid, x), y, crate::wrap::canon_i(wid, z))
 }
@@ -486,10 +485,6 @@ pub fn nearest(b: Src, x: i32, z: i32, max_rings: i32) -> Option<(Site, f64)> {
         }
     }
     best
-}
-
-pub fn planet_for(x: f64, y: f64, z: f64) -> Option<&'static Body> {
-    planet_at(x.floor() as i32, y.floor() as i32, z.floor() as i32)
 }
 
 /// --ruin-preview <папка>: по PNG вида сверху и вида спереди (проекция вдоль z) на каждый вид руины и вариант — как их строит
@@ -640,14 +635,13 @@ mod tests {
 
     #[test]
     fn chests_are_in_generated_cubes_and_known_to_loot() {
-        let none = |_: &mut Vec<BlockState>, _: i32, _: i32, _: i32| {};
         let b = space::planets().next().unwrap();
         let b = Src::Space(b);
         let s = sites(b, 14).into_iter().next().expect("руина");
         let p = plan(b, &s);
         assert!(!p.chests.is_empty() && p.chests.len() <= 3);
         for &(x, y, z) in &p.chests {
-            let c = space::gen(x >> 4, y >> 4, z >> 4, &none).expect("куб с сундуком");
+            let c = crate::space_legacy::legacy_gen(x >> 4, y >> 4, z >> 4).expect("куб с сундуком");
             let bs = c[(((y & 15) as usize) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize];
             assert_eq!(bs >> 4, 54, "в {x},{y},{z} не сундук");
             let (t, seed) = chest_at(x, y, z).expect("сундук известен лут-системе");
@@ -658,18 +652,19 @@ mod tests {
         }
         // куб генерируется одинаково дважды
         let (x, y, z) = p.chests[0];
-        assert_eq!(space::gen(x >> 4, y >> 4, z >> 4, &none), space::gen(x >> 4, y >> 4, z >> 4, &none));
+        assert_eq!(crate::space_legacy::legacy_gen(x >> 4, y >> 4, z >> 4), crate::space_legacy::legacy_gen(x >> 4, y >> 4, z >> 4));
     }
 
     #[test]
-    fn world_serves_ruin_chests() {
+    fn space_serves_no_ruin_chests() {
         let dir = std::env::temp_dir().join(format!("mc189-ruin-test-{}", std::process::id()));
         let w = crate::world::World::new(dir.clone(), crate::world::WorldKind::Space);
         let b = space::planets().next().unwrap();
         let (s, _) = nearest(Src::Space(b), b.x, b.z, 40).unwrap();
         let p = plan(Src::Space(b), &s);
         for &(x, y, z) in &p.chests {
-            assert_eq!(w.get(x, y, z) >> 4, 54, "мир отдаёт не сундук в {x},{y},{z}");
+            assert_eq!(w.get(x, y, z) >> 4, 0, "в космосе больше нет сундуков руин ({x},{y},{z})");
+            assert!(chest_at_world(crate::SPACE, x, y, z).is_none());
         }
         let _ = std::fs::remove_dir_all(dir);
     }

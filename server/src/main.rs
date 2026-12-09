@@ -29,6 +29,8 @@ mod shipmods;
 mod ships;
 mod skills;
 mod space;
+mod space_legacy;
+mod planets_migrate;
 mod space_ruins;
 mod ruins;
 #[cfg(test)]
@@ -431,6 +433,11 @@ async fn main() -> Result<()> {
         }
         return Ok(());
     }
+    // перенос боевого мира на планеты v3 (docs/PLANETS-V3.md G): --planets-v3-migrate <папка мира> [--zone body|entry] [--apply]
+    if std::env::args().any(|a| a == "--planets-v3-migrate") {
+        let args: Vec<String> = std::env::args().collect();
+        std::process::exit(planets_migrate::cli(&args));
+    }
     if std::env::args().any(|a| a == "--space-info") {
         space::info();
         planet_world::info();
@@ -439,7 +446,6 @@ async fn main() -> Result<()> {
     // превью планет без игры (docs/PLANETS-V2.md §5): --planet-preview <папка>
     if let Some(i) = std::env::args().position(|a| a == "--planet-preview") {
         let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "planet-preview".into());
-        space::preview(std::path::Path::new(&dir))?;
         planet_world::preview(std::path::Path::new(&dir))?;
         return Ok(());
     }
@@ -474,6 +480,7 @@ async fn main() -> Result<()> {
         }
     }
     let dir = std::env::var("MC189_WORLD").unwrap_or_else(|_| "world".into());
+    planets_migrate::startup_warning(&world_dirs(&dir)[SPACE]);
     let motd = std::env::var("MC189_MOTD").unwrap_or_else(|_| "§bСервер 1.8.9 на Rust".into());
     let sh = Arc::new(Shared {
         worlds: world_dirs(&dir).into_iter().zip(WORLD_KINDS).map(|(d, k)| Mutex::new(World::new(d, k))).collect(),
@@ -1087,7 +1094,7 @@ impl Conn {
             }
             p.build_inv = Some(creative);
         }
-        let (wid, mut sx, mut sy, mut sz, yaw0, pitch0) = match &prof {
+        let (mut wid, mut sx, mut sy, mut sz, mut yaw0, pitch0) = match &prof {
             Some(p) => (p.wid, p.x, p.y, p.z, p.yaw, p.pitch),
             None if test => (EARTH, SPAWN.0, SPAWN.1, SPAWN.2, 0.0, 0.0),
             None => {
@@ -1095,6 +1102,14 @@ impl Conn {
                 (w, x, y, z, yaw, 0.0)
             }
         };
+        // страховка планет v3: блочных планет в космосе больше нет — игрок, чья сохранённая позиция внутри модели планеты
+        // (s < 0; мир не перенесли инструментом --planets-v3-migrate), появляется на станции-хабе
+        let mut hubbed = false;
+        if wid == SPACE && planet_transit::nearest([sx, sy, sz]).is_some_and(|(_, s)| s < 0.0) {
+            println!("{name}: сохранённая позиция ({sx:.0} {sy:.0} {sz:.0}) внутри планеты — на станцию-хаб");
+            (wid, sx, sy, sz, yaw0) = hub();
+            hubbed = true;
+        }
         // мир планеты: координаты в [0, W); нет опоры в 4 блоках под ногами (вышел из сети в воздухе) — на поверхность столбца
         if let Some(r) = planet_world::planet_of(wid) {
             let pw = planet_world::get(r);
@@ -1178,6 +1193,9 @@ impl Conn {
         let t = self.sh.ticks.load(Ordering::Relaxed);
         self.send(Buf::packet(0x03).i64(t).i64(if space_sky(wid) { -6000 } else { t % 24000 }).take());
         self.update_view(sx, sz, false);
+        if hubbed {
+            self.msg("§eНа месте, где ты был, больше нет блочной планеты. Ты на станции-хабе. Планеты — по кораблю: /nav");
+        }
 
         // другие игроки ↔ я
         {
@@ -2260,17 +2278,18 @@ impl Conn {
                 // /tp <точка навигации> — к ней; к планете — на поверхность верхней грани (место посадки)
                 let np = navpoints::points().lock().unwrap().get(target).cloned();
                 if let Some(p) = np.filter(|_| !self.sh.players.lock().unwrap().values().any(|p| p.name.eq_ignore_ascii_case(target))) {
-                    let body = (p.kind == 1 && p.world == SPACE)
-                        .then(|| space::planets().find(|b| (b.x as f64 - p.pos[0]).abs() < 1.0 && (b.y as f64 - p.pos[1]).abs() < 1.0 && (b.z as f64 - p.pos[2]).abs() < 1.0))
+                    // планета: блочной поверхности в космосе больше нет — на поверхность её мира (место посадки)
+                    let rank = (p.kind == 1 && p.world == SPACE)
+                        .then(|| space::planets().position(|b| (b.x as f64 - p.pos[0]).abs() < 1.0 && (b.y as f64 - p.pos[1]).abs() < 1.0 && (b.z as f64 - p.pos[2]).abs() < 1.0))
                         .flatten();
-                    let (x, y, z) = match body {
-                        Some(b) => space::landing(b),
-                        None => (p.pos[0], p.pos[1], p.pos[2]),
+                    let (world, (x, y, z)) = match rank {
+                        Some(r) => (planet_world::planet_wid(r), planet_world::get(r).landing()),
+                        None => (p.world, (p.pos[0], p.pos[1], p.pos[2])),
                     };
                     self.msg(&format!("§aТелепорт: {} ({x:.0} {y:.0} {z:.0})", p.title));
-                    if p.world != self.wid {
+                    if world != self.wid {
                         // другой мир — сразу в точку (столбцы один раз)
-                        self.go_world(p.world, (x, y, z, 0.0, 0.0));
+                        self.go_world(world, (x, y, z, 0.0, 0.0));
                         return;
                     }
                     let (x, z) = self.near_me(x, z); // замкнутый мир: к ближайшему образу точки
