@@ -467,14 +467,20 @@ extern "C" fn h_play_sound(_c: *mut c_void, w: u32, x: f64, y: f64, z: f64, name
 
 // ---------- ABI 3 ----------
 
-extern "C" fn h_send_plugin(_c: *mut c_void, p: i32, ch: Str, d: *const u8, n: usize) -> bool {
+extern "C" fn h_send_plugin(c: *mut c_void, p: i32, ch: Str, d: *const u8, n: usize) -> bool {
     let ch = unsafe { ch.as_str() };
     if ch.is_empty() || ch.chars().count() > 20 || n > 32767 || (d.is_null() && n > 0) {
         return false;
     }
     let data = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(d, n) } };
-    let ps = sh().players.lock().unwrap();
-    let Some(pl) = ps.get(&p) else { return false };
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    if ch == "MC189|HoBuild" {
+        if c.is_null() || data.len() != 1 || data[0] > 1 { return false; }
+        let ctx = unsafe { &*(c as *const Ctx) };
+        if !ctx.id.lock().map_or(false, |id| id.as_str() == "hobuild") { return false; }
+        pl.hobuild = data[0] == 1 && pl.gamemode == 1;
+    }
     crate::send(&pl.tx, crate::proto::Buf::packet(0x3F).string(ch).bytes(data).take());
     true
 }

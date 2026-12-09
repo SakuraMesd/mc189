@@ -11,6 +11,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("world", "/space"),
     ("earth", "/earth — мир «Земля» (только для проверок)"),
     ("build", "/build — мир построек (креатив, свой инвентарь)"),
+    ("hobuild", "/hobuild — режим строителя с дальностью 100 блоков"),
     ("setspawn", "/setspawn — точка появления (станция-хаб)"),
     ("gamemode", "/gm"),
     ("tp", "/tp, /y, /bench"),

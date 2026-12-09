@@ -191,8 +191,10 @@ public final class Tall {
             byte[] d = new byte[(Integer) mBufReadable.invoke(buf)];
             mBufReadBytes.invoke(buf, (Object) d);
             if (ch.equals("MC189|Hello")) {
+                HoBuild.reset();
                 sendBytes(handler, "MC189|Auth", Auth.answer(d)); // пароль — до всего остального
                 sendHi(handler);
+                sendBytes(handler, "MC189|HoHello", new byte[] {1});
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 Planet.reset();
                 session = new java.lang.ref.WeakReference<Object>(handler); // наш сервер: соединение (checkSession)
@@ -202,6 +204,8 @@ public final class Tall {
                 Items.hello(handler); // свои предметы: хэш пакета из кэша (docs/ITEMS-V1.md §7)
                 Guns.hello(handler); // оружие TACZ: клиент с поддержкой (docs/TACZ-CLIENT.md)
                 Offhand.reset(handler);
+            } else if (ch.equals("MC189|HoBuild")) {
+                HoBuild.onPayload(d);
             } else if (ch.equals("MC189|Ship")) {
                 Ships.onPayload(d);
             } else if (ch.equals("MC189|Items") || ch.equals("MC189|ItemsP")) {

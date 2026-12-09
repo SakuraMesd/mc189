@@ -71,6 +71,7 @@ struct Player {
     yaw: f32,
     pitch: f32,
     gamemode: u8,
+    hobuild: bool,
     sneaking: bool,
     /// низ окна клиента: мировой Y = клиентский Y + wy
     wy: i32,
@@ -105,6 +106,22 @@ struct Player {
 }
 
 const EARTH: usize = 0;
+fn build_reach(pos: (f64, f64, f64), target: (i32, i32, i32)) -> bool {
+    let (dx, dy, dz) = (target.0 as f64 + 0.5 - pos.0, target.1 as f64 + 0.5 - (pos.1 + 1.62), target.2 as f64 + 0.5 - pos.2);
+    dx * dx + dy * dy + dz * dz <= 100.0 * 100.0
+}
+
+#[cfg(test)]
+mod hobuild_tests {
+    use super::build_reach;
+    #[test]
+    fn distance_calculation_respects_limits() {
+        let p = (0.5, 64.0, 0.5);
+        assert!(build_reach(p, (99, 65, 0)));
+        assert!(!build_reach(p, (101, 65, 0)));
+        assert!(!build_reach((f64::NAN, 64.0, 0.0), (0, 65, 0)));
+    }
+}
 const SPACE: usize = 1;
 /// мир построек (build.rs): плоский пол, небо космоса, только операторы
 pub const BUILD: usize = 2;
@@ -1032,6 +1049,14 @@ impl Conn {
         (wrap::near(self.wid, mx, x), wrap::near(self.wid, mz, z))
     }
 
+    fn hobuild_active(&self) -> bool {
+        self.gamemode == 1 && self.can("hobuild")
+            && self.sh.players.lock().unwrap().get(&self.eid).is_some_and(|p| p.hobuild)
+    }
+
+    fn block_in_reach(&self, x: i32, y: i32, z: i32) -> bool {
+        build_reach(self.cur_pos(), (x, y, z))
+    }
     fn send(&self, body: Vec<u8>) {
         send(&self.tx, body);
     }
@@ -1155,6 +1180,7 @@ impl Conn {
             yaw: yaw0,
             pitch: pitch0,
             gamemode: self.gamemode,
+            hobuild: false,
             sneaking: false,
             wy: window_for(sy),
             tall: false,
@@ -2371,6 +2397,12 @@ impl Conn {
     }
 
     fn on_packet(&mut self, id: i32, r: &mut Reader) -> Result<()> {
+        let ho_enabled = self.sh.players.lock().unwrap().get(&self.eid).is_some_and(|p| p.hobuild);
+        if ho_enabled && (self.gamemode != 1 || !self.can("hobuild")) {
+            if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) { p.hobuild = false; }
+            self.send(Buf::packet(0x3F).string("MC189|HoBuild").u8(0).take());
+            modules::plugin_message(self.eid, "MC189|HoReset", &[]);
+        }
         // мёртвый (экран смерти): только чат, настройки, свои сообщения и «Возродиться»
         if self.dead && !matches!(id, 0x00 | 0x01 | 0x0F | 0x15 | 0x16 | 0x17) {
             return Ok(());
@@ -2433,6 +2465,10 @@ impl Conn {
                 let (x, y, z) = r.position()?;
                 let face = r.i8().unwrap_or(1);
                 let y = y + self.client_wy;
+                if matches!(status, 0 | 2) && self.hobuild_active() && !self.block_in_reach(x, y, z) {
+                    self.resync_block(x, y, z);
+                    return Ok(());
+                }
                 // топорик редактора: ЛКМ — точка 1, блок не ломаем
                 if status == 3 || status == 4 {
                     if self.gamemode != 3 {
@@ -2510,6 +2546,10 @@ impl Conn {
                 let y = y + self.client_wy;
                 let face = r.u8()?;
                 let sent = r.slot()?;
+                if face != 255 && self.hobuild_active() && !self.block_in_reach(x, y, z) {
+                    self.resync_block(x, y, z);
+                    return Ok(());
+                }
                 // в выживании ставим то, что на самом деле в руке по серверу (клиенту не верим)
                 let item = if self.survival() { self.inv.held(self.held) } else { sent };
                 // предмет модуля (оружие): ПКМ забирает модуль — блок не ставится
@@ -2630,6 +2670,7 @@ impl Conn {
                         }
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
+                    "MC189|HoReset" => {}, // внутреннее событие ядра, не запрос клиента
                     "MC189|ShipC" => self.on_ship_packet(r.rest())?,
                     "MC189|PlanetC" => self.on_planet_packet(r.rest()),
                     "MC189|UiC" => self.on_ui_packet(r.rest())?,
