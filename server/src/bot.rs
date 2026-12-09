@@ -2495,7 +2495,7 @@ async fn main() -> Result<()> {
     chest_step(&addr).await?;
 
     // 34. руины (docs/RUINS-V1.md §2; только MC189_BOT_RUINS=1 — на боевом сервере съест лут настоящего сундука руины):
-    //     /space, /ruin tp Гея, /ruin near → сундук руины; открыть → есть лут; забрать стопку; закрыть/открыть → её нет,
+    //     /planet tp Гея, /ruin tp, /ruin near → сундук руины; открыть → есть лут; забрать стопку; закрыть/открыть → её нет,
     //     остальное на месте; сломать, поставить новый на том же месте → пусто (лута второй раз нет). Уборка: блок и инвентарь.
     if std::env::var("MC189_BOT_RUINS").is_ok() {
         ruin_step(&addr).await?;
@@ -3738,10 +3738,11 @@ async fn ruin_step(addr: &str) -> Result<()> {
     let dig = |c: (i32, i32, i32)| Buf::packet(0x07).i8(0).position(c.0, c.1, c.2).i8(1).take();
     let mut target: Option<(i32, i32, i32)> = None;
     let res: Result<()> = async {
-        s.send(Buf::packet(0x01).string("/space").take()).await?;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // руины — в мире планеты (PLANETS-V3, этап 3): /planet tp Гея, потом /ruin tp
+        s.send(Buf::packet(0x01).string("/planet tp Гея").take()).await?;
+        tokio::time::sleep(Duration::from_millis(2500)).await;
         clear_inv(&mut s).await?;
-        s.send(Buf::packet(0x01).string("/ruin tp Гея").take()).await?;
+        s.send(Buf::packet(0x01).string("/ruin tp").take()).await?;
         // координаты в пакетах клиента — относительно окна мира (wy): окно = абсолютный y игрока (из ответа) − y из пакета 0x08
         let (mut rel_y, mut abs_y) = (None, None);
         let t0 = tokio::time::Instant::now();
@@ -3766,7 +3767,7 @@ async fn ruin_step(addr: &str) -> Result<()> {
                 _ => {}
             }
         }
-        let abs_y = abs_y.context("/ruin tp: нет ответа (нужны права ruins.admin, мир космоса)")?;
+        let abs_y = abs_y.context("/ruin tp: нет ответа (нужны права ruins.admin и planet.admin)")?;
         let wy = abs_y - rel_y.context("после /ruin tp не пришёл пакет позиции")?.floor() as i32;
         tokio::time::sleep(Duration::from_millis(1500)).await;
         s.send(Buf::packet(0x01).string("/ruin near").take()).await?;
@@ -3845,6 +3846,8 @@ async fn ruin_step(addr: &str) -> Result<()> {
     clear_inv(&mut s).await?;
     tokio::time::sleep(Duration::from_millis(800)).await;
     clear_inv(&mut s).await?;
+    s.send(Buf::packet(0x01).string("/earth").take()).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     println!("34) уборка сделана");
     res
 }

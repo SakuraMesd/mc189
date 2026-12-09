@@ -253,6 +253,8 @@ impl PW {
             let hfun = |x: f64, _y: f64, z: f64| hs[((z.floor() as i32 - z0) as usize) * 16 + (x.floor() as i32 - x0) as usize];
             space::decorate_c(pc, x0, y0, z0, &mut c, &dry, &hfun, &|_, _, _| true);
         }
+        // руины (space_ruins.rs; сетка ячеек замкнута, постройки шов не пересекают) — и в воздушных кубах над рельефом
+        crate::space_ruins::stamp(crate::space_ruins::Src::World(self), x0, y0, z0, &mut c);
         bedrock(&mut c);
         c.iter().any(|&b| b != AIR).then_some(c)
     }

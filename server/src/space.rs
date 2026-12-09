@@ -1013,7 +1013,7 @@ fn planet_cube(b: &Body, x0: i32, y0: i32, z0: i32) -> Option<PCube> {
         decorate(b, t, x0, y0, z0, &mut c, &dry, &hg);
     }
     // руины (только если рядом якорь ячейки сетки — иначе один хэш на ячейку)
-    crate::space_ruins::stamp(b, x0, y0, z0, &mut c);
+    crate::space_ruins::stamp(crate::space_ruins::Src::Space(b), x0, y0, z0, &mut c);
     Some(PCube::Part(c))
 }
 
