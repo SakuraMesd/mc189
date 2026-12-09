@@ -596,6 +596,7 @@ pub fn set_active(rank: usize, sites: Vec<TowerSite>) -> Arc<Vec<Active>> {
     if let Some(slot) = registry().get(rank) {
         *slot.write().unwrap() = Some(a.clone());
     }
+    crate::world::bump_gen_epoch(); // кубы, сгенерированные с прежними местами, в кэше больше не годятся
     a
 }
 

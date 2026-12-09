@@ -171,6 +171,12 @@ impl PW {
         (y0 + 16) as f64 <= Y0 as f64 - self.amp as f64 - self.ctx.cave_max - 2.0
     }
 
+    /// Полоса поверхности в мировых номерах кубов (lo, hi): от двух кубов ниже самого низкого рельефа до верха
+    /// рельефа с растениями. Высокому клиенту над ней глубже lo не шлём (stream.rs, main.rs `want_layers`).
+    pub fn surface_band(&self) -> (i32, i32) {
+        (((Y0 - self.amp) >> 4) - 2, ((Y0 + self.amp + 12) >> 4) + 1)
+    }
+
     /// Куб целиком из непрозрачных блоков (без генерации).
     pub fn full(&self, cy: i32) -> bool {
         cy >= 0 && self.deep(cy * 16)

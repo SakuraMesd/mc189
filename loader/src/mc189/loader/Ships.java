@@ -367,7 +367,11 @@ public final class Ships {
 
     // ---------- столкновения с блоками мира ----------
 
-    /** Клетки мира: мировой Y → клиентский (минус wy); вне окна и незагруженное — занято. */
+    /**
+     * Клетки мира: мировой Y → клиентский (минус wy); вне окна — занято. Незагруженный столбец — свободно: на быстром
+     * корабле край загруженного был невидимой стеной (корабль вставал на месте); врезаться в ещё не пришедший рельеф
+     * нельзя — внутри блоков корабль выходит свободно (Pilot.tick).
+     */
     static final class WorldCollider implements Pilot.Collider {
         final Object world;
 
@@ -381,7 +385,7 @@ public final class Ships {
                 int cy = by - Tall.wy;
                 if (cy < 0 || cy >= TallView.H) return true;
                 Object chunk = mGetChunk.invoke(world, bx >> 4, bz >> 4);
-                if (chunk == null || (Boolean) mChunkEmpty.invoke(chunk)) return true;
+                if (chunk == null || (Boolean) mChunkEmpty.invoke(chunk)) return false;
                 Object pos = Tall.kPos.newInstance(bx, cy, bz);
                 Object st = mGetState.invoke(world, pos);
                 if (st == null) return false;

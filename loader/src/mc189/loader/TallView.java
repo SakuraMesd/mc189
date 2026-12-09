@@ -19,9 +19,11 @@ public final class TallView {
     public static final int SECTIONS = H >> 4;
     public static final int MAX_RD = 32;
 
-    static final MethodHandle VF_CY, VF_CX, VF_CZ, VF_ARR, RC_POS, RC_SETPOS, RC_NEEDS, RC_IS_NEEDS, RC_TASK, RC_COMPILED, RC_SET_COMPILED,
+    static final MethodHandle VF_CY, VF_CX, VF_CZ, VF_ARR, RC_POS, RC_SETPOS, RC_NEEDS, RC_IS_NEEDS, RC_TASK, TASK_STATUS, RC_COMPILED, RC_SET_COMPILED,
             POS_X, POS_Y, POS_Z, POS_NEW, POS_OFFSET, MC_INST, MC_VIEW, ENT_Y, MC_RG, RG_VF, VBO;
     static final Object DUMMY;
+    /** ChunkCompileTaskGenerator.Status.DONE (bhn$a.d) */
+    static final int DONE = 3;
 
     static {
         if (!Tall.ready) Tall.resolve(Launch.classLoader);
@@ -36,6 +38,7 @@ public final class TallView {
             RC_NEEDS = mh(L, Tall.mRcNeedsUpdate, void.class, Object.class, boolean.class);
             RC_IS_NEEDS = mh(L, Tall.mRcIsNeedsUpdate, boolean.class, Object.class);
             RC_TASK = get(L, Tall.fRcTask, Object.class);
+            TASK_STATUS = get(L, Tall.fTaskStatus, Object.class);
             RC_COMPILED = get(L, Tall.fRcCompiled, Object.class);
             RC_SET_COMPILED = L.unreflectSetter(Tall.fRcCompiled).asType(MethodType.methodType(void.class, Object.class, Object.class));
             POS_X = mh(L, Tall.mPosX, int.class, Object.class);
@@ -87,39 +90,76 @@ public final class TallView {
         return (cx & (G - 1)) << 8 | (cz & (G - 1));
     }
 
+    /**
+     * Общий диапазон высот с блоками по всем загруженным столбцам: сколько столбцов начинается (кончается) на каждой
+     * секции. Столбец без блоков или без данных пропускает обход видимости в этом диапазоне — иначе при крутом взгляде
+     * вниз (обход идёт только «вперёд» и только внутри пирамиды взгляда) до земли под пустыми столбцами было не дойти.
+     */
+    static final int[] loCount = new int[SECTIONS], hiCount = new int[SECTIONS];
+    static int globalLo = Integer.MAX_VALUE, globalHi = Integer.MIN_VALUE;
+
+    static void count(int s, int d) {
+        if (colHas[s] && colLo[s] <= colHi[s] && colLo[s] >= 0 && colHi[s] < SECTIONS) {
+            loCount[colLo[s]] += d;
+            hiCount[colHi[s]] += d;
+        }
+    }
+
+    static void recountGlobal() {
+        int lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
+        for (int i = 0; i < SECTIONS; i++) if (loCount[i] > 0) { lo = i; break; }
+        for (int i = SECTIONS - 1; i >= 0; i--) if (hiCount[i] > 0) { hi = i; break; }
+        globalLo = lo;
+        globalHi = hi;
+    }
+
     /** lo > hi — в столбце нет блоков */
     static void setRange(int cx, int cz, int lo, int hi) {
         int s = slot(cx, cz);
+        count(s, -1);
         colX[s] = cx; colZ[s] = cz; colLo[s] = lo; colHi[s] = hi; colHas[s] = true;
+        count(s, 1);
+        recountGlobal();
     }
 
     static void clearRange(int cx, int cz) {
         int s = slot(cx, cz);
-        if (colHas[s] && colX[s] == cx && colZ[s] == cz) colHas[s] = false;
+        if (colHas[s] && colX[s] == cx && colZ[s] == cz) {
+            count(s, -1);
+            colHas[s] = false;
+            recountGlobal();
+        }
     }
 
     static void clearRanges() {
         java.util.Arrays.fill(colHas, false);
+        java.util.Arrays.fill(loCount, 0);
+        java.util.Arrays.fill(hiCount, 0);
+        recountGlobal();
     }
 
     static void shiftRanges(int k) {
+        java.util.Arrays.fill(loCount, 0);
+        java.util.Arrays.fill(hiCount, 0);
         for (int s = 0; s < colHas.length; s++) {
             if (colHas[s] && colLo[s] <= colHi[s]) {
                 colLo[s] -= k;
                 colHi[s] -= k;
+                count(s, 1);
             }
         }
+        recountGlobal();
     }
 
-    /** Заходить ли обходу видимости в секцию: только между блоками столбца и камерой (±1). */
+    /** Заходить ли обходу видимости в секцию: между блоками столбца и камерой (±1); пустой столбец — в общем диапазоне. */
     static boolean allowed(int cx, int sec, int cz) {
         if (!cull) return true;
         int cam = camSec;
         int s = slot(cx, cz);
-        if (!colHas[s] || colX[s] != cx || colZ[s] != cz) return Math.abs(sec - cam) <= 1; // столбец без данных
-        int lo = colLo[s] <= colHi[s] ? Math.min(colLo[s], cam) : cam;
-        int hi = colLo[s] <= colHi[s] ? Math.max(colHi[s], cam) : cam;
-        return sec >= lo - 1 && sec <= hi + 1;
+        boolean own = colHas[s] && colX[s] == cx && colZ[s] == cz && colLo[s] <= colHi[s];
+        int lo = own ? colLo[s] : globalLo, hi = own ? colHi[s] : globalHi;
+        if (lo > hi) return Math.abs(sec - cam) <= 1; // нигде нет блоков
+        return sec >= Math.min(lo, cam) - 1 && sec <= Math.max(hi, cam) + 1;
     }
 
     static double cameraY() throws Throwable {
@@ -233,7 +273,7 @@ public final class TallView {
 
     /**
      * Сдвиг окна на k секций (клиентские Y уменьшаются на 16k): куски переезжают по кольцу вместе
-     * с содержимым, геометрия сохраняется (она хранится от угла куска).
+     * с содержимым, геометрия сохраняется (она хранится от угла куска; setPosition её сбрасывает — возвращаем).
      * Возвращает {сохранено, в перестройку, очищено}.
      */
     static int[] shiftRing(Object vf, int k, boolean regions) throws Throwable {
@@ -250,10 +290,17 @@ public final class TallView {
                     arr[(n * cy + m) * cx + l] = rc;
                     Object p = RC_POS.invokeExact(rc);
                     int ny = (int) POS_Y.invokeExact(p) + dy;
-                    // setPosition отменяет начатую перестройку — запомнить, что кусок её ждал
-                    boolean redo = (boolean) RC_IS_NEEDS.invokeExact(rc) || (Object) RC_TASK.invokeExact(rc) != null
-                            || (Object) RC_COMPILED.invokeExact(rc) == DUMMY;
+                    // setPosition отменяет начатую перестройку — запомнить, что кусок её ждал. Задача построенного
+                    // куска остаётся в поле со статусом DONE: ждёт только задача не в DONE (раньше любая не-null
+                    // задача считалась ждущей — и каждый построенный кусок после сдвига оставался пустым)
+                    Object old = (Object) RC_COMPILED.invokeExact(rc);
+                    Object task = (Object) RC_TASK.invokeExact(rc);
+                    boolean redo = (boolean) RC_IS_NEEDS.invokeExact(rc) || old == DUMMY
+                            || task != null && ((Enum<?>) (Object) TASK_STATUS.invokeExact(task)).ordinal() != DONE;
                     int ox = (int) POS_X.invokeExact(p), oz = (int) POS_Z.invokeExact(p);
+                    // setPosition (игра и OptiFine) начинает со stopCompileTask: compiledChunk = DUMMY. DUMMY пуст и
+                    // «непрозрачен» для обхода видимости — без возврата готовой геометрии после сдвига исчезал весь
+                    // построенный рельеф (и всё за ним), пока что-то не пометит кусок (9 дек: «пропадают чанки на высоте»)
                     RC_SETPOS.invokeExact(rc, (Object) POS_NEW.invokeExact(ox, ny, oz));
                     int idx = (n * cy + m) * cx + l;
                     rpx[idx] = ox; rpy[idx] = ny; rpz[idx] = oz;
@@ -261,11 +308,19 @@ public final class TallView {
                         RC_SET_COMPILED.invokeExact(rc, DUMMY);
                         RC_NEEDS.invokeExact(rc, true);
                         cleared++;
-                    } else if (redo || regions) {
-                        RC_NEEDS.invokeExact(rc, true);
+                    } else if (regions) {
+                        RC_NEEDS.invokeExact(rc, true); // регионы OptiFine хранят геометрию по абсолютной высоте
                         rebuilt++;
                     } else {
-                        reused++;
+                        // геометрия хранится от угла куска — годна; ждавший перестройки кусок показывает старую,
+                        // пока не построится новая (DUMMY закрыл бы обход видимости и всё за куском)
+                        if (old != DUMMY) RC_SET_COMPILED.invokeExact(rc, old);
+                        if (redo) {
+                            RC_NEEDS.invokeExact(rc, true);
+                            rebuilt++;
+                        } else {
+                            reused++;
+                        }
                     }
                 }
             }
