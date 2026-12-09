@@ -658,55 +658,55 @@ fn title(t: &str, sub: &str) -> Vec<Vec<u8>> {
 
 /// Получатель пакета с мировой точкой: окно по высоте и ближайший образ (вне окна — None).
 #[derive(Clone)]
-struct Viewer {
-    eid: i32,
-    name: String,
-    wid: usize,
-    x: f64,
-    y: f64,
-    z: f64,
-    wy: i32,
-    ch: i32,
-    gm: u8,
-    tx: UnboundedSender<Out>,
-    cell: Arc<ZoneCell>,
+pub(crate) struct Viewer {
+    pub(crate) eid: i32,
+    pub(crate) name: String,
+    pub(crate) wid: usize,
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) z: f64,
+    pub(crate) wy: i32,
+    pub(crate) ch: i32,
+    pub(crate) gm: u8,
+    pub(crate) tx: UnboundedSender<Out>,
+    pub(crate) cell: Arc<ZoneCell>,
 }
 
 impl Viewer {
-    fn frame(&self, x: f64, z: f64) -> crate::Frame {
+    pub(crate) fn frame(&self, x: f64, z: f64) -> crate::Frame {
         crate::Frame::view(self.wid, self.wy, self.x, self.z, x, z)
     }
-    fn dist(&self, x: f64, y: f64, z: f64) -> f64 {
+    pub(crate) fn dist(&self, x: f64, y: f64, z: f64) -> f64 {
         let (dx, dz) = (crate::wrap::delta(self.wid, x, self.x), crate::wrap::delta(self.wid, z, self.z));
         (dx * dx + (y - self.y).powi(2) + dz * dz).sqrt()
     }
     /// клиентский y в окне
-    fn cy(&self, y: f64) -> Option<f64> {
+    pub(crate) fn cy(&self, y: f64) -> Option<f64> {
         let cy = y - self.wy as f64;
         (0.0..self.ch as f64).contains(&cy).then_some(cy)
     }
-    fn send(&self, b: Vec<u8>) {
+    pub(crate) fn send(&self, b: Vec<u8>) {
         send(&self.tx, b);
     }
-    fn particles(&self, id: i32, x: f64, y: f64, z: f64, off: f32, n: i32) {
+    pub(crate) fn particles(&self, id: i32, x: f64, y: f64, z: f64, off: f32, n: i32) {
         let f = self.frame(x, z);
         if let Some(cy) = self.cy(y) {
             self.send(Buf::packet(0x2A).i32(id).bool(true).f32(f.x(x) as f32).f32(cy as f32).f32(f.z(z) as f32).f32(off).f32(off).f32(off).f32(0.0).i32(n).take());
         }
     }
-    fn sound(&self, name: &str, x: f64, y: f64, z: f64, vol: f32) {
+    pub(crate) fn sound(&self, name: &str, x: f64, y: f64, z: f64, vol: f32) {
         let f = self.frame(x, z);
         if let Some(cy) = self.cy(y) {
             self.send(Buf::packet(0x29).string(name).i32((f.x(x) * 8.0) as i32).i32((cy * 8.0) as i32).i32((f.z(z) * 8.0) as i32).f32(vol).u8(63).take());
         }
     }
-    fn explosion(&self, x: f64, y: f64, z: f64, r: f32, push: (f32, f32, f32)) {
+    pub(crate) fn explosion(&self, x: f64, y: f64, z: f64, r: f32, push: (f32, f32, f32)) {
         let f = self.frame(x, z);
         if let Some(cy) = self.cy(y) {
             self.send(Buf::packet(0x27).f32(f.x(x) as f32).f32(cy as f32).f32(f.z(z) as f32).f32(r).i32(0).f32(push.0).f32(push.1).f32(push.2).take());
         }
     }
-    fn crack(&self, id: i32, c: (i32, i32, i32), stage: i8) {
+    pub(crate) fn crack(&self, id: i32, c: (i32, i32, i32), stage: i8) {
         let f = self.frame(c.0 as f64 + 0.5, c.2 as f64 + 0.5);
         let (bx, by, bz) = f.block(c.0, c.1, c.2);
         if (0..self.ch).contains(&by) {
@@ -715,7 +715,7 @@ impl Viewer {
     }
 }
 
-fn viewers(sh: &Shared, wid: Option<usize>) -> Vec<Viewer> {
+pub(crate) fn viewers(sh: &Shared, wid: Option<usize>) -> Vec<Viewer> {
     sh.players
         .lock()
         .unwrap()

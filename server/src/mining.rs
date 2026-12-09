@@ -62,6 +62,32 @@ pub fn hammer_hardness(state: BlockState) -> Option<f32> {
     })
 }
 
+/// Базовая добыча блока: сырьё из руды (реестр своих предметов) или обычная добыча блока.
+pub fn base_drops(old: BlockState) -> Vec<Item> {
+    match items::get().ore_drop(old >> 4) {
+        Some(d) => vec![(d.id, 1, 0, 0)],
+        None => drops::drops(old),
+    }
+}
+
+/// Добыча с навыком (общая для рук и бура корабля, docs/TOWERS-DRILL-5G.md §10.3 п.7): базовая и двойная по навыку
+/// блока (`level` — уровень этого навыка); `extra_double` — прибавка к шансу двойной из руды (свойство ручного
+/// инструмента; у бура 0). Опыт — отдельно (`skills::block_xp`), удача и магнит ручного инструмента — у `mined`.
+pub fn drop_list(old: BlockState, level: u32, extra_double: f64, rnd: &mut dyn FnMut() -> f64) -> Vec<Item> {
+    let mut out = base_drops(old);
+    if let Some((sk, _)) = skills::block_xp(old) {
+        let ore = items::get().ore_drop(old >> 4).is_some();
+        let is_ore = skills::is_ore(old) || (ore && sk == "mining");
+        if sk == "gathering" || is_ore {
+            let chance = skills::double_chance(level) + if is_ore { extra_double } else { 0.0 };
+            if rnd() < chance {
+                out.extend(out.clone());
+            }
+        }
+    }
+    out
+}
+
 impl Conn {
     /// Блок (x, y, z) сломан в выживании (уже воздух; old — что было, placed — его ставил игрок):
     /// добыча (сырьё из руд), опыт навыков, двойная добыча, удача, магнит — со свойствами инструмента в руке.
@@ -70,22 +96,14 @@ impl Conn {
         let reg = items::get();
         let bid = old >> 4;
         let ore = reg.ore_drop(bid);
-        let mut out: Vec<Item> = match ore {
-            Some(d) => vec![(d.id, 1, 0, 0)],
-            None => drops::drops(old),
-        };
+        let mut out: Vec<Item> = base_drops(old);
         if !placed {
             if let Some((sk, xp)) = skills::block_xp(old) {
                 let mult = if sk == "mining" { 1.0 + st.xp / 100.0 } else { 1.0 };
                 self.sh.add_xp(self.eid, sk, (xp as f64 * mult).round() as u64);
-                let is_ore = skills::is_ore(old) || (ore.is_some() && sk == "mining");
-                if sk == "gathering" || is_ore {
-                    let chance = skills::double_chance(self.skill_level(sk)) + if is_ore { st.double / 100.0 } else { 0.0 };
-                    if items::rnd() < chance {
-                        out.extend(out.clone());
-                    }
-                }
             }
+            let lvl = skills::block_xp(old).map_or(1, |(sk, _)| self.skill_level(sk));
+            out = drop_list(old, lvl, st.double / 100.0, &mut items::rnd);
             let mining_ore = ore.is_some() && skills::block_xp(old).is_some_and(|e| e.0 == "mining");
             if mining_ore && st.luck > 0.0 && items::rnd() < st.luck / 100.0 {
                 if let Some(d) = reg.luck_drop(bid) {
@@ -188,5 +206,19 @@ mod tests {
         assert_eq!(hammer_hardness(1037 << 4), Some(5.0)); // ядро ИИ (metal)
         assert_eq!(hammer_hardness(1040 << 4), None); // биомасса (растение)
         assert_eq!(hammer_hardness(208 << 4), Some(1.5));
+    }
+
+    #[test]
+    fn drop_list_base_and_double() {
+        // руда астероида: сырьё из реестра; шанс двойной по навыку — бросок ниже шанса удваивает
+        let ore = 212 << 4; // медная руда
+        let one = drop_list(ore, 1, 0.0, &mut || 0.999);
+        assert_eq!(one, base_drops(ore));
+        assert!(!one.is_empty());
+        let two = drop_list(ore, 100, 0.0, &mut || 0.0);
+        assert_eq!(two.len(), one.len() * 2);
+        // порода без опыта — не удваивается
+        let rock = 200 << 4;
+        assert_eq!(drop_list(rock, 100, 1.0, &mut || 0.0), base_drops(rock));
     }
 }

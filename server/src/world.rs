@@ -269,6 +269,10 @@ pub fn opaque(id: u16) -> bool {
 pub struct World {
     cubes: HashMap<(i32, i32, i32), Cube>, // только изменённые
     dirty: HashSet<(i32, i32, i32)>,
+    /// кубы, изменённые ТОЛЬКО буром корабля (docs/TOWERS-DRILL-5G.md §10.3 п.5): бур берёт неизменённые кубы и эти;
+    /// любая другая правка (`set`) убирает куб отсюда. Файл <папка мира>/drill_cubes.bin (i32 cx, cy, cz LE подряд)
+    drill: HashSet<(i32, i32, i32)>,
+    drill_dirty: bool,
     /// вид мира: от него зависят генератор и правила (docs/PLANETS-V3.md A.1)
     pub kind: WorldKind,
     /// период по X и Z у замкнутого мира планеты (кратен 512); ключи кубов и блоков берутся по модулю
@@ -344,8 +348,9 @@ impl World {
             WorldKind::Planet(r) => Some(crate::planet_world::get(r as usize).w),
             _ => None,
         };
-        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), dir, kind, wrap };
+        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), drill: HashSet::new(), drill_dirty: false, dir, kind, wrap };
         w.load_all();
+        w.drill = load_drill(&w.dir.join(DRILL_FILE));
         w
     }
 
@@ -507,11 +512,34 @@ impl World {
         y0
     }
 
+    /// Куб годится буру: не изменён никем или изменён только буром.
+    pub fn drill_ok(&self, cx: i32, cy: i32, cz: i32) -> bool {
+        let k = self.ck(cx, cy, cz);
+        !self.cubes.contains_key(&k) || self.drill.contains(&k)
+    }
+
+    /// Правка буром (только в годном кубе — `drill_ok`): куб остаётся «изменённым только буром».
+    pub fn set_drill(&mut self, x: i32, y: i32, z: i32, b: BlockState) -> bool {
+        if !(MIN_Y..=MAX_Y).contains(&y) || !self.drill_ok(x >> 4, y >> 4, z >> 4) {
+            return false;
+        }
+        if !self.set(x, y, z, b) {
+            return false;
+        }
+        let k = self.ck(x >> 4, y >> 4, z >> 4);
+        self.drill_dirty |= self.drill.insert(k);
+        true
+    }
+
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: BlockState) -> bool {
         if !(MIN_Y..=MAX_Y).contains(&y) {
             return false;
         }
         let k = self.ck(x >> 4, y >> 4, z >> 4);
+        // любая правка не буром: куб больше не «только буром»
+        if self.drill.remove(&k) {
+            self.drill_dirty = true;
+        }
         if !self.cubes.contains_key(&k) {
             let c = self.gen(k.0, k.1, k.2, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
             self.cubes.insert(k, c);
@@ -538,6 +566,34 @@ impl World {
                 let _ = std::fs::rename(&tmp, &path);
             }
         }
+        // список «только буром» — после кубов: оборвётся между ними — куб окажется изменённым, но не в списке,
+        // и бур его не возьмёт (безопасная сторона); наоборот (список без куба) — куб не изменён, тоже годен
+        if self.drill_dirty {
+            self.drill_dirty = false;
+            let mut raw = Vec::with_capacity(self.drill.len() * 12);
+            for &(cx, cy, cz) in &self.drill {
+                for v in [cx, cy, cz] {
+                    raw.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            let path = self.dir.join(DRILL_FILE);
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, raw).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
         dirty.len()
     }
+}
+
+const DRILL_FILE: &str = "drill_cubes.bin";
+
+fn load_drill(path: &std::path::Path) -> HashSet<(i32, i32, i32)> {
+    let Ok(b) = std::fs::read(path) else { return HashSet::new() };
+    b.chunks_exact(12)
+        .map(|c| {
+            let v = |i: usize| i32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
+            (v(0), v(4), v(8))
+        })
+        .collect()
 }

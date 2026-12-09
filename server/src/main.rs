@@ -11,6 +11,7 @@ mod blocks;
 mod build;
 mod builder;
 mod craft;
+mod drill;
 mod drops;
 mod furnace;
 mod chest;
@@ -710,6 +711,12 @@ fn console(sh: &Arc<Shared>, line: &str) {
 
 /// Поставить блок в мире и показать всем (кроме except — он уже видит). None — не изменился. Возвращает старый.
 fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, except: Option<i32>) -> Option<BlockState> {
+    apply_block_ex(sh, wid, x, y, z, b, except, None)
+}
+
+/// То же; drill = Some(ждали) — правка буром корабля (drill.rs): только если на месте ровно «ждали» и куб годен буру
+/// (не изменён или изменён только буром), куб остаётся «только буром». Иначе None (и при другом блоке на месте).
+fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, except: Option<i32>, drill: Option<BlockState>) -> Option<BlockState> {
     // ядро живой башни ИИ — только путём башен (кирка-молот, модули, редактор — мимо)
     if towers::guarded(sh, wid, x, y, z) {
         return None;
@@ -721,8 +728,17 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
             return None;
         }
         let old = w.get(x, y, z);
-        if !w.set(x, y, z, b) {
-            return None;
+        match drill {
+            Some(want) => {
+                if old != want || !w.set_drill(x, y, z, b) {
+                    return None;
+                }
+            }
+            None => {
+                if !w.set(x, y, z, b) {
+                    return None;
+                }
+            }
         }
         old
     };
@@ -1006,8 +1022,10 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         zone: Arc::new(towers::ZoneCell::default()),
         rad_seen: 0,
         core_hit_at: None,
+        drill: drill::Drill::default(),
     };
     let res = conn.play(&mut rd, name.clone(), uuid).await;
+    conn.drill_stop(0, ""); // трещины бура у остальных — сбросить
     conn.close_table(false);
     conn.leave(&name, &uuid);
     let _ = tx.send(Out::Close);
@@ -1092,6 +1110,8 @@ struct Conn {
     rad_seen: u32,
     /// последний удар по ядру башни
     core_hit_at: Option<std::time::Instant>,
+    /// бур корабля (drill.rs): ЛКМ пилота, цель, прогресс
+    drill: drill::Drill,
 }
 
 impl Conn {
@@ -2298,6 +2318,7 @@ impl Conn {
             "ruin" | "ruins" => ruins::ruin_perm(&args[1..]),
             "tower" | "towers" => towers::tower_perm(&args[1..]),
             "planet" => Some("planet.admin"),
+            "rock" => Some("ship"),
             _ => None,
         };
         if let Some(p) = need {
@@ -2317,6 +2338,7 @@ impl Conn {
             "item" | "items" => self.item_command(&args[1..]),
             "ruin" | "ruins" => self.ruin_command(&args[1..]),
             "tower" | "towers" => self.tower_command(&args[1..]),
+            "rock" => self.rock_command(&args[1..]),
             "point" => self.point_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
@@ -2338,8 +2360,8 @@ impl Conn {
                 }
             }
             "help" => {
-                let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]", "/item list|info"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"];
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -2531,6 +2553,11 @@ impl Conn {
                 let (x, y, z) = r.position()?;
                 let face = r.i8().unwrap_or(1);
                 let y = y + self.client_wy;
+                // в корабле ЛКМ — бур (MC189|ShipC DRILL), не копание: статусы копания отбрасываются
+                if self.ship.is_some() && matches!(status, 0 | 1 | 2) {
+                    self.resync_block(x, y, z);
+                    return Ok(());
+                }
                 if matches!(status, 0 | 2) && self.hobuild_active() && !self.block_in_reach(x, y, z) {
                     self.resync_block(x, y, z);
                     return Ok(());

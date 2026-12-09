@@ -294,6 +294,18 @@ impl Ship {
         stats_for(self.kind, &self.mods)
     }
 
+    /// Бур в отсеке (в своём слоте): (дальность, мощность).
+    fn drill(&self) -> Option<(f64, f64)> {
+        let h = hull_of(self.kind);
+        self.mods.iter().enumerate().find_map(|(i, m)| {
+            let m = m.as_deref().and_then(shipmods::get)?;
+            match m.fx {
+                Effect::Drill { range, power } if h.slots.get(i) == Some(&m.slot) => Some((range, power)),
+                _ => None,
+            }
+        })
+    }
+
     fn in_combat(&self) -> bool {
         self.last_damage.is_some_and(|t| t.elapsed() < COMBAT)
     }
@@ -825,6 +837,59 @@ fn status_msg(s: &Ship) -> Vec<u8> {
     ship_pkt(7).f32(s.hull.max(0.0) as f32).f32(s.shield.max(0.0) as f32).f32(s.warp_left() as f32).u8(s.in_combat() as u8).take()
 }
 
+/// Модуль want — в слот «отсек» корпуса вида kind (`/ship utility`). Номер слота; None — отсека нет.
+fn set_utility(kind: usize, mods: &mut Vec<Option<String>>, want: &str) -> Option<usize> {
+    let slots = hull_of(kind).slots;
+    let i = slots.iter().position(|sl| *sl == Slot::Utility)?;
+    if mods.len() < slots.len() {
+        mods.resize(slots.len(), None);
+    }
+    mods[i] = Some(want.to_string());
+    Some(i)
+}
+
+/// 13 DRILL_INFO: u8 есть бур, f32 дальность, f32 конус (°) — после STATS.
+fn drill_info_msg(d: Option<(f64, f64)>) -> Vec<u8> {
+    let (has, range) = d.map_or((0, 0.0), |d| (1, d.0));
+    ship_pkt(13).u8(has).f32(range as f32).f32(crate::drill::CONE_DEG as f32).take()
+}
+
+/// Копия того, что нужно буру (drill.rs) о корабле пилота, — снимается под замком кораблей и сразу отпускается.
+pub struct PilotSnap {
+    pub id: i32,
+    pub wid: usize,
+    pub pos: [f64; 3],
+    pub q: [f64; 4],
+    /// половина длины корпуса (нос — pos + q·(0, 0, half_z))
+    pub half_z: f64,
+    pub drill: Option<(f64, f64)>,
+    pub warp_charging: bool,
+    pub pose_age: Duration,
+}
+
+impl Shared {
+    /// Корабль, которым правит eid (в мире), — копия для бура.
+    pub fn pilot_snap(&self, eid: i32) -> Option<PilotSnap> {
+        let st = self.ships.lock().unwrap();
+        let s = st.list.iter().find(|s| s.pilot == Some(eid) && s.state == State::World)?;
+        Some(PilotSnap {
+            id: s.id,
+            wid: s.wid,
+            pos: s.pos,
+            q: s.q,
+            half_z: kinds()[s.kind].half[2],
+            drill: s.drill(),
+            warp_charging: s.warp_charge.is_some(),
+            pose_age: s.last_pose.elapsed(),
+        })
+    }
+}
+
+/// Поворот вектора кватернионом (для бура).
+pub(crate) fn rotate(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    rot(q, v)
+}
+
 fn warp_charge_msg(secs: f64) -> Vec<u8> {
     ship_pkt(8).f32(secs as f32).take()
 }
@@ -907,7 +972,7 @@ fn exit_spot(w: &World, s: &Ship) -> (f64, f64, f64) {
 pub fn ship_perm(args: &[&str]) -> Option<&'static str> {
     match args.first().copied().unwrap_or("") {
         // без аргументов — окно «Ангар» (docs/UI-V1.md §3)
-        "" | "call" | "store" | "info" => None,
+        "" | "call" | "store" | "info" | "utility" => None,
         "list" if args.get(1).copied() != Some("all") => None,
         "list" | "hurt" | "fit" | "give" => Some("ship.admin"),
         _ => Some("ship"),
@@ -1199,6 +1264,7 @@ impl Conn {
     pub fn ship_tick(&mut self) {
         self.transit_tick();
         if self.ship.is_none() {
+            self.drill_tick(); // вышли из корабля — бур гаснет (трещины сброс)
             return;
         }
         let nav = self.skill_level("navigation");
@@ -1232,6 +1298,7 @@ impl Conn {
                 self.planet_trigger(sub(show.pos, nose), show.pos);
             }
         }
+        self.drill_tick(); // бур корабля (drill.rs): на каждом пакете пилота (поза 20 Гц)
     }
 
     /// Зарядка варпа моего корабля закончилась? Тогда перенос корабля к цели (под замком кораблей).
@@ -1317,6 +1384,12 @@ impl Conn {
             5 => {
                 let id = r.string(64)?;
                 self.set_nav(&id, false);
+            }
+            6 => {
+                // DRILL: u8 вкл, f32 dx, dy, dz — направление луча в системе корабля (нос +Z)
+                let on = r.u8()? != 0;
+                let d = [r.f32()? as f64, r.f32()? as f64, r.f32()? as f64];
+                self.drill_packet(on, d);
             }
             _ => {}
         }
@@ -1552,7 +1625,7 @@ impl Conn {
         let op = self.is_op();
         let me = self.name.to_lowercase();
         let (pil, nav) = (self.skill_level("piloting"), self.skill_level("navigation"));
-        let res: Result<(Vec<u8>, Vec<u8>, Vec<u8>), &str> = {
+        let res: Result<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>), &str> = {
             let mut st = self.sh.ships.lock().unwrap();
             let wid = self.wid;
             match st.list.iter_mut().find(|s| s.id == id) {
@@ -1571,16 +1644,17 @@ impl Conn {
                     // замкнутый мир: корабль — в образ рядом с пилотом (START и все позы дальше — в его координатах)
                     s.pos[0] = wrap::near(s.wid, eye[0], s.pos[0]);
                     s.pos[2] = wrap::near(s.wid, eye[2], s.pos[2]);
-                    Ok((pose_msg(3, Some(s.id), s), stats_msg(&pilot_stats(s.stats(), pil, nav)), status_msg(s)))
+                    Ok((pose_msg(3, Some(s.id), s), stats_msg(&pilot_stats(s.stats(), pil, nav)), status_msg(s), drill_info_msg(s.drill())))
                 }
             }
         };
         match res {
             Err(m) => self.msg(m),
-            Ok((start, stats, status)) => {
+            Ok((start, stats, status, drill)) => {
                 self.ship = Some(id);
                 self.send(start);
                 self.send(stats);
+                self.send(drill); // DRILL_INFO — после STATS (старый клиент операцию 13 пропускает)
                 self.send(status);
                 let show = {
                     let st = self.sh.ships.lock().unwrap();
@@ -1938,6 +2012,41 @@ impl Conn {
                     Ok(m) | Err(m) => self.msg(&m),
                 }
             }
+            "utility" => {
+                // пока трюма нет: игрок сам меняет модуль отсека своего корабля (бур ↔ трюм), не в полёте, бесплатно
+                let want = match args.get(1).map(|a| a.to_lowercase()) {
+                    Some(a) if a == "drill" || a == "бур" => "drill_1",
+                    Some(a) if a == "cargo" || a == "трюм" => "cargo_1",
+                    _ => return self.msg("§c/ship utility drill|cargo [id] — бур или трюм в отсек"),
+                };
+                let id = match self.my_ship(args.get(2).copied()) {
+                    Ok(id) => id,
+                    Err(e) => return self.msg(&e),
+                };
+                let res: Result<String, String> = {
+                    let mut st = self.sh.ships.lock().unwrap();
+                    let Some(s) = st.get_mut(id) else { return self.msg("§cТакого корабля нет") };
+                    if s.pilot.is_some() {
+                        Err("§cНа корабле кто-то летит — сначала выйди (F)".into())
+                    } else if s.state == State::Destroyed {
+                        Err("§cКорабль уничтожен".into())
+                    } else {
+                        match set_utility(s.kind, &mut s.mods, want) {
+                        None => Err("§cУ корпуса нет отсека".into()),
+                        Some(_) => {
+                            s.clamp();
+                            let wid = s.wid;
+                            st.save_world(wid);
+                            let m = shipmods::get(want).map_or(want, |m| m.title);
+                            Ok(format!("§aКорабль {id}: в отсеке — {m}{}", if want == "drill_1" { ". В корабле зажми ЛКМ — бур" } else { "" }))
+                        }
+                        }
+                    }
+                };
+                match res {
+                    Ok(m) | Err(m) => self.msg(&m),
+                }
+            }
             "info" => {
                 let id = match args.get(1) {
                     Some(a) => self.my_ship(Some(a)),
@@ -2043,7 +2152,7 @@ impl Conn {
                 self.teleport_world(x, y, z, 0.0, 0.0);
             }
             _ => {
-                self.msg("§c/ship — ангар; /ship call [id] | store [id] | info [id] | list");
+                self.msg("§c/ship — ангар; /ship call [id] | store [id] | info [id] | list | utility drill|cargo [id]");
                 if self.can("ship") {
                     self.msg(&format!("§c/ship spawn <вид> | remove [id] | tp <id>; виды: {}", names.join(", ")));
                 }
@@ -2415,6 +2524,24 @@ mod tests {
             let side = rot(look_q(f), [1.0, 0.0, 0.0]);
             assert!(side[1].abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn utility_drill_and_cargo() {
+        let k = kind_index("corabll").unwrap();
+        let mut s = Ship::new(1, k, SPACE, [0.0; 3], [0.0, 0.0, 0.0, 1.0], Some("a".into()), State::Hangar);
+        assert_eq!(s.drill(), None); // стартовый набор — трюм
+        let i = set_utility(k, &mut s.mods, "drill_1").unwrap();
+        assert_eq!(hull_of(k).slots[i], Slot::Utility);
+        assert_eq!(s.drill(), Some((32.0, 1.0)));
+        assert_eq!(s.stats(), stats_for(k, &starter_mods(k))); // бур не меняет ход, щит, варп
+        set_utility(k, &mut s.mods, "cargo_1").unwrap();
+        assert_eq!(s.drill(), None);
+        // бур не в своём слоте (подложен в оружие) — не работает
+        s.mods[3] = Some("drill_1".into());
+        assert_eq!(s.drill(), None);
+        assert_eq!(drill_info_msg(Some((32.0, 1.0)))[..], ship_pkt(13).u8(1).f32(32.0).f32(50.0).take()[..]);
+        assert_eq!(ship_perm(&["utility", "drill"]), None);
     }
 
     #[test]

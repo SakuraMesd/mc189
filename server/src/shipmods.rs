@@ -53,8 +53,9 @@ pub enum Effect {
     Weapon { damage: f64, rate: f64, lock: bool },
     /// ячеек трюма (сам трюм — этап 5)
     Cargo { cells: u32 },
-    /// добыча астероидов (этап 5)
-    Drill,
+    /// добыча астероидов с корабля (drill.rs, docs/TOWERS-DRILL-5G.md §10): дальность луча, блоков; мощность — делитель
+    /// времени копания
+    Drill { range: f64, power: f64 },
 }
 
 pub struct Module {
@@ -84,7 +85,7 @@ pub const MODULES: &[Module] = &[
     m("plasma_1", Slot::Weapon, "Плазменная пушка I", Effect::Weapon { damage: 20.0, rate: 1.5, lock: false }),
     m("rockets_1", Slot::Weapon, "Ракеты I", Effect::Weapon { damage: 60.0, rate: 0.25, lock: true }),
     m("cargo_1", Slot::Utility, "Трюм I", Effect::Cargo { cells: 27 }),
-    m("drill_1", Slot::Utility, "Бур I", Effect::Drill),
+    m("drill_1", Slot::Utility, "Бур I", Effect::Drill { range: 32.0, power: 1.0 }),
 ];
 
 pub fn get(id: &str) -> Option<&'static Module> {
@@ -100,7 +101,7 @@ pub fn describe(m: &Module) -> String {
         Effect::Armor { hull } => format!("+{hull} к прочности"),
         Effect::Weapon { damage, rate, lock } => format!("урон {damage}, {rate} выстр/с{}", if lock { ", захват цели" } else { "" }),
         Effect::Cargo { cells } => format!("{cells} ячеек"),
-        Effect::Drill => "добыча астероидов".into(),
+        Effect::Drill { range, power } => format!("добыча астероидов: луч {range} блоков, мощность ×{power} (ЛКМ в корабле)"),
     }
 }
 
@@ -113,6 +114,9 @@ mod tests {
         assert_eq!(MODULES.len(), 16);
         assert_eq!(get("WARP_2").unwrap().slot, Slot::Warp);
         assert!(get("nope").is_none());
+        assert!(matches!(get("drill_1").unwrap().fx, Effect::Drill { range, power } if range == 32.0 && power == 1.0));
+        assert_eq!(get("drill_1").unwrap().slot, Slot::Utility);
+        assert_eq!(get("cargo_1").unwrap().slot, Slot::Utility);
         // id уникальны
         for (i, a) in MODULES.iter().enumerate() {
             assert!(MODULES[i + 1..].iter().all(|b| b.id != a.id), "повтор {}", a.id);

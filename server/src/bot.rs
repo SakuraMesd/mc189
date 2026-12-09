@@ -270,6 +270,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // только шаг 39 (бур корабля)
+    if std::env::args().nth(2).as_deref() == Some("--drill") {
+        tokio::time::timeout(std::time::Duration::from_secs(180), drill_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     if std::env::args().nth(2).as_deref() == Some("--hobuild") {
         tokio::time::timeout(std::time::Duration::from_secs(60), hobuild_step(&addr)).await??;
         println!("ВСЁ ОК");
@@ -2521,6 +2527,8 @@ async fn main() -> Result<()> {
         ruin_step(&addr).await?;
         // 38. башня ИИ (docs/TOWERS-DRILL-5G.md §11): зона, узлы, ядро, тайник, повторное заражение
         tower_step(&addr).await?;
+        // 39. бур корабля (docs/TOWERS-DRILL-5G.md §11): порода исчезает, руда — в рюкзак, отказы (рюкзак, варп, постройка)
+        drill_step(&addr).await?;
     }
 
     // 35а. миры планет (docs/PLANETS-V3.md C, этап 1; BotT — оператор): /planet list; /planet tp Гея → MC189|World 100,
@@ -4840,4 +4848,403 @@ async fn tower_step(addr: &str) -> Result<()> {
     println!("38) уборка сделана");
     res?;
     clean
+}
+
+// ---------- кватернионы (как ships.rs: (x, y, z, w), нос +Z) ----------
+
+fn q_mul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+
+fn q_rot(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
+    let u = [q[0], q[1], q[2]];
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let t = cross(u, v);
+    let t = [2.0 * t[0], 2.0 * t[1], 2.0 * t[2]];
+    let c = cross(u, t);
+    [v[0] + q[3] * t[0] + c[0], v[1] + q[3] * t[1] + c[1], v[2] + q[3] * t[2] + c[2]]
+}
+
+fn q_look(f: [f64; 3]) -> [f64; 4] {
+    let yaw = f[0].atan2(f[2]);
+    let pitch = -f[1].clamp(-1.0, 1.0).asin();
+    q_mul([0.0, (yaw / 2.0).sin(), 0.0, (yaw / 2.0).cos()], [(pitch / 2.0).sin(), 0.0, 0.0, (pitch / 2.0).cos()])
+}
+
+/// Угол между поворотами, градусы.
+fn q_angle(a: [f64; 4], b: [f64; 4]) -> f64 {
+    let d = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]).abs().min(1.0);
+    2.0 * d.acos().to_degrees()
+}
+
+fn q_slerp(a: [f64; 4], b: [f64; 4], t: f64) -> [f64; 4] {
+    let mut d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    let mut b = b;
+    if d < 0.0 {
+        d = -d;
+        b = [-b[0], -b[1], -b[2], -b[3]];
+    }
+    let (ka, kb) = if d > 0.9995 {
+        (1.0 - t, t)
+    } else {
+        let th = d.acos();
+        ((th * (1.0 - t)).sin() / th.sin(), (th * t).sin() / th.sin())
+    };
+    let q = [a[0] * ka + b[0] * kb, a[1] * ka + b[1] * kb, a[2] * ka + b[2] * kb, a[3] * ka + b[3] * kb];
+    let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    [q[0] / n, q[1] / n, q[2] / n, q[3] / n]
+}
+
+/// Шаг 39: бур корабля (docs/TOWERS-DRILL-5G.md §11; только MC189_BOT_RUINS=1 — режет настоящие астероиды; BotW —
+/// оператор). /space → /rock tp → /rock near (порода и руда) → /ship give, /ship utility drill (команда игрока), /ship call,
+/// BOARD → START, STATS, DRILL_INFO (1, 32, 50) → поворот к породе шагами ≤ 10° (POSE каждые 100 мс) → DRILL каждые 250 мс →
+/// состояние 1 и трещина 0x25 → 0x23 воздух на месте породы, в рюкзаке ничего → поворот к руде → воздух, добыча в рюкзаке,
+/// «Шахтёрство» → рюкзак полон: следующая руда — DRILL 3 → WARP: DRILL 5 и WARP_CHARGE (варп отменён) → блок породы,
+/// поставленный руками перед носом → DRILL 4 «Тут строили». Уборка: поставленный блок, корабль, инвентарь, /earth.
+async fn drill_step(addr: &str) -> Result<()> {
+    const HALF_Z: f64 = 6.613; // corabll: половина длины (mc189_ships.txt)
+    #[derive(Default)]
+    struct Seen {
+        tp: Option<(f64, f64, f64)>,
+        chats: Vec<(String, i8)>,
+        /// 0x23: (блок окна клиента, состояние, сумма предметов в рюкзаке в этот момент)
+        blocks: Vec<((i32, i32, i32), i32, u32)>,
+        cracks: Vec<((i32, i32, i32), i8)>,
+        ship: Vec<(u8, Vec<u8>)>,
+        /// сумма предметов в окне 0 (последний 0x30)
+        inv: u32,
+        inv_msgs: u32,
+        pose: Option<Vec<u8>>,
+        pose_at: Option<tokio::time::Instant>,
+        drill: Option<Vec<u8>>,
+        drill_at: Option<tokio::time::Instant>,
+    }
+    async fn pump(b: &mut Bot, s: &mut Seen, ms: u64, done: impl Fn(&Seen) -> bool) -> Result<bool> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            if done(s) {
+                return Ok(true);
+            }
+            if let Some(p) = s.pose.clone() {
+                if s.pose_at.map_or(true, |t| t.elapsed() >= Duration::from_millis(100)) {
+                    b.send(p).await?;
+                    s.pose_at = Some(tokio::time::Instant::now());
+                }
+            }
+            if let Some(p) = s.drill.clone() {
+                if s.drill_at.map_or(true, |t| t.elapsed() >= Duration::from_millis(250)) {
+                    b.send(p).await?;
+                    s.drill_at = Some(tokio::time::Instant::now());
+                }
+            }
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed()).min(Duration::from_millis(50));
+            let Ok(p) = tokio::time::timeout(left, b.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    let (yaw, pitch) = (r.f32()?, r.f32()?);
+                    s.tp = Some((x, y, z));
+                    // взгляд — как прислал сервер (по нему /ship call ставит корабль)
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(yaw).f32(pitch).bool(true).take()).await?;
+                }
+                0x02 => {
+                    let t = r.string(32767)?;
+                    let pos = r.i8().unwrap_or(0);
+                    s.chats.push((t, pos));
+                }
+                0x23 => {
+                    let at = r.position()?;
+                    s.blocks.push((at, r.varint()?, s.inv));
+                }
+                0x25 => {
+                    let _e = r.varint()?;
+                    let at = r.position()?;
+                    s.cracks.push((at, r.i8()?));
+                }
+                0x30 => {
+                    if r.u8()? == 0 {
+                        let n = r.i16()?;
+                        let mut total = 0u32;
+                        for _ in 0..n {
+                            if let Some(it) = r.slot()? {
+                                total += it.1 as u32;
+                            }
+                        }
+                        s.inv = total;
+                        s.inv_msgs += 1;
+                    }
+                }
+                0x3F => {
+                    let ch = r.string(64)?;
+                    let d = r.rest();
+                    if ch == "MC189|Ship" && !d.is_empty() {
+                        s.ship.push((d[0], d[1..].to_vec()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(done(s))
+    }
+    fn chat_has(s: &Seen, needle: &str) -> bool {
+        s.chats.iter().any(|c| c.0.contains(needle))
+    }
+    fn nums(t: &str, after: &str) -> Option<(i32, i32, i32)> {
+        let rest = t.split(after).nth(1)?;
+        let v: Vec<i32> = rest.split(|c: char| !(c.is_ascii_digit() || c == '-')).filter(|t| !t.is_empty()).take(3).filter_map(|t| t.parse().ok()).collect();
+        (v.len() == 3).then(|| (v[0], v[1], v[2]))
+    }
+    /// DRILL (14): состояние, цель, прогресс, причина.
+    fn drill_states(s: &Seen) -> Vec<(u8, (i32, i32, i32), f32, String)> {
+        s.ship
+            .iter()
+            .filter(|e| e.0 == 14)
+            .filter_map(|e| {
+                let mut r = Reader::new(&e.1);
+                Some((r.u8().ok()?, (r.i32().ok()?, r.i32().ok()?, r.i32().ok()?), r.f32().ok()?, r.string(256).ok()?))
+            })
+            .collect()
+    }
+    async fn cmd(b: &mut Bot, text: &str) -> Result<()> {
+        b.send(Buf::packet(0x01).string(text).take()).await
+    }
+    fn pose_pkt(p: [f64; 3], q: [f64; 4]) -> Vec<u8> {
+        Buf::packet(0x17).string("MC189|ShipC").u8(1).f64(p[0]).f64(p[1]).f64(p[2]).f32(q[0] as f32).f32(q[1] as f32).f32(q[2] as f32).f32(q[3] as f32).take()
+    }
+    fn drill_pkt(on: bool) -> Vec<u8> {
+        Buf::packet(0x17).string("MC189|ShipC").u8(6).u8(on as u8).f32(0.0).f32(0.0).f32(1.0).take()
+    }
+    /// Повернуть корабль (на месте p) носом на блок t шагами ≤ 10° (поза каждые 100 мс); возвращает новый поворот.
+    async fn aim(b: &mut Bot, s: &mut Seen, p: [f64; 3], q: [f64; 4], t: (i32, i32, i32)) -> Result<[f64; 4]> {
+        let d = [t.0 as f64 + 0.5 - p[0], t.1 as f64 + 0.5 - p[1], t.2 as f64 + 0.5 - p[2]];
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let want = q_look([d[0] / l, d[1] / l, d[2] / l]);
+        let steps = (q_angle(q, want) / 9.0).ceil().max(1.0) as usize;
+        let mut cur = q;
+        for i in 1..=steps {
+            cur = q_slerp(q, want, i as f64 / steps as f64);
+            s.pose = Some(pose_pkt(p, cur));
+            s.pose_at = None;
+            pump(b, s, 100, |_| false).await?;
+        }
+        pump(b, s, 300, |_| false).await?;
+        Ok(cur)
+    }
+    async fn clear_inv(b: &mut Bot, s: &mut Seen) -> Result<()> {
+        cmd(b, "/gm 1").await?;
+        pump(b, s, 300, |_| false).await?;
+        for i in 9..45i16 {
+            b.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+        }
+        pump(b, s, 300, |_| false).await?;
+        Ok(())
+    }
+
+    let mut b = login_retry(addr, "BotW").await?;
+    let mut s = Seen::default();
+    pump(&mut b, &mut s, 10000, |s| s.tp.is_some()).await?;
+    let ship_id: std::cell::Cell<Option<i32>> = std::cell::Cell::new(None);
+    let placed: std::cell::Cell<Option<(i32, i32, i32)>> = std::cell::Cell::new(None);
+    let mut wy = 0;
+    let res: Result<()> = async {
+        clear_inv(&mut b, &mut s).await?;
+        cmd(&mut b, "/space").await?;
+        pump(&mut b, &mut s, 1500, |_| false).await?;
+        s.tp = None;
+        s.chats.clear();
+        cmd(&mut b, "/rock tp").await?;
+        if !pump(&mut b, &mut s, 15000, |s| s.tp.is_some() && chat_has(s, "ты на y")).await? {
+            bail!("39) /rock tp: нет ответа; чат {:?}", s.chats);
+        }
+        let line = s.chats.iter().find(|c| c.0.contains("ты на y")).unwrap().0.clone();
+        let abs_y: i32 = line.split("ты на y ").nth(1).and_then(|t| t.split(|c: char| !(c.is_ascii_digit() || c == '-')).next()).and_then(|v| v.parse().ok()).context("y в ответе /rock tp")?;
+        wy = abs_y - s.tp.unwrap().1.floor() as i32;
+        pump(&mut b, &mut s, 1000, |_| false).await?;
+        s.chats.clear();
+        cmd(&mut b, "/rock near").await?;
+        if !pump(&mut b, &mut s, 10000, |s| chat_has(s, "Астероид:")).await? {
+            bail!("39) /rock near: нет ответа");
+        }
+        let near = s.chats.iter().find(|c| c.0.contains("Астероид:")).unwrap().0.clone();
+        let rock = nums(&near, "порода ").context("39) /rock near без открытой породы")?;
+        let ore = nums(&near, "руда ").context("39) /rock near без руды")?;
+        println!("39) /rock tp + near: {}", near.trim_start_matches("§7"));
+        // корабль игрока с буром: выдать, отсек — бур (команда игрока), вызвать, сесть
+        cmd(&mut b, "/gm 0").await?;
+        s.chats.clear();
+        cmd(&mut b, "/ship give BotW").await?;
+        if !pump(&mut b, &mut s, 5000, |s| chat_has(s, "выдан корабль")).await? {
+            bail!("39) нет ответа /ship give");
+        }
+        let m = s.chats.iter().find(|c| c.0.contains("выдан корабль")).unwrap().0.clone();
+        let id: i32 = m.split("id ").nth(1).map(|t| t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>()).and_then(|v| v.parse().ok()).context("id корабля")?;
+        ship_id.set(Some(id));
+        cmd(&mut b, &format!("/ship utility drill {id}")).await?;
+        if !pump(&mut b, &mut s, 5000, |s| chat_has(s, "в отсеке — Бур")).await? {
+            bail!("39) /ship utility drill: нет ответа; чат {:?}", s.chats);
+        }
+        cmd(&mut b, &format!("/ship call {id}")).await?;
+        pump(&mut b, &mut s, 600, |_| false).await?;
+        s.ship.clear();
+        b.send(Buf::packet(0x17).string("MC189|ShipC").u8(2).i32(id).take()).await?;
+        let has = |s: &Seen, op: u8| s.ship.iter().any(|e| e.0 == op);
+        if !pump(&mut b, &mut s, 8000, |s| has(s, 3) && has(s, 6) && has(s, 13)).await? {
+            bail!("39) посадка: START/STATS/DRILL_INFO не пришли ({:?})", s.ship.iter().map(|e| e.0).collect::<Vec<_>>());
+        }
+        let start = s.ship.iter().find(|e| e.0 == 3).unwrap().1.clone();
+        let mut r = Reader::new(&start[4..]);
+        let p0 = [r.f64()?, r.f64()?, r.f64()?];
+        let mut q = [r.f32()? as f64, r.f32()? as f64, r.f32()? as f64, r.f32()? as f64];
+        let info = s.ship.iter().find(|e| e.0 == 13).unwrap().1.clone();
+        let mut r = Reader::new(&info);
+        let (hd, rng, cone) = (r.u8()?, r.f32()?, r.f32()?);
+        if hd != 1 || rng != 32.0 || cone != 50.0 {
+            bail!("39) DRILL_INFO: ждали (1, 32, 50), пришло ({hd}, {rng}, {cone})");
+        }
+        // STATS раньше DRILL_INFO (старый клиент 13 пропускает)
+        let (i6, i13) = (s.ship.iter().position(|e| e.0 == 6).unwrap(), s.ship.iter().position(|e| e.0 == 13).unwrap());
+        if i6 > i13 {
+            bail!("39) DRILL_INFO пришёл раньше STATS");
+        }
+        println!("39) корабль {id}: /ship utility drill, посадка: START, STATS, DRILL_INFO (1, 32, 50)");
+        s.pose = Some(pose_pkt(p0, q));
+        let cl = |c: (i32, i32, i32)| (c.0, c.1 - wy, c.2);
+
+        // A. порода: режется, исчезает, в рюкзак ничего
+        q = aim(&mut b, &mut s, p0, q, rock).await?;
+        s.ship.clear();
+        s.blocks.clear();
+        s.cracks.clear();
+        s.drill = Some(drill_pkt(true));
+        s.drill_at = None;
+        let rock_cut = |s: &Seen| -> Option<((i32, i32, i32), u32)> {
+            let st = drill_states(s);
+            s.blocks.iter().filter(|e| e.1 == 0).find_map(|e| {
+                let w = (e.0 .0, e.0 .1 + wy, e.0 .2);
+                st.iter().any(|d| d.0 == 1 && d.1 == w && d.3.contains("стероид")).then_some((w, e.2))
+            })
+        };
+        if !pump(&mut b, &mut s, 20000, |s| rock_cut(s).is_some()).await? {
+            bail!("39) порода не срезана за 20 с; DRILL {:?}", drill_states(&s).iter().rev().take(3).collect::<Vec<_>>());
+        }
+        let (cut, inv_then) = rock_cut(&s).unwrap();
+        if !drill_states(&s).iter().any(|d| d.0 == 1) || s.cracks.is_empty() {
+            bail!("39) нет состояния 1 или трещины 0x25 (трещин {})", s.cracks.len());
+        }
+        pump(&mut b, &mut s, 500, |_| false).await?;
+        if s.inv != inv_then {
+            bail!("39) порода дала добычу: рюкзак {inv_then} → {}", s.inv);
+        }
+        println!("39) порода {cut:?} срезана буром: состояние 1, трещины {}, в рюкзаке ничего не прибавилось", s.cracks.len());
+
+        // B. руда: в рюкзак, опыт шахтёрства
+        q = aim(&mut b, &mut s, p0, q, ore).await?;
+        s.chats.clear();
+        let inv0 = s.inv;
+        let ore_c = cl(ore);
+        if !pump(&mut b, &mut s, 30000, |s| s.blocks.iter().any(|e| e.0 == ore_c && e.1 == 0) && s.inv > inv0 && s.chats.iter().any(|c| c.1 == 2 && c.0.contains("Шахтёрство"))).await? {
+            bail!(
+                "39) руда {ore:?}: воздух {}, рюкзак {inv0} → {}, опыт {}; DRILL {:?}",
+                s.blocks.iter().any(|e| e.0 == ore_c && e.1 == 0),
+                s.inv,
+                chat_has(&s, "Шахтёрство"),
+                drill_states(&s).iter().rev().take(3).collect::<Vec<_>>()
+            );
+        }
+        println!("39) руда {ore:?} добыта: рюкзак {inv0} → {}, «Шахтёрство»", s.inv);
+
+        // C. рюкзак полон → следующая руда: DRILL 3
+        s.drill = None;
+        b.send(drill_pkt(false)).await?;
+        cmd(&mut b, "/gm 1").await?;
+        pump(&mut b, &mut s, 300, |_| false).await?;
+        let mut stone = Buf::default();
+        stone.i16(1).u8(64).i16(0).u8(0);
+        for i in 9..45i16 {
+            b.send(Buf::packet(0x10).i16(i).bytes(&stone.0).take()).await?;
+        }
+        pump(&mut b, &mut s, 400, |_| false).await?;
+        cmd(&mut b, "/gm 0").await?;
+        s.chats.clear();
+        cmd(&mut b, "/rock near").await?;
+        if !pump(&mut b, &mut s, 10000, |s| chat_has(s, "Астероид:")).await? {
+            bail!("39) /rock near (2): нет ответа");
+        }
+        let near2 = s.chats.iter().find(|c| c.0.contains("Астероид:")).unwrap().0.clone();
+        let ore2 = nums(&near2, "руда ").context("39) вторая руда")?;
+        q = aim(&mut b, &mut s, p0, q, ore2).await?;
+        s.ship.clear();
+        s.drill = Some(drill_pkt(true));
+        s.drill_at = None;
+        if !pump(&mut b, &mut s, 30000, |s| drill_states(s).iter().any(|d| d.0 == 3)).await? {
+            bail!("39) рюкзак полон: нет DRILL 3; {:?}", drill_states(&s).iter().rev().take(3).collect::<Vec<_>>());
+        }
+        let full = drill_states(&s).into_iter().find(|d| d.0 == 3).unwrap();
+        println!("39) рюкзак полон: DRILL 3 «{}» у руды {:?}", full.3, full.1);
+
+        // D. варп: зарядка гасит бур (DRILL 5), затем отмена
+        s.ship.clear();
+        b.send(Buf::packet(0x17).string("MC189|ShipC").u8(4).take()).await?;
+        if !pump(&mut b, &mut s, 5000, |s| has(s, 8) && drill_states(s).iter().any(|d| d.0 == 5)).await? {
+            bail!("39) WARP: WARP_CHARGE {} / DRILL 5 {:?}", has(&s, 8), drill_states(&s));
+        }
+        let five = drill_states(&s).into_iter().find(|d| d.0 == 5).unwrap();
+        b.send(Buf::packet(0x17).string("MC189|ShipC").u8(4).take()).await?;
+        if !pump(&mut b, &mut s, 3000, |s| has(s, 9)).await? {
+            bail!("39) варп не отменён");
+        }
+        pump(&mut b, &mut s, 500, |_| false).await?;
+        println!("39) варп: WARP_CHARGE и DRILL 5 «{}», варп отменён", five.3);
+
+        // E. блок породы, поставленный руками перед носом: «Тут строили»
+        cmd(&mut b, "/gm 1").await?;
+        pump(&mut b, &mut s, 300, |_| false).await?;
+        let f = q_rot(q, [0.0, 0.0, 1.0]);
+        let at = [p0[0] + f[0] * (HALF_Z + 2.0), p0[1] + f[1] * (HALF_Z + 2.0), p0[2] + f[2] * (HALF_Z + 2.0)];
+        let pb = (at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
+        s.blocks.clear();
+        s.ship.clear();
+        b.send(Buf::packet(0x08).position(pb.0, pb.1 - 1 - wy, pb.2).u8(1).i16(200).u8(1).i16(0).u8(0).u8(8).u8(16).u8(8).take()).await?;
+        if !pump(&mut b, &mut s, 3000, |s| s.blocks.iter().any(|e| e.0 == cl(pb) && e.1 >> 4 == 200)).await? {
+            bail!("39) блок породы перед носом не встал ({pb:?})");
+        }
+        placed.set(Some(pb));
+        if !pump(&mut b, &mut s, 5000, |s| drill_states(s).iter().any(|d| d.0 == 4 && d.3.contains("Тут строили"))).await? {
+            bail!("39) блок руками: нет DRILL 4 «Тут строили»; {:?}", drill_states(&s).iter().rev().take(3).collect::<Vec<_>>());
+        }
+        if !s.blocks.iter().any(|e| e.0 == cl(pb) && e.1 >> 4 == 200) {
+            bail!("39) бур срезал блок, поставленный руками");
+        }
+        println!("39) блок породы руками перед носом {pb:?}: DRILL 4 «Тут строили», блок цел");
+        Ok(())
+    }
+    .await;
+    // уборка: бур выкл, выйти, поставленный блок, инвентарь, корабль, на Землю
+    s.drill = None;
+    s.pose = None;
+    let _ = b.send(drill_pkt(false)).await;
+    let _ = b.send(Buf::packet(0x17).string("MC189|ShipC").u8(3).take()).await;
+    pump(&mut b, &mut s, 600, |_| false).await?;
+    if let Some(pb) = placed.get() {
+        cmd(&mut b, "/gm 1").await?;
+        pump(&mut b, &mut s, 300, |_| false).await?;
+        b.send(Buf::packet(0x07).i8(0).position(pb.0, pb.1 - wy, pb.2).i8(1).take()).await?;
+        pump(&mut b, &mut s, 500, |_| false).await?;
+    }
+    clear_inv(&mut b, &mut s).await?;
+    if let Some(id) = ship_id.get() {
+        cmd(&mut b, &format!("/ship remove {id}")).await?;
+        pump(&mut b, &mut s, 400, |_| false).await?;
+    }
+    cmd(&mut b, "/earth").await?;
+    pump(&mut b, &mut s, 500, |_| false).await?;
+    println!("39) уборка сделана (срезанные буром блоки астероида не возвращаются)");
+    res
 }
