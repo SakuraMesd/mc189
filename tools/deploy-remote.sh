@@ -2,11 +2,19 @@
 # Выкладка на RU (запускает tools/deploy.sh по ssh): сборка коммита из git → сервер MC189 в панели Pterodactyl.
 #   deploy-remote.sh <коммит> all      — ядро + модули, перезапуск сервера
 #   deploy-remote.sh <коммит> modules  — только модули, без перезапуска (module reload в консоли)
+#   третий аргумент — цель: space (по умолчанию, космос, id 13) или sao («SAO: Bullet Ascension», docs/SAO-MODE.md §9)
 # Мир не трогается. Две выкладки сразу (ПК и Mac) не мешают друг другу — общая блокировка.
 set -euo pipefail
-REV=${1:?коммит}; MODE=${2:-all}
-UUID=f1d52094-1b8b-4da0-8d1d-121ee3572eac           # сервер MC189 в панели (id 13)
+REV=${1:?коммит}; MODE=${2:-all}; TARGET=${3:-space}
+# цели: экземпляр в панели и его порт (бинарник и сборка — общие)
+case "$TARGET" in
+  space) UUID=f1d52094-1b8b-4da0-8d1d-121ee3572eac; PORT=25590 ;;   # сервер MC189 в панели (id 13), космос
+  sao)   UUID=""; PORT="" ;;                                         # «SAO: Bullet Ascension»: вписать uuid и порт, когда сервер создан в панели
+  *) echo "!! неизвестная цель $TARGET (можно: space, sao)"; exit 1 ;;
+esac
+[ -n "$UUID" ] && [ -n "$PORT" ] || { echo "!! у цели $TARGET не задан uuid/порт сервера в tools/deploy-remote.sh"; exit 1; }
 VOL=/var/lib/pterodactyl/volumes/$UUID
+[ -d "$VOL" ] || { echo "!! нет тома $VOL (цель $TARGET)"; exit 1; }
 SRC=/opt/mc189/build                                  # рабочая копия для сборки
 REPO=/srv/git/mc189.git
 exec 9>/tmp/mc189-deploy.lock
@@ -24,6 +32,8 @@ ARGS=""; for m in $MODS; do ARGS="$ARGS -p $m"; done
 OWN=$(stat -c '%u:%g' /var/lib/pterodactyl/volumes 2>/dev/null)
 OWN=$(stat -c '%u:%g' "$VOL/mc189-server" 2>/dev/null || echo "$OWN")
 mkdir -p "$VOL/module"
+# владелец файлов тома (пользователь контейнера): как у бинарника сервера, на новом томе — как у самого тома
+REF="$VOL/mc189-server"; [ -e "$REF" ] || REF="$VOL"
 # какие модули изменились: перезагружать будем только их (перезагрузка сбрасывает состояние модуля в памяти)
 CHANGED=""; NEW=""
 for m in $MODS; do
@@ -31,7 +41,7 @@ for m in $MODS; do
   elif ! cmp -s "target/release/lib$m.so" "$VOL/module/lib$m.so"; then CHANGED="$CHANGED lib$m.so"; fi
   install -m 644 "target/release/lib$m.so" "$VOL/module/lib$m.so"
 done
-chown -R --reference=/var/lib/pterodactyl/volumes/1d6c2bf7-91c7-4d22-91a3-85f411f1a4b7/server.jar "$VOL/module"
+chown -R --reference="$REF" "$VOL/module"
 
 TOKEN=$(awk '/^token:/{print $2}' /etc/pterodactyl/config.yml)
 api() { curl -sk -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -45,11 +55,11 @@ if [ "$MODE" = modules ]; then
 fi
 cp "target/release/mc189-server" "$VOL/mc189-server.new"
 chmod 755 "$VOL/mc189-server.new"
-chown --reference=/var/lib/pterodactyl/volumes/1d6c2bf7-91c7-4d22-91a3-85f411f1a4b7/server.jar "$VOL/mc189-server.new"
+chown --reference="$REF" "$VOL/mc189-server.new"
 mv -f "$VOL/mc189-server.new" "$VOL/mc189-server"     # на месте: работающий процесс держит старый файл
 echo "== перезапуск: $(api power '{"action":"restart"}')"
 for i in $(seq 1 30); do
   sleep 1
-  if ss -ltn | grep -q ':25590 '; then echo "== сервер слушает 25590 ($i с)"; exit 0; fi
+  if ss -ltn | grep -q ":$PORT "; then echo "== сервер $TARGET слушает $PORT ($i с)"; exit 0; fi
 done
 echo "!! сервер не поднялся за 30 с — смотри консоль в панели"; exit 1

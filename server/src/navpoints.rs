@@ -55,8 +55,16 @@ fn planet_point(rank: usize, b: &crate::space::Body) -> NavPoint {
 }
 
 /// Точки по умолчанию: солнце, планеты (по рангу), станция-хаб (если хаб в космосе).
+/// В режиме sao — пусто: космоса нет, точки ставят операторы (/point; docs/SAO-MODE.md §4).
 pub fn defaults(hub: (usize, f64, f64, f64)) -> Vec<NavPoint> {
+    defaults_in(crate::mode::get(), hub)
+}
+
+pub fn defaults_in(mode: crate::mode::Mode, hub: (usize, f64, f64, f64)) -> Vec<NavPoint> {
     let mut v = Vec::new();
+    if mode == crate::mode::Mode::Sao {
+        return v;
+    }
     for b in crate::space::bodies().iter().filter(|b| b.kind == 0) {
         v.push(NavPoint {
             id: "sun".into(), title: "Солнце".into(), world: SPACE, pos: [b.x as f64, b.y as f64, b.z as f64], radius: b.r as f64, rgb: b.rgb_a, kind: 0,
@@ -209,8 +217,10 @@ impl NavPoints {
         match parsed {
             Ok(mut list) => {
                 println!("точки навигации: {} ({})", list.len(), path.display());
-                let migrated = migrate_planets_v2(&mut list);
-                let migrated = migrate_planets_v3(&mut list) || migrated;
+                // переносы планет — только космосу (в sao планет нет, чужие точки не трогаем)
+                let space = !crate::mode::sao();
+                let migrated = space && migrate_planets_v2(&mut list);
+                let migrated = (space && migrate_planets_v3(&mut list)) || migrated;
                 let p = NavPoints { path: Some(path), list };
                 if migrated {
                     p.save();
@@ -351,5 +361,11 @@ mod tests {
         assert!(!valid_id(&"a".repeat(33)));
         assert_eq!(parse_rgb("#FF8000"), Some(0xFF8000));
         assert_eq!(parse_rgb("12345"), None);
+    }
+
+    #[test]
+    fn sao_defaults_empty() {
+        assert!(defaults_in(crate::mode::Mode::Sao, (0, 0.5, 4.0, 0.5)).is_empty());
+        assert!(!defaults_in(crate::mode::Mode::Space, (SPACE, 0.5, 65.0, 0.5)).is_empty());
     }
 }

@@ -19,6 +19,7 @@ mod repair;
 mod inventory;
 mod items;
 mod mining;
+mod mode;
 mod edit;
 mod modules;
 mod navpoints;
@@ -221,10 +222,28 @@ fn client_world(wid: usize) -> i32 {
     }
 }
 
-/// Небо космоса (время стоит) — в космосе и в мире построек.
+/// Небо космоса (время стоит) — в космосе и в мире построек. В режиме sao — никогда (обычные день и ночь).
 fn space_sky(wid: usize) -> bool {
-    wid == SPACE || wid == BUILD
+    !mode::sao() && (wid == SPACE || wid == BUILD)
 }
+
+/// Тело MC189|World: в space — ровно `i32 мир` (4 байта, как раньше); в sao — ещё `i32 флаги`
+/// (бит 0 — «настоящий свет неба», клиент считает тени сам; docs/SAO-MODE.md §5).
+fn world_msg(wid: usize) -> Vec<u8> {
+    let mut b = Buf::packet(0x3F);
+    b.string("MC189|World").i32(client_world(wid));
+    if mode::sao() {
+        b.i32(1);
+    }
+    b.take()
+}
+
+/// Команды космоса, выключенные в режиме sao (docs/SAO-MODE.md §4).
+fn sao_off_command(c: &str) -> bool {
+    matches!(c, "ship" | "nav" | "hangar" | "ruin" | "ruins" | "tower" | "towers" | "rock" | "planet" | "space" | "earth" | "build" | "bench")
+}
+
+const SAO_OFF_MSG: &str = "§cНедоступно в этом режиме";
 
 /// Высота окна у клиента высокого мира (128 секций).
 const TALL_H: i32 = 2048;
@@ -310,6 +329,11 @@ fn profile_of(p: &Player) -> accounts::Profile {
 
 /// Станция-хаб: точка появления новичков, после смерти и при падении из мира.
 fn hub() -> (usize, f64, f64, f64, f32) {
+    if mode::sao() {
+        // sao: единственный мир — плоский мир 0; хаб в другом мире (чужой spawn.json) — точка появления по умолчанию
+        let h = accounts::hub((EARTH, SPAWN.0, SPAWN.1, SPAWN.2));
+        return if h.0 == EARTH { h } else { (EARTH, SPAWN.0, SPAWN.1, SPAWN.2, 0.0) };
+    }
     let h = accounts::hub((SPACE, SPACE_SPAWN.0, SPACE_SPAWN.1, SPACE_SPAWN.2));
     // хаб в мире построек (старый spawn.json, правка руками) — не пускать туда всех: станция по умолчанию
     if h.0 == BUILD { (SPACE, SPACE_SPAWN.0, SPACE_SPAWN.1, SPACE_SPAWN.2, 0.0) } else { h }
@@ -317,6 +341,9 @@ fn hub() -> (usize, f64, f64, f64, f32) {
 
 /// Название мира для сообщений.
 pub fn world_name(wid: usize) -> &'static str {
+    if mode::sao() && wid == EARTH {
+        return "мир";
+    }
     match wid {
         SPACE => "космос",
         BUILD => "мир построек",
@@ -580,6 +607,15 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     // панель (Pterodactyl) даёт порт в SERVER_PORT
+    // режим сервера (docs/SAO-MODE.md §1): опечатка в MC189_MODE — выход до открытия порта, а не космос молча
+    match mode::init() {
+        Ok(m) => println!("режим: {}", if m == mode::Mode::Sao { format!("sao ({})", mode::SAO_TITLE) } else { "space".into() }),
+        Err(e) => {
+            eprintln!("не запускаюсь: {e}");
+            std::process::exit(1);
+        }
+    }
+    let sao = mode::sao();
     let addr = std::env::var("MC189_ADDR").unwrap_or_else(|_| format!("0.0.0.0:{}", std::env::var("SERVER_PORT").unwrap_or_else(|_| "25565".into())));
     let started = std::time::Instant::now();
     // свои предметы (docs/ITEMS-V1.md): реестр, размер стопки для инвентаря
@@ -594,18 +630,22 @@ async fn main() -> Result<()> {
     let dir = std::env::var("MC189_WORLD").unwrap_or_else(|_| "world".into());
     // замок папки космоса на всё время работы: перенос --planets-v3-migrate --apply при работающем сервере откажется,
     // а второй сервер на тот же мир (или сервер посреди переноса) не стартует
-    let _world_lock = match planets_migrate::lock_world(&world_dirs(&dir)[SPACE]) {
+    // в sao космоса на диске нет — замок на папке плоского мира
+    let _world_lock = match planets_migrate::lock_world(&world_dirs(&dir)[if sao { EARTH } else { SPACE }]) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("не запускаюсь: {e}");
             std::process::exit(1);
         }
     };
-    planets_migrate::startup_warning(&world_dirs(&dir)[SPACE]);
-    planet_transit::warm_maps(); // карты планет для клиентов v3 (MAP) — в фоне
-    let motd = std::env::var("MC189_MOTD").unwrap_or_else(|_| "§bСервер 1.8.9 на Rust".into());
+    if !sao {
+        planets_migrate::startup_warning(&world_dirs(&dir)[SPACE]);
+        planet_transit::warm_maps(); // карты планет для клиентов v3 (MAP) — в фоне
+    }
+    let motd = std::env::var("MC189_MOTD").unwrap_or_else(|_| if sao { "§b§lSAO: §fBullet Ascension".into() } else { "§bСервер 1.8.9 на Rust".into() });
     let sh = Arc::new(Shared {
-        worlds: world_dirs(&dir).into_iter().zip(WORLD_KINDS).map(|(d, k)| Mutex::new(World::new(d, k))).collect(),
+        // в sao вектор той же длины (индексы wid не ломаются): мир 0 плоский, остальные выключены (без папок)
+        worlds: world_dirs(&dir).into_iter().enumerate().map(|(i, d)| Mutex::new(World::new(d, world_kind(i)))).collect(),
         players: Mutex::new(HashMap::new()),
         next_eid: AtomicI32::new(1),
         ticks: AtomicI64::new(6000),
@@ -620,15 +660,22 @@ async fn main() -> Result<()> {
         towers: Mutex::new(towers::Towers::default()),
     });
     // башни ИИ: места из towers.json (новые — сверкой с миром), генератор узнаёт их до первого куба мира планеты
-    if let Err(e) = towers::init(&sh, &world_dirs(&dir)) {
-        eprintln!("не запускаюсь: {e}");
-        std::process::exit(1);
+    // в sao башен, руин и кораблей нет (docs/SAO-MODE.md §4)
+    if !sao {
+        if let Err(e) = towers::init(&sh, &world_dirs(&dir)) {
+            eprintln!("не запускаюсь: {e}");
+            std::process::exit(1);
+        }
+        towers::spawn_ticker(sh.clone());
     }
-    towers::spawn_ticker(sh.clone());
     furnace::spawn_ticker(sh.clone());
-    ruins::preload();
+    if !sao {
+        ruins::preload();
+    }
     chest::spawn_ticker(sh.clone());
-    ships::spawn_ticker(sh.clone());
+    if !sao {
+        ships::spawn_ticker(sh.clone());
+    }
     ui::spawn_ticker(sh.clone()); // окна интерфейса: обновление открытого ангара раз в секунду
     skills::spawn_ticker(sh.clone()); // навыки: строки опыта, посещение точек навигации
     let _ = navpoints::points(); // navpoints.json: прочитать или создать из меток v2
@@ -655,7 +702,9 @@ async fn main() -> Result<()> {
                 sh.expire_drops();
                 if n % 30 == 0 {
                     // башни раньше миров (docs/TOWERS-DRILL-5G.md §4)
-                    towers::save(&sh, false);
+                    if !mode::sao() {
+                        towers::save(&sh, false);
+                    }
                     // сундуки раньше профилей: при сбое между ними предмет скорее пропадёт, чем размножится
                     chest::save_shared(&sh.chests, false);
                     sh.save_profiles();
@@ -717,11 +766,17 @@ async fn main() -> Result<()> {
 
 /// Сохранить миры, выключить модули, выйти.
 fn stop(sh: &Shared) -> ! {
-    towers::save(sh, true);
+    let sao = mode::sao();
+    if !sao {
+        towers::save(sh, true);
+    }
     chest::save_shared(&sh.chests, true);
     sh.save_profiles();
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
-    sh.ships.lock().unwrap().save_all();
+    // sao: кораблей нет, а save_all создал бы папки всех миров
+    if !sao {
+        sh.ships.lock().unwrap().save_all();
+    }
     skills::Placed::save_shared(&sh.placed);
     furnace::save_shared(&sh.furn, true);
     println!("остановка: сохранено чанков {c}");
@@ -1321,6 +1376,14 @@ impl Conn {
         // где появиться: сохранённое место или станция-хаб (новичок)
         let test = is_test_bot(&name);
         let mut prof = if test { None } else { accounts::load_profile(&name).filter(|p| p.wid < self.sh.worlds.len()) };
+        // sao: единственный мир — 0; профиль из другого мира (скопированный accounts/players) — на точку появления
+        if mode::sao() {
+            if let Some(p) = prof.as_mut().filter(|p| p.wid != EARTH) {
+                let (w, x, y, z, yaw) = hub();
+                (p.wid, p.x, p.y, p.z, p.yaw, p.pitch) = (w, x, y, z, yaw, 0.0);
+                p.back = None;
+            }
+        }
         // «куда вернуться» вне мира построек — устаревшее (падение сервера посреди перехода): не держать
         if let Some(p) = prof.as_mut().filter(|p| p.wid != BUILD) {
             p.back = None;
@@ -1352,7 +1415,7 @@ impl Conn {
         // старой планеты (s ≤ A + 13: внутри модели, на горе, дереве, руине; мир не перенесли --planets-v3-migrate или
         // перенесли с --zone body), появляется на станции-хабе, а не падает в пустоте
         let mut hubbed = false;
-        if wid == SPACE && planet_transit::in_old_planet([sx, sy, sz]) {
+        if !mode::sao() && wid == SPACE && planet_transit::in_old_planet([sx, sy, sz]) {
             println!("{name}: сохранённая позиция ({sx:.0} {sy:.0} {sz:.0}) на месте блочной планеты — на станцию-хаб");
             (wid, sx, sy, sz, yaw0) = hub();
             hubbed = true;
@@ -1520,8 +1583,17 @@ impl Conn {
         self.sh.skill_effects(self.eid); // максимум здоровья (до 0x06) и спешка
         self.send_health();
         self.send_drops();
-        self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
-        self.msg("§7Команды: /help");
+        if mode::sao() {
+            // название режима для игроков (docs/SAO-MODE.md §7)
+            self.send(Buf::packet(0x45).varint(2).i32(10).i32(60).i32(20).take());
+            self.send(Buf::packet(0x45).varint(1).string(&chat_json("§fРПГ с огнестрельным оружием")).take());
+            self.send(Buf::packet(0x45).varint(0).string(&chat_json(&format!("§b§l{}", mode::SAO_TITLE))).take());
+            self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
+            self.msg(&format!("§bДобро пожаловать в {}. §7Команды: /help", mode::SAO_TITLE));
+        } else {
+            self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
+            self.msg("§7Команды: /help");
+        }
         modules::join(self.eid);
         // свои предметы (5000+, docs/ITEMS-V1.md): старый лаунчер их не знает — игра у него упала бы на таком слоте.
         // Новый клиент присылает MC189|ItemsHave сразу после входа; кто не прислал за 20 с — просим обновить лаунчер.
@@ -1536,12 +1608,14 @@ impl Conn {
                 }
             });
         }
-        self.ship_sync(None);
-        // корабли v2: стартовый корабль (не тест-ботам) и метки навигации
-        if !test && self.sh.ship_starter(&name, self.wid).is_some() {
-            self.msg("§aТебе выдан стартовый корабль. /ship call — вызвать");
+        if !mode::sao() {
+            self.ship_sync(None);
+            // корабли v2: стартовый корабль (не тест-ботам) и метки навигации
+            if !test && self.sh.ship_starter(&name, self.wid).is_some() {
+                self.msg("§aТебе выдан стартовый корабль. /ship call — вызвать");
+            }
+            self.send_marks();
         }
-        self.send_marks();
         self.wrap_at = Some((sx, sz)); // образы выше посчитаны от места входа
         // что клиент успел прислать, пока шла проверка пароля (MC189|Hi, скин, настройки)
         for body in early {
@@ -1574,7 +1648,9 @@ impl Conn {
             let id = r.varint()?;
             self.on_packet(id, &mut r)?;
             self.module_inbox();
-            self.ship_tick();
+            if !mode::sao() {
+                self.ship_tick();
+            }
         }
     }
 
@@ -2027,7 +2103,7 @@ impl Conn {
             }
         };
         let (x, y, z) = self.cur_pos();
-        self.send(Buf::packet(0x3F).string("MC189|World").i32(client_world(self.wid)).take());
+        self.send(world_msg(self.wid));
         self.send_env(self.wid);
         println!("клиент высокого мира: eid {}, дальность {}, по вертикали {}", self.eid, self.vd, self.vvd());
         self.teleport_world_ex(x, y, z, yaw, pitch, true);
@@ -2075,12 +2151,15 @@ impl Conn {
 
     /// Переход в другой мир: у всех исчезнуть, столбцы выгрузить, появиться в точке нового мира.
     fn switch_world(&mut self, nw: usize) {
+        if mode::sao() && nw != EARTH {
+            return self.msg(SAO_OFF_MSG);
+        }
         if nw == self.wid {
             return self.msg("§7Ты уже здесь");
         }
         let h = hub();
         let (x, y, z) = if nw == h.0 { (h.1, h.2, h.3) } else if nw == SPACE { SPACE_SPAWN } else if nw == BUILD { BUILD_SPAWN } else { SPAWN };
-        if self.go_world(nw, (x, y, z, if nw == h.0 { h.4 } else { 0.0 }, 0.0)) && nw == EARTH {
+        if self.go_world(nw, (x, y, z, if nw == h.0 { h.4 } else { 0.0 }, 0.0)) && nw == EARTH && !mode::sao() {
             self.msg("§aЗемля (только для проверок). В космос — /space");
         }
     }
@@ -2088,6 +2167,10 @@ impl Conn {
     /// Переход в другой мир сразу в точку at (x, y, z, yaw, pitch) — /tp к игроку или точке, /ship tp, возврат из
     /// мира построек: столбцы грузятся один раз и только у цели (не у точки появления мира). false — нельзя.
     fn go_world(&mut self, nw: usize, at: (f64, f64, f64, f32, f32)) -> bool {
+        if mode::sao() && nw != EARTH {
+            self.msg(SAO_OFF_MSG);
+            return false;
+        }
         if nw == BUILD && !self.can("build") {
             self.msg("§cВ мир построек — только с правом build");
             return false;
@@ -2162,7 +2245,7 @@ impl Conn {
             None => None,
         };
         if self.tall {
-            self.send(Buf::packet(0x3F).string("MC189|World").i32(client_world(nw)).take());
+            self.send(world_msg(nw));
             if space_sky(nw) {
                 self.send(bodies_msg());
             }
@@ -2195,8 +2278,10 @@ impl Conn {
                 }
             }
         }
-        self.ship_sync(Some(old_wid));
-        self.send_marks();
+        if !mode::sao() {
+            self.ship_sync(Some(old_wid));
+            self.send_marks();
+        }
         self.send_drops();
         if let Some(gm) = gm {
             self.send_build_state(gm, nw == BUILD);
@@ -2525,6 +2610,10 @@ impl Conn {
             }
             return;
         }
+        // sao: команды космоса выключены (docs/SAO-MODE.md §4) — до проверки прав
+        if mode::sao() && sao_off_command(first) {
+            return self.msg(SAO_OFF_MSG);
+        }
         let need = match first {
             "space" => Some("world"),
             "earth" => Some("earth"),
@@ -2583,9 +2672,15 @@ impl Conn {
                 }
             }
             "help" => {
-                let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"];
+                let sao = mode::sao();
+                let mut cmds = if sao { vec!["/spawn", "/list", "/skills [top <навык>]", "/item list|info"] } else { vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"] };
                 for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp|reset"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
+                    // sao: без команд космоса (/space, /earth, /build, /bench, корабли, руины, башни, планеты)
+                    let c = if sao && p == "tp" { "/tp <ник>, /y <высота>" } else if sao && p == "ship" { continue } else { c };
+                    if sao && matches!(p, "world" | "earth" | "build" | "ship.admin" | "ruins.admin" | "towers.admin" | "planet.admin") {
+                        continue;
+                    }
                     if self.can(p) {
                         cmds.push(c);
                     }
@@ -2653,7 +2748,8 @@ impl Conn {
                     return self.teleport_world(x, y, z, 0.0, 0.0);
                 }
                 // /tp <точка навигации> — к ней; к планете — на поверхность верхней грани (место посадки)
-                let np = navpoints::points().lock().unwrap().get(target).cloned();
+                // sao: только точки мира 0 (в чужом navpoints.json могли остаться космические)
+                let np = navpoints::points().lock().unwrap().get(target).cloned().filter(|p| !mode::sao() || p.world == EARTH);
                 if let Some(p) = np.filter(|_| !self.sh.players.lock().unwrap().values().any(|p| p.name.eq_ignore_ascii_case(target))) {
                     // планета: блочной поверхности в космосе больше нет — на поверхность её мира (место посадки)
                     let rank = (p.kind == 1 && p.world == SPACE)
@@ -2993,9 +3089,19 @@ impl Conn {
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
                     "MC189|HoReset" => {}, // внутреннее событие ядра, не запрос клиента
+                    // sao: кораблей и планет нет — молча игнорируем
+                    "MC189|ShipC" | "MC189|PlanetC" if mode::sao() => {}
                     "MC189|ShipC" => self.on_ship_packet(r.rest())?,
                     "MC189|PlanetC" => self.on_planet_packet(r.rest()),
-                    "MC189|UiC" => self.on_ui_packet(r.rest())?,
+                    // sao: окно ангара (клавиша H) — отказ; навыки (K) и прочие окна — как есть
+                    "MC189|UiC" => {
+                        let d = r.rest();
+                        if mode::sao() && ui_hangar(d) {
+                            self.msg(SAO_OFF_MSG);
+                        } else {
+                            self.on_ui_packet(d)?;
+                        }
+                    }
                     "MC189|ItemsHave" => self.on_items_have(r.rest()),
                     "MC189|OffHand" => {
                         // 0 — запрос состояния, 1 — обмен с активной ячейкой.
@@ -3047,6 +3153,12 @@ impl Conn {
         }
         Ok(())
     }
+}
+
+/// MC189|UiC про окно ангара: открыть (1), выбор (2) или кнопка (3) в окне "hangar".
+fn ui_hangar(d: &[u8]) -> bool {
+    let mut r = Reader::new(d);
+    matches!(r.u8(), Ok(1..=3)) && r.string(32).is_ok_and(|w| w == "hangar")
 }
 
 /// Проверка MC189|Skin: поля на месте, картинки — PNG.

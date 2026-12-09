@@ -83,8 +83,9 @@ pub const BENCH_CZ: std::ops::Range<i32> = -24..24; // блоки -384..384
 /// Точка замера: над холмами, взгляд на восток вдоль зоны, чуть вниз.
 pub const BENCH_POS: (f64, f64, f64, f32, f32) = (9620.5, 100.0, 0.5, -90.0, 18.0);
 
+/// Зона замеров есть только в мире Земли режима space (в sao мир 0 плоский, зоны нет — docs/SAO-MODE.md §2).
 pub fn in_bench(x: i32, z: i32) -> bool {
-    BENCH_CX.contains(&(x >> 4)) && BENCH_CZ.contains(&(z >> 4))
+    !crate::mode::sao() && BENCH_CX.contains(&(x >> 4)) && BENCH_CZ.contains(&(z >> 4))
 }
 
 fn hash(x: i32, z: i32, seed: u32) -> u32 {
@@ -244,6 +245,19 @@ fn earth_cube(cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube
                 c[(ly as usize) << 8..((ly as usize) + 1) << 8].fill(b);
             }
         }
+    }
+    Some(c)
+}
+
+/// Генератор плоского мира режима sao (docs/SAO-MODE.md §2): классический суперплоский — y = 0 бедрок, 1..2 земля,
+/// 3 трава, выше и ниже y = 0 — воздух. None — куб пустой.
+fn flat_cube(cy: i32) -> Option<Cube> {
+    if cy != 0 {
+        return None;
+    }
+    let mut c = vec![AIR; 4096];
+    for (ly, b) in [(0usize, BEDROCK), (1, DIRT), (2, DIRT), (3, GRASS)] {
+        c[ly << 8..(ly + 1) << 8].fill(b);
     }
     Some(c)
 }
@@ -433,6 +447,8 @@ impl GenSrc {
             WorldKind::Space => crate::space::gen(cx, cy, cz, &space_platform),
             WorldKind::Earth => earth_cube(cx, cy, cz, col),
             WorldKind::Planet(r) => crate::planet_world::get(r as usize).gen(cx, cy, cz),
+            WorldKind::Flat => flat_cube(cy),
+            WorldKind::Off => None,
         }
     }
 
@@ -451,6 +467,10 @@ pub enum WorldKind {
     Build,
     /// мир планеты по рангу (planet_world.rs): плоский, замкнутый по X и Z
     Planet(u8),
+    /// обычный плоский мир режима sao (flat_cube; docs/SAO-MODE.md §2)
+    Flat,
+    /// выключенный мир (режим sao, wid ≠ 0): воздух, без папки на диске, править нельзя
+    Off,
 }
 
 /// Папки миров по номерам (wid): Земля, космос, мир построек, девять миров планет (world_planet0…8).
@@ -477,6 +497,19 @@ pub const WORLD_KINDS: [WorldKind; 12] = [
     WorldKind::Planet(8),
 ];
 
+/// Вид мира wid с учётом режима сервера: в sao мир 0 — плоский, остальные выключены; в space — WORLD_KINDS.
+pub fn world_kind(wid: usize) -> WorldKind {
+    world_kind_in(crate::mode::get(), wid)
+}
+
+pub fn world_kind_in(mode: crate::mode::Mode, wid: usize) -> WorldKind {
+    match mode {
+        crate::mode::Mode::Space => WORLD_KINDS[wid],
+        crate::mode::Mode::Sao if wid == 0 => WorldKind::Flat,
+        crate::mode::Mode::Sao => WorldKind::Off,
+    }
+}
+
 impl World {
     /// Куб менялся игроками (не как у генератора).
     pub fn is_modified(&self, cx: i32, cy: i32, cz: i32) -> bool {
@@ -500,12 +533,16 @@ impl World {
     pub fn protected(&self, x: i32, y: i32, z: i32) -> bool {
         match self.kind {
             WorldKind::Space => crate::space::is_wall(x, y, z),
-            WorldKind::Planet(_) => y <= 0,
+            WorldKind::Planet(_) | WorldKind::Flat => y <= 0,
+            WorldKind::Off => true,
             _ => false,
         }
     }
 
     pub fn new(dir: PathBuf, kind: WorldKind) -> Self {
+        if kind == WorldKind::Off {
+            return Self::off(dir);
+        }
         std::fs::create_dir_all(&dir).ok();
         let wrap = match kind {
             WorldKind::Planet(r) => Some(crate::planet_world::get(r as usize).w),
@@ -517,6 +554,12 @@ impl World {
         w.drill = load_drill(&w.dir.join(DRILL_FILE));
         w.drill_disk = w.drill.clone();
         w
+    }
+
+    /// Выключенный мир (режим sao): без папки, без чтения с диска; генерирует воздух, сохранять нечего.
+    pub fn off(dir: PathBuf) -> Self {
+        let kind = WorldKind::Off;
+        Self { cubes: HashMap::new(), dirty: HashSet::new(), drill: HashSet::new(), drill_dirty: false, drill_disk: HashSet::new(), dir, kind, wrap: None, src: GenSrc::new(kind, None) }
     }
 
     /// Куб генератора этого мира (через кэш готовых кубов).
@@ -586,6 +629,7 @@ impl World {
                 WorldKind::Build => false,
                 WorldKind::Space => crate::space::full(cx, cy, cz), // недра планет
                 WorldKind::Earth => y0 + 15 < 0,                    // камень земли
+                WorldKind::Flat | WorldKind::Off => false,
             },
         }
     }
@@ -702,7 +746,7 @@ impl World {
     }
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: BlockState) -> bool {
-        if !(MIN_Y..=MAX_Y).contains(&y) {
+        if !(MIN_Y..=MAX_Y).contains(&y) || self.kind == WorldKind::Off {
             return false;
         }
         let k = self.ck(x >> 4, y >> 4, z >> 4);
@@ -787,4 +831,78 @@ fn load_drill(path: &std::path::Path) -> HashSet<(i32, i32, i32)> {
             (v(0), v(4), v(8))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod sao_tests {
+    use super::*;
+    use crate::mode::Mode;
+
+    #[test]
+    fn flat_layers() {
+        let c = flat_cube(0).unwrap();
+        let at = |y: usize| c[y << 8 | 5 << 4 | 7];
+        assert_eq!(at(0), BEDROCK);
+        assert_eq!(at(1), DIRT);
+        assert_eq!(at(2), DIRT);
+        assert_eq!(at(3), GRASS);
+        assert!((4..16).all(|y| at(y) == AIR));
+        assert!(c[..256].iter().all(|&b| b == BEDROCK));
+        assert!(flat_cube(-1).is_none());
+        assert!(flat_cube(1).is_none());
+        assert!(flat_cube(-6250).is_none());
+    }
+
+    #[test]
+    fn kinds_by_mode() {
+        assert_eq!(world_kind_in(Mode::Sao, 0), WorldKind::Flat);
+        assert_eq!(world_kind_in(Mode::Space, 0), WorldKind::Earth);
+        assert_eq!(world_kind_in(Mode::Sao, 1), WorldKind::Off);
+        assert_eq!(world_kind_in(Mode::Sao, 11), WorldKind::Off);
+        for i in 0..WORLD_KINDS.len() {
+            assert_eq!(world_kind_in(Mode::Space, i), WORLD_KINDS[i]);
+        }
+        // режим по умолчанию (тесты) — космос
+        assert_eq!(world_kind(0), WorldKind::Earth);
+    }
+
+    #[test]
+    fn earth_unchanged() {
+        // слои Земли (space) прежние: камень ниже 0, земля 0..2, трава 3, бедрок на MIN_Y
+        let c = earth_cube(0, 0, 0, &mut None).unwrap();
+        assert_eq!(c[0], DIRT);
+        assert_eq!(c[3 << 8], GRASS);
+        assert_eq!(c[4 << 8], AIR);
+        assert_eq!(earth_cube(0, -1, 0, &mut None).unwrap()[0], STONE);
+        assert!(earth_cube(0, 1, 0, &mut None).is_none());
+    }
+
+    #[test]
+    fn off_world_no_dir() {
+        let dir = std::env::temp_dir().join(format!("mc189-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut w = World::new(dir.clone(), WorldKind::Off);
+        assert!(!dir.exists());
+        assert!(!w.set(0, 10, 0, STONE));
+        assert_eq!(w.get(0, 10, 0), AIR);
+        assert!(w.protected(0, 10, 0));
+        assert_eq!(w.save(), 0);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn flat_world_rules() {
+        let dir = std::env::temp_dir().join(format!("mc189-flat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let w = World::new(dir.clone(), WorldKind::Flat);
+        assert_eq!(w.get(500, 0, 500), BEDROCK);
+        assert_eq!(w.get(9700, 3, 0), GRASS); // зона замеров не генерируется
+        assert_eq!(w.get(9700, 10, 0), AIR);
+        assert_eq!(w.get(0, -1, 0), AIR);
+        assert!(w.protected(0, 0, 0));
+        assert!(w.protected(0, -5, 0));
+        assert!(!w.protected(0, 1, 0));
+        assert!(!w.is_full(0, -1, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
