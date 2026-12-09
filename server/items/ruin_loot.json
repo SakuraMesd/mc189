@@ -1,0 +1,626 @@
+{
+ "tools": [
+  "laser_drill",
+  "hammer_pick"
+ ],
+ "tables": {
+  "wreck:0": {
+   "rolls": [
+    3,
+    5
+   ],
+   "tool": 0.04,
+   "rarity_rolls": 1,
+   "items": [
+    {
+     "k": "copper_ingot",
+     "w": 10,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "space_iron_ingot",
+     "w": 10,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "brass_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "raw_copper",
+     "w": 8,
+     "min": 3,
+     "max": 10
+    },
+    {
+     "k": "raw_space_iron",
+     "w": 8,
+     "min": 3,
+     "max": 10
+    },
+    {
+     "k": "space_coal",
+     "w": 6,
+     "min": 2,
+     "max": 8
+    },
+    {
+     "k": "tech_scrap",
+     "w": 8,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "circuit_board",
+     "w": 3,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "machine_frame",
+     "w": 2,
+     "min": 1,
+     "max": 1
+    }
+   ]
+  },
+  "wreck:1": {
+   "rolls": [
+    4,
+    6
+   ],
+   "tool": 0.07,
+   "rarity_rolls": 2,
+   "items": [
+    {
+     "k": "titanium_ingot",
+     "w": 8,
+     "min": 1,
+     "max": 5
+    },
+    {
+     "k": "cobalt_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "nickel_ingot",
+     "w": 6,
+     "min": 2,
+     "max": 5
+    },
+    {
+     "k": "silver_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "raw_titanium",
+     "w": 8,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "tech_scrap",
+     "w": 8,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "ai_conduit",
+     "w": 4,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "circuit_board",
+     "w": 5,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "machine_frame",
+     "w": 3,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "laser_emitter",
+     "w": 2,
+     "min": 1,
+     "max": 1
+    }
+   ]
+  },
+  "wreck:2": {
+   "rolls": [
+    5,
+    8
+   ],
+   "tool": 0.11,
+   "rarity_rolls": 3,
+   "items": [
+    {
+     "k": "platinum_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "tungsten_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "rare_earth_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "uranium_ingot",
+     "w": 3,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "nanochip",
+     "w": 6,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "ai_plating",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "ai_conduit",
+     "w": 6,
+     "min": 2,
+     "max": 5
+    },
+    {
+     "k": "circuit_board",
+     "w": 6,
+     "min": 2,
+     "max": 4
+    },
+    {
+     "k": "laser_emitter",
+     "w": 4,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "machine_frame",
+     "w": 4,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "ai_core",
+     "w": 1,
+     "min": 1,
+     "max": 1
+    }
+   ]
+  },
+  "base:0": {
+   "rolls": [
+    3,
+    5
+   ],
+   "tool": 0.03,
+   "rarity_rolls": 1,
+   "items": [
+    {
+     "k": "raw_copper",
+     "w": 10,
+     "min": 4,
+     "max": 12
+    },
+    {
+     "k": "raw_space_iron",
+     "w": 10,
+     "min": 4,
+     "max": 12
+    },
+    {
+     "k": "space_coal",
+     "w": 10,
+     "min": 3,
+     "max": 10
+    },
+    {
+     "k": "flint_chunk",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "biomass",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "healing_herb",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "copper_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "space_iron_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "circuit_board",
+     "w": 2,
+     "min": 1,
+     "max": 2
+    }
+   ]
+  },
+  "base:1": {
+   "rolls": [
+    4,
+    6
+   ],
+   "tool": 0.06,
+   "rarity_rolls": 2,
+   "items": [
+    {
+     "k": "raw_titanium",
+     "w": 8,
+     "min": 3,
+     "max": 9
+    },
+    {
+     "k": "raw_cobalt",
+     "w": 7,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "raw_silver",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "raw_nickel",
+     "w": 6,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "solar_quartz",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "cryo_ice",
+     "w": 4,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "healing_herb",
+     "w": 5,
+     "min": 2,
+     "max": 5
+    },
+    {
+     "k": "titanium_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "brass_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "circuit_board",
+     "w": 4,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "machine_frame",
+     "w": 2,
+     "min": 1,
+     "max": 1
+    }
+   ]
+  },
+  "base:2": {
+   "rolls": [
+    5,
+    7
+   ],
+   "tool": 0.1,
+   "rarity_rolls": 3,
+   "items": [
+    {
+     "k": "raw_platinum",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "raw_tungsten",
+     "w": 7,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "raw_uranium",
+     "w": 5,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "raw_rare_earth",
+     "w": 6,
+     "min": 2,
+     "max": 7
+    },
+    {
+     "k": "plasma_crystal",
+     "w": 4,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "toxic_mushroom",
+     "w": 5,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "platinum_ingot",
+     "w": 4,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "tungsten_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "nanochip",
+     "w": 4,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "laser_emitter",
+     "w": 3,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "machine_frame",
+     "w": 3,
+     "min": 1,
+     "max": 2
+    }
+   ]
+  },
+  "ancient:0": {
+   "rolls": [
+    3,
+    5
+   ],
+   "tool": 0.08,
+   "rarity_rolls": 2,
+   "items": [
+    {
+     "k": "raw_gold",
+     "w": 8,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "gold_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "raw_silver",
+     "w": 7,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "silver_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "solar_quartz",
+     "w": 8,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "raw_brass",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "brass_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "heavy_head",
+     "w": 1,
+     "min": 1,
+     "max": 1
+    }
+   ]
+  },
+  "ancient:1": {
+   "rolls": [
+    4,
+    6
+   ],
+   "tool": 0.12,
+   "rarity_rolls": 3,
+   "items": [
+    {
+     "k": "gold_ingot",
+     "w": 8,
+     "min": 2,
+     "max": 5
+    },
+    {
+     "k": "silver_ingot",
+     "w": 7,
+     "min": 2,
+     "max": 5
+    },
+    {
+     "k": "platinum_ingot",
+     "w": 3,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "raw_platinum",
+     "w": 5,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "solar_quartz",
+     "w": 8,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "cryo_ice",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "plasma_crystal",
+     "w": 4,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "raw_cobalt",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "heavy_head",
+     "w": 2,
+     "min": 1,
+     "max": 1
+    }
+   ]
+  },
+  "ancient:2": {
+   "rolls": [
+    5,
+    8
+   ],
+   "tool": 0.18,
+   "rarity_rolls": 4,
+   "items": [
+    {
+     "k": "platinum_ingot",
+     "w": 8,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "gold_ingot",
+     "w": 8,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "plasma_crystal",
+     "w": 8,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "uranium_ingot",
+     "w": 4,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "rare_earth_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "solar_quartz",
+     "w": 7,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "cryo_ice",
+     "w": 5,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "nanochip",
+     "w": 3,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "ai_core",
+     "w": 2,
+     "min": 1,
+     "max": 1
+    },
+    {
+     "k": "heavy_head",
+     "w": 3,
+     "min": 1,
+     "max": 2
+    }
+   ]
+  }
+ }
+}

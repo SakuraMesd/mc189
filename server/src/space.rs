@@ -200,6 +200,17 @@ fn unit(h: u64) -> f64 {
     (h >> 11) as f64 / (1u64 << 53) as f64
 }
 
+/// Хэш и «число 0..1» для руин (space_ruins.rs).
+pub fn h3_of(x: i64, y: i64, z: i64, seed: u64) -> u64 {
+    h3(x, y, z, seed)
+}
+pub fn unit_of(h: u64) -> f64 {
+    unit(h)
+}
+pub fn fluid_level_of(t: PType, a: f64) -> Option<(f64, BlockState)> {
+    fluid_level(t, a)
+}
+
 // ---------- шум ----------
 
 fn vnoise(x: f64, y: f64, z: f64, seed: u64) -> f64 {
@@ -908,6 +919,8 @@ fn planet_cube(b: &Body, x0: i32, y0: i32, z0: i32) -> Option<PCube> {
         veins(b, t, x0, y0, z0, &mut c);
         decorate(b, t, x0, y0, z0, &mut c, &dry, &hg);
     }
+    // руины (только если рядом якорь ячейки сетки — иначе один хэш на ячейку)
+    crate::space_ruins::stamp(b, x0, y0, z0, &mut c);
     Some(PCube::Part(c))
 }
 
@@ -1243,10 +1256,10 @@ pub fn surface_y(b: &Body, x: i32, z: i32) -> Option<(i32, f64)> {
     Some((lo, d(lo).1))
 }
 
-fn none_platform(_: &mut Vec<BlockState>, _: i32, _: i32, _: i32) {}
+pub fn none_platform(_: &mut Vec<BlockState>, _: i32, _: i32, _: i32) {}
 
 /// Самый верхний непустой блок столбца по генератору (в пределах y_lo..=y_hi): (y, блок).
-fn column_top(x: i32, z: i32, y_lo: i32, y_hi: i32, cache: &mut std::collections::HashMap<(i32, i32, i32), Option<Vec<BlockState>>>) -> Option<(i32, BlockState)> {
+pub fn column_top(x: i32, z: i32, y_lo: i32, y_hi: i32, cache: &mut std::collections::HashMap<(i32, i32, i32), Option<Vec<BlockState>>>) -> Option<(i32, BlockState)> {
     let mut y = y_hi;
     while y >= y_lo {
         let key = (x >> 4, y >> 4, z >> 4);
@@ -1372,7 +1385,7 @@ pub fn info() {
 }
 
 /// Цвет блока для превью.
-fn block_rgb(bs: BlockState) -> u32 {
+pub fn block_rgb(bs: BlockState) -> u32 {
     let p = pal();
     let id = bs >> 4;
     let custom = [
@@ -1418,11 +1431,33 @@ fn block_rgb(bs: BlockState) -> u32 {
         (214, _) => 0x6A806A, // вольфрам
         (209, _) => 0x50FF40, // уран
         (206, _) => 0xF0F8FF, // платина
+        // руины (space_ruins.rs)
+        (4, _) => 0x777777,
+        (5, _) => 0xA8823F,
+        (41, _) => 0xF5D93A,
+        (42, _) => 0xD8D8D8,
+        (47, _) => 0x7A5A2E,
+        (48, _) => 0x5E7A5E,
+        (54, _) => 0xD07A1A,
+        (58, _) => 0x8A5A2A,
+        (98, 1) => 0x6E8A6E,
+        (98, 2) => 0x666666,
+        (98, _) => 0x8A8A8A,
+        (102, _) => 0xBFE3F0,
+        (112, _) => 0x4A1F26,
+        (126, _) => 0xB08A45,
+        (155, _) => 0xEFE9E0,
+        (173, _) => 0x1C1C1C,
+        (1043, _) => 0xBDBDC4,
+        (1044, _) => 0x8FB6C8,
+        (1045, _) => 0x7B8088,
+        (1046, _) => 0xC8764A,
+        (1047, _) => 0x3FBF7F,
         _ => 0xFF00FF,
     }
 }
 
-fn shade(c: u32, k: f64) -> u32 {
+pub fn shade(c: u32, k: f64) -> u32 {
     let ch = |s: u32| (((c >> s) & 255) as f64 * k).clamp(0.0, 255.0) as u32;
     ch(16) << 16 | ch(8) << 8 | ch(0)
 }
@@ -1619,6 +1654,10 @@ pub fn preview(dir: &std::path::Path) -> std::io::Result<()> {
         println!("{}", r?);
     }
     Ok(())
+}
+
+pub fn translit_of(s: &str) -> String {
+    translit(s)
 }
 
 fn translit(s: &str) -> String {

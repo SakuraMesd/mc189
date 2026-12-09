@@ -430,6 +430,7 @@ impl crate::Conn {
     /// Закрыть верстак: ячейки и курсор — в рюкзак (что не влезло — на землю). server — закрыть и у клиента.
     pub fn close_table(&mut self, server: bool) {
         self.close_repair(server);
+        self.close_chest(server);
         self.close_furnace(server); // печь закрывается вместе с верстаком: смерть, выход, открытие другого окна
         let Some(t) = self.table.take() else { return };
         self.craft_x = t.x;
