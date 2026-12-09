@@ -1,6 +1,7 @@
 import mc189.loader.GunModel;
 import mc189.loader.Guns;
 import mc189.loader.Offhand;
+import mc189.loader.Ships;
 import mc189.loader.gun.Anim;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.opengl.GL11;
@@ -113,6 +114,7 @@ public class Mc189Gun {
 
     /** Minecraft.clickMouse: с оружием — огонь, удар не идёт. */
     public static boolean leftClick() {
+        if (Ships.isPiloting()) return false; // в корабле ЛКМ — бур корабля (mc189.loader.Ships)
         if (!holding()) return false;
         if (ave.A().m != null) return true;
         if (!firing) {
@@ -129,6 +131,7 @@ public class Mc189Gun {
 
     /** Minecraft.sendClickBlockToController: с оружием блок не ломается. */
     public static boolean blockClick(boolean held) {
+        if (Ships.isPiloting()) return held; // решает Ships.blockClick (в корабле — false)
         return held && !holding();
     }
 
