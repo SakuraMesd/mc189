@@ -2,11 +2,15 @@
 # Выкладка сервера MC189 с любой машины (Windows Git Bash, macOS, Linux): нужен ssh-доступ honoka-ru (см. DEV.md).
 #   ./tools/deploy.sh            — ядро + модули из текущего коммита, перезапуск сервера
 #   ./tools/deploy.sh modules    — только модули, без перезапуска
+#   MC189_TARGET=sao ./tools/deploy.sh …  — на сервер режима «SAO: Bullet Ascension» (по умолчанию space — космос, id 13;
+#                                         цели и их uuid/порты — в tools/deploy-remote.sh, docs/SAO-MODE.md §9)
 # Выкладывается ЗАКОММИЧЕННОЕ: ветка сначала пушится в git на RU, сервер собирает ровно этот коммит.
 # Только из main и только если в коммите есть весь main с RU (см. проверки ниже).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MODE=${1:-all}
+TARGET=${MC189_TARGET:-space}
+case "$TARGET" in space|sao) ;; *) echo "Неизвестная цель MC189_TARGET=$TARGET (можно: space, sao)"; exit 1 ;; esac
 if [ -n "$(git status --porcelain -- server module-api modules Cargo.toml Cargo.lock tools)" ]; then
   echo "Есть незакоммиченные правки сервера/модулей — закоммить, потом выкладывай:"; git status --short -- server module-api modules tools; exit 1
 fi
@@ -33,8 +37,8 @@ else
 fi
 # зеркало на GitHub (агенты веб-версии Claude) — если настроено, ошибки не мешают выкладке
 if [ "$BR" != "HEAD" ] && git remote | grep -qx github; then git push -q github "HEAD:refs/heads/$BR" || echo "!! GitHub: не отправилось (выкладка идёт дальше)"; fi
-echo "Выкладываю $BR $(git log -1 --format='%h %s')"
+echo "Выкладываю $BR $(git log -1 --format='%h %s') → $TARGET"
 ssh honoka-ru "set -e; [ -d /opt/mc189/build/.git ] || git clone -q /srv/git/mc189.git /opt/mc189/build; \
   git -C /opt/mc189/build fetch -q origin '+refs/heads/*:refs/remotes/origin/*'; \
   git -C /opt/mc189/build show $REV:tools/deploy-remote.sh > /tmp/mc189-deploy-remote.sh; \
-  bash /tmp/mc189-deploy-remote.sh $REV $MODE"
+  bash /tmp/mc189-deploy-remote.sh $REV $MODE $TARGET"
