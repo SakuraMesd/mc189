@@ -477,6 +477,31 @@ impl World {
         }
     }
 
+    /// Первая высота ног y ≥ y0 (не выше y0 + up), где в столбце (x, z) два блока воздуха подряд — с учётом
+    /// построенного и выкопанного игроками. Нет такой — y0. Каждый куб берётся (или генерируется) один раз.
+    pub fn free_above(&self, x: i32, y0: i32, z: i32, up: i32) -> i32 {
+        let mut cube: Option<(i32, Option<Cube>)> = None;
+        let mut at = |y: i32| -> BlockState {
+            if !(MIN_Y..=MAX_Y).contains(&y) {
+                return AIR;
+            }
+            let cy = y >> 4;
+            if cube.as_ref().map_or(true, |c| c.0 != cy) {
+                cube = Some((cy, self.cube_or_gen(x >> 4, cy, z >> 4, &mut None)));
+            }
+            cube.as_ref().and_then(|c| c.1.as_ref()).map_or(AIR, |c| c[idx(x, y, z)])
+        };
+        let mut below = at(y0);
+        for y in y0..=y0.saturating_add(up.max(0)) {
+            let above = at(y.saturating_add(1));
+            if below == AIR && above == AIR {
+                return y;
+            }
+            below = above;
+        }
+        y0
+    }
+
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: BlockState) -> bool {
         if !(MIN_Y..=MAX_Y).contains(&y) {
             return false;

@@ -1100,6 +1100,26 @@ impl Conn {
         }
     }
 
+    /// Замкнутый мир: я ушёл из old в new — SHOW кораблей и метки, чей ближайший образ сменился
+    /// (корабль под чужим пилотом шлётся при каждой его позе, но и его образ поправим сразу).
+    pub fn rewrap_ships(&self, old: (f64, f64), new: (f64, f64)) {
+        let wid = self.wid;
+        let moved = |p: [f64; 3]| wrap::image_moved(wid, old, new, (p[0], p[2]));
+        let marks = {
+            let st = self.sh.ships.lock().unwrap();
+            for s in &st.list {
+                if s.wid == wid && s.state == State::World && s.pilot != Some(self.eid) && moved(s.pos) {
+                    self.send(shown(s).msg_for(new.0, new.1));
+                }
+            }
+            let v = marks_for(&st, &self.name, wid);
+            v.iter().any(|m| moved(m.pos)).then(|| marks_msg(&marks_near(v, wid, new.0, new.1)))
+        };
+        if let Some(m) = marks {
+            self.send(m);
+        }
+    }
+
     /// Метки навигации мне (вход, смена мира).
     pub fn send_marks(&self) {
         let (mx, _, mz) = self.cur_pos();
@@ -1924,7 +1944,9 @@ impl Conn {
                 };
                 let Some((wid, (x, y, z))) = spot else { return self.msg("§cТакого корабля в мире нет") };
                 if wid != self.wid {
-                    self.switch_world(wid);
+                    // другой мир — сразу к кораблю (столбцы один раз)
+                    self.go_world(wid, (x, y, z, 0.0, 0.0));
+                    return;
                 }
                 // замкнутый мир: к ближайшему образу корабля
                 let (x, z) = self.near_me(x, z);

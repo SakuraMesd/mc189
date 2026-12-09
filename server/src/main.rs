@@ -651,6 +651,10 @@ fn console(sh: &Arc<Shared>, line: &str) {
 fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, except: Option<i32>) -> Option<BlockState> {
     let old = {
         let mut w = sh.worlds[wid].lock().unwrap();
+        // стена космоса и дно мира планеты — никому, в том числе модулям (h_set_block) и печам/кнопкам
+        if w.protected(x, y, z) {
+            return None;
+        }
         let old = w.get(x, y, z);
         if !w.set(x, y, z, b) {
             return None;
@@ -891,6 +895,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         wy: 0,
         pending_y: None,
         rocks_at: None,
+        wrap_at: None,
         rocks_stale: std::cell::Cell::new(false),
         client_wy: 0,
         seamless: false,
@@ -948,6 +953,8 @@ struct Conn {
     pending_y: Option<f64>,
     /// где последний раз слали клиенту двойники глыб (космос)
     rocks_at: Option<(f64, f64, f64)>,
+    /// замкнутый мир планеты: (x, z), от которых последний раз считались образы предметов, кораблей и меток
+    wrap_at: Option<(f64, f64)>,
     /// в космосе впервые изменён куб — двойники пересчитать (раскопанная глыба больше не двойник)
     rocks_stale: std::cell::Cell<bool>,
     /// окно, в котором клиент СЕЙЧАС шлёт координаты (до подтверждения сдвига — старое)
@@ -1082,10 +1089,10 @@ impl Conn {
             sz = sz.rem_euclid(pw.w as f64);
             let w = self.sh.worlds[wid].lock().unwrap();
             let supported = (1..=4).any(|d| w.get(sx.floor() as i32, sy.floor() as i32 - d, sz.floor() as i32) != AIR);
-            drop(w);
             if !supported && sy > planet_world::FALL_Y as f64 {
-                sy = pw.surface_stand(sx, sz);
+                sy = planet_world::stand_in(&w, r, sx, sz);
             }
+            drop(w);
         }
         match &prof {
             Some(p) => {
@@ -1213,6 +1220,7 @@ impl Conn {
             self.msg("§aТебе выдан стартовый корабль. /ship call — вызвать");
         }
         self.send_marks();
+        self.wrap_at = Some((sx, sz)); // образы выше посчитаны от места входа
         // что клиент успел прислать, пока шла проверка пароля (MC189|Hi, скин, настройки)
         for body in early {
             let mut r = Reader::new(&body);
@@ -1367,7 +1375,7 @@ impl Conn {
         }
         if let Some(r) = planet_world::planet_of(self.wid).filter(|_| y < planet_world::FALL_Y as f64 && self.ship.is_none()) {
             // выпал под мир планеты: на поверхность этого столбца
-            let sy = planet_world::get(r).surface_stand(x, z);
+            let sy = planet_world::stand_in(&self.sh.worlds[self.wid].lock().unwrap(), r, x, z);
             self.msg("§7Ты выпал из мира — на поверхность");
             return self.teleport_world(x, sy, z, yaw, 0.0);
         }
@@ -1388,6 +1396,9 @@ impl Conn {
         }
         if look.is_some() {
             self.sh.broadcast_world(self.wid, head_look(self.eid, yaw), Some(self.eid));
+        }
+        if pos.is_some() {
+            self.wrap_resync(x, z);
         }
         if pos.is_some() {
             // клиентский Y у края окна → сдвигаем окно
@@ -1693,16 +1704,23 @@ impl Conn {
         if nw == self.wid {
             return self.msg("§7Ты уже здесь");
         }
-        if nw == BUILD && !self.can("build") {
-            return self.msg("§cВ мир построек — только с правом build");
-        }
-        self.ship_drop();
         let h = hub();
         let (x, y, z) = if nw == h.0 { (h.1, h.2, h.3) } else if nw == SPACE { SPACE_SPAWN } else if nw == BUILD { BUILD_SPAWN } else { SPAWN };
-        self.world_change(nw, (x, y, z, if nw == h.0 { h.4 } else { 0.0 }, 0.0));
-        if nw == EARTH {
+        if self.go_world(nw, (x, y, z, if nw == h.0 { h.4 } else { 0.0 }, 0.0)) && nw == EARTH {
             self.msg("§aЗемля (только для проверок). В космос — /space");
         }
+    }
+
+    /// Переход в другой мир сразу в точку at (x, y, z, yaw, pitch) — /tp к игроку или точке, /ship tp, возврат из
+    /// мира построек: столбцы грузятся один раз и только у цели (не у точки появления мира). false — нельзя.
+    fn go_world(&mut self, nw: usize, at: (f64, f64, f64, f32, f32)) -> bool {
+        if nw == BUILD && !self.can("build") {
+            self.msg("§cВ мир построек — только с правом build");
+            return false;
+        }
+        self.ship_drop();
+        self.world_change(nw, at);
+        true
     }
 
     /// Общая часть смены мира (docs/PLANETS-V3.md E.5): у всех исчезнуть, столбцы выгрузить, появиться в точке `at`
@@ -1739,6 +1757,7 @@ impl Conn {
         self.wid = nw;
         self.edit_world_changed();
         self.rocks_at = None;
+        self.wrap_at = None; // образы нового мира считаются от точки появления (ship_sync, send_marks, send_drops ниже)
         // мир и (для мира построек) инвентарь/режим — одним замком: автосохранение не увидит смесь
         let sh = self.sh.clone();
         let gm = match sh.players.lock().unwrap().get_mut(&me) {
@@ -1785,6 +1804,25 @@ impl Conn {
         if let Some(gm) = gm {
             self.send_build_state(gm, nw == BUILD);
         }
+    }
+
+    /// Замкнутый мир: предметы, стоящие корабли и метки посланы один раз — в образе у тогдашнего места. Ушёл дальше
+    /// wrap::RESYNC — переслать те, чей ближайший образ сменился (иначе после облёта мира клиент рисует их за W).
+    fn wrap_resync(&mut self, x: f64, z: f64) {
+        if wrap::period(self.wid).is_none() {
+            self.wrap_at = None;
+            return;
+        }
+        let Some(old) = self.wrap_at else {
+            self.wrap_at = Some((x, z));
+            return;
+        };
+        if !wrap::resync_due(self.wid, old, (x, z)) {
+            return;
+        }
+        self.wrap_at = Some((x, z));
+        self.rewrap_drops(old, (x, z));
+        self.rewrap_ships(old, (x, z));
     }
 
     fn cur_pos(&self) -> (f64, f64, f64) {
@@ -2191,9 +2229,6 @@ impl Conn {
                 // /tp <точка навигации> — к ней; к планете — на поверхность верхней грани (место посадки)
                 let np = navpoints::points().lock().unwrap().get(target).cloned();
                 if let Some(p) = np.filter(|_| !self.sh.players.lock().unwrap().values().any(|p| p.name.eq_ignore_ascii_case(target))) {
-                    if p.world != self.wid {
-                        self.switch_world(p.world);
-                    }
                     let body = (p.kind == 1 && p.world == SPACE)
                         .then(|| space::planets().find(|b| (b.x as f64 - p.pos[0]).abs() < 1.0 && (b.y as f64 - p.pos[1]).abs() < 1.0 && (b.z as f64 - p.pos[2]).abs() < 1.0))
                         .flatten();
@@ -2202,6 +2237,11 @@ impl Conn {
                         None => (p.pos[0], p.pos[1], p.pos[2]),
                     };
                     self.msg(&format!("§aТелепорт: {} ({x:.0} {y:.0} {z:.0})", p.title));
+                    if p.world != self.wid {
+                        // другой мир — сразу в точку (столбцы один раз)
+                        self.go_world(p.world, (x, y, z, 0.0, 0.0));
+                        return;
+                    }
                     let (x, z) = self.near_me(x, z); // замкнутый мир: к ближайшему образу точки
                     return self.teleport_world(x, y, z, 0.0, 0.0);
                 }
@@ -2216,7 +2256,9 @@ impl Conn {
                 match pos {
                     Some(p) => {
                         if p.3 != self.wid {
-                            self.switch_world(p.3);
+                            // другой мир — сразу к игроку (столбцы один раз, не у точки появления мира)
+                            self.go_world(p.3, (p.0, p.1, p.2, 0.0, 0.0));
+                            return;
                         }
                         let (x, z) = self.near_me(p.0, p.2); // замкнутый мир: к ближайшему образу игрока
                         self.teleport_world(x, p.1, z, 0.0, 0.0)

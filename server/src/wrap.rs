@@ -68,6 +68,21 @@ pub fn delta(wid: usize, a: f64, b: f64) -> f64 {
     near(wid, b, a) - b
 }
 
+/// Через сколько блоков движения зрителя по X или Z пересчитать образы того, что ему послано один раз
+/// (предметы, стоящие корабли, метки). Пока зритель ближе RESYNC к месту последней рассылки, образ всего, что
+/// ближе к нему, чем `W/2 − RESYNC` (≥ 1152 при W ≥ 2560, больше наибольшей дальности 1040), остаётся верным.
+pub const RESYNC: f64 = 128.0;
+
+/// Зритель ушёл от места последней рассылки (old) настолько, что образы пора пересчитать.
+pub fn resync_due(wid: usize, old: (f64, f64), new: (f64, f64)) -> bool {
+    period(wid).is_some() && !((new.0 - old.0).abs() < RESYNC && (new.1 - old.1).abs() < RESYNC)
+}
+
+/// Образ точки p (x, z) у зрителя в new не тот, что был у зрителя в old — точку надо послать заново.
+pub fn image_moved(wid: usize, old: (f64, f64), new: (f64, f64), p: (f64, f64)) -> bool {
+    shift(wid, old.0, p.0) != shift(wid, new.0, p.0) || shift(wid, old.1, p.1) != shift(wid, new.1, p.1)
+}
+
 /// Образ столбца (номер чанка) cx, ближайший к столбцу зрителя pcx.
 pub fn near_chunk(wid: usize, pcx: i32, cx: i32) -> i32 {
     match period(wid) {
@@ -124,6 +139,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
     const AIR_B: u16 = 0;
+
+    #[test]
+    fn resync_keeps_visible_images_right() {
+        // ревью: корабль стоит на x = 10, зритель облетел мир и вернулся на W + 10 — образ надо переслать
+        let wid = planet_wid(0);
+        let w = get(0).w as f64;
+        assert!(resync_due(wid, (10.0, 0.0), (w + 10.0, 0.0)));
+        assert!(image_moved(wid, (10.0, 0.0), (w + 10.0, 0.0), (10.0, 0.0)));
+        assert_eq!(near(wid, w + 10.0, 10.0), w + 10.0);
+        // мелкий шаг — без пересылки; незамкнутые миры — никогда
+        assert!(!resync_due(wid, (10.0, 0.0), (10.0 + RESYNC - 1.0, -RESYNC + 1.0)));
+        assert!(!resync_due(1, (0.0, 0.0), (1e6, 1e6)));
+        assert!(!image_moved(1, (0.0, 0.0), (1e6, 1e6), (5.0, 5.0)));
+        let _ = (resync_due(wid, (f64::NAN, 0.0), (0.0, f64::INFINITY)), image_moved(wid, (f64::NAN, 0.0), (0.0, 1e300), (1.0, -1e300)));
+        // между пересылками (зритель ближе RESYNC к месту рассылки) всё в пределах наибольшей дальности 1040
+        // (+ запас) показано в своём ближайшем образе — у каждой планеты
+        let mut seed = 12345u64;
+        let mut rnd = |a: f64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * a
+        };
+        for r in 0..crate::planet_world::all().len() {
+            let wid = planet_wid(r);
+            let w = get(r).w as f64;
+            assert!(w / 2.0 - RESYNC > 1040.0 + 64.0, "W = {w}");
+            for _ in 0..20000 {
+                let s = rnd(10.0 * w) - 5.0 * w;
+                let v = s + rnd(2.0 * RESYNC) - RESYNC;
+                if (v - s).abs() >= RESYNC {
+                    continue;
+                }
+                let o = v + rnd(2.0 * 1104.0) - 1104.0 + (rnd(8.0).floor() - 4.0) * w; // любой образ точки рядом с зрителем
+                assert_eq!(near(wid, s, o), near(wid, v, o), "s {s} v {v} o {o}");
+            }
+        }
+    }
 
     #[test]
     fn canon_delta_near_edges_and_negatives() {

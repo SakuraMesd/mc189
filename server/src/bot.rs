@@ -2554,6 +2554,8 @@ async fn planet_seam_step(addr: &str) -> Result<()> {
         blocks: Vec<((i32, i32, i32), i32)>,
         /// предметы 0x0E (eid, x) и подборы 0x0D (кого подобрали)
         drops: Vec<(i32, f64)>,
+        /// перестановки сущностей 0x18 (eid, x)
+        moved: Vec<(i32, f64)>,
         collected: Vec<i32>,
         chats: Vec<String>,
         /// окно 0x30 (id окна, ячейки) и последний телепорт 0x08
@@ -2591,8 +2593,10 @@ async fn planet_seam_step(addr: &str) -> Result<()> {
                     s.player_x.push(r.i32()? as f64 / 32.0);
                 }
                 0x18 => {
-                    let _eid = r.varint()?;
-                    s.player_x.push(r.i32()? as f64 / 32.0);
+                    let eid = r.varint()?;
+                    let x = r.i32()? as f64 / 32.0;
+                    s.player_x.push(x);
+                    s.moved.push((eid, x));
                 }
                 0x23 => {
                     let at = r.position()?;
@@ -2743,6 +2747,20 @@ async fn planet_seam_step(addr: &str) -> Result<()> {
         if (dx + 0.5).abs() > 0.1 {
             bail!("35) предмет у B на x = {dx}, ждали −0.5 (образ рядом с B)");
         }
+        // B облетает мир (x = W + 10.5, предмет в 11 блоках) — сервер сам переставляет предмет в новый ближайший
+        // образ W − 0.5, а по возвращении на 0.5 — обратно в −0.5 (ревью: иначе клиент рисует его за W)
+        for (bx, want) in [(w as f64 + 10.5, w as f64 - 0.5), (0.5, -0.5)] {
+            sb.moved.clear();
+            b.send(Buf::packet(0x04).f64(bx).f64(Y - wb as f64).f64(zc).bool(true).take()).await?;
+            pump(&mut b, &mut sb, 5000, |s| s.moved.iter().any(|(e, x)| *e == de && (x - want).abs() < 0.1)).await?;
+            if !sb.moved.iter().any(|(e, x)| *e == de && (x - want).abs() < 0.1) {
+                bail!("35) B ушёл на x = {bx}, предмет {de} не переставлен в образ {want} ({:?})", sb.moved);
+            }
+            if sb.collected.contains(&de) {
+                bail!("35) предмет {de} подобран издалека (B на x = {bx})");
+            }
+        }
+        println!("35) B облетел мир до W + 10.5 и вернулся — предмет переставлен в образ W − 0.5 и обратно в −0.5");
         tokio::time::sleep(Duration::from_millis(600)).await;
         b.send(Buf::packet(0x04).f64(0.5).f64(Y - wb as f64).f64(zc).bool(true).take()).await?;
         pump(&mut b, &mut sb, 3000, |s| s.collected.contains(&de)).await?;

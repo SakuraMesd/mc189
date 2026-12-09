@@ -71,8 +71,8 @@ impl Conn {
         };
         match back {
             Some(b) if b.wid != BUILD && b.wid < self.sh.worlds.len() => {
-                self.switch_world(b.wid);
-                self.teleport_world(b.x, b.y, b.z, b.yaw, b.pitch);
+                // сразу в точку возврата (столбцы один раз, не у точки появления мира)
+                self.go_world(b.wid, (b.x, b.y, b.z, b.yaw, b.pitch));
             }
             _ => self.go_hub(),
         }

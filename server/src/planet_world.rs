@@ -313,6 +313,16 @@ impl PW {
     }
 }
 
+/// Сколько блоков над поверхностью генератора искать свободное место (дома и башни игроков).
+pub const STAND_UP: i32 = 512;
+
+/// Высота ног без опоры (вход в воздухе, падение под мир) в мире планеты rank: над поверхностью генератора,
+/// но выше построенного игроками — первые два блока воздуха в настоящем столбце мира.
+pub fn stand_in(w: &crate::world::World, rank: usize, x: f64, z: f64) -> f64 {
+    let y0 = get(rank).surface_stand(x, z);
+    w.free_above(x.floor() as i32, y0 as i32, z.floor() as i32, STAND_UP) as f64
+}
+
 // ---------- карта планеты (для превью и клиента) ----------
 
 /// Карта n×n: цвет верхнего блока (RGB) + тень по высоте и склону, высота u8.
@@ -665,6 +675,39 @@ mod tests {
     }
 
     /// Недра: full() ⇒ куб из непрозрачных блоков; бедрок на y = 0; над рельефом пусто.
+    #[test]
+    fn stand_in_sees_buildings() {
+        // ревью: вход в воздухе над своим домом — не в стены дома, а над ним
+        use crate::world::{World, WorldKind, STONE};
+        let dir = std::env::temp_dir().join(format!("mc189-stand-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = 3;
+        let mut w = World::new(dir.clone(), WorldKind::Planet(r as u8));
+        let (lx, _, lz) = get(r).landing();
+        let (x, z) = (lx.floor() as i32, lz.floor() as i32);
+        let s0 = stand_in(&w, r, lx, lz) as i32;
+        assert!(s0 >= get(r).surface_stand(lx, lz) as i32);
+        assert_eq!((w.get(x, s0, z), w.get(x, s0 + 1, z)), (AIR, AIR));
+        // дом 10 блоков от поверхности вверх: ноги — над крышей
+        for y in s0 - 1..s0 + 9 {
+            assert!(w.set(x, y, z, STONE));
+        }
+        assert_eq!(stand_in(&w, r, lx, lz) as i32, s0 + 9);
+        // щель в один блок под потолком — мала, выше крыши
+        assert!(w.set(x, s0 + 10, z, STONE));
+        assert_eq!(stand_in(&w, r, lx, lz) as i32, s0 + 11);
+        // в любом образе столбца — то же
+        let wf = get(r).w as f64;
+        assert_eq!(stand_in(&w, r, lx + wf, lz - 3.0 * wf) as i32, s0 + 11);
+        // башня выше предела — остаётся поверхность генератора (без паники и вечного поиска)
+        for y in s0 - 1..s0 + STAND_UP + 4 {
+            w.set(x, y, z, STONE);
+        }
+        assert_eq!(stand_in(&w, r, lx, lz) as i32, get(r).surface_stand(lx, lz) as i32);
+        let _ = stand_in(&w, r, f64::NAN, 1e300);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn deep_bedrock_air() {
         for p in all() {

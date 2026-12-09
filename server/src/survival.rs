@@ -415,8 +415,20 @@ impl Conn {
 
     /// Окно по высоте сдвинулось — предметы на земле переставить (их Y у клиента считается от окна).
     pub fn reposition_drops(&self) {
-        let ds: Vec<(i32, f64, f64, f64)> = self.sh.drops.lock().unwrap().iter().filter(|(_, d)| d.wid == self.wid).map(|(e, d)| (*e, d.x, d.y, d.z)).collect();
         let (mx, _, mz) = self.cur_pos();
+        self.drops_to((mx, mz), |_, _| true);
+    }
+
+    /// Замкнутый мир: я ушёл из old в new — переставить предметы, чей ближайший образ сменился.
+    pub fn rewrap_drops(&self, old: (f64, f64), new: (f64, f64)) {
+        let wid = self.wid;
+        self.drops_to(new, |x, z| crate::wrap::image_moved(wid, old, new, (x, z)));
+    }
+
+    /// Предметы этого мира (отобранные which по x, z) — в образ у me и окно по высоте (0x18).
+    fn drops_to(&self, me: (f64, f64), which: impl Fn(f64, f64) -> bool) {
+        let ds: Vec<(i32, f64, f64, f64)> = self.sh.drops.lock().unwrap().iter().filter(|(_, d)| d.wid == self.wid && which(d.x, d.z)).map(|(e, d)| (*e, d.x, d.y, d.z)).collect();
+        let (mx, mz) = me;
         for (e, x, y, z) in ds {
             let f = crate::Frame::view(self.wid, self.wy, mx, mz, x, z);
             self.send(Buf::packet(0x18).varint(e).i32(fixed(f.x(x))).i32(fixed(f.y(y))).i32(fixed(f.z(z))).i8(0).i8(0).bool(false).take());
