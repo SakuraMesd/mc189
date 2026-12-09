@@ -3182,6 +3182,15 @@ async fn ruin_step(addr: &str) -> Result<()> {
         println!("34) руина найдена командой /ruin tp + near, сундук {c:?}");
         s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
         tokio::time::sleep(Duration::from_millis(500)).await;
+        // издалека (дальше досягаемости) окно не открывается, лут не раскрывается
+        s.send(open((c.0 + 60, c.1, c.2))).await?;
+        if chat(&mut s, 800, "").await?.is_some() {
+            bail!("сундук открылся с расстояния 60 блоков");
+        }
+        println!("34) клик издалека не открывает окно");
+        // подойти к сундуку (после /ruin tp стоим у края руины, дальше досягаемости)
+        s.send(Buf::packet(0x06).f64(c.0 as f64 + 0.5).f64(c.1 as f64 + 1.0).f64(c.2 as f64 + 2.5).f32(0.0).f32(0.0).bool(false).take()).await?;
+        tokio::time::sleep(Duration::from_millis(600)).await;
         s.send(open(c)).await?;
         let (w, _) = read_win(&mut s, 5).await.context("сундук руины не открылся")?;
         let before: Vec<Sl> = w[..27].to_vec();

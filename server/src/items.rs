@@ -655,7 +655,7 @@ impl crate::Conn {
             }
             ["reload", ..] => {
                 let reg = reload();
-                crate::ruins::reload();
+                let rt = crate::ruins::reload();
                 let msgs = messages(&reg);
                 let n = {
                     let ps = self.sh.players.lock().unwrap();
@@ -671,7 +671,7 @@ impl crate::Conn {
                     n
                 };
                 self.msg(&format!("§aПредметы перечитаны: {}, хэш {}; разослано игрокам: {n}", reg.defs.len(), &reg.hash_hex()[..12]));
-                for e in &reg.errors {
+                for e in reg.errors.iter().chain(rt.errors.iter()) {
                     self.msg(&format!("§e{e}"));
                 }
                 self.inv_changed();

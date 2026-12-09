@@ -423,6 +423,7 @@ async fn main() -> Result<()> {
         chests: Mutex::new(chest::Chests::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
     });
     furnace::spawn_ticker(sh.clone());
+    ruins::preload();
     chest::spawn_ticker(sh.clone());
     ships::spawn_ticker(sh.clone());
     ui::spawn_ticker(sh.clone()); // окна интерфейса: обновление открытого ангара раз в секунду
@@ -450,11 +451,12 @@ async fn main() -> Result<()> {
                 n += 1;
                 sh.expire_drops();
                 if n % 30 == 0 {
+                    // сундуки раньше профилей: при сбое между ними предмет скорее пропадёт, чем размножится
+                    chest::save_shared(&sh.chests, false);
                     sh.save_profiles();
                     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
                     skills::Placed::save_shared(&sh.placed);
                     furnace::save_shared(&sh.furn, false);
-                    chest::save_shared(&sh.chests, false);
                     if c > 0 {
                         println!("сохранено чанков: {c}");
                     }
@@ -467,6 +469,17 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             let _ = tokio::signal::ctrl_c().await;
             stop(&sh);
+        });
+    }
+    #[cfg(unix)]
+    {
+        // SIGTERM (systemd/деплой) — тоже штатная остановка с сохранением
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                s.recv().await;
+                stop(&sh);
+            }
         });
     }
     // консоль (панель шлёт сюда команды, кнопка «Стоп» — stop)
@@ -499,12 +512,12 @@ async fn main() -> Result<()> {
 
 /// Сохранить миры, выключить модули, выйти.
 fn stop(sh: &Shared) -> ! {
+    chest::save_shared(&sh.chests, true);
     sh.save_profiles();
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
     sh.ships.lock().unwrap().save_all();
     skills::Placed::save_shared(&sh.placed);
     furnace::save_shared(&sh.furn, true);
-    chest::save_shared(&sh.chests, true);
     println!("остановка: сохранено чанков {c}");
     modules::shutdown();
     std::process::exit(0);
@@ -1625,9 +1638,11 @@ impl Conn {
             self.resync_block(x, y, z);
             return Ok(());
         }
+        // окна блоков (верстак, ремонт, сундук, печь) — только в досягаемости; далёкий блок не читаем (не генерируем мир по чужим координатам)
+        let near = chest::in_reach(self.cur_pos(), x, y, z);
         // правый клик по калитке или люку открывает/закрывает (с Shift — как обычно, ставим блок рядом)
         let (sneak, yaw0) = self.sh.players.lock().unwrap().get(&self.eid).map_or((false, 0.0), |p| (p.sneaking, p.yaw));
-        let hit = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
+        let hit = if near { self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) } else { 0 };
         if !sneak && hit >> 4 == 58 && self.gamemode < 3 && !self.dead {
             self.open_table();
             return Ok(());
@@ -1780,7 +1795,9 @@ impl Conn {
             self.place_counted(tx, ty, tz, block(id as u16, meta));
             if id as u16 == chest::BLOCK {
                 // старая запись на этом месте (блок убрали мимо хука) — содержимое наружу, лут не раскрываем
-                let old = self.sh.chests.lock().unwrap().forget((self.wid, tx, ty, tz));
+                let k = (self.wid, tx, ty, tz);
+                let pre = chest::prefetch(&self.sh.chests, k);
+                let old = self.sh.chests.lock().unwrap().forget_with(k, &|_| pre.clone());
                 self.spawn_block_drops(tx, ty, tz, old);
             }
         } else {

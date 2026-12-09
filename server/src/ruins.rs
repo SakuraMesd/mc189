@@ -156,8 +156,15 @@ pub fn expand_with(tb: &Tables, reg: &Registry, table: &str, seed: u64) -> Vec<I
     out
 }
 
-pub fn expand(table: &str, seed: u64) -> Vec<Item> {
-    expand_with(&tables(), &items::get(), table, seed)
+/// None — такой таблицы нет (ошибка данных): лут сундука не расходуется.
+pub fn expand(table: &str, seed: u64) -> Option<Vec<Item>> {
+    let tb = tables();
+    tb.map.contains_key(table).then(|| expand_with(&tb, &items::get(), table, seed))
+}
+
+/// Прочитать таблицы заранее (при старте), чтобы первое открытие сундука не читало диск под замком.
+pub fn preload() {
+    let _ = tables();
 }
 
 /// Сундук руины на позиции (мир, x, y, z): таблица и зерно (чистая функция генератора), только в мире космоса.
