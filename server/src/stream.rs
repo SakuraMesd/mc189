@@ -73,8 +73,9 @@ pub struct State {
     next_seq: u64,
     /// столбцы партии, которая сейчас генерируется
     inflight: Vec<(i32, i32)>,
-    /// сообщения «после ближних столбцов» (ARRIVED перехода планеты): радиус в столбцах, тело
-    deferred: Vec<(i32, Vec<u8>)>,
+    /// сообщения «после ближних столбцов» (ARRIVED перехода планеты, карты планет, двойники глыб): радиус в столбцах,
+    /// мир (Some — только для этого мира: после смены мира не отправляется), тело
+    deferred: Vec<(i32, Option<usize>, Vec<u8>)>,
     /// какие слои (мировые номера кубов, отрезок lo..=hi; lo > hi — ничего) у столбца в обзоре уже в очереди или
     /// посланы: при спуске и подъёме слои не шлются второй раз (раньше «забытые» слои слались заново всему виду)
     held: HashMap<(i32, i32), (i32, i32)>,
@@ -190,10 +191,11 @@ impl State {
     }
 
     /// Сообщение — когда столбцы ближе r будут отправлены (сразу, если таких нет).
-    pub fn send_after_near(&mut self, r: i32, body: Vec<u8>) {
+    /// wid = Some(мир) — сообщение только для этого мира: если клиент уже в другом, оно не уходит.
+    pub fn send_after_near_in(&mut self, r: i32, wid: Option<usize>, body: Vec<u8>) {
         if self.near_pending(r) {
-            self.deferred.push((r, body));
-        } else {
+            self.deferred.push((r, wid, body));
+        } else if wid.map_or(true, |w| w == self.wid) {
             self.send(body);
         }
     }
@@ -201,10 +203,12 @@ impl State {
     fn flush_deferred(&mut self) {
         let mut i = 0;
         while i < self.deferred.len() {
-            if self.near_pending(self.deferred[i].0) {
+            if self.deferred[i].1.is_some_and(|w| w != self.wid) {
+                self.deferred.remove(i); // мир сменился — устарело
+            } else if self.near_pending(self.deferred[i].0) {
                 i += 1;
             } else {
-                let (_, b) = self.deferred.remove(i);
+                let (_, _, b) = self.deferred.remove(i);
                 self.send(b);
             }
         }
@@ -533,7 +537,7 @@ mod tests {
         let mut s = State { tx: Some(tx), ..Default::default() };
         s.add_col((0, 0), vec![1]);
         s.add_col((20, 0), vec![1]);
-        s.send_after_near(4, vec![0x3F]);
+        s.send_after_near_in(4, None, vec![0x3F]);
         assert!(rx.try_recv().is_err());
         let _ = s.take_batch(); // обе в работе
         s.flush_deferred();
@@ -541,6 +545,33 @@ mod tests {
         s.inflight.clear();
         s.flush_deferred();
         assert!(rx.try_recv().is_ok());
+    }
+
+    /// Сообщение для мира: после смены мира (reset с другим wid) не уходит, в том же мире — уходит после ближних.
+    #[test]
+    fn deferred_world_bound() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut s = State { tx: Some(tx), ..Default::default() };
+        s.reset(3, 0, 128);
+        s.add_col((0, 0), vec![1]);
+        s.send_after_near_in(4, Some(3), vec![0x3F, 1]);
+        s.send_after_near_in(4, Some(3), vec![0x3F, 2]);
+        s.send_after_near_in(4, None, vec![0x3F, 3]);
+        assert!(rx.try_recv().is_err());
+        s.reset(5, 0, 128); // другой мир: очередь пуста, сообщения мира 3 — вон, общее — уходит
+        s.flush_deferred();
+        let got: Vec<u8> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|o| match o {
+            crate::Out::Pkt(b) => b.last().copied(),
+            _ => None,
+        }).collect();
+        assert_eq!(got, vec![3]);
+        s.send_after_near_in(4, Some(3), vec![0x3F, 4]); // не тот мир и ближних нет — не уходит сразу
+        s.send_after_near_in(4, Some(5), vec![0x3F, 5]); // тот мир — сразу
+        let got: Vec<u8> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|o| match o {
+            crate::Out::Pkt(b) => b.last().copied(),
+            _ => None,
+        }).collect();
+        assert_eq!(got, vec![5]);
     }
 
     /// Кэш генератора: тот же куб, что без кэша; изменённый куб важнее кэша.

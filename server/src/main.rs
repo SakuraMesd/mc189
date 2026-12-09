@@ -61,6 +61,52 @@ const THRESHOLD: usize = 256;
 const VIEW: i32 = 8;
 const MAX_PLAYERS: usize = 100;
 
+/// Уровень zlib для тел рельефа (MC189|Col/Sec высокого клиента): MC189_ZLIB_BODY, по умолчанию 6 — на ~40 % меньше
+/// байт, чем fast (1), при ~3× CPU; сжатие идёт на потоке писателя, вне замков (docs/FAST-START.md Б2).
+fn body_zlib_level() -> u32 {
+    static L: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *L.get_or_init(|| std::env::var("MC189_ZLIB_BODY").ok().and_then(|v| v.parse().ok()).unwrap_or(6).min(9))
+}
+
+/// Сколько тел сразу можно сжимать дорогим уровнем на весь сервер: MC189_ZLIB_BODY_SLOTS, по умолчанию половина ядер
+/// (не меньше 1). Сверх — уровень 1, как до Б2: вход открыт всем (ник регистрируется сам), и поток переподключений
+/// не должен съесть больше этой доли процессора — лишняя цена уровня 6 ограничена, остальное как раньше.
+fn body_zlib_slots() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("MC189_ZLIB_BODY_SLOTS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() / 2))
+            .max(1)
+    })
+}
+
+/// Занятые слоты дорогого сжатия (на весь сервер).
+static ZLIB_BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Слот дорогого сжатия; отпускается при удалении.
+struct ZSlot(&'static std::sync::atomic::AtomicUsize);
+
+impl Drop for ZSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Уровень для очередного тела: `want`, если есть свободный слот из `slots` (слот держать до конца сжатия), иначе 1.
+fn body_level(want: u32, busy: &'static std::sync::atomic::AtomicUsize, slots: usize) -> (u32, Option<ZSlot>) {
+    if want <= 1 {
+        return (want, None);
+    }
+    if busy.fetch_add(1, Ordering::AcqRel) < slots {
+        (want, Some(ZSlot(busy)))
+    } else {
+        busy.fetch_sub(1, Ordering::AcqRel);
+        (1, None)
+    }
+}
+
 enum Out {
     Pkt(Arc<Vec<u8>>),
     /// тело без сжатия (столбцы высокого клиента, stream.rs): сжимает писатель — вне замков мира и очереди;
@@ -118,6 +164,34 @@ const EARTH: usize = 0;
 fn build_reach(pos: (f64, f64, f64), target: (i32, i32, i32)) -> bool {
     let (dx, dy, dz) = (target.0 as f64 + 0.5 - pos.0, target.1 as f64 + 0.5 - (pos.1 + 1.62), target.2 as f64 + 0.5 - pos.2);
     dx * dx + dy * dy + dz * dz <= 100.0 * 100.0
+}
+
+#[cfg(test)]
+mod zlib_slot_tests {
+    use super::{body_level, Ordering};
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn expensive_level_only_in_free_slots() {
+        static BUSY: AtomicUsize = AtomicUsize::new(0);
+        let (l1, s1) = body_level(6, &BUSY, 2);
+        let (l2, s2) = body_level(6, &BUSY, 2);
+        assert_eq!((l1, l2), (6, 6));
+        // слоты заняты — уровень 1, счётчик не растёт
+        let (l3, s3) = body_level(6, &BUSY, 2);
+        assert_eq!(l3, 1);
+        assert!(s3.is_none());
+        assert_eq!(BUSY.load(Ordering::Relaxed), 2);
+        drop(s1);
+        assert_eq!(body_level(6, &BUSY, 2).0, 6); // слот освободился (и сразу отпущен)
+        drop(s2);
+        assert_eq!(BUSY.load(Ordering::Relaxed), 0);
+        // уровень 1 настроен — слоты не нужны
+        let (l, s) = body_level(1, &BUSY, 2);
+        assert_eq!(l, 1);
+        assert!(s.is_none());
+        assert_eq!(BUSY.load(Ordering::Relaxed), 0);
+    }
 }
 
 #[cfg(test)]
@@ -966,6 +1040,9 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
     // писатель: всё, что уходит игроку, идёт через канал
     let (tx, mut rx) = unbounded_channel::<Out>();
     let writer = tokio::spawn(async move {
+        // замер сжатия рельефа за соединение: тел, байт до/после, мс CPU
+        let (mut zn, mut zin, mut zout, mut zus, mut zlow) = (0u64, 0u64, 0u64, 0u64, 0u64);
+        let lvl = body_zlib_level();
         while let Some(o) = rx.recv().await {
             match o {
                 Out::Pkt(b) => {
@@ -976,11 +1053,19 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
                 Out::Body(b, pending) => {
                     let n = b.len();
                     // большое тело сжимается на потоке для блокирующей работы: не держит поток tokio
-                    let f = if n > 16 * 1024 {
-                        tokio::task::spawn_blocking(move || frame(&b, Some(THRESHOLD))).await.unwrap_or_default()
-                    } else {
-                        frame(&b, Some(THRESHOLD))
+                    // дорогой уровень — только в свободном слоте на весь сервер (иначе 1): см. body_zlib_slots
+                    let (l, slot) = if n > THRESHOLD { body_level(lvl, &ZLIB_BUSY, body_zlib_slots()) } else { (lvl, None) };
+                    if l != lvl {
+                        zlow += 1;
+                    }
+                    let job = move || {
+                        let t = std::time::Instant::now();
+                        let f = frame_level(&b, Some(THRESHOLD), l);
+                        drop(slot);
+                        (f, t.elapsed().as_micros() as u64)
                     };
+                    let (f, us) = if n > 16 * 1024 { tokio::task::spawn_blocking(job).await.unwrap_or_default() } else { job() };
+                    (zn, zin, zout, zus) = (zn + 1, zin + n as u64, zout + f.len() as u64, zus + us);
                     let ok = wr.write_all(&f).await.is_ok();
                     pending.fetch_sub(n, Ordering::Relaxed);
                     if !ok {
@@ -989,6 +1074,9 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
                 }
                 Out::Close => break,
             }
+        }
+        if zn > 0 {
+            println!("сжатие рельефа за соединение: тел {zn}, {} КБ → {} КБ, {} мс CPU (zlib {lvl}, из них уровнем 1 — нет слота: {zlow})", zin / 1024, zout / 1024, zus / 1000);
         }
         let _ = wr.shutdown().await;
     });
@@ -1291,7 +1379,7 @@ impl Conn {
             None => {}
         }
         self.wid = wid;
-        let me = Player {
+        let mut me = Player {
             name: name.clone(),
             uuid,
             x: sx,
@@ -1345,15 +1433,46 @@ impl Conn {
         let nonce = accounts::nonce();
         let registered = self.sh.accounts.lock().unwrap().key(&name).is_some();
         self.send(Buf::packet(0x3F).string("MC189|Hello").bytes(&nonce).u8(registered as u8).take());
-        let early = match self.auth(rd, &name, &nonce).await? {
+        let mut early = match self.auth(rd, &name, &nonce).await? {
             Some(e) => e,
             None => return Ok(()), // выкинут
         };
+        // Быстрый вход (docs/FAST-START.md Б1): настройки (дальность) и MC189|Hi, пришедшие вместе с паролем, — до первого
+        // вида. Высокий клиент (Hi ≥ 2; новый загрузчик шлёт его до пароля) сразу получает наш вид от ближних столбцов —
+        // без ванильных 0x21 (на планете 1,5 МБ до первого 0x08), которые он всё равно выбросил бы на MC189|Win, и без
+        // 6–8 с под замком мира. Без Hi (ванильный и старый клиент) — прежний путь, но вид строится один раз, сразу с его
+        // дальностью.
+        let mut hi: Option<(i32, i32)> = None;
+        early.retain(|body| {
+            let mut r = Reader::new(body);
+            match r.varint() {
+                Ok(0x15) => {
+                    if let (Ok(_), Ok(vd)) = (r.string(16), r.i8()) {
+                        self.vd = (vd as i32).clamp(2, 32);
+                        me.vd = self.vd;
+                    }
+                    true // части скина и прочее — обычной обработкой ниже
+                }
+                Ok(0x17) if hi.is_none() && r.string(20).ok().as_deref() == Some("MC189|Hi") => {
+                    let ver = if r.remaining() >= 4 { r.i32().unwrap_or(1) } else { 1 };
+                    let vrd = if r.remaining() >= 4 { r.i32().unwrap_or(0) } else { 0 };
+                    if ver >= 2 {
+                        hi = Some((ver, vrd));
+                        false // обработан здесь
+                    } else {
+                        true
+                    }
+                }
+                _ => true,
+            }
+        });
         self.send(Buf::packet(0x05).position(sx as i32, sy as i32 - self.wy, sz as i32).take());
         self.send(abilities(self.gamemode));
         let t = self.sh.ticks.load(Ordering::Relaxed);
         self.send(Buf::packet(0x03).i64(t).i64(if space_sky(wid) { -6000 } else { t % 24000 }).take());
-        self.update_view(sx, sz, false);
+        if hi.is_none() {
+            self.update_view(sx, sz, false);
+        }
         if hubbed {
             self.msg("§eНа месте, где ты был, больше нет блочной планеты. Ты на станции-хабе. Планеты — по кораблю: /nav");
         }
@@ -1383,13 +1502,24 @@ impl Conn {
             }
             ps.insert(self.eid, me);
         }
-        self.send(position_look(sx, sy - self.wy as f64, sz, yaw0, pitch0));
+        match hi {
+            Some((ver, vrd)) => {
+                // как MC189|Hi в on_packet, но до первого вида: World, Win, 0x08 и поток досылки от ближних столбцов
+                self.vrd = vrd.clamp(0, 32);
+                self.seamless = true;
+                self.planet_client = ver >= 3;
+                self.enter_tall();
+            }
+            None => {
+                self.send(position_look(sx, sy - self.wy as f64, sz, yaw0, pitch0));
+                self.pending_y = Some(sy - self.wy as f64);
+            }
+        }
         self.send(parts_meta(self.eid, 0x7F));
         self.send(survival::window_items(&self.inv));
         self.sh.skill_effects(self.eid); // максимум здоровья (до 0x06) и спешка
         self.send_health();
         self.send_drops();
-        self.pending_y = Some(sy - self.wy as f64);
         self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
         self.msg("§7Команды: /help");
         modules::join(self.eid);
@@ -1559,7 +1689,7 @@ impl Conn {
             if far || self.rocks_stale.replace(false) {
                 self.rocks_at = Some((x, y, z));
                 let m = rocks_msg(&self.sh.worlds[SPACE].lock().unwrap(), x, y, z);
-                self.send(m);
+                self.send_after_view_in(Some(SPACE), m);
             }
         }
         self.planet_maps(x, y, z);
@@ -1784,8 +1914,14 @@ impl Conn {
     /// Сообщение высокому клиенту после того, как ему ушли ближние столбцы (ARRIVED перехода: белый спадает, когда
     /// вокруг уже есть земля). Не высокому — сразу.
     fn send_after_view(&self, body: Vec<u8>) {
+        self.send_after_view_in(None, body);
+    }
+
+    /// То же для сообщений одного мира (двойники глыб, тела неба): сменил мир раньше — не отправляется
+    /// (docs/FAST-START.md Б3: карты планет, Rocks и Bodies — после 5×5 ближних столбцов, не перед ними).
+    fn send_after_view_in(&self, wid: Option<usize>, body: Vec<u8>) {
         if self.tall {
-            self.stream.lock().send_after_near(4, body);
+            self.stream.lock().send_after_near_in(4, wid, body);
             self.stream.kick();
         } else {
             self.send(body);
@@ -1892,12 +2028,13 @@ impl Conn {
         };
         let (x, y, z) = self.cur_pos();
         self.send(Buf::packet(0x3F).string("MC189|World").i32(client_world(self.wid)).take());
-        if space_sky(self.wid) {
-            self.send(bodies_msg());
-        }
         self.send_env(self.wid);
         println!("клиент высокого мира: eid {}, дальность {}, по вертикали {}", self.eid, self.vd, self.vvd());
         self.teleport_world_ex(x, y, z, yaw, pitch, true);
+        // тела неба и карты планет — после ближних столбцов (их уже поставил в очередь teleport_world_ex)
+        if space_sky(self.wid) {
+            self.send_after_view_in(Some(self.wid), bodies_msg());
+        }
         self.planet_maps(x, y, z);
     }
 
@@ -2086,7 +2223,7 @@ impl Conn {
             let Some(n) = planet_transit::map_want(rank, here, s, self.maps_sent[rank]) else { continue };
             if let Some(m) = planet_transit::map_cached(rank, n) {
                 self.maps_sent[rank] = n;
-                self.send(m.to_vec());
+                self.send_after_view(m.to_vec());
             }
         }
     }

@@ -327,6 +327,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // только шаг 41 (быстрый вход: Hi до пароля, старый и ванильный клиенты)
+    if std::env::args().nth(2).as_deref() == Some("--join-fast") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), join_fast_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     if std::env::args().nth(2).as_deref() == Some("--hobuild") {
         tokio::time::timeout(std::time::Duration::from_secs(60), hobuild_step(&addr)).await??;
         println!("ВСЁ ОК");
@@ -2627,9 +2633,148 @@ async fn main() -> Result<()> {
         planet_safety_step(&addr, &dir).await?;
     }
 
+    // 41. быстрый вход (docs/FAST-START.md Б1): Hi до пароля → сразу наш вид без ванильных столбцов; старый загрузчик
+    //     и ванильный клиент — прежний путь, вид строится один раз с дальностью из настроек
+    join_fast_step(&addr).await?;
+
     println!("ВСЁ ОК");
     Ok(())
 }
+
+/// Шаг 41: быстрый вход (docs/FAST-START.md Б1–Б3). Три клиента, у всех настройки (дальность 8 → 17×17 = 289 столбцов)
+/// уходят до пароля, как у настоящей игры (Settings на JoinGame):
+/// - новый загрузчик (BotT: MC189|Hi 3 ДО пароля) — ни одного ванильного 0x21, MC189|Win до единственного 0x08, столбцы
+///   MC189|Col — все 289, по одному разу, ближние 5×5 — среди первых; чат «зашёл»;
+/// - старый загрузчик (BotV: Hi после пароля) — прежний путь: ванильный вид ровно 289 столбцов (вид строится один раз —
+///   уже с его дальностью), потом Win и наш вид;
+/// - ванильный клиент без Hi (BotE, дальность 4) — 81 столбец 0x21, 0x08, ни одного Win.
+/// Печатает мс от входа до 0x08, 25 ближних и всех столбцов — для замеров.
+async fn join_fast_step(addr: &str) -> Result<()> {
+    #[derive(Default, Debug)]
+    struct J {
+        c21: usize,
+        pos: Vec<u128>,
+        wins: Vec<u128>,
+        world: Option<u128>,
+        cols: Vec<(i32, i32)>,
+        col_at: Vec<u128>,
+        chat_joined: bool,
+        bytes: usize,
+    }
+    async fn run(addr: &str, name: &str, vd: i8, hi: Option<(bool, i32)>, want_cols: usize) -> Result<J> {
+        let mut b = Bot::login_raw(addr, name).await?;
+        let t0 = std::time::Instant::now();
+        let mut st = Stats::default();
+        let h = wait_payload(&mut b, &mut st, "MC189|Hello").await?;
+        if h.len() < 17 {
+            bail!("MC189|Hello без вызова");
+        }
+        let key = bot_key(name, &bot_pass());
+        let ans = if h[16] == 1 { accounts::answer(&key, &h[..16], name) } else { key };
+        b.send(Buf::packet(0x15).string("ru_RU").i8(vd).i8(0).bool(true).u8(0x7F).take()).await?;
+        if let Some((true, ver)) = hi {
+            b.send(Buf::packet(0x17).string("MC189|Hi").i32(ver).i32(0).take()).await?;
+        }
+        b.send(Buf::packet(0x17).string("MC189|Auth").bytes(&ans).take()).await?;
+        if let Some((false, ver)) = hi {
+            b.send(Buf::packet(0x17).string("MC189|Hi").i32(ver).i32(0).take()).await?;
+        }
+        let mut j = J::default();
+        let deadline = std::time::Duration::from_secs(20);
+        while t0.elapsed() < deadline && !(j.cols.len() >= want_cols && j.chat_joined && !j.pos.is_empty()) {
+            let Ok(p) = tokio::time::timeout(std::time::Duration::from_millis(200), b.recv()).await else {
+                if hi.is_none() && j.c21 >= want_cols && !j.pos.is_empty() && j.chat_joined {
+                    break; // ванильный: Col не будет
+                }
+                continue;
+            };
+            let p = p?;
+            j.bytes += p.len();
+            let ms = t0.elapsed().as_millis();
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let id = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(id).take()).await?;
+                }
+                0x21 => j.c21 += 1,
+                0x08 => {
+                    j.pos.push(ms);
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x02 => {
+                    if r.string(32767)?.contains(&format!("{name} зашёл")) {
+                        j.chat_joined = true;
+                    }
+                }
+                0x3F => {
+                    let ch = r.string(64)?;
+                    let d = r.rest();
+                    match ch.as_str() {
+                        "MC189|Win" => j.wins.push(ms),
+                        "MC189|World" => j.world = j.world.or(Some(ms)),
+                        "MC189|Col" if d.len() >= 8 => {
+                            j.cols.push((i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?)));
+                            j.col_at.push(ms);
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+            if hi.is_none() && j.c21 >= want_cols && !j.pos.is_empty() && j.chat_joined {
+                break;
+            }
+        }
+        Ok(j)
+    }
+    let tag = "41)";
+    // новый загрузчик: Hi до пароля
+    let n = run(addr, "BotT", 8, Some((true, 3)), 289).await?;
+    let first_pos = *n.pos.first().context("нет 0x08")?;
+    let c0 = (0, 0); // тест-боты входят в точке появления Земли (0.5, 4, 0.5) — world.rs SPAWN
+    let near: Vec<usize> = n.cols.iter().enumerate().filter(|(_, c)| (c.0 - c0.0).abs() <= 2 && (c.1 - c0.1).abs() <= 2).map(|(i, _)| i).collect();
+    let uniq: std::collections::HashSet<_> = n.cols.iter().copied().collect();
+    let near_ms = near.get(24).map(|&i| n.col_at[i]);
+    println!(
+        "{tag} быстрый вход (Hi до пароля): 0x21 {}, Win {:?} мс, 0x08 {:?} мс, World {:?} мс, Col {} (разных {}), ближние 5×5 — {} шт., последняя на месте {:?} в очереди, к {:?} мс; все 289 к {:?} мс; тел {} КБ",
+        n.c21, n.wins, n.pos, n.world, n.cols.len(), uniq.len(), near.len(), near.last(), near_ms, n.col_at.get(288), n.bytes / 1024
+    );
+    if n.c21 != 0 {
+        bail!("{tag} высокий клиент получил {} ванильных столбцов 0x21", n.c21);
+    }
+    if n.wins.len() != 1 || n.pos.len() != 1 || n.wins[0] > first_pos {
+        bail!("{tag} ждали один Win до единственного 0x08: Win {:?}, 0x08 {:?}", n.wins, n.pos);
+    }
+    if uniq.len() != 289 || n.cols.len() != 289 {
+        bail!("{tag} столбцов {} (разных {}), ждали 289 — дальность из настроек до пароля не применилась?", n.cols.len(), uniq.len());
+    }
+    if near.len() != 25 || near.last().is_some_and(|&i| i >= 40) {
+        bail!("{tag} ближние 5×5 не первыми: {near:?}");
+    }
+    if !n.chat_joined {
+        bail!("{tag} нет «BotT зашёл»");
+    }
+    // старый загрузчик: Hi после пароля — прежний путь
+    let o = run(addr, "BotV", 8, Some((false, 3)), 289).await?;
+    println!(
+        "{tag} старый вход (Hi после пароля): 0x21 {}, Win {:?} мс, 0x08 {:?} мс, Col {}, все 289 к {:?} мс; тел {} КБ",
+        o.c21, o.wins, o.pos, o.cols.len(), o.col_at.get(288), o.bytes / 1024
+    );
+    if o.c21 != 289 || o.wins.is_empty() || o.cols.len() < 289 || o.pos.len() < 2 {
+        bail!("{tag} старый загрузчик: 0x21 {} (ждали 289 — один вид с дальностью 8), Win {:?}, Col {}, 0x08 {:?}", o.c21, o.wins, o.cols.len(), o.pos);
+    }
+    // ванильный клиент без Hi, дальность 4
+    let v = run(addr, "BotE", 4, None, 81).await?;
+    println!("{tag} ванильный (без Hi, дальность 4): 0x21 {}, 0x08 {:?} мс, Win {}", v.c21, v.pos, v.wins.len());
+    if v.c21 != 81 || v.pos.is_empty() || !v.wins.is_empty() || !v.cols.is_empty() {
+        bail!("{tag} ванильный клиент: 0x21 {} (ждали 81), 0x08 {:?}, Win {}, Col {}", v.c21, v.pos, v.wins.len(), v.cols.len());
+    }
+    println!("{tag} быстрый вход: новый, старый и ванильный клиенты — ок");
+    Ok(())
+}
+
 
 /// Вход с повтором: прежнее соединение с тем же ником сервер мог ещё не убрать.
 async fn login_retry(addr: &str, name: &str) -> Result<Bot> {

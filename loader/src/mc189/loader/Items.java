@@ -120,6 +120,7 @@ public final class Items {
     /** Вшито в начало Minecraft.refreshResources: кэш (один раз) и свой пак в defaultResourcePacks. */
     @SuppressWarnings("unchecked")
     public static void beforeRefresh(Object mc) {
+        Join.boot("перезагрузка ресурсов: начало");
         try {
             loadCache();
             Field f = mc.getClass().getDeclaredField("aA");

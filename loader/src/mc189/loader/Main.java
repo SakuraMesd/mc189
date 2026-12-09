@@ -37,6 +37,7 @@ public final class Main {
         File assetsDir = new File(opt(mcArgs, "--assetsDir", "assets"));
         String profile = opt(mcArgs, "--version", "1.8.9");
         System.out.println("[loader] mc189-loader " + Loader.VERSION + ", Java " + System.getProperty("java.version"));
+        Join.boot("загрузчик: main");
 
         List<URL> urls = new ArrayList<URL>();
         for (String p : System.getProperty("java.class.path").split(File.pathSeparator)) {
@@ -97,6 +98,7 @@ public final class Main {
 
         Hooks.preLaunch();
         System.out.println("[loader] запуск " + target);
+        Join.boot("загрузчик: запуск игры");
         Class.forName(target, false, lcl).getMethod("main", String[].class).invoke(null, (Object) mcArgs.toArray(new String[0]));
     }
 

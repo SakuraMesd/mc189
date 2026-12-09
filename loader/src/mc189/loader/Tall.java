@@ -193,10 +193,14 @@ public final class Tall {
             byte[] d = new byte[(Integer) mBufReadable.invoke(buf)];
             mBufReadBytes.invoke(buf, (Object) d);
             if (ch.equals("MC189|Hello")) {
-                joined = false;
+                Join.hello();
                 HoBuild.reset();
-                sendBytes(handler, "MC189|Auth", Auth.answer(d)); // пароль — до всего остального
+                // Hi — до пароля (docs/FAST-START.md Б1): новый сервер видит «высокий клиент» уже при проверке пароля и
+                // сразу строит наш вид — без 1,5 МБ ванильных столбцов перед первым 0x08. Старый сервер кладёт Hi в
+                // очередь ранних пакетов и обрабатывает после входа — как раньше. Пароль по-прежнему обязателен до мира.
                 sendHi(handler);
+                sendBytes(handler, "MC189|Auth", Auth.answer(d));
+                Join.sent();
                 sendBytes(handler, "MC189|HoHello", new byte[] {1});
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 Planet.reset();
@@ -227,6 +231,7 @@ public final class Tall {
             } else if (ch.equals("MC189|Skin")) {
                 Skins.onSkin(d);
             } else if (ch.equals("MC189|Win")) {
+                Join.win();
                 int nw = i32(d, 0);
                 boolean cull = d.length >= 8 && i32(d, 4) == TallView.H; // отсечение пустого — только в высоком режиме
                 // то же окно — очередь и высоты столбцов верны: не выбрасывать (иначе дыры, которые сервер не дошлёт)
@@ -241,6 +246,7 @@ public final class Tall {
                 wy = i32(d, 4);
                 send(handler, "MC189|Ack", wy);
             } else if (ch.equals("MC189|Col") || ch.equals("MC189|Sec")) {
+                if (ch.equals("MC189|Col")) Join.col();
                 queue.add(new Pending(ch.equals("MC189|Col") ? Pending.COL : Pending.SEC, d, wy >> 4, epoch));
             } else if (ch.equals("MC189|Planet")) {
                 Planet.onPayload(d); // планеты v3: ENV, переход, карты (docs/PLANETS-V3.md E.4)
@@ -249,12 +255,7 @@ public final class Tall {
             } else if (ch.equals("MC189|Rocks")) {
                 Space.onRocks(d);
             } else if (ch.equals("MC189|World")) {
-                if (!joined) {
-                    // пароль принят, игрок в мире: лаунчер ищет эту строку в last-game.log («Вы подключены»)
-                    joined = true;
-                    System.out.println(JOINED_MARK);
-                    System.out.flush();
-                }
+                Join.world(i32(d, 0));
                 Space.active = i32(d, 0) == 1;
                 if (!Space.active) Space.clearRocks();
                 Planet.onWorld(i32(d, 0));
@@ -271,11 +272,6 @@ public final class Tall {
         }
         return true;
     }
-
-    /** Строка в stdout игры после входа в мир (её ждёт лаунчер Cadance). */
-    public static final String JOINED_MARK = "[mc189] JOINED";
-    /** В этом подключении отметка уже напечатана. */
-    static volatile boolean joined;
 
     /** Соединение (NetHandlerPlayClient), по которому пришёл MC189|Hello; null — не наш сервер или уже вышли. */
     static volatile java.lang.ref.WeakReference<Object> session;
@@ -471,9 +467,12 @@ public final class Tall {
 
     static final ArrayDeque<Pending> queue = new ArrayDeque<Pending>();
     static final long BUDGET_NS = 1_000_000L;
+    /** пока открыт экран загрузки и 3 с после входа (docs/FAST-START.md Б5): кадры всё равно пустые */
+    static final long BUDGET_JOIN_NS = 8_000_000L;
 
     /** Вызывается каждый кадр (Perf.beforeSwap). */
     static void pump() {
+        Join.tick();
         if (queue.isEmpty() && !lightQueue.isEmpty() && ready) {
             try {
                 Object w = fMcWorld.get(fMcInst.get(null));
@@ -494,7 +493,8 @@ public final class Tall {
             Object prov = fWcProv.get(world);
             Object blank = fProvBlank.get(prov);
             Object rg = fMcRG.get(mc);
-            while (!queue.isEmpty() && System.nanoTime() - t0 < BUDGET_NS) {
+            long budget = Join.boost() ? BUDGET_JOIN_NS : BUDGET_NS;
+            while (!queue.isEmpty() && System.nanoTime() - t0 < budget) {
                 Pending p = queue.poll();
                 int cx = i32(p.d, 0), cz = i32(p.d, 4);
                 if (p.type == Pending.UNL) {
@@ -529,6 +529,7 @@ public final class Tall {
                     hi = Math.max(hi, i);
                 }
                 if (p.type == Pending.COL) {
+                    Join.applied();
                     fChTerrain.setBoolean(ch, true);
                     fChLight.setBoolean(ch, true);
                     lo = 0;

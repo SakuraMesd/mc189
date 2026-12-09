@@ -146,11 +146,13 @@ public final class Install {
     }
 
     static final AtomicInteger TMP = new AtomicInteger();
+    /** своё у каждого процесса: два лаунчера сразу не пишут в один временный файл */
+    static final String TMP_ID = Long.toString(new java.util.Random().nextLong() & Long.MAX_VALUE, 36);
 
-    /** Запись через временный файл (своё имя у каждой записи — потоки не мешают друг другу). */
+    /** Запись через временный файл (своё имя у каждой записи — потоки и процессы не мешают друг другу). */
     static void write(File f, byte[] b) throws IOException {
         f.getParentFile().mkdirs();
-        File tmp = new File(f.getPath() + "." + TMP.incrementAndGet() + ".part");
+        File tmp = new File(f.getPath() + "." + TMP_ID + "-" + TMP.incrementAndGet() + ".part");
         FileOutputStream o = new FileOutputStream(tmp);
         try { o.write(b); } finally { o.close(); }
         if (f.exists() && !f.delete() && f.exists()) { tmp.delete(); throw new IOException("не заменить " + f); }
@@ -187,6 +189,12 @@ public final class Install {
         final File path;
         final long size;
         boolean exec;
+        /**
+         * Можно доверять штампу (только данные — ресурсы и их индекс). Код (client.jar, библиотеки, Java) проверяется
+         * полной sha1 при каждом запуске: подменённый jar не должен запуститься ни разу (загрузчик классов подписи не
+         * проверяет — docs/FAST-START.md З2/З3).
+         */
+        boolean stamp;
 
         Job(String url, File path, String sha1, long size) { this.url = url; this.path = path; this.sha1 = sha1; this.size = size; }
 
@@ -197,6 +205,7 @@ public final class Install {
             if (size >= 0 && path.length() != size) return false;
             // большие наборы (ресурсы) сверяем по размеру, jar-ы — по sha1
             if (sha1 != null && (size < 0 || size > 64 * 1024)) {
+                if (stamp) return Stamps.sha1Ok(path, sha1);
                 try { return sha1(read(path)).equals(sha1); } catch (IOException e) { return false; }
             }
             return true;
@@ -209,10 +218,158 @@ public final class Install {
                 if (sha1 != null && !sha1(b).equals(sha1)) { last = "sha1 не совпал"; continue; }
                 write(path, b);
                 if (exec) path.setExecutable(true, false);
+                if (sha1 != null && stamp) Stamps.ok(path, sha1); // sha1 только что сверена по скачанным байтам
                 return;
             }
             throw new IOException(url + ": " + last);
         }
+    }
+
+    // ---------- штамп проверенных файлов (docs/FAST-START.md З3) ----------
+
+    /**
+     * Файл ресурсов, прошедший полную sha1, записывается в штамп (размер, время изменения, ожидаемая sha1, когда
+     * проверен). Пока размер и время те же, а sha1 у Mojang не менялась, при запуске файл не читается; полная проверка —
+     * фоном после запуска игры ({@link #verifyLater}) или сразу, если установка упала: испорченный выпадает из штампа и
+     * скачивается заново. Старше суток (или «из будущего» — часы уходили вперёд) — проверка сразу. Тот же файл и формат,
+     * что у Launcher189.exe (launcher/src/install.rs); пишут его несколько процессов — при записи свежий файл с диска
+     * сливается со своими изменениями (свои записи и удаления поверх, чужие удаления не воскрешаем).
+     */
+    static final class Stamps {
+        static final String FILE = "verified-v1.txt";
+        static final long MAX_AGE = 24 * 3600;
+        /** «когда проверен» позже текущего времени больше чем на это — штамп не годится */
+        static final long FUTURE_SLACK = 300;
+        static File root;
+        /** ключ — путь от корня через «/»: {размер, время изменения мс, когда проверен} и sha1 */
+        static final Map<String, long[]> nums = new HashMap<String, long[]>();
+        static final Map<String, String> sums = new HashMap<String, String>();
+        static final List<String[]> later = new ArrayList<String[]>();
+        /** изменённые и удалённые этим процессом с последней записи */
+        static final Set<String> touched = new HashSet<String>(), removed = new HashSet<String>();
+
+        static long now() { return System.currentTimeMillis() / 1000; }
+
+        /** Проверка в момент at ещё годится сейчас: не старше суток и не из будущего. */
+        static boolean fresh(long at, long now) {
+            return at <= now + FUTURE_SLACK && now - at < MAX_AGE;
+        }
+
+        static String key(File f) {
+            if (root == null) return null;
+            String r = root.getAbsolutePath(), p = f.getAbsolutePath();
+            if (!p.startsWith(r + File.separator)) return null;
+            return p.substring(r.length() + 1).replace('\\', '/');
+        }
+
+        static void parse(File f, Map<String, long[]> n, Map<String, String> s) {
+            if (!f.isFile()) return;
+            try {
+                for (String l : new String(read(f), UTF8).split("\n")) {
+                    String[] x = l.split("\t", 5);
+                    if (x.length != 5) continue;
+                    try {
+                        n.put(x[4], new long[] {Long.parseLong(x[0]), Long.parseLong(x[1]), Long.parseLong(x[3])});
+                        s.put(x[4], x[2]);
+                    } catch (NumberFormatException ignored) {}
+                }
+            } catch (IOException ignored) {}
+        }
+
+        static synchronized void load(File r) {
+            root = r;
+            nums.clear(); sums.clear(); later.clear(); touched.clear(); removed.clear();
+            parse(new File(r, FILE), nums, sums);
+        }
+
+        static synchronized void save() {
+            if (root == null || (touched.isEmpty() && removed.isEmpty())) return;
+            File f = new File(root, FILE);
+            Map<String, long[]> n = new HashMap<String, long[]>();
+            Map<String, String> s = new HashMap<String, String>();
+            parse(f, n, s);
+            for (String k : touched) {
+                long[] v = nums.get(k);
+                if (v != null) { n.put(k, v.clone()); s.put(k, sums.get(k)); }
+            }
+            for (String k : removed) { n.remove(k); s.remove(k); }
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, long[]> e : n.entrySet()) {
+                long[] v = e.getValue();
+                sb.append(v[0]).append('\t').append(v[1]).append('\t').append(s.get(e.getKey())).append('\t').append(v[2]).append('\t').append(e.getKey()).append('\n');
+            }
+            try {
+                write(f, sb.toString().getBytes(UTF8));
+                touched.clear(); removed.clear();
+                nums.clear(); nums.putAll(n); sums.clear(); sums.putAll(s);
+            } catch (IOException ignored) {}
+        }
+
+        static synchronized void ok(File f, String sha1) {
+            String k = key(f);
+            if (k == null || !f.isFile()) return;
+            nums.put(k, new long[] {f.length(), f.lastModified(), now()});
+            sums.put(k, sha1);
+            touched.add(k); removed.remove(k);
+        }
+
+        static synchronized void drop(String k) {
+            nums.remove(k); sums.remove(k);
+            removed.add(k); touched.remove(k);
+        }
+
+        /** Верна ли sha1: по штампу (тогда — в список фоновой проверки) или полной проверкой. */
+        static boolean sha1Ok(File f, String sha1) {
+            synchronized (Stamps.class) {
+                String k = key(f);
+                long[] n = k == null ? null : nums.get(k);
+                if (n != null && n[0] == f.length() && n[1] == f.lastModified() && sha1.equals(sums.get(k)) && fresh(n[2], now())) {
+                    later.add(new String[] {f.getPath(), sha1});
+                    return true;
+                }
+            }
+            boolean ok;
+            try { ok = sha1(read(f)).equals(sha1); } catch (IOException e) { ok = false; }
+            if (ok) ok(f, sha1);
+            return ok;
+        }
+    }
+
+    /** Полная проверка файлов, принятых по штампу: испорченные — из штампа вон. Возвращает их; проверено — в n[0]. */
+    static List<File> recheck(int[] n) {
+        List<String[]> list;
+        synchronized (Stamps.class) {
+            list = new ArrayList<String[]>(Stamps.later);
+            Stamps.later.clear();
+        }
+        n[0] = list.size();
+        List<File> bad = new ArrayList<File>();
+        for (String[] e : list) {
+            File f = new File(e[0]);
+            boolean ok;
+            try { ok = sha1(read(f)).equals(e[1]); } catch (IOException x) { ok = false; }
+            synchronized (Stamps.class) {
+                String k = Stamps.key(f);
+                if (k == null) continue;
+                if (ok) {
+                    long[] v = Stamps.nums.get(k);
+                    if (v != null) { v[2] = Stamps.now(); Stamps.touched.add(k); } // проверено заново — срок штампа с этого раза
+                } else {
+                    Stamps.drop(k);
+                    bad.add(f);
+                }
+            }
+        }
+        Stamps.save();
+        return bad;
+    }
+
+    /** Полная проверка файлов, принятых при запуске по штампу (фоном, после запуска игры): {проверено, испорчено}. */
+    static int[] verifyLater(Progress p) {
+        int[] n = new int[1];
+        List<File> bad = recheck(n);
+        for (File f : bad) p.log("Файл повреждён: " + f + " — при следующем запуске скачается заново. Перезапусти игру.");
+        return new int[] {n[0], bad.size()};
     }
 
     /** Качает список файлов в 16 потоков (уже скачанные пропускает). */
@@ -445,6 +602,29 @@ public final class Install {
     }
 
     static Installed install(Progress p, Paths paths, int javaMajor) throws IOException {
+        Stamps.load(paths.root);
+        try {
+            try {
+                return installInner(p, paths, javaMajor);
+            } catch (Exception e) {
+                // упало (например, не разобрать индекс ресурсов) — возможно, из-за файла, принятого по штампу: проверить
+                // такие файлы полностью сейчас (фоновая проверка после запуска игры не наступит) и, если нашлись
+                // испорченные, повторить уже с полной проверкой — они скачаются заново
+                List<File> bad = recheck(new int[1]);
+                if (bad.isEmpty()) throw e instanceof IOException ? (IOException) e : new IOException(e.toString(), e);
+                p.log("Файлы, принятые по штампу, испорчены (" + bad.size() + ") — проверяю и скачиваю заново");
+                try {
+                    return installInner(p, paths, javaMajor);
+                } catch (RuntimeException r) {
+                    throw new IOException(r.toString(), r);
+                }
+            }
+        } finally {
+            Stamps.save();
+        }
+    }
+
+    static Installed installInner(Progress p, Paths paths, int javaMajor) throws IOException {
         Installed in = new Installed();
         in.javaMajor = javaMajor;
         in.java = installJava(p, paths, javaMajor);
@@ -508,13 +688,16 @@ public final class Install {
         JsonObject ai = obj(version, "assetIndex");
         File idx = new File(paths.assets(), "indexes/" + str(ai, "id") + ".json");
         Job ij = new Job(str(ai, "url"), idx, optStr(ai, "sha1"), -1);
+        ij.stamp = true;
         if (!ij.ok()) ij.fetch();
         jobs = new ArrayList<Job>();
         for (Map.Entry<String, JsonElement> e : obj(json(read(idx)), "objects").entrySet()) {
             JsonObject o = e.getValue().getAsJsonObject();
             String h = str(o, "hash");
-            jobs.add(new Job("https://resources.download.minecraft.net/" + h.substring(0, 2) + "/" + h,
-                    new File(paths.assets(), "objects/" + h.substring(0, 2) + "/" + h), h, optLong(o, "size")));
+            Job j = new Job("https://resources.download.minecraft.net/" + h.substring(0, 2) + "/" + h,
+                    new File(paths.assets(), "objects/" + h.substring(0, 2) + "/" + h), h, optLong(o, "size"));
+            j.stamp = true; // ресурсы — данные, не код: им можно доверять по штампу
+            jobs.add(j);
         }
         downloadAll(p, "Ресурсы", jobs);
 
@@ -648,10 +831,10 @@ public final class Install {
 
         List<String> a = new ArrayList<String>();
         a.add(in.java.getPath());
-        // вся память сразу: Java не тратит время на расширение кучи во время игры
+        // вся память сразу: Java не тратит время на расширение кучи во время игры. Без -XX:+AlwaysPreTouch: он трогал
+        // каждую страницу кучи до старта — +1,1 с к каждому запуску (docs/FAST-START.md З1)
         a.add("-Xmx" + o.ramMb + "M");
         a.add("-Xms" + o.ramMb + "M");
-        a.add("-XX:+AlwaysPreTouch");
         if (in.javaMajor >= 25) {
             if ("g1".equals(o.gc)) { a.add("-XX:+UseG1GC"); a.add("-XX:MaxGCPauseMillis=10"); } else a.add("-XX:+UseZGC");
             a.add("-XX:+UseCompactObjectHeaders");
