@@ -437,7 +437,15 @@ final class Verify {
             System.out.println("VERIFY: полёт: стена на z=300 → корабль остановился на z " + String.format(java.util.Locale.ROOT, "%.1f", p.z) + ", скорость "
                     + String.format(java.util.Locale.ROOT, "%.1f", p.speed()) + (p.z < 300 ? " — не прошёл" : " — ПРОШЁЛ СКВОЗЬ СТЕНУ"));
             if (p.z >= 300 || !(p.z > 250)) fail++;
-            Pilot r = new Pilot(2, k, 0, 50, 0, Quat.id());
+            // корабль внутри блоков (рельеф пришёл, когда он был в незагруженном столбце) — выходит, не застревает
+            Pilot sk = new Pilot(10, k, 0, 50, 320, Quat.id());
+            Pilot.Input si = new Pilot.Input();
+            si.back = true;
+            for (int i = 0; i < 40; i++) sk.tick(si, world);
+            System.out.println("VERIFY: полёт: внутри стены (z 320) назад 2 с → z " + String.format(java.util.Locale.ROOT, "%.1f", sk.z)
+                    + (sk.z < 318 ? " — вышел" : " — ЗАСТРЯЛ"));
+            if (!(sk.z < 318)) fail++;
+            Pilot r =new Pilot(2, k, 0, 50, 0, Quat.id());
             Pilot.Input ri = new Pilot.Input();
             ri.right = true;
             for (int i = 0; i < 20; i++) r.tick(ri, world); // 1 с крена вправо

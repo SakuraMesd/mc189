@@ -224,10 +224,15 @@ public final class Tall {
             } else if (ch.equals("MC189|Skin")) {
                 Skins.onSkin(d);
             } else if (ch.equals("MC189|Win")) {
-                wy = i32(d, 0);
-                epoch++; // столбцы старого окна в очереди больше не нужны
-                TallView.clearRanges();
-                TallView.cull = d.length >= 8 && i32(d, 4) == TallView.H; // отсечение пустого — только в высоком режиме
+                int nw = i32(d, 0);
+                boolean cull = d.length >= 8 && i32(d, 4) == TallView.H; // отсечение пустого — только в высоком режиме
+                // то же окно — очередь и высоты столбцов верны: не выбрасывать (иначе дыры, которые сервер не дошлёт)
+                if (nw != wy || cull != TallView.cull) {
+                    wy = nw;
+                    epoch++; // столбцы старого окна в очереди больше не нужны
+                    TallView.clearRanges();
+                }
+                TallView.cull = cull;
             } else if (ch.equals("MC189|Shift")) {
                 shift(i32(d, 0));
                 wy = i32(d, 4);

@@ -87,39 +87,76 @@ public final class TallView {
         return (cx & (G - 1)) << 8 | (cz & (G - 1));
     }
 
+    /**
+     * Общий диапазон высот с блоками по всем загруженным столбцам: сколько столбцов начинается (кончается) на каждой
+     * секции. Столбец без блоков или без данных пропускает обход видимости в этом диапазоне — иначе при крутом взгляде
+     * вниз (обход идёт только «вперёд» и только внутри пирамиды взгляда) до земли под пустыми столбцами было не дойти.
+     */
+    static final int[] loCount = new int[SECTIONS], hiCount = new int[SECTIONS];
+    static int globalLo = Integer.MAX_VALUE, globalHi = Integer.MIN_VALUE;
+
+    static void count(int s, int d) {
+        if (colHas[s] && colLo[s] <= colHi[s] && colLo[s] >= 0 && colHi[s] < SECTIONS) {
+            loCount[colLo[s]] += d;
+            hiCount[colHi[s]] += d;
+        }
+    }
+
+    static void recountGlobal() {
+        int lo = Integer.MAX_VALUE, hi = Integer.MIN_VALUE;
+        for (int i = 0; i < SECTIONS; i++) if (loCount[i] > 0) { lo = i; break; }
+        for (int i = SECTIONS - 1; i >= 0; i--) if (hiCount[i] > 0) { hi = i; break; }
+        globalLo = lo;
+        globalHi = hi;
+    }
+
     /** lo > hi — в столбце нет блоков */
     static void setRange(int cx, int cz, int lo, int hi) {
         int s = slot(cx, cz);
+        count(s, -1);
         colX[s] = cx; colZ[s] = cz; colLo[s] = lo; colHi[s] = hi; colHas[s] = true;
+        count(s, 1);
+        recountGlobal();
     }
 
     static void clearRange(int cx, int cz) {
         int s = slot(cx, cz);
-        if (colHas[s] && colX[s] == cx && colZ[s] == cz) colHas[s] = false;
+        if (colHas[s] && colX[s] == cx && colZ[s] == cz) {
+            count(s, -1);
+            colHas[s] = false;
+            recountGlobal();
+        }
     }
 
     static void clearRanges() {
         java.util.Arrays.fill(colHas, false);
+        java.util.Arrays.fill(loCount, 0);
+        java.util.Arrays.fill(hiCount, 0);
+        recountGlobal();
     }
 
     static void shiftRanges(int k) {
+        java.util.Arrays.fill(loCount, 0);
+        java.util.Arrays.fill(hiCount, 0);
         for (int s = 0; s < colHas.length; s++) {
             if (colHas[s] && colLo[s] <= colHi[s]) {
                 colLo[s] -= k;
                 colHi[s] -= k;
+                count(s, 1);
             }
         }
+        recountGlobal();
     }
 
-    /** Заходить ли обходу видимости в секцию: только между блоками столбца и камерой (±1). */
+    /** Заходить ли обходу видимости в секцию: между блоками столбца и камерой (±1); пустой столбец — в общем диапазоне. */
     static boolean allowed(int cx, int sec, int cz) {
         if (!cull) return true;
         int cam = camSec;
         int s = slot(cx, cz);
-        if (!colHas[s] || colX[s] != cx || colZ[s] != cz) return Math.abs(sec - cam) <= 1; // столбец без данных
-        int lo = colLo[s] <= colHi[s] ? Math.min(colLo[s], cam) : cam;
-        int hi = colLo[s] <= colHi[s] ? Math.max(colHi[s], cam) : cam;
-        return sec >= lo - 1 && sec <= hi + 1;
+        boolean own = colHas[s] && colX[s] == cx && colZ[s] == cz && colLo[s] <= colHi[s];
+        int lo = own ? colLo[s] : globalLo, hi = own ? colHi[s] : globalHi;
+        if (lo > hi) return Math.abs(sec - cam) <= 1; // нигде нет блоков
+        return sec >= Math.min(lo, cam) - 1 && sec <= Math.max(hi, cam) + 1;
     }
 
     static double cameraY() throws Throwable {
@@ -233,7 +270,7 @@ public final class TallView {
 
     /**
      * Сдвиг окна на k секций (клиентские Y уменьшаются на 16k): куски переезжают по кольцу вместе
-     * с содержимым, геометрия сохраняется (она хранится от угла куска).
+     * с содержимым, геометрия сохраняется (она хранится от угла куска; setPosition её сбрасывает — возвращаем).
      * Возвращает {сохранено, в перестройку, очищено}.
      */
     static int[] shiftRing(Object vf, int k, boolean regions) throws Throwable {
@@ -251,9 +288,13 @@ public final class TallView {
                     Object p = RC_POS.invokeExact(rc);
                     int ny = (int) POS_Y.invokeExact(p) + dy;
                     // setPosition отменяет начатую перестройку — запомнить, что кусок её ждал
+                    Object old = (Object) RC_COMPILED.invokeExact(rc);
                     boolean redo = (boolean) RC_IS_NEEDS.invokeExact(rc) || (Object) RC_TASK.invokeExact(rc) != null
-                            || (Object) RC_COMPILED.invokeExact(rc) == DUMMY;
+                            || old == DUMMY;
                     int ox = (int) POS_X.invokeExact(p), oz = (int) POS_Z.invokeExact(p);
+                    // setPosition (игра и OptiFine) начинает со stopCompileTask: compiledChunk = DUMMY. DUMMY пуст и
+                    // «непрозрачен» для обхода видимости — без возврата готовой геометрии после сдвига исчезал весь
+                    // построенный рельеф (и всё за ним), пока что-то не пометит кусок (9 дек: «пропадают чанки на высоте»)
                     RC_SETPOS.invokeExact(rc, (Object) POS_NEW.invokeExact(ox, ny, oz));
                     int idx = (n * cy + m) * cx + l;
                     rpx[idx] = ox; rpy[idx] = ny; rpz[idx] = oz;
@@ -265,6 +306,7 @@ public final class TallView {
                         RC_NEEDS.invokeExact(rc, true);
                         rebuilt++;
                     } else {
+                        RC_SET_COMPILED.invokeExact(rc, old); // геометрия хранится от угла куска — годна
                         reused++;
                     }
                 }

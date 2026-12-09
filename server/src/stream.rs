@@ -1,0 +1,504 @@
+//! Досылка столбцов и слоёв высокому клиенту в фоне (docs/RENDERER.md «Досылка столбцов»).
+//!
+//! Раньше соединение собирало все нужные столбцы само — под замком мира, на своей задаче: вход на планету при
+//! дальности 16 стоял 9–15 с (пещеры генерируются по 0.5 мс на куб), пересечение чанка кораблём — 0.3–0.6 с, и всё это
+//! время сервер не читал позы корабля (рывки, откаты, автовыход). Теперь соединение только ставит задания в очередь
+//! (`State::add_col`, `add_secs`), а поток досылки берёт ближайшие, генерирует кубы вне замка мира (параллельно, с
+//! кэшем `world::GenSrc`) и шлёт.
+//!
+//! Порядок сообщений клиенту сохраняется:
+//! - всё, что меняет смысл номеров секций или набор столбцов (MC189|Win, Shift, Unl, смена мира), соединение шлёт под
+//!   замком очереди и тут же меняет `epoch`/`base`/номера столбцов; поток досылки проверяет их под тем же замком прямо
+//!   перед отправкой — устаревшее не уходит, номера секций считаются от окна на момент отправки;
+//! - изменённые игроками кубы берутся и отправляются под замком мира: правка блока (под тем же замком) и её рассылка
+//!   не обгонят и не отстанут от столбца со старым содержимым;
+//! - столбец (Col) затирает у клиента весь столбец, поэтому слои (Sec) для столбца, чей Col ещё в очереди, вливаются в
+//!   этот Col, а пакеты одного соединения уходят партиями строго по очереди.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::Notify;
+
+use crate::world::{BlockState, AIR};
+use crate::{Out, Shared};
+
+/// Столбцов в партии (одна партия — одна генерация вне замка и одна отправка под замком мира).
+const BATCH_COLS: usize = 12;
+/// Не больше стольких кубов на генерацию в партии (большие столбцы — партия меньше).
+const BATCH_CUBES: usize = 160;
+
+/// Сколько потоков генерации сейчас занято (на весь сервер): новой партии — свободные, не меньше одного.
+static BUSY: AtomicUsize = AtomicUsize::new(0);
+
+/// Счётчики для замеров (весь сервер): столбцов и секций отправлено, микросекунд генерации.
+pub static SENT_COLS: AtomicU64 = AtomicU64::new(0);
+pub static SENT_SECS: AtomicU64 = AtomicU64::new(0);
+pub static GEN_US: AtomicU64 = AtomicU64::new(0);
+
+fn threads() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8))
+}
+
+/// Задание на столбец: Col — весь столбец заново (с этими слоями), иначе Sec — только эти слои.
+#[derive(Debug, Clone)]
+pub struct Job {
+    pub col: bool,
+    /// мировые номера кубов по высоте (по возрастанию, без повторов)
+    pub layers: Vec<i32>,
+    seq: u64,
+}
+
+#[derive(Default)]
+pub struct State {
+    /// меняется при смене окна или мира: всё, что посчитано раньше, не отправляется
+    pub epoch: u64,
+    pub wid: usize,
+    /// низ окна клиента в кубах (wy >> 4) и число секций окна
+    pub base: i32,
+    pub secs: i32,
+    /// столбец игрока — от него ближние идут первыми
+    pub center: (i32, i32),
+    jobs: HashMap<(i32, i32), Job>,
+    /// номер последнего Col каждого столбца в обзоре: задания старого номера не отправляются
+    seqs: HashMap<(i32, i32), u64>,
+    next_seq: u64,
+    /// столбцы партии, которая сейчас генерируется
+    inflight: Vec<(i32, i32)>,
+    /// сообщения «после ближних столбцов» (ARRIVED перехода планеты): радиус в столбцах, тело
+    deferred: Vec<(i32, Vec<u8>)>,
+    tx: Option<UnboundedSender<Out>>,
+}
+
+impl State {
+    /// Отправить сейчас (под замком очереди — порядок с досылкой сохраняется).
+    pub fn send(&self, body: Vec<u8>) {
+        if let Some(tx) = &self.tx {
+            crate::send(tx, body);
+        }
+    }
+
+    /// Новое окно или мир: всё в очереди и в работе — устарело.
+    pub fn reset(&mut self, wid: usize, base: i32, secs: i32) {
+        self.epoch += 1;
+        self.wid = wid;
+        self.base = base;
+        self.secs = secs;
+        self.jobs.clear();
+        self.seqs.clear();
+    }
+
+    /// Столбец целиком (вошёл в обзор или окно пересобрано).
+    pub fn add_col(&mut self, c: (i32, i32), layers: Vec<i32>) {
+        self.next_seq += 1;
+        let seq = self.next_seq;
+        self.seqs.insert(c, seq);
+        self.jobs.insert(c, Job { col: true, layers, seq });
+    }
+
+    /// Ещё слои столбца в обзоре: в задание, которое ещё ждёт, или отдельным заданием.
+    pub fn add_secs(&mut self, c: (i32, i32), layers: &[i32]) {
+        let Some(&seq) = self.seqs.get(&c) else { return };
+        match self.jobs.get_mut(&c) {
+            Some(j) => {
+                j.layers.extend_from_slice(layers);
+                j.layers.sort_unstable();
+                j.layers.dedup();
+            }
+            None => {
+                self.jobs.insert(c, Job { col: false, layers: layers.to_vec(), seq });
+            }
+        }
+    }
+
+    /// Столбец ушёл из обзора: его задания не отправлять (MC189|Unl шлёт вызывающий — под этим же замком).
+    pub fn drop_col(&mut self, c: (i32, i32)) {
+        self.seqs.remove(&c);
+        self.jobs.remove(&c);
+    }
+
+    fn d2(&self, c: (i32, i32)) -> i32 {
+        (c.0 - self.center.0).pow(2) + (c.1 - self.center.1).pow(2)
+    }
+
+    /// Есть ли в очереди или в работе столбцы ближе r.
+    fn near_pending(&self, r: i32) -> bool {
+        self.jobs.keys().chain(self.inflight.iter()).any(|&c| self.d2(c) <= r * r)
+    }
+
+    /// Сообщение — когда столбцы ближе r будут отправлены (сразу, если таких нет).
+    pub fn send_after_near(&mut self, r: i32, body: Vec<u8>) {
+        if self.near_pending(r) {
+            self.deferred.push((r, body));
+        } else {
+            self.send(body);
+        }
+    }
+
+    fn flush_deferred(&mut self) {
+        let mut i = 0;
+        while i < self.deferred.len() {
+            if self.near_pending(self.deferred[i].0) {
+                i += 1;
+            } else {
+                let (_, b) = self.deferred.remove(i);
+                self.send(b);
+            }
+        }
+    }
+
+    /// Ближайшие задания в партию (Col раньше Sec при равном расстоянии).
+    fn take_batch(&mut self) -> Vec<((i32, i32), Job)> {
+        if self.jobs.is_empty() {
+            return Vec::new();
+        }
+        let mut keys: Vec<((i32, i32), i32, bool)> = self.jobs.iter().map(|(&c, j)| (c, self.d2(c), !j.col)).collect();
+        keys.sort_unstable_by_key(|&(c, d, sec)| (d, sec, c));
+        let mut out = Vec::new();
+        let mut cubes = 0;
+        for (c, _, _) in keys {
+            if out.len() >= BATCH_COLS || (cubes >= BATCH_CUBES && !out.is_empty()) {
+                break;
+            }
+            let j = self.jobs.remove(&c).unwrap();
+            cubes += j.layers.len();
+            out.push((c, j));
+        }
+        self.inflight = out.iter().map(|(c, _)| *c).collect();
+        out
+    }
+}
+
+/// Очередь досылки одного соединения.
+pub struct Stream {
+    st: Mutex<State>,
+    wake: Notify,
+}
+
+impl Stream {
+    pub fn new(tx: UnboundedSender<Out>) -> Arc<Self> {
+        Arc::new(Self { st: Mutex::new(State { tx: Some(tx), ..Default::default() }), wake: Notify::new() })
+    }
+
+    /// Замок очереди. Нельзя брать замок мира, держа этот (порядок замков: мир → очередь).
+    pub fn lock(&self) -> MutexGuard<'_, State> {
+        self.st.lock().unwrap()
+    }
+
+    /// Разбудить поток досылки (после add_col/add_secs).
+    pub fn kick(&self) {
+        self.wake.notify_one();
+    }
+
+    /// Поток досылки соединения: живёт, пока жива очередь у соединения и открыт канал к игроку.
+    pub fn spawn(self: &Arc<Self>, sh: Arc<Shared>) {
+        let s = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let closed = s.lock().tx.as_ref().map_or(true, |t| t.is_closed());
+                if Arc::strong_count(&s) == 1 || closed {
+                    break;
+                }
+                let batch = {
+                    let mut st = s.lock();
+                    let b = st.take_batch();
+                    if b.is_empty() {
+                        st.flush_deferred();
+                        None
+                    } else {
+                        Some((st.epoch, st.wid, b))
+                    }
+                };
+                let Some((epoch, wid, jobs)) = batch else {
+                    tokio::select! {
+                        _ = s.wake.notified() => {}
+                        _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
+                    continue;
+                };
+                let (sh2, s2) = (sh.clone(), s.clone());
+                let _ = tokio::task::spawn_blocking(move || run_batch(&sh2, &s2, epoch, wid, jobs)).await;
+                let mut st = s.lock();
+                st.inflight.clear();
+                st.flush_deferred();
+            }
+        });
+    }
+}
+
+/// Что делать с кубом партии.
+enum Plan {
+    /// изменён игроками — взять из мира при отправке
+    Modified,
+    /// сплошной в сплошном окружении — не слать (если при отправке ещё так)
+    Hidden,
+    /// из генератора: номер в списке генерации
+    Gen(usize),
+}
+
+/// Одна партия: план под замком мира → генерация вне замка → сборка и отправка под замком мира.
+fn run_batch(sh: &Shared, s: &Stream, epoch: u64, wid: usize, jobs: Vec<((i32, i32), Job)>) {
+    let Some(wm) = sh.worlds.get(wid) else { return };
+    // 1. план (быстро: только проверки, без генерации)
+    let mut todo: Vec<(i32, i32, i32)> = Vec::new();
+    let (src, plans) = {
+        let w = wm.lock().unwrap();
+        let plans: Vec<Vec<(i32, Plan)>> = jobs
+            .iter()
+            .map(|(c, j)| {
+                j.layers
+                    .iter()
+                    .map(|&cy| {
+                        let p = if w.is_modified(c.0, cy, c.1) {
+                            Plan::Modified
+                        } else if w.enclosed(c.0, cy, c.1) {
+                            Plan::Hidden
+                        } else {
+                            todo.push((c.0, cy, c.1));
+                            Plan::Gen(todo.len() - 1)
+                        };
+                        (cy, p)
+                    })
+                    .collect()
+            })
+            .collect();
+        (w.gen_src(), plans)
+    };
+    // 2. генерация вне замка мира, на свободных потоках
+    let t0 = Instant::now();
+    let n = threads().saturating_sub(BUSY.load(Ordering::Relaxed)).clamp(1, 4).min(todo.len().max(1));
+    BUSY.fetch_add(n, Ordering::Relaxed);
+    let mut got: Vec<Option<Arc<Vec<BlockState>>>> = vec![None; todo.len()];
+    if n <= 1 {
+        for (i, &(x, y, z)) in todo.iter().enumerate() {
+            got[i] = src.cube(x, y, z);
+        }
+    } else {
+        let next = AtomicUsize::new(0);
+        let parts: Vec<Vec<(usize, Option<Arc<Vec<BlockState>>>)>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..n)
+                .map(|_| {
+                    sc.spawn(|| {
+                        let mut v = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, Ordering::Relaxed);
+                            let Some(&(x, y, z)) = todo.get(i) else { break };
+                            v.push((i, src.cube(x, y, z)));
+                        }
+                        v
+                    })
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+        });
+        for part in parts {
+            for (i, c) in part {
+                got[i] = c;
+            }
+        }
+    }
+    BUSY.fetch_sub(n, Ordering::Relaxed);
+    GEN_US.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
+    // 3. сборка и отправка под замком мира (правки блоков не обгонят столбец), проверки — под замком очереди
+    let w = wm.lock().unwrap();
+    let st = s.lock();
+    if st.epoch != epoch || st.wid != wid {
+        return; // окно или мир сменились — сервер пошлёт заново
+    }
+    let (base, secs) = (st.base, st.secs);
+    for ((c, j), plan) in jobs.iter().zip(plans) {
+        if st.seqs.get(c) != Some(&j.seq) {
+            continue; // столбец ушёл из обзора или послан заново
+        }
+        let mut entries: Vec<(u8, Arc<Vec<BlockState>>)> = Vec::new();
+        for (cy, p) in plan {
+            let i = cy - base;
+            if !(0..secs).contains(&i) {
+                continue;
+            }
+            // куб мог стать изменённым, пока шла генерация: изменённый важнее
+            let cube = match w.modified_cube(c.0, cy, c.1) {
+                Some(m) => Some(Arc::new(m)),
+                None => match p {
+                    Plan::Gen(k) => got[k].clone(),
+                    Plan::Hidden if w.enclosed(c.0, cy, c.1) => None,
+                    // был изменён или закрыт, а теперь нет — взять сейчас (редко)
+                    _ => src.cube(c.0, cy, c.1),
+                },
+            };
+            if let Some(cube) = cube.filter(|c| c.iter().any(|&b| b != AIR)) {
+                entries.push((i as u8, cube));
+            }
+        }
+        if entries.is_empty() {
+            if j.col {
+                st.send(crate::tall_entry_msg("MC189|Col", c.0, c.1, &[]));
+                SENT_COLS.fetch_add(1, Ordering::Relaxed);
+            }
+            continue;
+        }
+        // ≤ 64 секций в сообщении: у пакета игры предел 1 МБ
+        for (n, part) in entries.chunks(64).enumerate() {
+            let refs: Vec<(u8, &[u16])> = part.iter().map(|(i, c)| (*i, c.as_slice())).collect();
+            let first = if n == 0 && j.col { "MC189|Col" } else { "MC189|Sec" };
+            st.send(crate::tall_entry_msg(first, c.0, c.1, &refs));
+        }
+        if j.col {
+            SENT_COLS.fetch_add(1, Ordering::Relaxed);
+        }
+        SENT_SECS.fetch_add(entries.len() as u64, Ordering::Relaxed);
+    }
+    drop(st);
+    drop(w);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::{World, WorldKind, STONE};
+
+    fn st() -> State {
+        State::default()
+    }
+
+    /// Слои для столбца, чей Col ещё ждёт, вливаются в него (Col у клиента затирает столбец — Sec раньше него пропал
+    /// бы); ушедший из обзора столбец не отправляется; смена окна выбрасывает всё.
+    #[test]
+    fn queue_order_rules() {
+        let mut s = st();
+        s.reset(3, 0, 128);
+        s.add_col((0, 0), vec![20, 21]);
+        s.add_secs((0, 0), &[19, 22]);
+        s.add_secs((5, 5), &[1]); // не в обзоре — ничего
+        assert_eq!(s.jobs.len(), 1);
+        assert_eq!(s.jobs[&(0, 0)].layers, vec![19, 20, 21, 22]);
+        assert!(s.jobs[&(0, 0)].col);
+        // в работе: новые слои — отдельным Sec с тем же номером (уйдёт следующей партией)
+        let b = s.take_batch();
+        assert_eq!(b.len(), 1);
+        s.add_secs((0, 0), &[23]);
+        assert!(!s.jobs[&(0, 0)].col);
+        assert_eq!(s.jobs[&(0, 0)].seq, b[0].1.seq);
+        // ушёл из обзора — номер снят, задание старого номера не пройдёт проверку
+        s.drop_col((0, 0));
+        assert!(s.seqs.get(&(0, 0)).is_none() && s.jobs.is_empty());
+        // ближние — первыми
+        s.add_col((9, 0), vec![1]);
+        s.add_col((1, 0), vec![1]);
+        s.add_col((0, 4), vec![1]);
+        let order: Vec<_> = s.take_batch().into_iter().map(|(c, _)| c).collect();
+        assert_eq!(order, vec![(1, 0), (0, 4), (9, 0)]);
+        let e = s.epoch;
+        s.reset(3, 16, 128);
+        assert!(s.epoch > e && s.jobs.is_empty() && s.seqs.is_empty());
+    }
+
+    /// Сообщение «после ближних» ждёт, пока ближние столбцы в очереди или в работе.
+    #[test]
+    fn deferred_after_near() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut s = State { tx: Some(tx), ..Default::default() };
+        s.add_col((0, 0), vec![1]);
+        s.add_col((20, 0), vec![1]);
+        s.send_after_near(4, vec![0x3F]);
+        assert!(rx.try_recv().is_err());
+        let _ = s.take_batch(); // обе в работе
+        s.flush_deferred();
+        assert!(rx.try_recv().is_err());
+        s.inflight.clear();
+        s.flush_deferred();
+        assert!(rx.try_recv().is_ok());
+    }
+
+    /// Кэш генератора: тот же куб, что без кэша; изменённый куб важнее кэша.
+    #[test]
+    fn gen_cache_consistent() {
+        let dir = std::env::temp_dir().join(format!("mc189-gencache-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = 1;
+        let mut w = World::new(dir.clone(), WorldKind::Planet(r as u8));
+        let pw = crate::planet_world::get(r);
+        let (lx, _, lz) = pw.landing();
+        let (cx, cz) = ((lx as i32) >> 4, (lz as i32) >> 4);
+        let src = w.gen_src();
+        for cy in 18..28 {
+            let a = src.cube(cx, cy, cz).map(|c| c.as_ref().clone());
+            let b = src.cube(cx, cy, cz).map(|c| c.as_ref().clone());
+            assert_eq!(a, pw.gen(cx, cy, cz));
+            assert_eq!(a, b);
+            // образ через период — тот же ключ
+            let n = pw.w >> 4;
+            assert_eq!(src.cube(cx + n, cy, cz - n).map(|c| c.as_ref().clone()), a);
+        }
+        let y = (crate::planet_world::Y0 - 20) as i32;
+        let (x, z) = (cx * 16 + 3, cz * 16 + 4);
+        assert!(w.set(x, y, z, STONE));
+        assert_eq!(w.get(x, y, z), STONE);
+        assert!(w.modified_cube(cx, y >> 4, cz).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Замер (cargo test --release -p mc189-server bench_planet_view -- --ignored --nocapture): вход на Верду при
+    /// дальности 16 — какие кубы генерировать и сколько это стоит теперь (полоса поверхности, потоки, кэш).
+    #[test]
+    #[ignore]
+    fn bench_planet_view() {
+        let dir = std::env::temp_dir().join(format!("mc189-bench-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = 1;
+        let w = World::new(dir.clone(), WorldKind::Planet(r as u8));
+        let pw = crate::planet_world::get(r);
+        let (lx, _, lz) = pw.landing();
+        let (c0x, c0z) = ((lx as i32) >> 4, (lz as i32) >> 4);
+        let (band_lo, band_hi) = pw.surface_band();
+        let ycs = (crate::planet_world::Y0 + 21) >> 4; // «высота 19»
+        let all: Vec<i32> = (ycs - 16..=ycs + 16).collect();
+        let band: Vec<i32> = (band_lo.max(ycs - 16)..=(ycs + 16).max(band_hi)).collect();
+        println!("Верда: полоса поверхности кубов {band_lo}..{band_hi}, слоёв было {}, стало {}", all.len(), band.len());
+        // World::get ×1000 в одном кубе
+        let t = Instant::now();
+        let mut acc = 0u32;
+        for i in 0..1000 {
+            acc += w.get(lx as i32 + (i % 16), crate::planet_world::Y0 - 40 + (i / 64), lz as i32) as u32;
+        }
+        println!("World::get ×1000: {:.1} мс ({acc})", t.elapsed().as_secs_f64() * 1000.0);
+        let src = w.gen_src();
+        let mut todo = Vec::new();
+        for dx in -16..=16 {
+            for dz in -16..=16 {
+                for &cy in &band {
+                    if !w.enclosed(c0x + dx, cy, c0z + dz) {
+                        todo.push((c0x + dx, cy, c0z + dz));
+                    }
+                }
+            }
+        }
+        for (pass, n) in [("холодный", threads().min(4)), ("из кэша", threads().min(4))] {
+            let t = Instant::now();
+            let next = AtomicUsize::new(0);
+            let nonempty = AtomicUsize::new(0);
+            std::thread::scope(|sc| {
+                for _ in 0..n {
+                    sc.spawn(|| loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&(x, y, z)) = todo.get(i) else { break };
+                        if src.cube(x, y, z).is_some() {
+                            nonempty.fetch_add(1, Ordering::Relaxed);
+                        }
+                    });
+                }
+            });
+            println!(
+                "вид 33×33 ({pass}, потоков {n}): кубов {}, непустых {}, {:.0} мс",
+                todo.len(),
+                nonempty.load(Ordering::Relaxed),
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -45,6 +45,40 @@ const EYE: f64 = 1.62;
 /// Тиков без позы до автовыхода (200 тиков = 10 с).
 const POSE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_STRIKES: u32 = 100;
+/// Запас хода копится не дольше стольких секунд (пачка поз после задержки сервера или сети укладывается в него).
+const BUDGET_SECS: f64 = 3.0;
+/// Допуск на позу, блоков (округления, повороты корпуса).
+const POSE_SLACK: f64 = 1.5;
+
+/// Проверка скорости корабля по пути, а не по времени прихода: запас хода копится по часам сервера со скоростью
+/// форсажа ×1.3 (не больше чем за BUDGET_SECS), каждая принятая поза тратит пройденное. Раньше расстояние сравнивалось
+/// с «временем с прошлой принятой позы»: после любой задержки сервера (генерация столбцов) позы приходили пачкой,
+/// почти все отбрасывались как слишком частые, а следующая — на несколько тиков дальше — получала откат (CORRECT,
+/// корабль вставал) и штраф; за ~100 таких пилота выкидывало из корабля.
+#[derive(Clone, Copy, Debug)]
+pub struct PoseBudget {
+    tokens: f64,
+    at: Instant,
+}
+
+impl PoseBudget {
+    pub fn new(now: Instant) -> Self {
+        Self { tokens: 0.0, at: now }
+    }
+
+    /// Поза на dist блоков при скорости rate (блоков/с): пропустить ли; пропущенная тратит запас.
+    pub fn allow(&mut self, now: Instant, rate: f64, dist: f64) -> bool {
+        let el = now.saturating_duration_since(self.at).as_secs_f64();
+        self.at = now;
+        self.tokens = (self.tokens + el * rate).min(rate * BUDGET_SECS);
+        if dist <= self.tokens + POSE_SLACK {
+            self.tokens = (self.tokens - dist).max(0.0);
+            true
+        } else {
+            false
+        }
+    }
+}
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// «В бою» — урон был меньше 10 с назад (варп запрещён).
 const COMBAT: Duration = Duration::from_secs(10);
@@ -244,7 +278,12 @@ pub struct Ship {
     /// eid пилота
     pilot: Option<i32>,
     strikes: u32,
+    /// последняя принятая поза
     last_pose: Instant,
+    /// последняя пришедшая поза (принятая или нет) — для автовыхода «нет связи»
+    last_seen: Instant,
+    /// запас хода для проверки поз (`PoseBudget`)
+    budget: PoseBudget,
     /// ник владельца строчными; None — общий (корабль оператора)
     owner: Option<String>,
     state: State,
@@ -277,6 +316,8 @@ impl Ship {
             pilot: None,
             strikes: 0,
             last_pose: Instant::now(),
+            last_seen: Instant::now(),
+            budget: PoseBudget::new(Instant::now()),
             owner,
             state,
             destroyed_at: 0,
@@ -1158,7 +1199,7 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
             t.tick().await;
             let (stale, status) = {
                 let mut st = sh.ships.lock().unwrap();
-                let stale: Vec<i32> = st.list.iter().filter(|s| s.pilot.is_some() && s.last_pose.elapsed() > POSE_TIMEOUT).filter_map(|s| s.pilot).collect();
+                let stale: Vec<i32> = st.list.iter().filter(|s| s.pilot.is_some() && s.last_pose.max(s.last_seen).elapsed() > POSE_TIMEOUT).filter_map(|s| s.pilot).collect();
                 let mut regen = false;
                 // заражённая зона башни ИИ: щит не восстанавливается (порядок замков ships → towers)
                 let tw = sh.towers.lock().unwrap();
@@ -1693,9 +1734,11 @@ impl Conn {
             match st.list.iter_mut().find(|s| s.id == id && s.pilot == Some(eid)) {
                 None => Pose::Ignore,
                 Some(s) => {
+                    let now = Instant::now();
+                    s.last_seen = now;
                     let el = s.last_pose.elapsed();
                     if el < Duration::from_millis(25) {
-                        Pose::Ignore // чаще 40 Гц — отбрасываем (иначе поток поз обходит лимит скорости)
+                        Pose::Ignore // чаще 40 Гц — отбрасываем (лишняя работа; скорость проверяет запас хода)
                     } else {
                         let dt = (el.as_secs_f64() * 20.0).clamp(1.0, 40.0);
                         let boost = s.stats().boost * boost_mult; // форсаж — из двигателя (Stats) и навыка, не из таблицы видов
@@ -1706,8 +1749,8 @@ impl Conn {
                             && q.iter().all(|v| v.is_finite())
                             && (0.5..=1.5).contains(&qlen)
                             && (MIN_Y as f64..=MAX_Y as f64 + 1.0).contains(&p[1])
-                            && dist <= boost / 20.0 * 1.3 * dt + 1.5
-                            && nq.is_some_and(|n| angle_between(n, s.q) <= 90.0 / 20.0 * 1.5 * dt + 10.0);
+                            && nq.is_some_and(|n| angle_between(n, s.q) <= 90.0 / 20.0 * 1.5 * dt + 10.0)
+                            && s.budget.allow(now, boost * 1.3, dist);
                         let wall = if ok { planet_wall(s, p) } else { None };
                         if let Some(why) = wall {
                             Pose::Wall(pose_msg(5, None, s), why)
@@ -1715,7 +1758,8 @@ impl Conn {
                             let prev = s.pos;
                             s.pos = p;
                             s.q = nq.unwrap();
-                            s.last_pose = Instant::now();
+                            s.last_pose = now;
+                            s.strikes = s.strikes.saturating_sub(1); // штрафы гаснут на верных позах
                             let sw = seat_world(s);
                             Pose::Ok { wid: s.wid, show: shown(s), feet: (sw[0], sw[1] - EYE, sw[2]), moved: dist, prev }
                         } else {
@@ -2354,7 +2398,7 @@ impl Conn {
         self.world_change_ex(nw, (feet.0, feet.1, feet.2, yaw, pitch), pre);
         self.sh.broadcast_ship(&show, Some(self.eid));
         if self.planet_client {
-            self.send(pt::arrived_msg());
+            self.send_after_view(pt::arrived_msg()); // после ближних столбцов нового мира (они идут в фоне)
         }
         self.planet_cd = Some(Instant::now() + pt::COOLDOWN); // перезарядка — от прибытия
     }
@@ -2506,6 +2550,42 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Пачка поз после задержки сервера (полёт на форсаже 1.5 блока за тик, сервер стоял 400 мс, потом позы
+    /// приходят разом и следом — каждые 50 мс): ни одного отказа. Раньше — откат на каждую такую задержку.
+    /// Быстрее форсажа ×1.3 долго не пролететь.
+    #[test]
+    fn pose_budget_accepts_burst_after_stall() {
+        let t0 = Instant::now();
+        let ms = |m: u64| t0 + Duration::from_millis(m);
+        let rate = 30.0 * 1.3;
+        let mut b = PoseBudget::new(t0);
+        let mut t = 0;
+        // ровный полёт 1 с
+        for _ in 0..20 {
+            t += 50;
+            assert!(b.allow(ms(t), rate, 1.5));
+        }
+        // сервер стоял 400 мс: первая обработанная поза — старейшая из очереди, остальные отброшены как частые
+        // (Ignore, < 25 мс), следующая принятая — на 8 тиков дальше
+        t += 400;
+        assert!(b.allow(ms(t), rate, 1.5));
+        t += 30;
+        assert!(b.allow(ms(t), rate, 1.5 * 8.0), "пачка после задержки должна пройти");
+        for _ in 0..20 {
+            t += 50;
+            assert!(b.allow(ms(t), rate, 1.5));
+        }
+        // обман: вдвое быстрее разрешённого — запас кончается за несколько секунд
+        let mut bad = 0;
+        for _ in 0..200 {
+            t += 50;
+            if !b.allow(ms(t), rate, rate / 20.0 * 2.0) {
+                bad += 1;
+            }
+        }
+        assert!(bad > 50, "вдвое быстрее разрешённого — отказов {bad}");
+    }
 
     /// Щит стоит только у корабля в мире внутри зоны: в ангаре и уничтоженный — прежнее место не считается.
     #[test]

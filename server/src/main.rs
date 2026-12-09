@@ -35,6 +35,7 @@ mod planets_migrate;
 mod space_ruins;
 mod ruins;
 mod space_towers;
+mod stream;
 mod towers;
 #[cfg(test)]
 mod space_guard;
@@ -1023,7 +1024,9 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         rad_seen: 0,
         core_hit_at: None,
         drill: drill::Drill::default(),
+        stream: stream::Stream::new(tx.clone()),
     };
+    conn.stream.spawn(sh.clone());
     let res = conn.play(&mut rd, name.clone(), uuid).await;
     conn.drill_stop(0, ""); // трещины бура у остальных — сбросить
     conn.close_table(false);
@@ -1112,6 +1115,8 @@ struct Conn {
     core_hit_at: Option<std::time::Instant>,
     /// бур корабля (drill.rs): ЛКМ пилота, цель, прогресс
     drill: drill::Drill,
+    /// высокий клиент: очередь досылки столбцов и слоёв (stream.rs)
+    stream: Arc<stream::Stream>,
 }
 
 impl Conn {
@@ -1164,6 +1169,26 @@ impl Conn {
         }
         let needset: HashSet<_> = need.iter().copied().collect();
         let gone: Vec<_> = self.view.iter().filter(|k| !needset.contains(k)).copied().collect();
+        if self.tall {
+            // высокий клиент: только очередь (генерация и отправка — поток досылки, stream.rs)
+            let mut st = self.stream.lock();
+            st.center = c;
+            for k in gone {
+                self.view.remove(&k);
+                st.drop_col(k);
+                st.send(Buf::packet(0x3F).string("MC189|Unl").i32(k.0).i32(k.1).take());
+            }
+            need.retain(|k| force || !self.view.contains(k));
+            let base = self.wy >> 4;
+            let layers: Vec<i32> = (self.sent_lo..=self.sent_hi).map(|i| base + i).collect();
+            for k in need {
+                self.view.insert(k);
+                st.add_col(k, layers.clone());
+            }
+            drop(st);
+            self.stream.kick();
+            return;
+        }
         for k in gone {
             self.view.remove(&k);
             if self.tall {
@@ -1174,14 +1199,10 @@ impl Conn {
         }
         need.retain(|k| force || !self.view.contains(k));
         need.sort_by_key(|k| (k.0 - c.0).pow(2) + (k.1 - c.1).pow(2));
-        let tall = self.tall;
-        let layers: Vec<i32> = (self.sent_lo..=self.sent_hi).collect();
         let bodies: Vec<Vec<Vec<u8>>> = {
             let w = self.sh.worlds[self.wid].lock().unwrap();
             let base = self.wy >> 4;
-            need.iter()
-                .map(|&(cx, cz)| if tall { tall_msgs(&w, "MC189|Col", cx, cz, base, &layers) } else { vec![w.column_packet(cx, cz, base)] })
-                .collect()
+            need.iter().map(|&(cx, cz)| vec![w.column_packet(cx, cz, base)]).collect()
         };
         for (k, bs) in need.into_iter().zip(bodies) {
             self.view.insert(k);
@@ -1667,7 +1688,12 @@ impl Conn {
         if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
             p.wy = nw;
         }
-        self.send(Buf::packet(0x3F).string("MC189|Shift").i32(k).i32(nw).take());
+        {
+            // номера секций в ещё не посланных столбцах считаются от нового окна — вместе со Shift, под замком очереди
+            let mut st = self.stream.lock();
+            st.base = nw >> 4;
+            st.send(Buf::packet(0x3F).string("MC189|Shift").i32(k).i32(nw).take());
+        }
         let top = self.ch / 16 - 1;
         self.sent_lo = (self.sent_lo - k).max(0);
         self.sent_hi = (self.sent_hi - k).min(top);
@@ -1690,21 +1716,45 @@ impl Conn {
         if self.vrd > 0 { self.vd.min(self.vrd) } else { self.vd }
     }
 
+    /// Слои (номера секций клиента), которые нужны при клиентском Y = cy: ±вертикальная дальность; в мире планеты
+    /// над рельефом — от полосы поверхности (её видно и с высоты входа), а глубже неё (пещеры до 300 блоков вниз,
+    /// дороже всего в генерации и невидимые сверху) — только когда игрок сам спустился к ней.
+    fn want_layers(&self, cy: f64) -> (i32, i32) {
+        let vvd = self.vvd();
+        let top = self.ch / 16 - 1;
+        let cs = (cy.floor() as i32) >> 4;
+        let (mut lo, mut hi) = (cs - vvd, cs + vvd);
+        if let Some(r) = planet_world::planet_of(self.wid) {
+            let (band_lo, band_hi) = planet_world::get(r).surface_band();
+            let base = self.wy >> 4;
+            let (band_lo, band_hi) = (band_lo - base, band_hi - base);
+            if cs >= band_lo + 2 {
+                lo = band_lo;
+                hi = hi.max(band_hi);
+            }
+        }
+        (lo.max(0), hi.min(top))
+    }
+
     fn tall_extend(&mut self, cy: f64) {
         if !self.tall {
             return;
         }
-        let vvd = self.vvd();
-        let top = self.ch / 16 - 1;
-        let cs = (cy.floor() as i32) >> 4;
-        let lo = (cs - vvd).max(0);
-        let hi = (cs + vvd).min(top);
+        let (lo, hi) = self.want_layers(cy);
         let mut layers = Vec::new();
         if self.sent_hi < self.sent_lo {
             layers.extend(lo..=hi);
             self.sent_lo = lo;
             self.sent_hi = hi;
         } else {
+            // ушедшие из дальности слои забываем (у клиента они остаются): новые столбцы идут только с нужными,
+            // а не со всем, что когда-то было послано (иначе каждый чанк на высоте нёс бы рельеф далеко внизу)
+            if self.sent_lo < lo - 2 {
+                self.sent_lo = lo;
+            }
+            if self.sent_hi > hi + 2 {
+                self.sent_hi = hi;
+            }
             if lo < self.sent_lo {
                 layers.extend(lo..self.sent_lo);
                 self.sent_lo = lo;
@@ -1718,14 +1768,23 @@ impl Conn {
             return;
         }
         let base = self.wy >> 4;
-        let mut cols: Vec<(i32, i32)> = self.view.iter().copied().collect();
-        cols.sort_by_key(|c| (c.0 - self.center.0).pow(2) + (c.1 - self.center.1).pow(2));
-        let bodies: Vec<Vec<u8>> = {
-            let w = self.sh.worlds[self.wid].lock().unwrap();
-            cols.iter().flat_map(|&(cx, cz)| tall_msgs(&w, "MC189|Sec", cx, cz, base, &layers)).collect()
-        };
-        for b in bodies {
-            self.send(b);
+        let layers: Vec<i32> = layers.into_iter().map(|i| base + i).collect();
+        let mut st = self.stream.lock();
+        for &c in &self.view {
+            st.add_secs(c, &layers);
+        }
+        drop(st);
+        self.stream.kick();
+    }
+
+    /// Сообщение высокому клиенту после того, как ему ушли ближние столбцы (ARRIVED перехода: белый спадает, когда
+    /// вокруг уже есть земля). Не высокому — сразу.
+    fn send_after_view(&self, body: Vec<u8>) {
+        if self.tall {
+            self.stream.lock().send_after_near(4, body);
+            self.stream.kick();
+        } else {
+            self.send(body);
         }
     }
 
@@ -1737,7 +1796,17 @@ impl Conn {
     /// force — пересобрать окно, даже если его низ не изменился (вход в высокий режим).
     fn teleport_world_ex(&mut self, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, force: bool) {
         self.air_top = None; // телепорт — не падение
-        let nw = window_for_h(y, self.ch);
+        let mut nw = window_for_h(y, self.ch);
+        if self.tall && !force && nw != self.wy {
+            // высокий клиент в том же мире: окно 2048 — если цель в нём с тем же запасом, что при ходьбе, окно не
+            // трогаем; иначе сдвиг (клиент переносит всё у себя), а пересборка всего вида — только при прыжке дальше окна
+            let cy = y - self.wy as f64;
+            if (512.0..=(self.ch - 512) as f64).contains(&cy) {
+                nw = self.wy;
+            } else if ((nw - self.wy) / 16).abs() < self.ch / 16 {
+                self.tall_shift(nw, y);
+            }
+        }
         let moved_window = nw != self.wy || force;
         self.wy = nw;
         if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
@@ -1748,17 +1817,24 @@ impl Conn {
             }
         }
         let cy = y - nw as f64;
-        if self.seamless {
+        if self.tall {
+            // MC189|Win — только когда окно пересобирается: клиент по нему выбрасывает всё, что ждёт в очереди,
+            // и забывает высоты столбцов (раньше Win при каждом телепорте оставлял дыры навсегда)
+            if moved_window {
+                let mut st = self.stream.lock();
+                st.reset(self.wid, nw >> 4, self.ch >> 4);
+                st.send(Buf::packet(0x3F).string("MC189|Win").i32(nw).i32(self.ch).take());
+            }
+        } else if self.seamless {
             self.send(Buf::packet(0x3F).string("MC189|Win").i32(nw).i32(self.ch).take());
         }
         self.send(position_look(x, cy, z, yaw, pitch));
         self.pending_y = Some(cy);
         if moved_window {
             if self.tall {
-                let cs = (cy.floor() as i32) >> 4;
-                let vvd = self.vvd();
-                self.sent_lo = (cs - vvd).max(0);
-                self.sent_hi = (cs + vvd).min(self.ch / 16 - 1);
+                let (lo, hi) = self.want_layers(cy);
+                self.sent_lo = lo;
+                self.sent_hi = hi;
             }
             self.center = (i32::MAX, 0);
             self.update_view(x, z, true);
@@ -1913,10 +1989,16 @@ impl Conn {
             self.send(b.take());
         }
         let cols: Vec<(i32, i32)> = self.view.drain().collect();
-        for k in cols {
-            if self.tall {
-                self.send(Buf::packet(0x3F).string("MC189|Unl").i32(k.0).i32(k.1).take());
-            } else {
+        if self.tall {
+            // очередь досылки старого мира — в сторону (новый мир пересоберёт её в teleport_world_ex)
+            let mut st = self.stream.lock();
+            let (wy, ch) = (self.wy, self.ch);
+            st.reset(nw, wy >> 4, ch >> 4);
+            for k in cols {
+                st.send(Buf::packet(0x3F).string("MC189|Unl").i32(k.0).i32(k.1).take());
+            }
+        } else {
+            for k in cols {
                 self.send(unload_packet(k.0, k.1));
             }
         }
@@ -2897,37 +2979,6 @@ fn tall_entry_msg(ch: &str, cx: i32, cz: i32, entries: &[(u8, &[u16])]) -> Vec<u
         }
     }
     p.take()
-}
-
-/// Секции столбца по списку слоёв (номера секций клиента): непустые и не закрытые со всех сторон.
-/// first = "MC189|Col" — столбец целиком (шлётся даже пустым), иначе "MC189|Sec" (пустой не шлётся).
-fn tall_msgs(w: &World, first: &str, cx: i32, cz: i32, base: i32, layers: &[i32]) -> Vec<Vec<u8>> {
-    let mut entries: Vec<(u8, Vec<u16>)> = Vec::new();
-    let mut col = None;
-    for &i in layers {
-        let cy = base + i;
-        if w.enclosed(cx, cy, cz) {
-            continue; // сплошная секция в сплошном окружении — её не видно, не шлём
-        }
-        if let Some(c) = w.cube(cx, cy, cz, &mut col) {
-            if c.iter().any(|&b| b != AIR) {
-                entries.push((i as u8, c));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    if entries.is_empty() {
-        if first == "MC189|Col" {
-            out.push(tall_entry_msg(first, cx, cz, &[]));
-        }
-        return out;
-    }
-    // ≤ 64 секций в сообщении: у пакета игры предел 1 МБ
-    for (n, part) in entries.chunks(64).enumerate() {
-        let refs: Vec<(u8, &[u16])> = part.iter().map(|(i, c)| (*i, c.as_slice())).collect();
-        out.push(tall_entry_msg(if n == 0 { first } else { "MC189|Sec" }, cx, cz, &refs));
-    }
-    out
 }
 
 /// Изменённый куб и соседние сплошные (их могли не прислать как закрытые), по столбцам.

@@ -280,6 +280,126 @@ pub struct World {
     /// период по X и Z у замкнутого мира планеты (кратен 512); ключи кубов и блоков берутся по модулю
     pub wrap: Option<i32>,
     dir: PathBuf,
+    /// генератор с кэшем готовых кубов: берётся и вне замка мира (main.rs, stream.rs)
+    src: GenSrc,
+}
+
+/// Эпоха генераторов: меняется, когда меняется то, что генератор вписывает в кубы (места башен ИИ при старте —
+/// `space_towers::set_active`). Кэш готовых кубов другой эпохи сбрасывается.
+static GEN_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn bump_gen_epoch() {
+    GEN_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Кэш готовых кубов генератора: два поколения (свежее и старое), всего не больше `cap` записей. Запрос из старого
+/// поколения переносит запись в свежее; свежее заполнилось наполовину — старое выбрасывается, свежее становится старым.
+/// None — куб пустой (воздух). Ключ — канонический (по модулю периода у замкнутого мира).
+struct GenCache {
+    cap: usize,
+    epoch: u64,
+    young: HashMap<(i32, i32, i32), Option<std::sync::Arc<Cube>>>,
+    old: HashMap<(i32, i32, i32), Option<std::sync::Arc<Cube>>>,
+    hits: u64,
+    misses: u64,
+}
+
+impl GenCache {
+    fn check_epoch(&mut self) {
+        let e = GEN_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
+        if e != self.epoch {
+            self.epoch = e;
+            self.young.clear();
+            self.old.clear();
+        }
+    }
+
+    fn get(&mut self, k: (i32, i32, i32)) -> Option<Option<std::sync::Arc<Cube>>> {
+        self.check_epoch();
+        if let Some(v) = self.young.get(&k) {
+            self.hits += 1;
+            return Some(v.clone());
+        }
+        if let Some(v) = self.old.remove(&k) {
+            self.hits += 1;
+            self.put(k, v.clone());
+            return Some(v);
+        }
+        self.misses += 1;
+        None
+    }
+
+    fn put(&mut self, k: (i32, i32, i32), v: Option<std::sync::Arc<Cube>>) {
+        if self.young.len() >= self.cap / 2 {
+            self.old = std::mem::take(&mut self.young);
+        }
+        self.young.insert(k, v);
+    }
+}
+
+/// Генератор мира и кэш его кубов. Клон дешёвый (общий кэш): поток досылки столбцов генерирует без замка мира.
+/// Генераторы — чистые функции координат (и мест башен/руин, неизменных после старта), поэтому кэш верен всегда;
+/// изменённые кубы мира (`World::cubes`) важнее кэша и проверяются раньше.
+#[derive(Clone)]
+pub struct GenSrc {
+    kind: WorldKind,
+    wrap: Option<i32>,
+    cache: std::sync::Arc<std::sync::Mutex<GenCache>>,
+}
+
+impl GenSrc {
+    fn new(kind: WorldKind, wrap: Option<i32>) -> Self {
+        // планеты дорогие (пещеры, руды): кэш на несколько колец дальности 16; остальным хватает малого
+        let cap = match kind {
+            WorldKind::Planet(_) => 24576,
+            _ => 4096,
+        };
+        let cache = GenCache { cap, epoch: GEN_EPOCH.load(std::sync::atomic::Ordering::SeqCst), young: HashMap::new(), old: HashMap::new(), hits: 0, misses: 0 };
+        Self { kind, wrap, cache: std::sync::Arc::new(std::sync::Mutex::new(cache)) }
+    }
+
+    fn ck(&self, cx: i32, cy: i32, cz: i32) -> (i32, i32, i32) {
+        match self.wrap {
+            Some(w) => (cx.rem_euclid(w >> 4), cy, cz.rem_euclid(w >> 4)),
+            None => (cx, cy, cz),
+        }
+    }
+
+    /// Куб генератора (из кэша или сгенерированный и положенный в кэш); None — воздух. Без замка мира.
+    pub fn cube(&self, cx: i32, cy: i32, cz: i32) -> Option<std::sync::Arc<Cube>> {
+        self.cube_col(cx, cy, cz, &mut None)
+    }
+
+    /// То же с кэшем столбца генератора Земли (зона замеров).
+    fn cube_col(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<std::sync::Arc<Cube>> {
+        let k = self.ck(cx, cy, cz);
+        if let Some(v) = self.cache.lock().unwrap().get(k) {
+            return v;
+        }
+        let t = std::time::Instant::now();
+        let v = self.gen_raw(k.0, k.1, k.2, col).map(std::sync::Arc::new);
+        // дешёвые (воздух над рельефом, космос) места в кэше не занимают
+        if v.is_some() || t.elapsed() > std::time::Duration::from_micros(50) {
+            self.cache.lock().unwrap().put(k, v.clone());
+        }
+        v
+    }
+
+    /// Генерация без кэша (каноническими координатами).
+    fn gen_raw(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
+        match self.kind {
+            WorldKind::Build => build_cube(cy),
+            WorldKind::Space => crate::space::gen(cx, cy, cz, &space_platform),
+            WorldKind::Earth => earth_cube(cx, cy, cz, col),
+            WorldKind::Planet(r) => crate::planet_world::get(r as usize).gen(cx, cy, cz),
+        }
+    }
+
+    /// (попаданий, промахов) кэша — для замеров.
+    pub fn stats(&self) -> (u64, u64) {
+        let c = self.cache.lock().unwrap();
+        (c.hits, c.misses)
+    }
 }
 
 /// Вид мира. Космос — пустота вместо земли; мир построек — плоский пол (build_cube).
@@ -350,21 +470,27 @@ impl World {
             WorldKind::Planet(r) => Some(crate::planet_world::get(r as usize).w),
             _ => None,
         };
-        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), drill: HashSet::new(), drill_dirty: false, drill_disk: HashSet::new(), dir, kind, wrap };
+        let src = GenSrc::new(kind, wrap);
+        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), drill: HashSet::new(), drill_dirty: false, drill_disk: HashSet::new(), dir, kind, wrap, src };
         w.load_all();
         w.drill = load_drill(&w.dir.join(DRILL_FILE));
         w.drill_disk = w.drill.clone();
         w
     }
 
-    /// Куб генератора этого мира.
+    /// Куб генератора этого мира (через кэш готовых кубов).
     fn gen(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
-        match self.kind {
-            WorldKind::Build => build_cube(cy),
-            WorldKind::Space => crate::space::gen(cx, cy, cz, &space_platform),
-            WorldKind::Earth => earth_cube(cx, cy, cz, col),
-            WorldKind::Planet(r) => crate::planet_world::get(r as usize).gen(cx, cy, cz),
-        }
+        self.src.cube_col(cx, cy, cz, col).map(|c| c.as_ref().clone())
+    }
+
+    /// Генератор с кэшем — для генерации вне замка мира.
+    pub fn gen_src(&self) -> GenSrc {
+        self.src.clone()
+    }
+
+    /// Изменённый куб (копия) — None, если куб не менялся и его даёт генератор.
+    pub fn modified_cube(&self, cx: i32, cy: i32, cz: i32) -> Option<Cube> {
+        self.cubes.get(&self.ck(cx, cy, cz)).cloned()
     }
 
     /// Читает изменённые кубы c.X.Y.Z.bin; старые столбцы c.X.Z.bin (до кубов) режет на кубы 0..15.
@@ -486,7 +612,7 @@ impl World {
         let k = self.ck(x >> 4, y >> 4, z >> 4);
         match self.cubes.get(&k) {
             Some(c) => c[idx(x, y, z)],
-            None => self.gen(k.0, k.1, k.2, &mut None).map_or(AIR, |c| c[idx(x, y, z)]),
+            None => self.src.cube(k.0, k.1, k.2).map_or(AIR, |c| c[idx(x, y, z)]),
         }
     }
 

@@ -321,6 +321,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // нагрузка мира планеты у высокого клиента: вход, полёт корабля у поверхности и на высоте, телепорт в том же окне
+    if std::env::args().nth(2).as_deref() == Some("--planet-load") {
+        tokio::time::timeout(std::time::Duration::from_secs(240), planet_load_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     if std::env::args().nth(2).as_deref() == Some("--hobuild") {
         tokio::time::timeout(std::time::Duration::from_secs(60), hobuild_step(&addr)).await??;
         println!("ВСЁ ОК");
@@ -818,7 +824,7 @@ async fn main() -> Result<()> {
     t.send(Buf::packet(0x17).string("MC189|Ack").i32(nw).take()).await?;
     // уборка: вернуть мир как был (блок на y=100 убрать, камень на y=-20 вернуть)
     t.send(Buf::packet(0x01).string("/y 40").take()).await?;
-    wait_payload(&mut t, &mut st, "MC189|Win").await?;
+    // телепорт в том же мире: окно сдвигается (MC189|Shift), Win — только при пересборке окна
     let pl = t.wait_for(0x08, &mut st).await?;
     let mut r = Reader::new(&pl);
     let (x, cy, z) = (r.f64()?, r.f64()?, r.f64()?);
@@ -849,8 +855,20 @@ async fn main() -> Result<()> {
     let (sx, scy, sz) = (r.f64()?, r.f64()?, r.f64()?);
     t.send(Buf::packet(0x06).f64(sx).f64(scy).f64(sz).f32(0.0).f32(0.0).bool(false).take()).await?;
     let mut platform = false;
-    loop {
-        let d = wait_payload(&mut t, &mut st, "MC189|Col").await?;
+    // столбцы идут в фоне (stream.rs) — двойники глыб могут прийти и раньше, и позже столбца (0, 0)
+    let (mut col00, mut rocks) = (false, None);
+    while !col00 || rocks.is_none() {
+        let body = t.wait_for(0x3F, &mut st).await?;
+        let mut r = Reader::new(&body);
+        let ch = r.string(64)?;
+        let d = r.rest().to_vec();
+        if ch == "MC189|Rocks" && rocks.is_none() {
+            rocks = Some(d);
+            continue;
+        }
+        if ch != "MC189|Col" || col00 {
+            continue;
+        }
         let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
         if (cx, cz) == (0, 0) {
             let mut at = 9;
@@ -860,10 +878,10 @@ async fn main() -> Result<()> {
                 }
                 at += 8193;
             }
-            break;
+            col00 = true;
         }
     }
-    let rk = wait_payload(&mut t, &mut st, "MC189|Rocks").await?;
+    let rk = rocks.unwrap();
     let nr = u16::from_be_bytes(rk[24..26].try_into()?) as usize;
     println!("   двойников глыб вокруг: {nr}");
     if rk.len() != 26 + nr * 25 {
@@ -5344,5 +5362,221 @@ async fn drill_step(addr: &str) -> Result<()> {
     cmd(&mut b, "/earth").await?;
     pump(&mut b, &mut s, 500, |_| false).await?;
     println!("39) уборка сделана (срезанные буром блоки астероида не возвращаются)");
+    res
+}
+
+
+/// Шаг 40 (--planet-load): высокий клиент (Hi 3, дальность 16 и по вертикали 16) в мире Верды — то, на что жаловался
+/// игрок 9 дек: «территория не прогружается», «корабль стопит и выкидывает», «пропадают чанки».
+/// 1) /planet tp Верда: первый пакет — сразу (раньше 12–15 с тишины), весь вид 33×33 — за немного секунд;
+/// 2) полёт корабля 30 б/с у поверхности и на высоте 800: ни одного отката (CORRECT), новые столбцы успевают;
+/// 3) /tp в том же окне: без MC189|Win (Win выбрасывал у клиента очередь — дыры навсегда).
+async fn planet_load_step(addr: &str) -> Result<()> {
+    use std::collections::HashSet;
+    #[derive(Default)]
+    struct S {
+        cols: HashSet<(i32, i32)>,
+        col_n: usize,
+        secs: usize,
+        wins: usize,
+        corrects: usize,
+        tp: Option<(f64, f64, f64)>,
+        chat: Vec<String>,
+        ship: Vec<(u8, Vec<u8>)>,
+        wy: i32,
+        last: Option<tokio::time::Instant>,
+        max_gap: Duration,
+    }
+    async fn pump(b: &mut Bot, s: &mut S, ms: u64, done: &dyn Fn(&S) -> bool) -> Result<bool> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            if done(s) {
+                return Ok(true);
+            }
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed()).min(Duration::from_millis(100));
+            let Ok(p) = tokio::time::timeout(left, b.recv()).await else { continue };
+            let p = p?;
+            let now = tokio::time::Instant::now();
+            if let Some(l) = s.last {
+                s.max_gap = s.max_gap.max(now - l);
+            }
+            s.last = Some(now);
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let id = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(id).take()).await?;
+                }
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                    s.tp = Some((x, y, z));
+                }
+                0x02 => s.chat.push(r.string(32767)?),
+                0x3F => {
+                    let ch = r.string(64)?;
+                    let d = r.rest();
+                    match ch.as_str() {
+                        "MC189|Win" if d.len() >= 4 => {
+                            s.wy = i32::from_be_bytes(d[0..4].try_into()?);
+                            s.wins += 1;
+                            s.cols.clear();
+                        }
+                        "MC189|Shift" if d.len() >= 8 => {
+                            s.wy = i32::from_be_bytes(d[4..8].try_into()?);
+                            b.send(Buf::packet(0x17).string("MC189|Ack").i32(s.wy).take()).await?;
+                        }
+                        "MC189|Col" => {
+                            s.cols.insert((i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?)));
+                            s.col_n += 1;
+                            s.secs += d[8] as usize;
+                        }
+                        "MC189|Sec" => s.secs += d[8] as usize,
+                        "MC189|Unl" => {
+                            s.cols.remove(&(i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?)));
+                        }
+                        "MC189|Ship" if !d.is_empty() => {
+                            if d[0] == 5 {
+                                s.corrects += 1;
+                            }
+                            s.ship.push((d[0], d[1..].to_vec()));
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(done(s))
+    }
+    fn ring(c: (i32, i32), vd: i32) -> impl Iterator<Item = (i32, i32)> {
+        (-vd..=vd).flat_map(move |dx| (-vd..=vd).map(move |dz| (c.0 + dx, c.1 + dz)))
+    }
+    let tag = "40)";
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut b = login_retry(addr, "BotW").await?;
+    let mut s = S::default();
+    b.send(Buf::packet(0x15).string("ru_RU").i8(16).i8(0).bool(true).u8(0x7F).take()).await?;
+    pump(&mut b, &mut s, 15000, &|s| s.tp.is_some()).await?;
+    b.send(Buf::packet(0x17).string("MC189|Hi").i32(3).i32(16).take()).await?;
+    pump(&mut b, &mut s, 3000, &|s| s.wins > 0).await?;
+    pump(&mut b, &mut s, 1500, &|_| false).await?;
+    let sid: std::cell::Cell<Option<i32>> = std::cell::Cell::new(None);
+    let res: Result<()> = async {
+        let mut fails: Vec<String> = Vec::new();
+        // ---- 1. вход в мир Верды ----
+        s.tp = None;
+        s.wins = 0;
+        s.last = None;
+        let t0 = tokio::time::Instant::now();
+        b.send(Buf::packet(0x01).string("/planet tp Верда").take()).await?;
+        pump(&mut b, &mut s, 15000, &|s| s.tp.is_some()).await?;
+        let first = t0.elapsed();
+        let (x, cy, z) = s.tp.context("нет позиции после /planet tp")?;
+        let c0 = ((x.floor() as i32) >> 4, (z.floor() as i32) >> 4);
+        let all = |s: &S| ring(c0, 16).all(|c| s.cols.contains(&c));
+        let near = |s: &S| ring(c0, 4).all(|c| s.cols.contains(&c));
+        pump(&mut b, &mut s, 30000, &near).await?;
+        let t_near = t0.elapsed();
+        s.max_gap = Duration::ZERO;
+        let ok = pump(&mut b, &mut s, 30000, &all).await?;
+        let t_all = t0.elapsed();
+        println!(
+            "{tag} /planet tp Верда: позиция через {} мс, ближние 9×9 через {} мс, весь вид 33×33 через {} мс ({} Col, {} секций), \
+             наибольшая пауза между пакетами {} мс, мировой Y {:.0}",
+            first.as_millis(), t_near.as_millis(), t_all.as_millis(), s.col_n, s.secs, s.max_gap.as_millis(), cy + s.wy as f64
+        );
+        if !ok {
+            bail!("{tag} за 30 с пришли не все столбцы вида: {} из 1089", ring(c0, 16).filter(|c| s.cols.contains(c)).count());
+        }
+        if first > Duration::from_millis(1500) || t_near > Duration::from_secs(5) {
+            fails.push("вход слишком долгий".to_string());
+        }
+        // ---- 2. полёт корабля ----
+        b.send(Buf::packet(0x01).string("/ship give BotW").take()).await?;
+        pump(&mut b, &mut s, 10000, &|s| s.chat.iter().any(|c| c.contains("выдан корабль"))).await?;
+        let t = s.chat.iter().find(|c| c.contains("выдан корабль")).cloned().context("нет ответа /ship give")?;
+        let id: i32 = t.split("id ").nth(1).context("ответ без id")?.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse()?;
+        sid.set(Some(id));
+        b.send(Buf::packet(0x01).string(&format!("/ship call {id}")).take()).await?;
+        pump(&mut b, &mut s, 400, &|_| false).await?;
+        s.ship.clear();
+        b.send(Buf::packet(0x17).string("MC189|ShipC").u8(2).i32(id).take()).await?;
+        if !pump(&mut b, &mut s, 10000, &|s| s.ship.iter().any(|e| e.0 == 3)).await? {
+            bail!("{tag} нет START корабля {id}");
+        }
+        let st = s.ship.iter().find(|e| e.0 == 3).unwrap().1.clone();
+        let mut rd = Reader::new(&st[4..]);
+        let mut p = [rd.f64()?, rd.f64()?, rd.f64()?];
+        let q = [rd.f32()?, rd.f32()?, rd.f32()?, rd.f32()?];
+        let pose = |p: [f64; 3]| Buf::packet(0x17).string("MC189|ShipC").u8(1).f64(p[0]).f64(p[1]).f64(p[2]).f32(q[0]).f32(q[1]).f32(q[2]).f32(q[3]).take();
+        // фазы: (название, тиков, шаг за тик по x, по y)
+        let surf = p[1];
+        let phases: [(&str, usize, f64, f64); 4] =
+            [("у поверхности +X", 200, 1.5, 0.0), ("подъём до ~800", (800.0 - surf).max(0.0) as usize / 2 + 1, 0.0, 2.0), ("на высоте 800 +X", 200, 1.5, 0.0), ("спуск", 150, 0.0, -2.0)];
+        let mut total_c = 0;
+        for (name, ticks, dx, dy) in phases {
+            s.corrects = 0;
+            let (c_before, t_ph) = (s.col_n, tokio::time::Instant::now());
+            let mut lag = 0usize;
+            for i in 0..ticks {
+                let tk = tokio::time::Instant::now();
+                p[0] += dx;
+                p[1] += dy;
+                b.send(pose(p)).await?;
+                let left = Duration::from_millis(50).saturating_sub(tk.elapsed()).as_millis() as u64;
+                pump(&mut b, &mut s, left.max(1), &|_| false).await?;
+                if let Some(c) = s.ship.iter().rev().find(|e| e.0 == 5).map(|e| e.1.clone()) {
+                    s.ship.clear();
+                    let mut rd = Reader::new(&c);
+                    p = [rd.f64()?, rd.f64()?, rd.f64()?]; // откат — как клиент
+                }
+                if i % 20 == 19 {
+                    // ближние 5×5 вокруг корабля должны быть у клиента
+                    let cc = ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
+                    lag += ring(cc, 2).filter(|c| !s.cols.contains(c)).count();
+                }
+            }
+            total_c += s.corrects;
+            println!(
+                "{tag} полёт «{name}»: {ticks} тиков за {} мс, откатов {}, новых столбцов {}, недостающих ближних (5×5, раз в секунду) {lag}, y {:.0}",
+                t_ph.elapsed().as_millis(), s.corrects, s.col_n - c_before, p[1]
+            );
+            if lag > 0 {
+                fails.push(format!("«{name}»: столбцы вокруг корабля не успевают"));
+            }
+        }
+        if total_c > 0 {
+            fails.push(format!("откатов корабля за полёт: {total_c}"));
+        }
+        if s.chat.iter().any(|c| c.contains("автовыход")) {
+            fails.push("пилота выкинуло из корабля".to_string());
+        }
+        // выход из корабля
+        b.send(Buf::packet(0x17).string("MC189|ShipC").u8(3).take()).await?;
+        pump(&mut b, &mut s, 2000, &|_| false).await?;
+        // ---- 3. /tp в том же окне ----
+        let wins = s.wins;
+        s.tp = None;
+        let (cx, cz) = (p[0] + 40.0, p[2]);
+        b.send(Buf::packet(0x01).string(&format!("/tp {cx:.1} {:.1} {cz:.1}", p[1] + 30.0)).take()).await?;
+        pump(&mut b, &mut s, 5000, &|s| s.tp.is_some()).await?;
+        pump(&mut b, &mut s, 1000, &|_| false).await?;
+        println!("{tag} /tp рядом в том же окне: позиция {}, MC189|Win {}", s.tp.is_some(), s.wins - wins);
+        if s.tp.is_none() || s.wins != wins {
+            fails.push("телепорт в том же окне прислал Win (или не прислал позицию)".to_string());
+        }
+        if !fails.is_empty() {
+            bail!("{tag} {}", fails.join("; "));
+        }
+        Ok(())
+    }
+    .await;
+    if let Some(id) = sid.get() {
+        let _ = b.send(Buf::packet(0x01).string(&format!("/ship remove {id}")).take()).await;
+        let _ = pump(&mut b, &mut s, 500, &|_| false).await;
+    }
+    let _ = b.send(Buf::packet(0x01).string("/hub").take()).await;
+    let _ = pump(&mut b, &mut s, 500, &|_| false).await;
     res
 }
