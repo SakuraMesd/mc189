@@ -209,11 +209,8 @@ fn idx(x: i32, y: i32, z: i32) -> usize {
     (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize
 }
 
-/// Генератор куба. None — куб пустой (воздух). col — кэш столбца зоны замеров.
-fn gen_cube(space: bool, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
-    if space {
-        return crate::space::gen(cx, cy, cz, &space_platform);
-    }
+/// Генератор куба Земли. None — куб пустой (воздух). col — кэш столбца зоны замеров.
+fn earth_cube(cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
     let y0 = cy * 16;
     if y0 > MAX_Y || y0 + 15 < MIN_Y {
         return None;
@@ -272,12 +269,26 @@ pub fn opaque(id: u16) -> bool {
 pub struct World {
     cubes: HashMap<(i32, i32, i32), Cube>, // только изменённые
     dirty: HashSet<(i32, i32, i32)>,
-    /// мир космоса: пустота вместо земли
-    pub space: bool,
-    /// мир построек: плоский пол (build_cube)
-    pub build: bool,
+    /// вид мира: от него зависят генератор и правила (docs/PLANETS-V3.md A.1)
+    pub kind: WorldKind,
     dir: PathBuf,
 }
+
+/// Вид мира. Космос — пустота вместо земли; мир построек — плоский пол (build_cube).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WorldKind {
+    Earth,
+    Space,
+    Build,
+}
+
+/// Папки миров по номерам (wid): Земля, космос, мир построек. Один список для миров и всех хранилищ при них.
+pub fn world_dirs(dir: &str) -> Vec<PathBuf> {
+    vec![dir.into(), format!("{dir}_space").into(), format!("{dir}_build").into()]
+}
+
+/// Вид мира по номеру (порядок — как в world_dirs).
+pub const WORLD_KINDS: [WorldKind; 3] = [WorldKind::Earth, WorldKind::Space, WorldKind::Build];
 
 impl World {
     /// Куб менялся игроками (не как у генератора).
@@ -285,26 +296,20 @@ impl World {
         self.cubes.contains_key(&(cx, cy, cz))
     }
 
-    pub fn new(dir: PathBuf, space: bool) -> Self {
+    pub fn new(dir: PathBuf, kind: WorldKind) -> Self {
         std::fs::create_dir_all(&dir).ok();
-        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), dir, space, build: false };
+        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), dir, kind };
         w.load_all();
-        w
-    }
-
-    /// Мир построек (плоский пол, только операторы).
-    pub fn new_build(dir: PathBuf) -> Self {
-        let mut w = Self::new(dir, false);
-        w.build = true;
         w
     }
 
     /// Куб генератора этого мира.
     fn gen(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
-        if self.build {
-            return build_cube(cy);
+        match self.kind {
+            WorldKind::Build => build_cube(cy),
+            WorldKind::Space => crate::space::gen(cx, cy, cz, &space_platform),
+            WorldKind::Earth => earth_cube(cx, cy, cz, col),
         }
-        gen_cube(self.space, cx, cy, cz, col)
     }
 
     /// Читает изменённые кубы c.X.Y.Z.bin; старые столбцы c.X.Z.bin (до кубов) режет на кубы 0..15.
@@ -354,7 +359,11 @@ impl World {
         }
         match self.cubes.get(&(cx, cy, cz)) {
             Some(c) => c.iter().all(|&b| opaque(b >> 4)),
-            None => if self.build { false } else if self.space { crate::space::full(cx, cy, cz) } else { y0 + 15 < 0 }, // недра планет / камень земли
+            None => match self.kind {
+                WorldKind::Build => false,
+                WorldKind::Space => crate::space::full(cx, cy, cz), // недра планет
+                WorldKind::Earth => y0 + 15 < 0,                    // камень земли
+            },
         }
     }
 

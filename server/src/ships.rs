@@ -2149,7 +2149,7 @@ mod tests {
     #[test]
     fn box_against_blocks() {
         let dir = std::env::temp_dir().join(format!("mc189-warp-box-{}", std::process::id()));
-        let mut w = World::new(dir.clone(), true);
+        let mut w = World::new(dir.clone(), crate::world::WorldKind::Space);
         let k = kind_index("corabll").unwrap();
         let q = [0.0, 0.0, 0.0, 1.0];
         let p = [100.5, 500.5, 100.5];

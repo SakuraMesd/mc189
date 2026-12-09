@@ -564,7 +564,7 @@ mod tests {
     #[test]
     fn world_serves_ruin_chests() {
         let dir = std::env::temp_dir().join(format!("mc189-ruin-test-{}", std::process::id()));
-        let w = crate::world::World::new(dir.clone(), true);
+        let w = crate::world::World::new(dir.clone(), crate::world::WorldKind::Space);
         let b = space::planets().next().unwrap();
         let (s, _) = nearest(b, b.x, b.z, 40).unwrap();
         let p = plan(b, &s);
