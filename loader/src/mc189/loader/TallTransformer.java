@@ -43,7 +43,7 @@ public class TallTransformer implements IClassTransformer {
             {"bfr", "a", "(Lcj;Lbht;Lcq;)Lbht;", 256, H},
     };
 
-    static final Set<String> CLASSES = new HashSet<String>(Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "afh", "zw", "bjh", "bnt", "bgf"));
+    static final Set<String> CLASSES = new HashSet<String>(Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "afh", "zw", "bjh", "bnt", "bgf", "ady"));
 
     @Override
     public byte[] transform(String name, String transformedName, byte[] bytes) {
@@ -62,6 +62,7 @@ public class TallTransformer implements IClassTransformer {
             if (cn.name.equals("bfk")) patchFog(cn);
             if (cn.name.equals("bfr")) patchSky(cn);
             if (cn.name.equals("bgf")) patchQuads(cn);
+            if (cn.name.equals("ady")) patchBiomeTemp(cn);
             patchBlocks(cn);
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -228,6 +229,23 @@ public class TallTransformer implements IClassTransformer {
     }
 
     /** EntityRenderer.setupFog(startCoords, partialTicks): в конце — плавный край мира (Edge.fog). */
+    /**
+     * BiomeGenBase.getFloatTemperature(pos): выше Y 64 биом «холодеет». У высокого клиента Y — от окна (мировой Y − wy),
+     * земля на мировом Y 3 видна клиенту на ~1027 → трава и листва цвета ледяной равнины. Высота для расчёта — мировая.
+     */
+    static void patchBiomeTemp(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lcj;)F")) continue;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() == Opcodes.INVOKEVIRTUAL && ((MethodInsnNode) in).owner.equals("cj") && ((MethodInsnNode) in).name.equals("o")
+                        && ((MethodInsnNode) in).desc.equals("()I")) {
+                    m.instructions.insert(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Tall", "worldY", "(I)I", false));
+                    count(cn, m, "температура биома по мировой высоте");
+                }
+            }
+        }
+    }
+
     static void patchFog(ClassNode cn) {
         for (MethodNode m : cn.methods) {
             if (!m.name.equals("a") || !m.desc.equals("(IF)V")) continue;

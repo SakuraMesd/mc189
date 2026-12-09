@@ -24,6 +24,11 @@ public final class Tall {
     public static final int VERSION = 3;
     /** низ окна (мировой Y = клиентский + wy) */
     static volatile int wy;
+
+    /** Мировой Y по клиентскому (окно высокого мира): для температуры биома (TallTransformer.patchBiomeTemp). */
+    public static int worldY(int clientY) {
+        return clientY + wy;
+    }
     static boolean ready;
     static long lastShiftUs, shifts;
     /** растёт на каждом Win: устаревшие столбцы из очереди не применять */
