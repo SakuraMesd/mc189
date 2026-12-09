@@ -784,6 +784,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         rocks_stale: std::cell::Cell::new(false),
         client_wy: 0,
         seamless: false,
+        offhand_client: false,
         tall: false,
         wid: EARTH,
         ch: 256,
@@ -841,6 +842,7 @@ struct Conn {
     client_wy: i32,
     /// клиент со встроенным бесшовным сдвигом (ответил на MC189|Hello)
     seamless: bool,
+    offhand_client: bool,
     /// клиент высокого мира (Hi версии 2): окно TALL_H, кольцо отрисовки
     tall: bool,
     /// мир: 0 — земля, 1 — космос
@@ -1032,10 +1034,12 @@ impl Conn {
                     for b in survival::equipment(*id, p) {
                         self.send(b);
                     }
+                    self.send(survival::offhand_equipment(*id, p.inv.offhand));
                     send(&p.tx, spawn_player(self.eid, &me, p.wy));
                     for b in survival::equipment(self.eid, &me) {
                         send(&p.tx, b);
                     }
+                    send(&p.tx, survival::offhand_equipment(self.eid, me.inv.offhand));
                 }
             }
             ps.insert(self.eid, me);
@@ -1572,10 +1576,12 @@ impl Conn {
                         for b in survival::equipment(*id, p) {
                             self.send(b);
                         }
+                        self.send(survival::offhand_equipment(*id, p.inv.offhand));
                         send(&p.tx, spawn_player(me, mep, p.wy));
                         for b in survival::equipment(me, mep) {
                             send(&p.tx, b);
                         }
+                        send(&p.tx, survival::offhand_equipment(me, mep.inv.offhand));
                     }
                 }
             }
@@ -2158,10 +2164,22 @@ impl Conn {
                 if face == 255 {
                     return Ok(());
                 }
+                // Пока основная рука пуста, размещаем блок из дополнительной.
+                // Интерактивные блоки по-прежнему обрабатываются первыми внутри on_place.
+                let use_offhand = self.offhand_client && item.is_none() && self.gamemode < 2
+                    && self.inv.offhand.is_some_and(|i| (1..256).contains(&i.0) || blocks::get(i.0 as u16).is_some());
+                let item = if use_offhand { self.inv.offhand } else { item };
                 let placed_before = self.placed.get();
                 let res = self.on_place(r, x, y, z, face, item);
                 if self.survival() && self.placed.get() > placed_before && item.is_some_and(|i| (1..256).contains(&i.0) || blocks::get(i.0 as u16).is_some()) {
-                    self.consume_held();
+                    if use_offhand {
+                        if let Some((id, n, damage, x)) = self.inv.offhand {
+                            self.inv.offhand = if n > 1 { Some((id, n - 1, damage, x)) } else { None };
+                            self.inv_changed();
+                        }
+                    } else {
+                        self.consume_held();
+                    }
                 }
                 return res;
             }
@@ -2253,6 +2271,40 @@ impl Conn {
                     "MC189|ShipC" => self.on_ship_packet(r.rest())?,
                     "MC189|UiC" => self.on_ui_packet(r.rest())?,
                     "MC189|ItemsHave" => self.on_items_have(r.rest()),
+                    "MC189|OffHand" => {
+                        // 0 — запрос состояния, 1 — обмен с активной ячейкой.
+                        // Никакие данные о предметах от клиента не принимаются.
+                        let data = r.rest();
+                        if data == [1] && self.offhand_client && !self.dead && self.gamemode != 3
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none()
+                        {
+                            self.inv.swap_offhand(self.held);
+                            self.inv_changed();
+                        } else if data.len() == 3 && data[0] == 2 && data[1] <= 1 && data[2] <= 1
+                            && self.offhand_client && !self.dead && self.survival()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none()
+                        {
+                            self.inv.click_offhand(data[1], data[2] == 1);
+                            self.inv_changed();
+                        } else if data.len() == 2 && data[0] == 3 && data[1] <= 8
+                            && self.offhand_client && !self.dead && self.survival()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none()
+                        {
+                            self.inv.offhand_hotbar(data[1]);
+                            self.inv_changed();
+                        } else if data.len() == 2 && data[0] == 4 && data[1] <= 1
+                            && self.offhand_client && !self.dead && self.survival()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none()
+                        {
+                            if let Some(item) = self.inv.offhand_drop(data[1] == 1) {
+                                self.throw_items(vec![item]);
+                            }
+                            self.inv_changed();
+                        } else if data == [0] {
+                            self.offhand_client = true;
+                            self.offhand_sync();
+                        }
+                    }
                     "MC189|Ack" => {
                         let w = r.i32()?;
                         if self.pending_y.is_none() {

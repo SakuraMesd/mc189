@@ -23,6 +23,19 @@ final class Verify {
             return false;
         }
         int ok = 0, fail = 0;
+        Offhand.onPayload(new byte[] {0x13, (byte)0xec, 2, 0, 7, (byte)0x80, 0, 0, 0, 0, 0, 0, 1});
+        boolean offhandOk = Offhand.available && Offhand.id == 5100 && Offhand.count == 2
+                && Offhand.damage == 7 && Offhand.properties == 0x8000000000000001L;
+        Offhand.onPayload(new byte[] {1}); // повреждённое сообщение не меняет состояние
+        offhandOk &= Offhand.id == 5100;
+        Offhand.onPayload(new byte[] {(byte)0xff, (byte)0xff});
+        offhandOk &= Offhand.id == -1;
+        Offhand.onOther(new byte[] {0, 0, 0, 7, 0, 1, 5, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0});
+        offhandOk &= Offhand.others.containsKey(7) && Offhand.others.get(7)[1] == 5;
+        Offhand.onOther(new byte[] {0, 0, 0, 7, (byte)0xff, (byte)0xff});
+        offhandOk &= !Offhand.others.containsKey(7);
+        System.out.println("VERIFY: протокол дополнительной руки " + (offhandOk ? "— верно" : "— ОШИБКА"));
+        if (!offhandOk) fail++;
         ZipFile z = new ZipFile(client);
         Enumeration<? extends ZipEntry> en = z.entries();
         while (en.hasMoreElements()) {
@@ -38,6 +51,10 @@ final class Verify {
             }
         }
         z.close();
+        if (!HookTransformer.offhandDrawHook || !HookTransformer.offhandClickHook || !HookTransformer.offhandKeyHook) {
+            System.out.println("VERIFY: вставки слота второй руки отсутствуют");
+            fail++;
+        } else System.out.println("VERIFY: вставки слота второй руки — верно");
         System.out.println("VERIFY: классов загружено " + ok + ", ошибок " + fail);
         System.out.println("VERIFY: хук startGame вшит: " + HookTransformer.injectedGameStarted);
         System.out.println("VERIFY: хук смены кадра вшит: " + HookTransformer.injectedSwap);

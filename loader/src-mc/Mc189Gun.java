@@ -1,5 +1,6 @@
 import mc189.loader.GunModel;
 import mc189.loader.Guns;
+import mc189.loader.Offhand;
 import mc189.loader.gun.Anim;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.opengl.GL11;
@@ -52,7 +53,7 @@ public class Mc189Gun {
     static final String[] HIDDEN = {"mag_extended_1", "mag_extended_2", "mag_extended_3", "ar_stock_adapter", "mount",
             "oem_stock_light", "oem_stock_tactical"};
 
-    public static avb keyReload, keyMode;
+    public static avb keyReload, keyMode, keyOffhand;
     public static boolean aiming, firing;
     /** плавный прицел 0..1 */
     public static float aimP;
@@ -94,11 +95,13 @@ public class Mc189Gun {
             if (keyReload == null) {
                 keyReload = new avb("Перезарядка (оружие)", Keyboard.KEY_R, "key.categories.gameplay");
                 keyMode = new avb("Режим огня (оружие)", Keyboard.KEY_B, "key.categories.gameplay");
+                keyOffhand = new avb("Обмен предмета с другой рукой", Keyboard.KEY_F, "key.categories.gameplay");
             }
             for (avb k : a) if (k == keyReload) return a;
-            avb[] r = java.util.Arrays.copyOf(a, a.length + 2);
+            avb[] r = java.util.Arrays.copyOf(a, a.length + 3);
             r[a.length] = keyReload;
             r[a.length + 1] = keyMode;
+            r[a.length + 2] = keyOffhand;
             return r;
         } catch (Throwable t) {
             err("клавиши", t);
@@ -161,6 +164,7 @@ public class Mc189Gun {
             if (keyReload != null) {
                 while (keyReload.f()) if (gun && free) Guns.send(Guns.RELOAD);
                 while (keyMode.f()) if (gun && free) Guns.send(Guns.MODE);
+                while (keyOffhand.f()) if (free) Offhand.swap();
             }
             wasGun = gun;
             lastSlot = slot;
@@ -902,6 +906,7 @@ public class Mc189Gun {
                 mc.W().a(bpf.a(new jy("tacz189", snd), 1.0f));
             }
             bew p = mc.h;
+            Mc189Offhand.hud();
             if (p == null || !isGun(p.bA())) return;
             int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
             try {

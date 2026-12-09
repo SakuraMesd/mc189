@@ -199,12 +199,17 @@ public final class Tall {
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
                 Items.hello(handler); // свои предметы: хэш пакета из кэша (docs/ITEMS-V1.md §7)
                 Guns.hello(handler); // оружие TACZ: клиент с поддержкой (docs/TACZ-CLIENT.md)
+                Offhand.reset(handler);
             } else if (ch.equals("MC189|Ship")) {
                 Ships.onPayload(d);
             } else if (ch.equals("MC189|Items") || ch.equals("MC189|ItemsP")) {
                 Items.onPayload(ch, d);
             } else if (ch.equals("MC189|GunFx")) {
                 Guns.onFx(d);
+            } else if (ch.equals("MC189|OffHand")) {
+                Offhand.onPayload(d);
+            } else if (ch.equals("MC189|OffP")) {
+                Offhand.onOther(d);
             } else if (ch.equals("MC189|Ui")) {
                 Screens.onPayload(d);
             } else if (ch.equals("MC189|EditSel")) {

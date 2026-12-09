@@ -51,12 +51,13 @@ public class HookTransformer implements IClassTransformer {
         boolean renderItem = "bjh".equals(transformedName);
         boolean font = "avn".equals(transformedName);
         boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
+        boolean container = "ayl".equals(transformedName);
         boolean gunCls = GUN_CLASSES.contains(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -76,6 +77,7 @@ public class HookTransformer implements IClassTransformer {
             if (resizable) changed |= patchResizable(cn);
             if (tabs) changed |= patchTabs(cn);
             if (creative) changed |= patchCreative(cn);
+            if (container) changed |= patchOffhandInventory(cn);
             if (gunCls) changed |= patchGuns(cn); // после кораблей: свои вставки — в самое начало методов
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
@@ -85,6 +87,57 @@ public class HookTransformer implements IClassTransformer {
             System.err.println("[loader] не удалось пропатчить " + transformedName + ": " + t);
             return bytes;
         }
+    }
+
+    static volatile boolean offhandDrawHook, offhandClickHook, offhandKeyHook;
+    private boolean patchOffhandInventory(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if (m.name.equals("a") && m.desc.equals("(IIF)V")) {
+                for (AbstractInsnNode n : m.instructions.toArray()) {
+                    if (!(n instanceof MethodInsnNode)) continue;
+                    MethodInsnNode call = (MethodInsnNode)n;
+                    if (call.name.equals("a") && call.desc.equals("(FII)V") && call.owner.equals("ayl")) {
+                        InsnList l = new InsnList();
+                        l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Offhand", "inventoryDraw", "(Layl;)V", false));
+                        m.instructions.insert(n, l);
+                        offhandDrawHook = true;
+                        changed = true;
+                        break;
+                    }
+                }
+            } else if (m.name.equals("a") && m.desc.equals("(CI)V")) {
+                InsnList l = new InsnList();
+                LabelNode next = new LabelNode();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 2));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Offhand", "inventoryKey", "(Layl;I)Z", false));
+                l.add(new JumpInsnNode(Opcodes.IFEQ, next));
+                l.add(new InsnNode(Opcodes.RETURN));
+                l.add(next);
+                l.add(new FrameNode(Opcodes.F_NEW, 3, new Object[]{cn.name, Opcodes.INTEGER, Opcodes.INTEGER}, 0, new Object[0]));
+                m.instructions.insert(l);
+                offhandKeyHook = true;
+                changed = true;
+            } else if (m.name.equals("a") && m.desc.equals("(III)V")) {
+                InsnList l = new InsnList();
+                LabelNode next = new LabelNode();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 1));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 2));
+                l.add(new VarInsnNode(Opcodes.ILOAD, 3));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Offhand", "inventoryClick", "(Layl;III)Z", false));
+                l.add(new JumpInsnNode(Opcodes.IFEQ, next));
+                l.add(new InsnNode(Opcodes.RETURN));
+                l.add(next);
+                l.add(new FrameNode(Opcodes.F_NEW, 4, new Object[]{cn.name, Opcodes.INTEGER, Opcodes.INTEGER, Opcodes.INTEGER}, 0, new Object[0]));
+                m.instructions.insert(l);
+                offhandClickHook = true;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private boolean patchMinecraft(ClassNode cn) {
@@ -556,6 +609,11 @@ public class HookTransformer implements IClassTransformer {
             boolean st = (m.access & Opcodes.ACC_STATIC) != 0;
             String k = m.name + m.desc;
             if (c.equals("bfn") && !st && k.equals("a(F)V")) { // renderItemInFirstPerson
+                InsnList offhand = new InsnList();
+                offhand.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                offhand.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                offhand.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Offhand", "render", "(Lbfn;F)V", false));
+                beforeReturns(m, Opcodes.RETURN, offhand);
                 InsnList a = new InsnList();
                 a.add(new VarInsnNode(Opcodes.FLOAD, 1));
                 gunGuard(m, "firstPerson", "(F)Z", a, new Object[] {c, Opcodes.FLOAT}, Opcodes.RETURN);
@@ -632,6 +690,12 @@ public class HookTransformer implements IClassTransformer {
                 a.add(new VarInsnNode(Opcodes.ALOAD, 1));
                 Object F = Opcodes.FLOAT;
                 gunGuard(m, "held3p", "(Lbjl;Lpr;)Z", a, new Object[] {c, "pr", F, F, F, F, F, F, F}, Opcodes.RETURN);
+                InsnList off = new InsnList();
+                off.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                off.add(new FieldInsnNode(Opcodes.GETFIELD, "bky", "a", "Lbjl;"));
+                off.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                off.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Offhand", "renderThird", "(Lbjl;Lpr;)V", false));
+                m.instructions.insert(off);
                 injectedGun.put("held3p", true);
                 changed = true;
             } else if (c.equals("avo") && !st && k.equals("b()Z")) { // showCrosshair

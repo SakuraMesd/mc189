@@ -69,13 +69,15 @@ fn limit(slot: usize, id: i16) -> u8 {
 pub struct Inv {
     pub s: [Option<Item>; SLOTS],
     pub cursor: Option<Item>,
+    /// Дополнительная рука хранится отдельно от 45 слотов протокола 1.8.9.
+    pub offhand: Option<Item>,
     /// растягивание мышью (режим 5): кнопка (0 левая, 1 правая) и ячейки
     drag: Option<(u8, Vec<usize>)>,
 }
 
 impl Default for Inv {
     fn default() -> Self {
-        Inv { s: [None; SLOTS], cursor: None, drag: None }
+        Inv { s: [None; SLOTS], cursor: None, offhand: None, drag: None }
     }
 }
 
@@ -86,6 +88,70 @@ pub struct Click {
 }
 
 impl Inv {
+    /// Обмен с выбранным слотом хотбара без потери свойств предметов.
+    pub fn swap_offhand(&mut self, held: usize) -> bool {
+        if held >= 9 { return false; }
+        std::mem::swap(&mut self.s[HOTBAR + held], &mut self.offhand);
+        true
+    }
+
+    /// Клик по отдельному слоту: только обычные кнопки и перенос в инвентарь.
+    pub fn click_offhand(&mut self, button: u8, shift: bool) -> bool {
+        if button > 1 { return false; }
+        self.drag = None;
+        if shift {
+            if self.cursor.is_some() { return false; }
+            if let Some(it) = self.offhand.take() {
+                let left = self.add(it);
+                if left > 0 { self.offhand = Some((it.0, left, it.2, it.3)); }
+            }
+            return true;
+        }
+        match (self.cursor, self.offhand) {
+            (None, None) => {}
+            (None, Some(s)) => {
+                let n = if button == 1 { s.1 / 2 + s.1 % 2 } else { s.1 };
+                self.cursor = Some((s.0, n, s.2, s.3));
+                self.offhand = if s.1 > n { Some((s.0, s.1 - n, s.2, s.3)) } else { None };
+            }
+            (Some(c), None) => {
+                let n = if button == 1 { 1 } else { c.1.min(max_stack(c.0)) };
+                self.offhand = Some((c.0, n, c.2, c.3));
+                self.cursor = if c.1 > n { Some((c.0, c.1 - n, c.2, c.3)) } else { None };
+            }
+            (Some(c), Some(s)) if same(c, s) => {
+                let room = max_stack(s.0).saturating_sub(s.1);
+                let n = if button == 1 { room.min(c.1).min(1) } else { room.min(c.1) };
+                self.offhand = Some((s.0, s.1 + n, s.2, s.3));
+                self.cursor = if c.1 > n { Some((c.0, c.1 - n, c.2, c.3)) } else { None };
+            }
+            (Some(c), Some(s)) if c.1 <= max_stack(c.0) => {
+                self.offhand = Some(c);
+                self.cursor = Some(s);
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Цифра над слотом: обмен со слотом хотбара.
+    pub fn offhand_hotbar(&mut self, slot: u8) -> bool {
+        if slot > 8 || self.cursor.is_some() { return false; }
+        self.drag = None;
+        std::mem::swap(&mut self.offhand, &mut self.s[HOTBAR + slot as usize]);
+        true
+    }
+
+    /// Q или Ctrl+Q над слотом; полученный предмет выбрасывает вызывающий код.
+    pub fn offhand_drop(&mut self, all: bool) -> Option<Item> {
+        if self.cursor.is_some() { return None; }
+        self.drag = None;
+        let it = self.offhand?;
+        let n = if all { it.1 } else { 1 };
+        self.offhand = if n == it.1 { None } else { Some((it.0, it.1 - n, it.2, it.3)) };
+        Some((it.0, n, it.2, it.3))
+    }
+
     pub fn held(&self, h: usize) -> Option<Item> {
         self.s[HOTBAR + h]
     }
@@ -335,16 +401,22 @@ impl Inv {
                 }
             }
         }
+        if self.offhand.is_some_and(|it| !is_equipment(it.0)) {
+            out.extend(self.offhand.take());
+        }
         out
     }
 
     pub fn to_json(&self) -> Value {
-        let v: Vec<Value> = self
+        let mut v: Vec<Value> = self
             .s
             .iter()
             .enumerate()
             .filter_map(|(i, s)| s.map(|(id, n, d, x)| if x == 0 { json!([i, id, n, d]) } else { json!([i, id, n, d, x.to_string()]) }))
             .collect();
+        if let Some((id, n, d, x)) = self.offhand {
+            v.push(if x == 0 { json!([45, id, n, d]) } else { json!([45, id, n, d, x.to_string()]) });
+        }
         Value::Array(v)
     }
 
@@ -356,6 +428,8 @@ impl Inv {
             let x = e.get(4).and_then(|v| v.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| v.as_u64())).unwrap_or(0);
             if (i as usize) < SLOTS && id > 0 && n > 0 {
                 inv.s[i as usize] = Some((id as i16, n.min(64) as u8, d as i16, x));
+            } else if i == 45 && id > 0 && n > 0 {
+                inv.offhand = Some((id as i16, n.min(64) as u8, d as i16, x));
             }
         }
         inv
@@ -367,6 +441,74 @@ mod tests {
     use super::*;
 
     const STONE: Item = (1, 64, 0, 0);
+
+    #[test]
+    fn offhand_swap_save_and_death() {
+        let mut v = Inv::default();
+        let custom = (5100, 1, 19, u64::MAX);
+        v.s[36] = Some(custom);
+        v.offhand = Some((1, 12, 0, 0));
+        assert!(!v.swap_offhand(9));
+        assert!(v.swap_offhand(0));
+        assert_eq!(v.offhand, Some(custom));
+        assert_eq!(v.s[36], Some((1, 12, 0, 0)));
+        let loaded = Inv::from_json(&v.to_json());
+        assert_eq!(loaded.offhand, v.offhand);
+        assert_eq!(loaded.s, v.s);
+        assert_eq!(v.death_loot(), vec![(1, 12, 0, 0)]);
+        assert_eq!(v.offhand, Some(custom));
+        v.offhand = Some((4, 3, 0, 0));
+        assert_eq!(v.death_loot(), vec![(4, 3, 0, 0)]);
+        assert_eq!(v.offhand, None);
+        assert_eq!(Inv::from_json(&json!([[36, 1, 1, 0]])).offhand, None);
+    }
+
+    #[test]
+    fn offhand_cursor_split_stack_and_shift() {
+        let mut v = Inv::default();
+        let x = u64::MAX;
+        v.offhand = Some((5000, 7, 3, x));
+        assert!(v.click_offhand(1, false));
+        assert_eq!(v.cursor, Some((5000, 4, 3, x)));
+        assert_eq!(v.offhand, Some((5000, 3, 3, x)));
+        assert!(v.click_offhand(1, false));
+        assert_eq!(v.cursor, Some((5000, 3, 3, x)));
+        assert_eq!(v.offhand, Some((5000, 4, 3, x)));
+        assert!(!v.click_offhand(2, false));
+        assert!(!v.click_offhand(0, true));
+        v.cursor = Some((4, 1, 0, 0));
+        v.click_offhand(0, false);
+        assert_eq!(v.offhand, Some((4, 1, 0, 0)));
+        assert_eq!(v.cursor, Some((5000, 4, 3, x)));
+        v.cursor = None;
+        v.click_offhand(0, true);
+        assert_eq!(v.offhand, None);
+        assert_eq!(v.s[HOTBAR], Some((4, 1, 0, 0)));
+        v.offhand = Some((1, 64, 0, 0));
+        v.s[9..].fill(Some((3, 64, 0, 0)));
+        v.click_offhand(0, true);
+        assert_eq!(v.offhand, Some((1, 64, 0, 0)));
+    }
+
+    #[test]
+    fn offhand_hotbar_and_drops_preserve_items() {
+        let mut v = Inv::default();
+        v.offhand = Some((5000, 7, 3, u64::MAX));
+        v.s[HOTBAR + 8] = Some((4, 1, 0, 0));
+        assert!(!v.offhand_hotbar(9));
+        assert!(v.offhand_hotbar(8));
+        assert_eq!(v.offhand, Some((4, 1, 0, 0)));
+        assert_eq!(v.s[HOTBAR + 8], Some((5000, 7, 3, u64::MAX)));
+        v.offhand_hotbar(8);
+        assert_eq!(v.offhand_drop(false), Some((5000, 1, 3, u64::MAX)));
+        assert_eq!(v.offhand, Some((5000, 6, 3, u64::MAX)));
+        v.cursor = Some((1, 1, 0, 0));
+        assert_eq!(v.offhand_drop(true), None);
+        assert!(!v.offhand_hotbar(0));
+        v.cursor = None;
+        assert_eq!(v.offhand_drop(true), Some((5000, 6, 3, u64::MAX)));
+        assert_eq!(v.offhand_drop(false), None);
+    }
 
     #[test]
     fn add_stacks_hotbar_first() {

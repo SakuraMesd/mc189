@@ -146,6 +146,7 @@ public final class Ships {
     static final Map<Integer, Ship> ships = new HashMap<Integer, Ship>();
     /** Мы за штурвалом (null — нет). */
     static volatile Pilot pilot;
+    public static boolean isPiloting() { return pilot != null; }
     static volatile int shown;
 
     static void reset() {

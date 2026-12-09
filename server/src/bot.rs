@@ -250,6 +250,11 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    if std::env::args().nth(2).as_deref() == Some("--offhand") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), offhand_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
 
     // 1. список серверов
     let mut s = Bot::connect(&addr, 1).await?;
@@ -2486,6 +2491,49 @@ async fn main() -> Result<()> {
     }
 
     println!("ВСЁ ОК");
+    Ok(())
+}
+
+/// Только для изолированного тестового мира: обмен и сохранность стопки на сервере.
+async fn offhand_step(addr: &str) -> Result<()> {
+    let mut b = Bot::login(addr, "BotA").await?;
+    let mut st = Stats::default();
+    b.wait_for(0x08, &mut st).await?;
+    b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    b.send(Buf::packet(0x10).i16(36).i16(1).u8(5).i16(2).u8(0).take()).await?;
+    b.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(0).take()).await?;
+    let state = wait_payload(&mut b, &mut st, "MC189|OffHand").await?;
+    if state != [255, 255] { bail!("ожидалась пустая вторая рука: {state:?}"); }
+    let mut observer = Bot::login(addr, "BotB").await?;
+    let mut observer_stats = Stats::default();
+    observer.wait_for(0x08, &mut observer_stats).await?;
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(1).take()).await?;
+    let state = wait_payload(&mut b, &mut st, "MC189|OffHand").await?;
+    let mut r = Reader::new(&state);
+    if (r.i16()?, r.u8()?, r.i16()?, r.i64()?) != (1, 5, 2, 0) { bail!("предмет повреждён при обмене: {state:?}"); }
+    let seen = wait_payload(&mut observer, &mut observer_stats, "MC189|OffP").await?;
+    let mut r = Reader::new(&seen);
+    let _eid = r.i32()?;
+    if (r.i16()?, r.u8()?, r.i16()?, r.i64()?) != (1, 5, 2, 0) { bail!("другому игроку передан неверный предмет: {seen:?}"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(2).u8(1).u8(0).take()).await?;
+    let half = wait_payload(&mut b, &mut st, "MC189|OffHand").await?;
+    if half.get(2) != Some(&2) { bail!("правая кнопка не разделила стопку: {half:?}"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(2).u8(0).u8(0).take()).await?;
+    let merged = wait_payload(&mut b, &mut st, "MC189|OffHand").await?;
+    if merged.get(2) != Some(&5) { bail!("курсор не вернул предметы: {merged:?}"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(3).u8(1).take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|OffHand").await? != [255, 255] { bail!("обмен с хотбаром не освободил руку"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(3).u8(1).take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|OffHand").await?.get(2) != Some(&5) { bail!("обратный обмен с хотбаром"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(4).u8(0).take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|OffHand").await?.get(2) != Some(&4) { bail!("выброс одного предмета"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(1).take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|OffHand").await? != [255, 255] { bail!("рука не опустела после обратного обмена"); }
+    b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    b.send(Buf::packet(0x10).i16(36).i16(-1).take()).await?;
+    println!("дополнительная рука: запрос и двусторонний обмен — ок");
     Ok(())
 }
 
