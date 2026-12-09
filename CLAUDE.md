@@ -17,6 +17,10 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 ## Сервер (боевой)
 - Сервер MC189 в панели Pterodactyl (панель на DE, нода RU), id 13, uuid f1d52094-1b8b-4da0-8d1d-121ee3572eac,
   адрес игры 2.152.87.39:25590. Файлы: /var/lib/pterodactyl/volumes/<uuid>/ (mc189-server, world, world_space, module/).
+- С 9 дек 2026 основной режим — **SAO: Bullet Ascension** (РПГ с огнестрелом, плоский мир): панель id 14, uuid 173411ac-e251-448b-903e-8b4b843a9b98,
+  2.152.87.39:25591, startup `MC189_MODE=sao ./mc189-server` (docs/SAO-MODE.md). Выкладка/консоль: `MC189_TARGET=sao tools/deploy.sh`,
+  `MC189_TARGET=sao tools/console.sh …`, бот `MC189_BOT_MODE=sao mc189-bot 2.152.87.39:25591` и `--sao`. Космос (id 13, 25590) — РЕЗЕРВ, остановлен;
+  его код не удалять (выключается режимом), высокие чанки нужны обоим.
 - Выкладка ТОЛЬКО через `tools/deploy.sh` (ядро+модули, перезапуск) или `tools/deploy.sh modules` (модули без перезапуска).
   Выкладывается закоммиченное и запушенное; две выкладки сразу не столкнутся (flock на сервере).
 - Выкладка только из main и только если в коммите есть весь main с RU — скрипт это проверяет сам (иначе с сервера

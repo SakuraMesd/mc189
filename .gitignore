@@ -29,3 +29,4 @@
 
 # OptiFine для вшивания в Cadance (не раздаём через git; разрешение автора — у юзера)
 /launcher-tauri/optifine/
+__pycache__/
