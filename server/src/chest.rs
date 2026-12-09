@@ -6,9 +6,9 @@ use crate::inventory::{self, Inv, Item};
 use crate::proto::Buf;
 use crate::{send, Shared};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const WIN: u8 = 5;
@@ -19,11 +19,9 @@ const TOTAL: usize = SIZE + 36;
 pub type Key = (usize, i32, i32, i32);
 /// ключ таблицы + зерно → предметы
 pub type Expander<'a> = &'a dyn Fn(&str, u64) -> Vec<Item>;
-/// Раскрытие таблиц лута (ставит следующая задача — руины). Пока таблиц нет: пусто.
-pub static LOOT: OnceLock<fn(&str, u64) -> Vec<Item>> = OnceLock::new();
-
+/// Раскрытие таблиц лута руин (ruins.rs, server/items/ruin_loot.json).
 pub fn expand_loot(table: &str, seed: u64) -> Vec<Item> {
-    LOOT.get().map_or_else(Vec::new, |f| f(table, seed))
+    crate::ruins::expand(table, seed)
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -94,11 +92,13 @@ pub struct Chests {
     pub viewers: HashMap<i32, Key>,
     dirs: Vec<PathBuf>,
     pub dirty: bool,
+    /// сундуки руин, у которых лут уже раскрыт (или место потеряно): второй раз лута не будет, даже если сундук сломать и поставить заново
+    pub looted: HashSet<Key>,
 }
 
 impl Chests {
     pub fn new(dirs: Vec<PathBuf>) -> Self {
-        Self { map: HashMap::new(), viewers: HashMap::new(), dirs, dirty: false }
+        Self { map: HashMap::new(), viewers: HashMap::new(), dirs, dirty: false, looted: HashSet::new() }
     }
 
     pub fn load(dirs: Vec<PathBuf>) -> Self {
@@ -109,6 +109,12 @@ impl Chests {
                 println!("ВНИМАНИЕ: chests.json мира {wid} не прочитан — сундуки пусты");
                 continue;
             };
+            for e in v["looted"].as_array().into_iter().flatten() {
+                let g = |i: usize| e.get(i).and_then(|n| n.as_i64()).map(|n| n as i32);
+                if let (Some(x), Some(y), Some(z)) = (g(0), g(1), g(2)) {
+                    s.looted.insert((wid, x, y, z));
+                }
+            }
             for e in v["chests"].as_array().into_iter().flatten() {
                 let g = |k: &str| e[k].as_i64().map(|n| n as i32);
                 let (Some(x), Some(y), Some(z)) = (g("x"), g("y"), g("z")) else { continue };
@@ -157,7 +163,10 @@ impl Chests {
                         e
                     })
                     .collect();
-                (self.dirs[wid].join("chests.json"), serde_json::to_vec_pretty(&json!({"chests": arr})).unwrap_or_default())
+                let mut lt: Vec<&Key> = self.looted.iter().filter(|k| k.0 == wid).collect();
+                lt.sort();
+                let lt: Vec<Value> = lt.iter().map(|k| json!([k.1, k.2, k.3])).collect();
+                (self.dirs[wid].join("chests.json"), serde_json::to_vec_pretty(&json!({"chests": arr, "looted": lt})).unwrap_or_default())
             })
             .collect()
     }
@@ -172,8 +181,22 @@ impl Chests {
         true
     }
 
+    /// Сундук руины, которого ещё нет в записях и лут которого не брали: создать запись с отложенным лутом
+    /// (позиция — чистая функция генератора) и запомнить навсегда. Дальше это обычный общий сундук.
+    pub fn ensure_ruin(&mut self, key: Key, find: &dyn Fn(Key) -> Option<(String, u64)>) {
+        if self.map.contains_key(&key) || self.looted.contains(&key) {
+            return;
+        }
+        if let Some((t, seed)) = find(key) {
+            self.map.insert(key, Chest { pending: Some((t, seed)), ..Default::default() });
+            self.looted.insert(key);
+            self.dirty = true;
+        }
+    }
+
     /// Открыть (создать пустой, если нет), раскрыть лут, записать зрителя. Не влезший лут — в Vec (выбросить).
     pub fn open(&mut self, key: Key, eid: i32, ex: Expander) -> Vec<Item> {
+        self.ensure_ruin(key, &crate::ruins::chest_at);
         let c = self.map.entry(key).or_default();
         let over = if c.pending.is_some() {
             self.dirty = true;
@@ -195,6 +218,7 @@ impl Chests {
 
     /// Сундук исчез: всё содержимое наружу (отложенный лут раскрывается и выпадает), зрители — закрыть окно.
     pub fn take_all(&mut self, key: Key, ex: Expander) -> (Vec<Item>, Vec<i32>) {
+        self.ensure_ruin(key, &crate::ruins::chest_at);
         let items = self
             .map
             .remove(&key)
@@ -215,6 +239,10 @@ impl Chests {
 
     /// Убрать запись без раскрытия лута (на месте ставят новый сундук): реальные предметы наружу, отложенный лут пропадает.
     pub fn forget(&mut self, key: Key) -> Vec<Item> {
+        // на месте сундука руины ставят новый: лута в нём не будет
+        if !self.looted.contains(&key) && crate::ruins::chest_at(key).is_some() {
+            self.looted.insert(key);
+        }
         let v = self.map.remove(&key).map(|c| c.items()).unwrap_or_default();
         self.dirty = true;
         v
@@ -755,6 +783,36 @@ mod tests {
         }
         c.pending = Some(("ruin_small".into(), 0));
         assert_eq!(c.expand(&stub).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ruin_chest_loot_once_even_after_replace() {
+        let find = |k: Key| (k == (1, 5, 6, 7)).then(|| ("ruin_small".to_string(), 9u64));
+        let mut cs = Chests::new(vec![std::env::temp_dir()]);
+        let k = (1, 5, 6, 7);
+        cs.ensure_ruin((1, 0, 0, 0), &find);
+        assert!(cs.map.is_empty() && cs.looted.is_empty());
+        cs.ensure_ruin(k, &find);
+        assert_eq!(cs.map[&k].pending, Some(("ruin_small".into(), 9)));
+        assert!(cs.looted.contains(&k));
+        // раскрыли, забрали всё, сундук убрали; на том же месте — новый: лута нет
+        let c = cs.map.get_mut(&k).unwrap();
+        c.expand(&stub);
+        cs.map.remove(&k);
+        cs.ensure_ruin(k, &find);
+        assert!(!cs.map.contains_key(&k));
+        // «лут уже брали» переживает перезапуск
+        let dir = std::env::temp_dir().join(format!("mc189-chest-looted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut a = Chests::new(vec![dir.clone(), dir.join("w1")]);
+        std::fs::create_dir_all(dir.join("w1")).unwrap();
+        a.looted.insert((1, 5, 6, 7));
+        for (path, b) in a.snapshot(true) {
+            std::fs::write(path, b).unwrap();
+        }
+        let back = Chests::load(vec![dir.clone(), dir.join("w1")]);
+        assert!(back.looted.contains(&(1, 5, 6, 7)) && back.looted.len() == 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

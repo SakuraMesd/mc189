@@ -24,6 +24,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("edit", "редактор мира: //wand, //set, //copy, //paste…"),
     ("edit.schem", "//schem — сохранить/загрузить/удалить схемы"),
     ("item.admin", "/item give <ключ> [кол-во] [редкость 0..5], /item reload — свои предметы"),
+    ("ruins.admin", "/ruin near|tp — найти руину на планете и телепортироваться к ней"),
     ("blocks.give", "/blocks give <материал|all> [кол-во] — строительные блоки (модуль building)"),
 ];
 

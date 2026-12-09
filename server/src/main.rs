@@ -27,6 +27,8 @@ mod shipmods;
 mod ships;
 mod skills;
 mod space;
+mod space_ruins;
+mod ruins;
 #[cfg(test)]
 mod space_guard;
 mod survival;
@@ -368,6 +370,12 @@ async fn main() -> Result<()> {
     if let Some(i) = std::env::args().position(|a| a == "--planet-preview") {
         let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "planet-preview".into());
         space::preview(std::path::Path::new(&dir))?;
+        return Ok(());
+    }
+    // превью руин без игры (docs/RUINS-V1.md §2): --ruin-preview <папка>
+    if let Some(i) = std::env::args().position(|a| a == "--ruin-preview") {
+        let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "ruin-preview".into());
+        space_ruins::preview(std::path::Path::new(&dir))?;
         return Ok(());
     }
     // пакет MC189|Items в файл (zlib, ровно как уходит клиенту) — для проверки загрузчика:
@@ -1888,6 +1896,7 @@ impl Conn {
             "op" | "deop" | "ops" => Some("op"),
             "group" | "perm" => Some("group"),
             "item" | "items" => items::item_perm(&args[1..]),
+            "ruin" | "ruins" => ruins::ruin_perm(&args[1..]),
             _ => None,
         };
         if let Some(p) = need {
@@ -1905,6 +1914,7 @@ impl Conn {
             "skills" => self.skills_command(&args[1..]),
             "builder" => self.builder_open(),
             "item" | "items" => self.item_command(&args[1..]),
+            "ruin" | "ruins" => self.ruin_command(&args[1..]),
             "point" => self.point_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
@@ -1927,7 +1937,7 @@ impl Conn {
             }
             "help" => {
                 let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]", "/item list|info"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);

@@ -83,7 +83,7 @@ fn hex(b: &[u8]) -> String {
 // ---------- загрузка ----------
 
 /// Папка items/ на томе (рядом с сервером): MC189_ITEMS или ./items.
-fn dir() -> PathBuf {
+pub fn dir() -> PathBuf {
     PathBuf::from(std::env::var("MC189_ITEMS").unwrap_or_else(|_| "items".into()))
 }
 
@@ -376,12 +376,17 @@ pub fn roll_rarity(r: f64) -> u8 {
 
 /// Новый x инструмента: редкость (None — по шансам), столько же разных свойств со случайными бросками.
 pub fn roll_x(rarity: Option<u8>) -> u64 {
-    let r = rarity.unwrap_or_else(|| roll_rarity(rnd())).min(5);
+    roll_x_with(rarity, &mut rnd)
+}
+
+/// То же со своим источником случайных чисел 0..1 (лут руин: детерминированно от зерна).
+pub fn roll_x_with(rarity: Option<u8>, rng: &mut dyn FnMut() -> f64) -> u64 {
+    let r = rarity.unwrap_or_else(|| roll_rarity(rng())).min(5);
     let mut pool: Vec<u8> = (0..PROPS as u8).collect();
     let mut props = Vec::new();
     for _ in 0..r {
-        let t = pool.remove(((rnd() * pool.len() as f64) as usize).min(pool.len() - 1));
-        props.push((t, ((rnd() * 64.0) as u8).min(63)));
+        let t = pool.remove(((rng() * pool.len() as f64) as usize).min(pool.len() - 1));
+        props.push((t, ((rng() * 64.0) as u8).min(63)));
     }
     pack(r, &props)
 }
@@ -538,8 +543,12 @@ pub fn write_tag(b: &mut Buf, it: Item) {
 
 /// Новый предмет для выдачи: у инструмента — свой x (редкость по шансам или заданная), у материала — 0.
 pub fn new_item(d: &Def, n: u8, rarity: Option<u8>) -> Item {
+    new_item_with(d, n, rarity, &mut rnd)
+}
+
+pub fn new_item_with(d: &Def, n: u8, rarity: Option<u8>, rng: &mut dyn FnMut() -> f64) -> Item {
     match d.tool {
-        Some(_) => (d.id, 1, 0, roll_x(rarity)),
+        Some(_) => (d.id, 1, 0, roll_x_with(rarity, rng)),
         None => (d.id, n.clamp(1, d.stack), 0, 0),
     }
 }
@@ -646,6 +655,7 @@ impl crate::Conn {
             }
             ["reload", ..] => {
                 let reg = reload();
+                crate::ruins::reload();
                 let msgs = messages(&reg);
                 let n = {
                     let ps = self.sh.players.lock().unwrap();
