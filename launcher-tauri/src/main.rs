@@ -45,7 +45,7 @@ fn d_gc() -> String {
     "zgc".into()
 }
 
-const DEFAULT_SERVER: &str = "2.152.87.39:25590";
+const DEFAULT_SERVER: &str = "2.152.87.39:25591";
 
 impl Default for Config {
     fn default() -> Self {
@@ -59,7 +59,7 @@ fn config_path() -> PathBuf {
 
 fn load_config() -> Config {
     let mut c: Config = std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if c.server.trim().is_empty() || c.server == "127.0.0.1:25565" {
+    if c.server.trim().is_empty() || c.server == "127.0.0.1:25565" || c.server == "2.152.87.39:25590" {
         c.server = DEFAULT_SERVER.into();
     }
     // server.txt рядом с exe — адрес по умолчанию для раздачи игрокам (у игроков exe — распаковщик stub/, он передаёт свой путь)

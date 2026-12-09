@@ -20,7 +20,7 @@ import java.util.List;
  * с --verify ещё и прогнать классы игры через загрузчик модов.
  */
 public final class Main {
-    static final String DEFAULT_SERVER = "2.152.87.39:25590";
+    static final String DEFAULT_SERVER = "2.152.87.39:25591";
 
     /** launcher.json (поля как у Rust-лаунчера) */
     static final class Config {
@@ -50,7 +50,7 @@ public final class Main {
             c = null;
         }
         if (c == null) c = new Config();
-        if (c.server == null || c.server.trim().isEmpty() || c.server.equals("127.0.0.1:25565")) c.server = DEFAULT_SERVER;
+        if (c.server == null || c.server.trim().isEmpty() || c.server.equals("127.0.0.1:25565") || c.server.equals("2.152.87.39:25590")) c.server = DEFAULT_SERVER; // 25590 — космос, в резерве с 9 дек
         // на Mac старый LWJGL 2 надёжнее всего на Java 8; на Windows/Linux — 25
         if (c.java == null) c.java = Install.OS == Install.Os.MAC ? 8 : 25;
         if (c.gc == null) c.gc = "zgc";

@@ -53,7 +53,7 @@ fn default_java() -> u32 {
 }
 
 /// Наш сервер на RU (служба mc189 на 2.152.87.39).
-const DEFAULT_SERVER: &str = "2.152.87.39:25590";
+const DEFAULT_SERVER: &str = "2.152.87.39:25591";
 
 impl Default for Config {
     fn default() -> Self {
@@ -68,7 +68,7 @@ fn config_path() -> PathBuf {
 fn load_config() -> Config {
     let mut c: Config = std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     // старый адрес по умолчанию (локальный тест) → боевой сервер
-    if c.server.trim().is_empty() || c.server == "127.0.0.1:25565" {
+    if c.server.trim().is_empty() || c.server == "127.0.0.1:25565" || c.server == "2.152.87.39:25590" {
         c.server = DEFAULT_SERVER.into();
     }
     // server.txt рядом с exe — адрес по умолчанию для раздачи игрокам
