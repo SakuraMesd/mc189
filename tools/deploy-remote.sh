@@ -24,7 +24,11 @@ ARGS=""; for m in $MODS; do ARGS="$ARGS -p $m"; done
 OWN=$(stat -c '%u:%g' /var/lib/pterodactyl/volumes 2>/dev/null)
 OWN=$(stat -c '%u:%g' "$VOL/mc189-server" 2>/dev/null || echo "$OWN")
 mkdir -p "$VOL/module"
+# какие модули изменились: перезагружать будем только их (перезагрузка сбрасывает состояние модуля в памяти)
+CHANGED=""; NEW=""
 for m in $MODS; do
+  if [ ! -f "$VOL/module/lib$m.so" ]; then NEW="$NEW lib$m.so"
+  elif ! cmp -s "target/release/lib$m.so" "$VOL/module/lib$m.so"; then CHANGED="$CHANGED lib$m.so"; fi
   install -m 644 "target/release/lib$m.so" "$VOL/module/lib$m.so"
 done
 chown -R --reference=/var/lib/pterodactyl/volumes/1d6c2bf7-91c7-4d22-91a3-85f411f1a4b7/server.jar "$VOL/module"
@@ -34,7 +38,9 @@ api() { curl -sk -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Beare
           -H 'Accept: application/json' "https://127.0.0.1:8081/api/servers/$UUID/$1" -d "$2"; }
 
 if [ "$MODE" = modules ]; then
-  echo "== модули: $(echo $MODS) → module reload: $(api commands '{"commands":["module reload"]}')"
+  if [ -z "$CHANGED$NEW" ]; then echo "== модули: изменений нет, ничего не перезагружаю"; exit 0; fi
+  for f in $CHANGED; do echo "== модуль $f изменён → module reload $f: $(api commands "{\"commands\":[\"module reload $f\"]}")"; done
+  for f in $NEW; do echo "== модуль $f новый → module load $f: $(api commands "{\"commands\":[\"module load $f\"]}")"; done
   exit 0
 fi
 cp "target/release/mc189-server" "$VOL/mc189-server.new"
