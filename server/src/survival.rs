@@ -529,7 +529,7 @@ impl Conn {
         if n == 0 || n > 1000 || self.dead || !self.survival() {
             return;
         }
-        let k = crate::towers::unpack_k(self.zone.zone.load(Ordering::Relaxed));
+        let k = crate::towers::zone_k(self.wid, self.zone.zone.load(Ordering::Relaxed));
         let floor = if k > 0.0 && crate::towers::ring(k) < 3 { 2.0 } else { 0.0 };
         self.damage_env(n as f32, "погиб от излучения ИИ", floor);
     }
@@ -560,7 +560,7 @@ impl Conn {
             return;
         }
         // заражённая зона (среднее и внутреннее кольцо): не восстанавливается
-        if crate::towers::unpack_k(self.zone.zone.load(std::sync::atomic::Ordering::Relaxed)) >= 0.3 {
+        if crate::towers::zone_k(self.wid, self.zone.zone.load(std::sync::atomic::Ordering::Relaxed)) >= 0.3 {
             self.regen_at = Instant::now();
             return;
         }

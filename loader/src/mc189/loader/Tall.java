@@ -245,6 +245,7 @@ public final class Tall {
                 if (!Space.active) Space.clearRocks();
                 Planet.onWorld(i32(d, 0));
                 Zone.onWorld(i32(d, 0));
+                Drill.beams.clear(); // лучи прошлого мира; горящие в космосе сервер пришлёт заново (BEAM при входе)
             } else if (ch.equals("MC189|Zone")) {
                 Zone.onPayload(d); // заражённые зоны башен ИИ (docs/TOWERS-DRILL-5G.md §6)
             } else if (ch.equals("MC189|Unl")) {

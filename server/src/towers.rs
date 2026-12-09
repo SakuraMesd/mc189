@@ -30,6 +30,8 @@ const LOCK_SECS: u64 = 300;
 const HP_RESET: Duration = Duration::from_secs(600);
 /// Защита от излучения после входа в мир планеты.
 const ENTRY_GRACE: Duration = Duration::from_secs(10);
+/// Защита входа даётся нику в мире раз в столько (перезаход каждые 9 с не прячет от излучения).
+const GRACE_ONCE: Duration = Duration::from_secs(60);
 const FILE_VERSION: u64 = 2;
 const CHANNEL: &str = "MC189|Zone";
 
@@ -299,6 +301,16 @@ pub fn unpack_k(z: u64) -> f64 {
     }
 }
 
+/// Сила зоны для игрока в мире wid: вне миров планет — всегда 0, даже если атомик ещё не обнулён тикером
+/// (смерть в зоне → хаб, /space, /hangar, корабль: восстановление здоровья там не блокируется).
+pub fn zone_k(wid: usize, z: u64) -> f64 {
+    if planet_world::planet_of(wid).is_none() {
+        0.0
+    } else {
+        unpack_k(z)
+    }
+}
+
 // ---------- запись на время своих правок ----------
 
 thread_local! {
@@ -369,6 +381,10 @@ fn to_json(w: &WT) -> Value {
             let mut e = json!({"id": s.site.id, "class": s.site.class, "state": if s.alive() { "alive" } else { "cleared" }, "infection": s.infection});
             if !s.alive() {
                 e["at"] = json!(s.at);
+                // замок тайника — абсолютным временем: перезапуск в первые 5 минут его не снимает
+                if let Some(left) = s.lock_until.and_then(|t| t.checked_duration_since(Instant::now())).filter(|d| !d.is_zero()) {
+                    e["lock_until"] = json!(now_secs() + left.as_secs() + 1);
+                }
                 e["by"] = json!(s.by);
                 e["admin"] = json!(s.admin);
                 if s.next_try > 0 {
@@ -431,6 +447,39 @@ fn conflict(s: &TowerSite, modified: &[(i32, i32, i32)], placed: &[(i32, i32, i3
         }
     }
     None
+}
+
+/// Замок тайника из towers.json (абсолютное время, с) → Instant; истёк или нет — None.
+fn lock_from(e: &Value, now: u64) -> Option<Instant> {
+    let until = e["lock_until"].as_u64()?;
+    (until > now).then(|| Instant::now() + Duration::from_secs((until - now).min(LOCK_SECS + 60)))
+}
+
+/// Зачищенная башня, у которой в мире осталось ядро (сбой между зачисткой и автосохранением мира: towers.json и
+/// chests.json уже записаны, мир — нет): правки, как после зачистки — ядро → сундук (лут — прежняя отложенная запись
+/// chests.json), узлы → воздух, жилы и полосы гаснут, стекло — обычное. Ядра нет — ничего.
+fn cleared_leftovers(plan: &TPlan, get: &dyn Fn(i32, i32, i32) -> BlockState) -> Vec<(i32, i32, i32, BlockState)> {
+    let c = plan.core;
+    if get(c.0, c.1, c.2) != gen::CORE {
+        return Vec::new();
+    }
+    let mut ch = vec![(c.0, c.1, c.2, block(chest::BLOCK, 2))];
+    for n in &plan.nodes {
+        if get(n.0, n.1, n.2) == gen::NODE {
+            ch.push((n.0, n.1, n.2, AIR));
+        }
+    }
+    for c in plan.stripes.iter().chain(plan.conduits.iter().flatten()) {
+        if get(c.0, c.1, c.2) == gen::CONDUIT {
+            ch.push((c.0, c.1, c.2, gen::PLATE));
+        }
+    }
+    for c in &plan.glass {
+        if get(c.0, c.1, c.2) == gen::RED_GLASS {
+            ch.push((c.0, c.1, c.2, gen::GLASS));
+        }
+    }
+    ch
 }
 
 /// Точка попадает в постройку или во внутреннее кольцо (перенос при появлении новой башни).
@@ -499,6 +548,7 @@ pub fn init(sh: &Shared, dirs: &[PathBuf]) -> Result<(), String> {
                     st.by = e["by"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
                     st.admin = e["admin"].as_bool().unwrap_or(false);
                     st.next_try = e["next_try"].as_u64().unwrap_or(0);
+                    st.lock_until = lock_from(e, now_secs());
                 }
             }
             w.sites.push(st);
@@ -522,11 +572,21 @@ pub fn init(sh: &Shared, dirs: &[PathBuf]) -> Result<(), String> {
                 println!("башни: {} — перенесено на место посадки: игроков {moved}, кораблей {ships}", planet_world::get(rank).name);
             }
         }
-        // починка: у живой башни на месте ядра не 1037 → зачищена (без нового лута), узлы — по миру
+        // починка: у живой башни на месте ядра не 1037 → зачищена (без нового лута), узлы — по миру;
+        // у зачищенной ядро осталось (мир не успел сохраниться) → сундук на его место, как после зачистки
         {
-            let wd = sh.worlds[wid].lock().unwrap();
+            let mut wd = sh.worlds[wid].lock().unwrap();
             for s in w.sites.iter_mut() {
                 let c = s.plan.core;
+                if s.state == St::Cleared {
+                    let ch = cleared_leftovers(&s.plan, &|x, y, z| wd.get(x, y, z));
+                    if !ch.is_empty() {
+                        println!("башни: {} — у зачищенной башни {} в мире осталось ядро — на его место тайник", planet_world::get(rank).name, s.site.id);
+                        for (x, y, z, b) in ch {
+                            wd.set(x, y, z, b);
+                        }
+                    }
+                }
                 if s.state == St::Alive && wd.get(c.0, c.1, c.2) != gen::CORE {
                     println!("башни: {} — у живой башни {} нет ядра (там {}) — помечена зачищенной", planet_world::get(rank).name, s.site.id, wd.get(c.0, c.1, c.2) >> 4);
                     s.state = St::Cleared;
@@ -800,12 +860,22 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
     tokio::spawn(async move {
         let mut t = tokio::time::interval(Duration::from_secs(1));
         let mut seen: HashMap<i32, Seen> = HashMap::new();
+        // защита входа: (ник, мир) → когда дана; перезаход в тот же мир за GRACE_ONCE её не повторяет
+        let mut graced: HashMap<(String, usize), Instant> = HashMap::new();
         let mut tick = 0u64;
         loop {
             t.tick().await;
             tick += 1;
             let vs = viewers(&sh, None);
             seen.retain(|e, _| vs.iter().any(|v| v.eid == *e));
+            graced.retain(|_, t| t.elapsed() < GRACE_ONCE);
+            // ушёл из миров планет (смерть → хаб, /space, /hangar, корабль) — атомик зоны в ноль: тикер ниже видит
+            // только миры планет
+            for p in sh.players.lock().unwrap().values() {
+                if planet_world::planet_of(p.wid).is_none() && p.zone.zone.load(Ordering::Relaxed) != 0 {
+                    p.zone.zone.store(0, Ordering::Relaxed);
+                }
+            }
             // под замком башен — только расчёт
             struct Near {
                 rank: usize,
@@ -869,13 +939,28 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
             // по игрокам — вне замков
             for (v, n) in vs.iter().zip(near) {
                 let in_ship = v.cell.in_ship.load(Ordering::Relaxed);
-                let e = seen.entry(v.eid).or_insert_with(|| Seen { zone: 0, wid: v.wid, entered: Instant::now(), acc: 0.0, title_at: None, bar_at: None, slowed: false });
+                let fresh = |graced: &mut HashMap<(String, usize), Instant>| {
+                    let key = (v.name.to_lowercase(), v.wid);
+                    let entered = if graced.contains_key(&key) {
+                        Instant::now().checked_sub(ENTRY_GRACE).unwrap_or_else(Instant::now) // перезаход — без защиты
+                    } else {
+                        graced.insert(key, Instant::now());
+                        Instant::now()
+                    };
+                    Seen { zone: 0, wid: v.wid, entered, acc: 0.0, title_at: None, bar_at: None, slowed: false }
+                };
+                if !seen.contains_key(&v.eid) {
+                    let s = fresh(&mut graced);
+                    seen.insert(v.eid, s);
+                }
+                let e = seen.get_mut(&v.eid).unwrap();
                 if e.wid != v.wid {
-                    *e = Seen { zone: 0, wid: v.wid, entered: Instant::now(), acc: 0.0, title_at: None, bar_at: None, slowed: false };
+                    *e = fresh(&mut graced);
                 }
                 let grace = e.entered.elapsed() < ENTRY_GRACE;
                 let Some(n) = n else {
-                    if e.zone != 0 {
+                    // атомик мог остаться от зоны другого мира планеты (переход планета → планета)
+                    if e.zone != 0 || v.cell.zone.load(Ordering::Relaxed) != 0 {
                         v.cell.zone.store(0, Ordering::Relaxed);
                         v.send(inside_msg("", 0.0));
                         v.send(bar("§aТы вне заражённой зоны"));
@@ -1011,6 +1096,11 @@ pub fn min_hit_interval(held: Option<crate::inventory::Item>, mining: u32) -> Du
 }
 
 /// Урон по ядру за удар.
+/// Узел сломан слишком быстро: с начала копания (статус 0) прошло меньше gap (нет начала — тоже).
+fn node_too_fast(since: Option<Duration>, gap: Duration) -> bool {
+    since.is_none_or(|d| d < gap)
+}
+
 pub fn hit_damage(mining: u32) -> f64 {
     10.0 * (1.0 + (mining.max(1) - 1) as f64 / 100.0)
 }
@@ -1024,6 +1114,10 @@ impl crate::Conn {
         let core = gen::core_at(wid, x, y, z);
         let node = gen::node_at(wid, x, y, z);
         if core.is_none() && node.is_none() {
+            return false;
+        }
+        // приключение и наблюдатель блоки не ломают — и башню тоже (общая проверка ниже вернёт блок)
+        if self.gamemode == 2 || self.gamemode == 3 {
             return false;
         }
         let b = self.sh.worlds[wid].lock().unwrap().get(x, y, z);
@@ -1102,9 +1196,15 @@ impl crate::Conn {
                 self.resync_block(x, y, z);
                 return true;
             }
-            if !tool_ok(class, self.inv.held(self.held)) {
+            let held = self.inv.held(self.held);
+            if !tool_ok(class, held) {
                 self.resync_block(x, y, z);
                 self.msg(&format!("§cУзел не поддаётся — {}", tool_hint(class)));
+                return true;
+            }
+            // узел (прочность 5) — не быстрее клиента, как удар по ядру: иначе подменённый клиент снесёт все узлы разом
+            if node_too_fast(dig_since.map(|t| t.elapsed()), min_hit_interval(held, self.skill_level("mining"))) {
+                self.resync_block(x, y, z);
                 return true;
             }
             return false; // обычная добыча; учёт — on_block_changed
@@ -1352,12 +1452,15 @@ pub fn clear(sh: &Arc<Shared>, rank: usize, idx: usize, admin: bool) {
 /// там, где стоит то, во что их превратила «смерть». Чужие блоки не перезаписываются.
 pub fn reset(sh: &Arc<Shared>, rank: usize, idx: usize, admin: bool) -> Result<(), String> {
     let wid = PLANET_BASE + rank;
+    // сразу Clearing (под тем же замком, что и проверка): ядро под защитой, пока ставятся блоки, и второй reset
+    // (тикер и /tower reset разом) не пройдёт
     let (plan, id) = {
-        let t = sh.towers.lock().unwrap();
-        let s = t.world(wid).and_then(|w| w.sites.get(idx)).ok_or("нет такого места")?;
+        let mut t = sh.towers.lock().unwrap();
+        let s = t.world_mut(wid).and_then(|w| w.sites.get_mut(idx)).ok_or("нет такого места")?;
         if s.state != St::Cleared {
             return Err("башня и так жива".into());
         }
+        s.state = St::Clearing;
         (s.plan.clone(), s.site.id.clone())
     };
     let core = plan.core;
@@ -1376,6 +1479,7 @@ pub fn reset(sh: &Arc<Shared>, rank: usize, idx: usize, admin: bool) -> Result<(
         if let Some(w) = t.world_mut(wid) {
             w.dirty = true;
             if let Some(s) = w.sites.get_mut(idx) {
+                s.state = St::Cleared;
                 s.wait = Some(why.clone());
                 if !admin {
                     s.next_try = now_secs() + RETRY_SECS;
@@ -1736,6 +1840,82 @@ mod tests {
         assert_eq!(gen::parse_id("t9_1_1"), None);
         assert_eq!(gen::parse_id("x1_1_1"), None);
         assert_eq!(gen::parse_id("t1_1_1_1"), None);
+    }
+
+    /// Атомик зоны после ухода с планеты (смерть → хаб в космосе) не блокирует восстановление здоровья.
+    #[test]
+    fn zone_k_only_on_planets() {
+        let z = pack(0, 3, 0.9);
+        assert!((zone_k(PLANET_BASE + 1, z) - 0.9).abs() < 1e-3);
+        assert_eq!(zone_k(crate::SPACE, z), 0.0);
+        assert_eq!(zone_k(0, z), 0.0);
+        assert_eq!(zone_k(crate::BUILD, z), 0.0);
+    }
+
+    /// Замок тайника переживает перезапуск: towers.json хранит абсолютное время, истёкший не восстанавливается.
+    #[test]
+    fn chest_lock_survives_restart() {
+        let s = site(1);
+        let mut st = TState::new(s.clone(), Arc::new(gen::plan(&s)));
+        st.state = St::Cleared;
+        st.lock_until = Some(Instant::now() + Duration::from_secs(200));
+        let w = WT { rank: 1, dir: PathBuf::new(), sites: vec![st], rejected: vec![], dirty: false };
+        let v = to_json(&w);
+        let e = &v["sites"][0];
+        let until = e["lock_until"].as_u64().expect("lock_until в файле");
+        let now = now_secs();
+        assert!((now + 199..=now + 202).contains(&until), "{until} vs {now}");
+        let back = lock_from(e, now).expect("замок восстановлен");
+        let left = back.checked_duration_since(Instant::now()).unwrap().as_secs();
+        assert!((195..=202).contains(&left), "{left}");
+        assert!(lock_from(e, until).is_none(), "истёк — нет замка");
+        assert!(lock_from(&json!({"state": "cleared"}), now).is_none());
+        // без замка (оператор) — поля нет
+        let mut w = w;
+        w.sites[0].lock_until = None;
+        assert!(to_json(&w)["sites"][0].get("lock_until").is_none());
+    }
+
+    /// Зачищенная башня с ядром в мире (сбой до сохранения мира): ядро → сундук, узлы → воздух, жилы и стекло гаснут.
+    #[test]
+    fn cleared_tower_with_core_is_repaired() {
+        let s = site(2);
+        let plan = gen::plan(&s);
+        let mut m: HashMap<(i32, i32, i32), BlockState> = HashMap::new();
+        m.insert(plan.core, gen::CORE);
+        for n in &plan.nodes {
+            m.insert(*n, gen::NODE);
+        }
+        if let Some(c) = plan.stripes.first() {
+            m.insert(*c, gen::CONDUIT);
+        }
+        if let Some(c) = plan.glass.first() {
+            m.insert(*c, gen::RED_GLASS);
+        }
+        let ch = cleared_leftovers(&plan, &|x, y, z| m.get(&(x, y, z)).copied().unwrap_or(AIR));
+        assert_eq!(ch[0], (plan.core.0, plan.core.1, plan.core.2, block(chest::BLOCK, 2)));
+        for n in &plan.nodes {
+            assert!(ch.contains(&(n.0, n.1, n.2, AIR)));
+        }
+        if let Some(c) = plan.stripes.first() {
+            assert!(ch.contains(&(c.0, c.1, c.2, gen::PLATE)));
+        }
+        if let Some(c) = plan.glass.first() {
+            assert!(ch.contains(&(c.0, c.1, c.2, gen::GLASS)));
+        }
+        // ядра нет (тайник уже стоит или воздух) — ничего не трогать
+        m.insert(plan.core, block(chest::BLOCK, 2));
+        assert!(cleared_leftovers(&plan, &|x, y, z| m.get(&(x, y, z)).copied().unwrap_or(AIR)).is_empty());
+    }
+
+    /// Узел не ломается быстрее клиента: без начала копания или раньше интервала — отказ.
+    #[test]
+    fn node_needs_dig_time() {
+        let iron = Some((257i16, 1u8, 0i16, 0u64));
+        let gap = min_hit_interval(iron, 1);
+        assert!(node_too_fast(None, gap));
+        assert!(node_too_fast(Some(Duration::from_millis(300)), gap));
+        assert!(!node_too_fast(Some(gap + Duration::from_millis(50)), gap));
     }
 
     #[test]

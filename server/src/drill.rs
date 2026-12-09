@@ -24,6 +24,10 @@ const ON_TTL: Duration = Duration::from_millis(600);
 const POSE_TTL: Duration = Duration::from_secs(1);
 /// DRILL чаще 40/с — отброшен.
 const MIN_PKT: Duration = Duration::from_millis(25);
+/// Включение бура (выкл → вкл) не чаще этого: мигание вкл/выкл в обход MIN_PKT не гоняет луч и BEAM всем.
+const ON_EDGE: Duration = Duration::from_millis(150);
+/// BEAM от одного пилота не чаще этого (кроме выключения).
+const BEAM_MIN: Duration = Duration::from_millis(100);
 /// Луч пересчитывается не реже этого (и при повороте > 0.5° или сдвиге носа > 0.25).
 const RAY_EVERY: Duration = Duration::from_millis(250);
 /// Куб в кэше луча живёт столько (потом берётся из мира заново), кубов не больше CACHE_MAX.
@@ -34,6 +38,9 @@ const KEEP: Duration = Duration::from_secs(3);
 const KEEP_MAX: usize = 4;
 /// «Липкая» цель: луч проходит не дальше этого от центра блока.
 const STICK: f64 = 1.0;
+/// Первый блок на луче входит раньше ближайшей к центру цели точки не больше чем на это — он сбоку, цель остаётся.
+/// Блок прямо перед целью входит на 1.5 раньше — цель меняется на него (закрыть руду блоком можно).
+const STICK_FRONT: f64 = 1.2;
 /// Трещины и звуки — зрителям ближе этого.
 const FX_DIST: f64 = 64.0;
 
@@ -161,13 +168,13 @@ pub fn first_hit(o: [f64; 3], d: [f64; 3], len: f64, get: &mut dyn FnMut(i32, i3
 }
 
 /// Цель остаётся («липкая»): она не воздух, луч проходит ≤ STICK от её центра в пределах дальности, и перед ней
-/// на луче нет блока заметно ближе (на 1.5 и больше — например, поставленного руками перед носом).
+/// на луче нет блока заметно ближе (больше STICK_FRONT — например, поставленного руками прямо перед ней).
 pub fn keep_target(cur: (i32, i32, i32), cur_solid: bool, first: Option<&Hit>, o: [f64; 3], d: [f64; 3], range: f64) -> bool {
     if !cur_solid {
         return false;
     }
     let (dist, t) = ray_dist(cur, o, d);
-    dist <= STICK && t <= range + 1.0 && first.map_or(true, |f| f.at == cur || f.t >= t - 1.5)
+    dist <= STICK && t <= range + 1.0 && first.map_or(true, |f| f.at == cur || f.t >= t - STICK_FRONT)
 }
 
 /// Кубы мира вдоль луча: каждый берётся из мира один раз (`fetches` — сколько раз брали), живёт CACHE_TTL.
@@ -254,6 +261,10 @@ pub struct Drill {
     crack: Option<((i32, i32, i32), i8, i32)>,
     /// последний BEAM: (корабль, вид, конец, когда)
     beam: Option<(i32, u8, [f64; 3], Instant)>,
+    /// когда последний BEAM ушёл всем (и выключение) — не сбрасывается при остановке
+    beam_at: Option<Instant>,
+    /// последнее включение (выкл → вкл)
+    on_at: Option<Instant>,
     fx_at: Option<Instant>,
     snd_at: Option<Instant>,
 }
@@ -279,17 +290,45 @@ fn crack_id(ship: i32) -> i32 {
     -1000 - ship
 }
 
+impl Drill {
+    /// Принять DRILL (вкл, направление) в момент now; false — отброшен: чаще 40/с, кривое направление, вне конуса
+    /// (только подменённый клиент; бур гаснет сам через ON_TTL), включение чаще ON_EDGE.
+    pub fn accept(&mut self, on: bool, d: [f64; 3], now: Instant) -> bool {
+        if on == self.on && self.last_pkt.is_some_and(|t| now.duration_since(t) < MIN_PKT) {
+            return false; // чаще 40/с
+        }
+        let Some(d) = dir_ok(d) else { return false };
+        if on && !cone_ok(d) {
+            return false;
+        }
+        if on && !self.on {
+            if self.on_at.is_some_and(|t| now.duration_since(t) < ON_EDGE) {
+                return false;
+            }
+            self.on_at = Some(now);
+        }
+        self.on = on;
+        self.dir = d;
+        self.last_pkt = Some(now);
+        true
+    }
+}
+
+/// Лучи буров в космосе сейчас: eid пилота → (корабль, вид, конец) — новому зрителю космоса (вход, смена мира).
+fn beams() -> &'static std::sync::Mutex<HashMap<i32, (i32, u8, [f64; 3])>> {
+    static B: OnceLock<std::sync::Mutex<HashMap<i32, (i32, u8, [f64; 3])>>> = OnceLock::new();
+    B.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// BEAM всех горящих лучей (для входа в космос).
+pub fn beams_snapshot() -> Vec<Vec<u8>> {
+    beams().lock().unwrap().values().map(|&(ship, kind, end)| beam_msg(ship, kind, end)).collect()
+}
+
 impl Conn {
     /// MC189|ShipC 6 DRILL.
     pub fn drill_packet(&mut self, on: bool, d: [f64; 3]) {
-        let now = Instant::now();
-        if on == self.drill.on && self.drill.last_pkt.is_some_and(|t| now.duration_since(t) < MIN_PKT) {
-            return; // чаще 40/с
-        }
-        let Some(d) = dir_ok(d) else { return };
-        self.drill.on = on;
-        self.drill.dir = d;
-        self.drill.last_pkt = Some(now);
+        self.drill.accept(on, d, Instant::now());
     }
 
     /// Шаг бура (после каждого пакета пилота).
@@ -540,8 +579,11 @@ impl Conn {
                         sid != ship || k != kind || (len([end[0] - e[0], end[1] - e[1], end[2] - e[2]]) > 0.5 && now.duration_since(t) >= Duration::from_millis(250))
                     }
                 };
-                if send_it {
+                // не чаще BEAM_MIN: отложенный уйдёт со следующим пакетом пилота (он шлёт DRILL раз в 250 мс)
+                if send_it && self.drill.beam_at.is_none_or(|t| now.duration_since(t) >= BEAM_MIN) {
                     self.drill.beam = Some((ship, kind, end, now));
+                    self.drill.beam_at = Some(now);
+                    beams().lock().unwrap().insert(self.eid, (ship, kind, end));
                     self.sh.broadcast_world(SPACE, beam_msg(ship, kind, end), None);
                 }
             }
@@ -551,7 +593,9 @@ impl Conn {
 
     fn drill_beam_off(&mut self) {
         if let Some((ship, kind, _, _)) = self.drill.beam.take() {
+            beams().lock().unwrap().remove(&self.eid);
             if kind != 0 {
+                self.drill.beam_at = Some(Instant::now());
                 self.sh.broadcast_world(SPACE, beam_msg(ship, 0, [0.0; 3]), None);
             }
         }
@@ -572,7 +616,7 @@ impl Conn {
         self.drill.target = None;
         self.drill.last_tick = None;
         self.drill.ray = None;
-        self.drill.cache.clear();
+        // кэш кубов остаётся (живёт CACHE_TTL): выключение не заставляет брать кубы из мира заново
     }
 
     // ---------- /rock near|tp (право ship): ближайший астероид вне 3200 ----------
@@ -806,6 +850,39 @@ mod tests {
         // перед целью встал блок (поставлен руками в 4 блоках от носа) — цель меняется на него
         let placed = Hit { at: (0, 0, 4), b: 200 << 4, t: 3.5 };
         assert!(!keep_target((0, 0, 10), true, Some(&placed), o, [0.0, 0.0, 1.0], 32.0));
+        // блок вплотную перед целью (закрыли руду) — цель тоже меняется на него
+        let solid2 = |x: i32, y: i32, z: i32| if (x, y, z) == (0, 0, 9) { 1 << 4 } else { solid(x, y, z) };
+        let f2 = first_hit(o, [0.0, 0.0, 1.0], 32.0, &mut |x, y, z| solid2(x, y, z));
+        assert_eq!(f2.map(|h| h.at), Some((0, 0, 9)));
+        assert!(!keep_target((0, 0, 10), true, f2.as_ref(), o, [0.0, 0.0, 1.0], 32.0));
+    }
+
+    /// DRILL: мигание вкл/выкл не обходит ограничение — включение не чаще ON_EDGE, вне конуса — отброшен.
+    #[test]
+    fn drill_packets_rate_limited() {
+        let mut d = Drill::default();
+        let t0 = Instant::now();
+        let fwd = [0.0, 0.0, 1.0];
+        assert!(d.accept(true, fwd, t0));
+        assert!(!d.accept(true, fwd, t0 + Duration::from_millis(10)), "чаще 40/с");
+        assert!(d.accept(false, fwd, t0 + Duration::from_millis(12)), "выключение проходит");
+        assert!(!d.accept(true, fwd, t0 + Duration::from_millis(14)), "снова вкл раньше ON_EDGE");
+        assert!(!d.on);
+        // 1000 пар вкл/выкл за секунду — включений не больше 1000 / 150 + 1
+        let mut ons = 0;
+        for i in 0..1000u64 {
+            let t = t0 + Duration::from_millis(200) + Duration::from_micros(i * 1000);
+            if d.accept(true, fwd, t) {
+                ons += 1;
+            }
+            d.accept(false, fwd, t + Duration::from_micros(500));
+        }
+        assert!(ons <= 8, "{ons}");
+        // вне конуса (подменённый клиент) — отброшен, бур не включается
+        let mut d = Drill::default();
+        assert!(!d.accept(true, [1.0, 0.0, 0.0], t0));
+        assert!(!d.on);
+        assert!(!d.accept(true, [f64::NAN, 0.0, 1.0], t0));
     }
 
     #[test]
@@ -863,6 +940,18 @@ mod tests {
         }
         let w = World::new(dir.clone(), WorldKind::Build);
         assert!(!w.drill_ok(1, 3, 0));
+        drop(w);
+        // сбой посреди сохранения: куб бура правили рукой, файл куба записан, а список — нет. Список до кубов уже
+        // без этого куба: после перезапуска ручные блоки бур не возьмёт
+        {
+            let mut w = World::new(dir.clone(), WorldKind::Build);
+            assert!(w.set_drill(40, 50, 1, 1 << 4));
+            w.save();
+            assert!(w.set(41, 50, 1, 4 << 4)); // рука в кубе (2, 3, 0)
+            w.drill_save_pre(); // «оборвалось» после этого шага — кубы и полный список не записаны
+        }
+        let w = World::new(dir.clone(), WorldKind::Build);
+        assert!(!w.drill_ok(2, 3, 0), "куб с ручной правкой не стал снова «только буром»");
         drop(w);
         let _ = std::fs::remove_dir_all(&dir);
     }

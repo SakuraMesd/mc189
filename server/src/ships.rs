@@ -1143,6 +1143,12 @@ impl Shared {
     }
 }
 
+/// Щит не восстанавливается в заражённой зоне — только у корабля, что стоит в мире (в ангаре и после гибели
+/// прежние мир и место ничего не значат).
+fn in_zone(state: State, at_zone: bool) -> bool {
+    state == State::World && at_zone
+}
+
 /// Фоновая проверка (раз в секунду): нет позы 200 тиков — автовыход; восстановление щитов; STATUS пилотам;
 /// пока кто-то летит (или щиты менялись) — сохранение раз в 5 с.
 pub fn spawn_ticker(sh: Arc<Shared>) {
@@ -1158,7 +1164,7 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
                 let tw = sh.towers.lock().unwrap();
                 for s in st.list.iter_mut().filter(|s| s.state != State::Destroyed) {
                     let sts = s.stats();
-                    let zone = crate::planet_world::planet_of(s.wid).is_some() && crate::towers::k_locked(&tw, s.wid, s.pos[0], s.pos[1], s.pos[2]).is_some();
+                    let zone = in_zone(s.state, crate::planet_world::planet_of(s.wid).is_some() && crate::towers::k_locked(&tw, s.wid, s.pos[0], s.pos[1], s.pos[2]).is_some());
                     if s.shield < sts.shield_max && !zone && s.last_damage.map_or(true, |t| t.elapsed() >= REGEN_DELAY) {
                         s.shield = (s.shield + sts.shield_regen).min(sts.shield_max);
                         regen = true;
@@ -1256,6 +1262,12 @@ impl Conn {
         if crate::planet_world::planet_of(self.wid).is_some() {
             let z = crate::towers::zones_msg(&self.sh, self.wid);
             self.send(z);
+        }
+        // горящие лучи буров (BEAM шлётся только при смене) — новому зрителю космоса
+        if self.wid == crate::SPACE {
+            for b in crate::drill::beams_snapshot() {
+                self.send(b);
+            }
         }
     }
 
@@ -2494,6 +2506,15 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Щит стоит только у корабля в мире внутри зоны: в ангаре и уничтоженный — прежнее место не считается.
+    #[test]
+    fn shield_zone_only_in_world() {
+        assert!(in_zone(State::World, true));
+        assert!(!in_zone(State::World, false));
+        assert!(!in_zone(State::Hangar, true));
+        assert!(!in_zone(State::Destroyed, true));
+    }
 
     #[test]
     fn kinds_table() {

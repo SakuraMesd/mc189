@@ -49,6 +49,7 @@ final class Zone {
         insideK = 0;
         stateId = "";
         kSmooth = 0;
+        kAt = 0;
         clearedUntil = 0;
     }
 
@@ -136,7 +137,9 @@ final class Zone {
     static float k() {
         long now = System.nanoTime();
         float target = Planet.env != null && System.currentTimeMillis() - insideAt < 3000 && !insideId.isEmpty() ? insideK : 0;
-        float dt = kAt == 0 ? 1 : Math.min(1, (now - kAt) / 1e9f);
+        // шаг не больше 0.1 с: после паузы (вода, лава, слепота — туман не наш, свёрнутое окно) и первого кадра
+        // (вход, смена мира) сила плавно доходит до цели, а не прыгает
+        float dt = kAt == 0 ? 0 : Math.min(0.1f, (now - kAt) / 1e9f);
         kAt = now;
         kSmooth += (target - kSmooth) * dt;
         if (Math.abs(kSmooth - target) < 0.002f) kSmooth = target;
@@ -266,7 +269,7 @@ final class Zone {
         Planet.Env e = Planet.env;
         long now = System.currentTimeMillis();
         boolean cleared = now < clearedUntil;
-        float k = !Edge.lastFog || Edge.failed ? k() : kNow(); // туман не идёт через Edge — сглаживаем здесь
+        float k = k(); // раз в кадр всегда (и когда туман не наш — вода, лава, слепота): сглаживание не замирает
         if (e == null || (k <= 0.001f && !cleared && (insideId.isEmpty() || now - insideAt > 3000))) return;
         GL11.glPushMatrix();
         Ui.flat();

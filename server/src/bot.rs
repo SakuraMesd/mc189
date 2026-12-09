@@ -4750,17 +4750,40 @@ async fn tower_step(addr: &str) -> Result<()> {
             let stand = pos(n.0 as f64 + 0.5, (n.1 - 2 - wy) as f64, n.2 as f64 + 1.5);
             b.send(stand.clone()).await?;
             pump(&mut b, &mut s, 300, |_| false).await?;
+            // сразу 0 и 2 (подменённый клиент) — узел быстрее клиента не ломается: сервер возвращает его
+            s.blocks.clear();
             b.send(dig(nc, 0)).await?;
-            pump(&mut b, &mut s, 300, |_| false).await?;
+            b.send(dig(nc, 2)).await?;
+            if !pump(&mut b, &mut s, 2000, |s| s.blocks.iter().any(|e| e.0 == nc && e.1 >> 4 == 1036)).await? || s.blocks.iter().any(|e| e.0 == nc && e.1 == 0) {
+                bail!("38) узел {n:?} сломан мгновенно (ждали возврат 1036): {:?}", s.blocks.iter().filter(|e| e.0 == nc).collect::<Vec<_>>());
+            }
+            b.send(dig(nc, 0)).await?;
+            tokio::time::sleep(Duration::from_millis(1300)).await;
             b.send(dig(nc, 2)).await?;
             if !pump(&mut b, &mut s, 3000, |s| s.blocks.iter().any(|e| e.0 == nc && e.1 == 0)).await? {
                 bail!("38) узел {n:?} не сломан; чат {:?}", s.chats);
             }
         }
+        println!("38) узел мгновенно (0 и 2 разом) не ломается, за время кирки — ломается");
         if !pump(&mut b, &mut s, 2000, |s| s.blocks.iter().any(|e| e.1 >> 4 == 1038)).await? {
             bail!("38) жила узла не погасла (нет 0x23 с 1038)");
         }
         println!("38) узлы сломаны, жилы погасли (1039 → 1038)");
+        // в режиме приключения ядро не бьётся (блок возвращается, трещины нет)
+        cmd(&mut b, "/gm 2").await?;
+        pump(&mut b, &mut s, 400, |_| false).await?;
+        b.send(at_core.clone()).await?;
+        s.cracks.clear();
+        s.blocks.clear();
+        b.send(dig(cc, 0)).await?;
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        b.send(dig(cc, 2)).await?;
+        if !pump(&mut b, &mut s, 2000, |s| s.blocks.iter().any(|e| e.0 == cc && e.1 >> 4 == 1037)).await? || s.cracks.iter().any(|c| c.0 == cc && c.1 >= 0) {
+            bail!("38) /gm 2: ядро не должно получать урон; трещины {:?}", s.cracks);
+        }
+        cmd(&mut b, "/gm 0").await?;
+        pump(&mut b, &mut s, 400, |_| false).await?;
+        println!("38) в приключении (/gm 2) удар по ядру не идёт");
         // удар по ядру: трещина
         b.send(at_core.clone()).await?;
         s.cracks.clear();

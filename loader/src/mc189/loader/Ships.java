@@ -352,6 +352,15 @@ public final class Ships {
         return (Boolean) mKeyDown.invoke(key.get(gs));
     }
 
+    /** Окно в фокусе: зажатая ЛКМ при Alt+Tab (пауза при потере фокуса выключена) не держит бур включённым. */
+    static boolean focused() {
+        try {
+            return org.lwjgl.opengl.Display.isActive();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     static Object mc() throws Exception {
         return Tall.fMcInst.get(null);
     }
@@ -429,7 +438,7 @@ public final class Ships {
             String am = Nav.autoTick(p, in);
             if (am != null) Nav.say(am, 0xFFD060);
             // бур: зажатая ЛКМ (меню навигации — первое; клик, выполнивший пункт меню, — не бур)
-            Drill.tick(p, free && down(gs, fK_attack), Nav.liveMenu() != null || Nav.swallowL);
+            Drill.tick(p, free && focused() && down(gs, fK_attack), Nav.liveMenu() != null || Nav.swallowL);
             if (Planet.holding()) p.correct(p.x, p.y, p.z, p.q); // переход: сервер держит корабль, ждём COMMIT
             else {
                 if (Planet.inputK() < 0.5) in = new Pilot.Input(); // фаза C/L3: клавиши возвращаются с раскадровкой

@@ -117,9 +117,30 @@ final class VerifyZone {
             boolean red = c1[0] < c0[0] && c1[2] < c0[2] && Math.abs(c1[0] - c1[2]) < Math.abs(c0[0] - c0[2]) + 0.2f;
             boolean tint = t != e && t.fog == Zone.tint(e.fog, 1) && t.zenith == Zone.tint(e.zenith, 1) && t.rank == e.rank && t.w == e.w;
             boolean near = end1 == Zone.FOG_NEAR && endNo == 256f * Edge.END;
-            boolean ok = same && back && red && tint && near;
+            // начало тумана не дальше конца (иначе LINEAR перевёрнут); без зоны — прежнее 0.5 края
+            float st1 = Edge.fogStart(256f * Edge.START, end1), st0 = Edge.fogStart(256f * Edge.START, endNo);
+            boolean order = st1 < end1 && st0 == 256f * Edge.START && Edge.fogStart(Edge.START * 192f, Zone.fogEnd(192f * Edge.END, 1)) < Zone.FOG_NEAR;
+            // сглаживание: первый кадр после сброса — без прыжка, после паузы 5 с — шаг не больше 0.1
+            String keepId = Zone.insideId;
+            float keepIn = Zone.insideK;
+            long keepAt = Zone.insideAt;
+            Zone.kSmooth = 0;
+            Zone.kAt = 0; // как после Zone.reset()
+            Zone.insideId = "t";
+            Zone.insideK = 1;
+            Zone.insideAt = System.currentTimeMillis();
+            float a0 = Zone.k();
+            Zone.kAt = System.nanoTime() - 5000000000L;
+            float a1 = Zone.k();
+            boolean smooth = a0 == 0 && a1 > 0 && a1 <= 0.11f;
+            Zone.kAt = 0;
+            Zone.insideId = keepId;
+            Zone.insideK = keepIn;
+            Zone.insideAt = keepAt;
+            boolean ok = same && back && red && tint && near && order && smooth;
             System.out.println("VERIFY: зоны башен — туман и небо: k = 0 побайтно прежние " + (same && back) + ", k = 1 цвет заражения " + (red && tint)
-                    + ", конец тумана " + endNo + " → " + end1 + (ok ? " — верно" : " — ОШИБКА"));
+                    + ", конец тумана " + endNo + " → " + end1 + ", начало " + st0 + " → " + st1 + " (раньше конца " + order + ")"
+                    + ", сглаживание без прыжка " + smooth + " (" + a0 + ", " + a1 + ")" + (ok ? " — верно" : " — ОШИБКА"));
             if (!ok) fail++;
         } catch (Throwable t) {
             System.out.println("VERIFY: зоны башен — смешивание: ОШИБКА " + t);

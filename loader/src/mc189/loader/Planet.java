@@ -943,9 +943,13 @@ final class Planet {
     }
 
     /** Окружение с цветами, смешанными с цветом заражённой зоны (Zone, 0.7·k); k = 0 — то же самое окружение. */
+    private static Env tintFor, tintOut;
+    private static float tintK = Float.NaN;
+
     static Env tinted(Env e) {
         float k = Zone.kNow();
         if (e == null || !(k > 0)) return e;
+        if (e == tintFor && k == tintK) return tintOut; // в кадре зовут много раз (туман, небо) — одна копия
         Env t = new Env();
         t.rank = e.rank;
         t.type = e.type;
@@ -957,6 +961,9 @@ final class Planet {
         t.zenith = Zone.tint(e.zenith, k);
         t.horizon = Zone.tint(e.horizon, k);
         t.fog = Zone.tint(e.fog, k);
+        tintFor = e;
+        tintK = k;
+        tintOut = t;
         return t;
     }
 
@@ -1134,6 +1141,7 @@ final class Planet {
             end = Math.max(0.5f, fxEnd);
             start = Math.min(start, end * 0.05f);
         }
+        start = Edge.fogStart(start, end); // зона тянет конец к 80 — начало не дальше конца
         double s = Space.D / base;
         double half = base * 1.02, dy = (doubleY(e) - camY) * s;
         double ux = canon(camX, e.w) + (camX - Math.floor(camX)), uz = canon(camZ, e.w) + (camZ - Math.floor(camZ));

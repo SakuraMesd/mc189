@@ -273,6 +273,8 @@ pub struct World {
     /// любая другая правка (`set`) убирает куб отсюда. Файл <папка мира>/drill_cubes.bin (i32 cx, cy, cz LE подряд)
     drill: HashSet<(i32, i32, i32)>,
     drill_dirty: bool,
+    /// что сейчас в drill_cubes.bin на диске
+    drill_disk: HashSet<(i32, i32, i32)>,
     /// вид мира: от него зависят генератор и правила (docs/PLANETS-V3.md A.1)
     pub kind: WorldKind,
     /// период по X и Z у замкнутого мира планеты (кратен 512); ключи кубов и блоков берутся по модулю
@@ -348,9 +350,10 @@ impl World {
             WorldKind::Planet(r) => Some(crate::planet_world::get(r as usize).w),
             _ => None,
         };
-        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), drill: HashSet::new(), drill_dirty: false, dir, kind, wrap };
+        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), drill: HashSet::new(), drill_dirty: false, drill_disk: HashSet::new(), dir, kind, wrap };
         w.load_all();
         w.drill = load_drill(&w.dir.join(DRILL_FILE));
+        w.drill_disk = w.drill.clone();
         w
     }
 
@@ -551,6 +554,7 @@ impl World {
 
     /// Пишет изменённые кубы на диск. Возвращает их число.
     pub fn save(&mut self) -> usize {
+        self.drill_save_pre();
         let dirty: Vec<_> = self.dirty.drain().collect();
         for &(cx, cy, cz) in &dirty {
             let Some(c) = self.cubes.get(&(cx, cy, cz)) else { continue };
@@ -566,24 +570,44 @@ impl World {
                 let _ = std::fs::rename(&tmp, &path);
             }
         }
-        // список «только буром» — после кубов: оборвётся между ними — куб окажется изменённым, но не в списке,
-        // и бур его не возьмёт (безопасная сторона); наоборот (список без куба) — куб не изменён, тоже годен
-        if self.drill_dirty {
-            self.drill_dirty = false;
-            let mut raw = Vec::with_capacity(self.drill.len() * 12);
-            for &(cx, cy, cz) in &self.drill {
-                for v in [cx, cy, cz] {
-                    raw.extend_from_slice(&v.to_le_bytes());
-                }
-            }
-            let path = self.dir.join(DRILL_FILE);
-            let tmp = path.with_extension("tmp");
-            if std::fs::write(&tmp, raw).is_ok() {
-                let _ = std::fs::rename(&tmp, &path);
-            }
-        }
+        self.drill_save_post();
         dirty.len()
     }
+
+    /// До кубов: из списка на диске убрать кубы, которые с тех пор правили рукой (только пересечение с текущим).
+    /// Оборвётся после этого — куб с ручными блоками не окажется «только буром»; новых кубов здесь ещё нет.
+    pub(crate) fn drill_save_pre(&mut self) {
+        if !self.drill_dirty || self.drill_disk.iter().all(|k| self.drill.contains(k)) {
+            return;
+        }
+        let pre: HashSet<(i32, i32, i32)> = self.drill_disk.intersection(&self.drill).copied().collect();
+        if write_drill(&self.dir, &pre) {
+            self.drill_disk = pre;
+        }
+    }
+
+    /// После кубов: полный список. Оборвётся между кубами и им — новый куб бура окажется изменённым, но не в списке,
+    /// и бур его не возьмёт (безопасная сторона).
+    fn drill_save_post(&mut self) {
+        if self.drill_dirty {
+            self.drill_dirty = false;
+            if write_drill(&self.dir, &self.drill) {
+                self.drill_disk = self.drill.clone();
+            }
+        }
+    }
+}
+
+fn write_drill(dir: &std::path::Path, set: &HashSet<(i32, i32, i32)>) -> bool {
+    let mut raw = Vec::with_capacity(set.len() * 12);
+    for &(cx, cy, cz) in set {
+        for v in [cx, cy, cz] {
+            raw.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let path = dir.join(DRILL_FILE);
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, raw).is_ok() && std::fs::rename(&tmp, &path).is_ok()
 }
 
 const DRILL_FILE: &str = "drill_cubes.bin";
