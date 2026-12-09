@@ -91,17 +91,18 @@ public final class Space {
         GL11.glPushMatrix();
         mv.clear();
         GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, mv);
-        float c0 = mv.get(12), c1 = mv.get(13), c2 = mv.get(14);
-        // камера в координатах до сдвига: p0 = -Rᵀ·c (матрица по столбцам: R[i][j] = mv[j*4+i])
-        camX -= mv.get(0) * c0 + mv.get(1) * c1 + mv.get(2) * c2;
-        camY -= mv.get(4) * c0 + mv.get(5) * c1 + mv.get(6) * c2;
-        camZ -= mv.get(8) * c0 + mv.get(9) * c1 + mv.get(10) * c2;
+        // камера в координатах до сдвига: p0 = −M⁻¹·c (M — 3×3 часть: поворот, при переходе ещё масштаб поля зрения)
+        double[] eye = eyeOffset(mv);
+        camX -= eye[0];
+        camY -= eye[1];
+        camZ -= eye[2];
         mv.put(12, 0).put(13, 0).put(14, 0);
         GL11.glLoadMatrix(mv);
         if (list < 0) build();
         double[] sp = sunPos();
         Light.sunDir = norm(new double[] {sp[0] - camX, sp[1] - camY, sp[2] - camZ});
         GL11.glCallList(list);
+        Planet.skyTint(); // вход в атмосферу: звёзды гаснут в дымке (docs/PLANETS-V3.md F.3, A1)
         drawBodies(camX, camY, camZ);
         drawMeteors();
         drawRocks(camX, camY, camZ);
@@ -701,6 +702,21 @@ public final class Space {
             GL11.glVertex3d(d[0] * R + (ru[0] * k[0] + rv[0] * k[1]) * h, d[1] * R + (ru[1] * k[0] + rv[1] * k[1]) * h,
                     d[2] * R + (ru[2] * k[0] + rv[2] * k[1]) * h);
         }
+    }
+
+    /**
+     * Сдвиг матрицы вида (column-major) в координаты мира: решение M·p = c, M — 3×3 часть, c — сдвиг. Для чистого
+     * поворота это Mᵀ·c; при переходе в M ещё масштаб поля зрения (Planet.Anim, glScalef(k, k, 1)).
+     */
+    static double[] eyeOffset(java.nio.FloatBuffer mv) {
+        double a = mv.get(0), b = mv.get(4), c = mv.get(8), d = mv.get(1), e = mv.get(5), f = mv.get(9), g = mv.get(2), h = mv.get(6), i = mv.get(10);
+        double t0 = mv.get(12), t1 = mv.get(13), t2 = mv.get(14);
+        double ia = e * i - f * h, ib = c * h - b * i, ic = b * f - c * e;
+        double id = f * g - d * i, ie = a * i - c * g, iff = c * d - a * f;
+        double ig = d * h - e * g, ih = b * g - a * h, ii = a * e - b * d;
+        double det = a * ia + b * id + c * ig;
+        if (!(Math.abs(det) > 1e-12)) return new double[] {0, 0, 0};
+        return new double[] {(ia * t0 + ib * t1 + ic * t2) / det, (id * t0 + ie * t1 + iff * t2) / det, (ig * t0 + ih * t1 + ii * t2) / det};
     }
 
     static double[] cross(double[] a, double[] b) {

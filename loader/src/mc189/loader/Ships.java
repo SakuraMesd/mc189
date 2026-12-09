@@ -424,7 +424,10 @@ public final class Ships {
             String am = Nav.autoTick(p, in);
             if (am != null) Nav.say(am, 0xFFD060);
             if (Planet.holding()) p.correct(p.x, p.y, p.z, p.q); // переход: сервер держит корабль, ждём COMMIT
-            else p.tick(in, new WorldCollider(world));
+            else {
+                if (Planet.inputK() < 0.5) in = new Pilot.Input(); // фаза C/L3: клавиши возвращаются с раскадровкой
+                p.tick(in, new WorldCollider(world));
+            }
             if (exitReq) {
                 exitReq = false;
                 if (p.tickNo - exitTick >= 10) { // не чаще раза в полсекунды, пока ждём END
@@ -470,7 +473,9 @@ public final class Ships {
             return false;
         }
         if (Nav.autoMouse(p, yaw * 0.15, pitch * 0.15)) return true; // автопилот: мелкое дрожание мыши не мешает
-        p.mouse(yaw * 0.15, -pitch * 0.15); // setAngles игры: yaw += x·0.15, pitch −= y·0.15 (пикселей → градусы)
+        double k = Planet.inputK(); // переход на планету: мышь забрана и плавно возвращается
+        if (k <= 0) return true;
+        p.mouse(yaw * 0.15 * k, -pitch * 0.15 * k); // setAngles игры: yaw += x·0.15, pitch −= y·0.15 (пикселей → градусы)
         return true;
     }
 
@@ -497,6 +502,7 @@ public final class Ships {
             double[] pos = new double[3];
             double[][] rot = new double[1][];
             p.poseAt(pt, pos, rot);
+            Planet.pose(p, pos, rot); // переход: нос к цели и пике (только картинка)
             double[] o = rot[0];
             double[] cp, view;
             if (!chaseView) {
@@ -516,7 +522,14 @@ public final class Ships {
                 double[] w = Quat.rotate(chaseQ, 0, up, -back);
                 cp = keepOutOfBlocks(pos, new double[] {pos[0] + w[0], pos[1] + w[1], pos[2] + w[2]}, mc);
             }
+            Planet.Anim.F fx = Planet.frame();
+            if (fx.chase > 0) { // выход на орбиту: вид назад на планету, затем облёт к прежней камере
+                double[][] cv = Planet.chaseCam(p.kind.radius, pos, o, cp, view, fx.chase);
+                cp = cv[0];
+                view = cv[1];
+            }
             lastView = view;
+            if (fx.shake > 0) view = Planet.shaken(view, fx.shake, Planet.fxTime());
             lastCamNs = lastCamNs == 0 ? System.nanoTime() : lastCamNs;
             // позиция игры, от которой считается весь мир кадра (ноги игрока, между тиками)
             double[] cam = Space.camera(pt);
@@ -526,6 +539,8 @@ public final class Ships {
             FloatBuffer m = MAT;
             Quat.matrix(Quat.conj(cw), m);
             GL11.glLoadIdentity();
+            // поле зрения перехода: шире в k раз — сжатие X/Y вида (отсечение чанков читает эту же матрицу из GL)
+            if (fx.fov != 1) GL11.glScalef((float) (1 / fx.fov), (float) (1 / fx.fov), 1f);
             GL11.glMultMatrix(m);
             GL11.glTranslated(-dx, -dy, -dz);
             return true;
@@ -712,6 +727,7 @@ public final class Ships {
                 }
                 if (pl != null) {
                     pl.poseAt(pt, pos, rot);
+                    Planet.pose(pl, pos, rot);
                     drawShip(pl.kind, pos, rot[0], cam, 1e9);
                 }
             } finally {
@@ -823,7 +839,7 @@ public final class Ships {
     public static boolean crosshair() {
         Pilot p = pilot;
         if (p == null) {
-            if (Nav.navWorld() && Nav.haveCam && !Nav.marks.isEmpty() || Planet.env != null || Planet.white() > 0) marksOnFoot();
+            if (Nav.navWorld() && Nav.haveCam && !Nav.marks.isEmpty() || Planet.env != null || Planet.active()) marksOnFoot();
             return false;
         }
         ensure();
@@ -924,7 +940,7 @@ public final class Ships {
         if (w <= 0 || h <= 0) return;
         Object mc = mc();
         float fov = fFov.getFloat(fGs.get(mc));
-        double focal = (h / 2.0) / Math.tan(Math.toRadians(fov) / 2);
+        double focal = (h / 2.0) / Math.tan(Math.toRadians(fov) / 2) / Planet.frame().fov; // поле зрения перехода
         double[] view = lastView != null ? lastView : p.q;
         // направления в системе камеры (нос = +Z, лево = +X, верх = +Y)
         double[] nose = Quat.rotate(Quat.conj(view), Quat.rotate(p.q, 0, 0, 1)[0], Quat.rotate(p.q, 0, 0, 1)[1], Quat.rotate(p.q, 0, 0, 1)[2]);

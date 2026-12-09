@@ -165,6 +165,14 @@ final class Ui {
         mDraw.invoke(fr, s, (float) x, (float) y, 0xFF000000 | rgb, false);
     }
 
+    /** Строка с прозрачностью (ARGB, альфа ≥ 4 — иначе шрифт игры считает её непрозрачной), без тени. */
+    static void textA(Object fr, String s, double x, double y, int argb) throws Exception {
+        ensure(fr);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        resetColorCache();
+        mDraw.invoke(fr, s, (float) x, (float) y, (argb >>> 24) < 4 ? 0x04000000 | (argb & 0xFFFFFF) : argb, false);
+    }
+
     static int width(Object fr, String s) throws Exception {
         if (fr == null) return s.length() * 6; // без шрифта (проверки без окна) — оценка
         ensure(fr);
