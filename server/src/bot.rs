@@ -255,6 +255,11 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    if std::env::args().nth(2).as_deref() == Some("--hobuild") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), hobuild_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
 
     // 1. список серверов
     let mut s = Bot::connect(&addr, 1).await?;
@@ -2506,6 +2511,38 @@ async fn main() -> Result<()> {
 }
 
 /// Только для изолированного тестового мира: обмен и сохранность стопки на сервере.
+async fn hobuild_step(addr: &str) -> Result<()> {
+    let mut b = Bot::login(addr, "BotA").await?;
+    let mut st = Stats::default();
+    let pos = b.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pos);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    let (tx, ty, tz) = (x.floor() as i32 + 20, y.floor() as i32, z.floor() as i32);
+    let block = |base_y: i32| Buf::packet(0x08).position(tx, base_y, tz).u8(1).i16(1).u8(1).i16(0).u8(0).u8(8).u8(8).u8(8).take();
+    async fn state_at(b: &mut Bot, st: &mut Stats, pos: (i32, i32, i32)) -> Result<i32> {
+        loop {
+            let body = b.wait_for(0x23, st).await?;
+            let mut r = Reader::new(&body);
+            if r.position()? == pos { return r.varint(); }
+        }
+    }
+    b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    b.send(Buf::packet(0x17).string("MC189|HoHello").u8(1).take()).await?;
+    b.send(Buf::packet(0x01).string("/hobuild on").take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|HoBuild").await? != [1] { bail!("HoBuild не включился"); }
+    let far = (x.floor() as i32 + 101, ty - 1, tz);
+    b.send(Buf::packet(0x08).position(far.0, far.1, far.2).u8(1).i16(1).u8(1).i16(0).u8(0).u8(8).u8(8).u8(8).take()).await?;
+    state_at(&mut b, &mut st, far).await?; // отказ и синхронизация блока за пределом 100
+    b.send(block(ty - 1)).await?;
+    if state_at(&mut b, &mut st, (tx, ty, tz)).await? >> 4 != 1 { bail!("не удалось поставить блок на расстоянии 20"); }
+    b.send(Buf::packet(0x07).i8(0).position(tx, ty, tz).i8(1).take()).await?;
+    if state_at(&mut b, &mut st, (tx, ty, tz)).await? != 0 { bail!("не удалось убрать блок на расстоянии 20"); }
+    b.send(Buf::packet(0x01).string("/hobuild off").take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|HoBuild").await? != [0] { bail!("HoBuild не выключился"); }
+    println!("HoBuild: handshake, право оператора, включение, установка и удаление за 20 блоков, выключение — ок");
+    Ok(())
+}
+
 async fn offhand_step(addr: &str) -> Result<()> {
     let mut b = Bot::login(addr, "BotA").await?;
     let mut st = Stats::default();

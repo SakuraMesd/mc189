@@ -52,12 +52,13 @@ public class HookTransformer implements IClassTransformer {
         boolean font = "avn".equals(transformedName);
         boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
         boolean container = "ayl".equals(transformedName);
+        boolean hoClass = "bda".equals(transformedName) || "pk".equals(transformedName) || "bew".equals(transformedName) || mc;
         boolean gunCls = GUN_CLASSES.contains(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -79,6 +80,7 @@ public class HookTransformer implements IClassTransformer {
             if (creative) changed |= patchCreative(cn);
             if (container) changed |= patchOffhandInventory(cn);
             if (gunCls) changed |= patchGuns(cn); // после кораблей: свои вставки — в самое начало методов
+            if (hoClass) changed |= patchHoBuild(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -87,6 +89,51 @@ public class HookTransformer implements IClassTransformer {
             System.err.println("[loader] не удалось пропатчить " + transformedName + ": " + t);
             return bytes;
         }
+    }
+
+    static volatile boolean hoReach, hoDelay, hoClip, hoPush;
+    private boolean patchHoBuild(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if (cn.name.equals("bda") && m.name.equals("d") && m.desc.equals("()F")) {
+                InsnList l = new InsnList();
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/HoBuild", "reach", "(F)F", false));
+                beforeReturns(m, Opcodes.FRETURN, l);
+                hoReach = changed = true;
+            } else if (cn.name.equals("ave") && m.name.equals("ax") && m.desc.equals("()V")) {
+                for (AbstractInsnNode n : m.instructions.toArray()) {
+                    if (!(n instanceof FieldInsnNode)) continue;
+                    FieldInsnNode f = (FieldInsnNode)n;
+                    if (f.getOpcode() == Opcodes.PUTFIELD && f.owner.equals("ave") && f.name.equals("ap") && f.desc.equals("I")) {
+                        m.instructions.insertBefore(n, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/HoBuild", "delay", "(I)I", false));
+                        hoDelay = changed = true;
+                    }
+                }
+            } else if (cn.name.equals("pk") && m.name.equals("d") && m.desc.equals("(DDD)V")) {
+                for (AbstractInsnNode n : m.instructions.toArray()) {
+                    if (!(n instanceof FieldInsnNode)) continue;
+                    FieldInsnNode f = (FieldInsnNode)n;
+                    if (f.getOpcode() == Opcodes.GETFIELD && f.owner.equals("pk") && f.name.equals("T") && f.desc.equals("Z")) {
+                        m.instructions.insertBefore(n, new InsnNode(Opcodes.DUP));
+                        m.instructions.insert(n, new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189HoBuild", "noClip", "(Lpk;Z)Z", false));
+                        hoClip = changed = true;
+                        break;
+                    }
+                }
+            } else if (cn.name.equals("bew") && m.name.equals("j") && m.desc.equals("(DDD)Z")) {
+                for (AbstractInsnNode n : m.instructions.toArray()) {
+                    if (!(n instanceof FieldInsnNode)) continue;
+                    FieldInsnNode f = (FieldInsnNode)n;
+                    if (f.getOpcode() == Opcodes.GETFIELD && f.name.equals("T") && f.desc.equals("Z")) {
+                        m.instructions.insertBefore(n, new InsnNode(Opcodes.DUP));
+                        m.instructions.insert(n, new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189HoBuild", "noClip", "(Lpk;Z)Z", false));
+                        hoPush = changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        return changed;
     }
 
     static volatile boolean offhandDrawHook, offhandClickHook, offhandKeyHook;
