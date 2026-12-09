@@ -2340,25 +2340,25 @@ impl Conn {
                         // Никакие данные о предметах от клиента не принимаются.
                         let data = r.rest();
                         if data == [1] && self.offhand_client && !self.dead && self.gamemode != 3
-                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
                         {
                             self.inv.swap_offhand(self.held);
                             self.inv_changed();
                         } else if data.len() == 3 && data[0] == 2 && data[1] <= 1 && data[2] <= 1
                             && self.offhand_client && !self.dead && self.survival()
-                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
                         {
                             self.inv.click_offhand(data[1], data[2] == 1);
                             self.inv_changed();
                         } else if data.len() == 2 && data[0] == 3 && data[1] <= 8
                             && self.offhand_client && !self.dead && self.survival()
-                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
                         {
                             self.inv.offhand_hotbar(data[1]);
                             self.inv_changed();
                         } else if data.len() == 2 && data[0] == 4 && data[1] <= 1
                             && self.offhand_client && !self.dead && self.survival()
-                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
                         {
                             if let Some(item) = self.inv.offhand_drop(data[1] == 1) {
                                 self.throw_items(vec![item]);
