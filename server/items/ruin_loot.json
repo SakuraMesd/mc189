@@ -621,6 +621,220 @@
      "max": 2
     }
    ]
+  },
+  "tower:1": {
+   "rolls": [
+    3,
+    5
+   ],
+   "tool": 0.06,
+   "rarity_rolls": 1,
+   "items": [
+    {
+     "k": "tech_scrap",
+     "w": 10,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "copper_ingot",
+     "w": 9,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "titanium_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "space_iron_ingot",
+     "w": 9,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "circuit_board",
+     "w": 4,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "ai_plating",
+     "w": 6,
+     "min": 2,
+     "max": 6
+    }
+   ]
+  },
+  "tower:2": {
+   "rolls": [
+    4,
+    6
+   ],
+   "tool": 0.1,
+   "rarity_rolls": 2,
+   "items": [
+    {
+     "k": "tech_scrap",
+     "w": 8,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "circuit_board",
+     "w": 6,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "machine_frame",
+     "w": 3,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "nickel_ingot",
+     "w": 6,
+     "min": 2,
+     "max": 5
+    },
+    {
+     "k": "cobalt_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "silver_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "ai_conduit",
+     "w": 5,
+     "min": 2,
+     "max": 6
+    },
+    {
+     "k": "cryo_ice",
+     "w": 4,
+     "min": 2,
+     "max": 6
+    }
+   ]
+  },
+  "tower:3": {
+   "rolls": [
+    6,
+    9
+   ],
+   "tool": 0.2,
+   "rarity_rolls": 3,
+   "items": [
+    {
+     "k": "machine_frame",
+     "w": 5,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "tungsten_ingot",
+     "w": 7,
+     "min": 1,
+     "max": 4
+    },
+    {
+     "k": "platinum_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "rare_earth_ingot",
+     "w": 6,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "nanochip",
+     "w": 4,
+     "min": 1,
+     "max": 2
+    },
+    {
+     "k": "ai_plating",
+     "w": 7,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "ai_conduit",
+     "w": 7,
+     "min": 3,
+     "max": 8
+    },
+    {
+     "k": "plasma_crystal",
+     "w": 4,
+     "min": 1,
+     "max": 2
+    }
+   ]
+  },
+  "tower:4": {
+   "rolls": [
+    9,
+    13
+   ],
+   "tool": 0.35,
+   "rarity_rolls": 4,
+   "items": [
+    {
+     "k": "nanochip",
+     "w": 8,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "ai_core",
+     "w": 4,
+     "min": 1,
+     "max": 1
+    },
+    {
+     "k": "laser_emitter",
+     "w": 4,
+     "min": 1,
+     "max": 1
+    },
+    {
+     "k": "uranium_ingot",
+     "w": 5,
+     "min": 1,
+     "max": 3
+    },
+    {
+     "k": "platinum_ingot",
+     "w": 7,
+     "min": 2,
+     "max": 4
+    },
+    {
+     "k": "rare_earth_ingot",
+     "w": 7,
+     "min": 2,
+     "max": 4
+    },
+    {
+     "k": "machine_frame",
+     "w": 6,
+     "min": 1,
+     "max": 3
+    }
+   ]
   }
  }
 }

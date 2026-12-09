@@ -919,7 +919,7 @@ final class Planet {
 
     /** Цвет тумана края на планете (Edge.fog): цвет ENV × свет дня. */
     static FloatBuffer fogColor() {
-        Env e = env;
+        Env e = tinted(env);
         float k = bright(lastDay);
         FOG.clear();
         if (e == null) FOG.put(0.7f).put(0.8f).put(1f).put(1f);
@@ -938,7 +938,33 @@ final class Planet {
     static final float DOUBLE_FADE = 1600f;
 
     static float fogEnd(float edge) {
-        return hasDouble() ? Math.max(edge * Edge.END, DOUBLE_FADE) : edge * Edge.END;
+        float end = hasDouble() ? Math.max(edge * Edge.END, DOUBLE_FADE) : edge * Edge.END;
+        return Zone.fogEnd(end, Zone.kNow()); // заражённая зона: ближе к 80 блокам (после DOUBLE_FADE)
+    }
+
+    /** Окружение с цветами, смешанными с цветом заражённой зоны (Zone, 0.7·k); k = 0 — то же самое окружение. */
+    private static Env tintFor, tintOut;
+    private static float tintK = Float.NaN;
+
+    static Env tinted(Env e) {
+        float k = Zone.kNow();
+        if (e == null || !(k > 0)) return e;
+        if (e == tintFor && k == tintK) return tintOut; // в кадре зовут много раз (туман, небо) — одна копия
+        Env t = new Env();
+        t.rank = e.rank;
+        t.type = e.type;
+        t.w = e.w;
+        t.y0 = e.y0;
+        t.a = e.a;
+        t.yOut = e.yOut;
+        t.name = e.name;
+        t.zenith = Zone.tint(e.zenith, k);
+        t.horizon = Zone.tint(e.horizon, k);
+        t.fog = Zone.tint(e.fog, k);
+        tintFor = e;
+        tintK = k;
+        tintOut = t;
+        return t;
     }
 
     /** Облака: только у живых планет. */
@@ -961,6 +987,7 @@ final class Planet {
      * (проверка без окна рисует его в Pbuffer).
      */
     static void drawSky(Env e, double camX, double camY, double camZ, float ang, float edge) {
+        e = tinted(e); // заражённая зона: купол, туман двойника и фон — в цвет заражения
         int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int unit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
@@ -1114,6 +1141,7 @@ final class Planet {
             end = Math.max(0.5f, fxEnd);
             start = Math.min(start, end * 0.05f);
         }
+        start = Edge.fogStart(start, end); // зона тянет конец к 80 — начало не дальше конца
         double s = Space.D / base;
         double half = base * 1.02, dy = (doubleY(e) - camY) * s;
         double ux = canon(camX, e.w) + (camX - Math.floor(camX)), uz = canon(camZ, e.w) + (camZ - Math.floor(camZ));

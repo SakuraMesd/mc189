@@ -1058,6 +1058,8 @@ final class Nav {
         rows.add(new String[] {"bar", "Корпус", stat ? Math.round(hull) + "/" + Math.round(st[3]) : "—", "D94848"});
         rows.add(new String[] {"bar", "Щит", stat ? Math.round(shield) + "/" + Math.round(st[4]) : "—", "4CA8F5"});
         rows.add(new String[] {"t", warpLine(), null, "9FE8FF"});
+        String dl = Drill.line(); // бур корабля (docs/TOWERS-DRILL-5G.md §10.7)
+        if (dl != null) rows.add(new String[] {"t", dl, null, Integer.toHexString(Drill.color())});
         Mark t = target();
         if (t != null) {
             double d = haveCam ? distTo(t) : Math.max(0, Math.sqrt(Ships.sq(t.x - p.x) + Ships.sq(t.y - p.y) + Ships.sq(t.z - p.z)) - t.radius);
@@ -1068,7 +1070,7 @@ final class Nav {
         if (p.auto) rows.add(new String[] {"t", "АВТОПИЛОТ (G — выкл.)", null, "60FF60"});
         String m = msg;
         if (m != null && now - msgNs < 4_000_000_000L) rows.add(new String[] {"t", m, null, Integer.toHexString(msgColor & 0xFFFFFF)});
-        rows.add(new String[] {"t", "G — автопилот · F — выйти", null, Integer.toHexString(Ui.DIM)});
+        rows.add(new String[] {"t", Drill.has ? "ЛКМ — бур · G — автопилот · F — выйти" : "G — автопилот · F — выйти", null, Integer.toHexString(Ui.DIM)});
 
         GL11.glPushMatrix();
         GL11.glScalef(sc, sc, 1f);

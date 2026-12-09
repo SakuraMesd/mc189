@@ -26,6 +26,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("edit.schem", "//schem — сохранить/загрузить/удалить схемы"),
     ("item.admin", "/item give <ключ> [кол-во] [редкость 0..5], /item reload — свои предметы"),
     ("ruins.admin", "/ruin near|tp — найти руину на планете и телепортироваться к ней"),
+    ("towers.admin", "/tower list|near|tp|hp|clear|reset — башни ИИ на планетах: зоны, прочность ядра, зачистка, заражение"),
     ("planet.admin", "/planet list|tp <имя> — миры планет (замкнутые плоские миры, wid 3…11)"),
     ("blocks.give", "/blocks give <материал|all> [кол-во] — строительные блоки (модуль building)"),
     ("credits.admin", "/credits give|take|set|reset и /balance <ник> — управление кредитами"),

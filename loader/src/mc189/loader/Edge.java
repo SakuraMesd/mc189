@@ -54,6 +54,7 @@ public final class Edge {
             if (!owns(GL11.glGetInteger(GL11.GL_FOG_MODE), GL11.glGetFloat(GL11.GL_FOG_END), r)) return;
             if (Space.active) GL11.glFog(GL11.GL_FOG_COLOR, Space.fogColor()); // в космосе — растворение в тьму
             boolean planet = !Space.active && Planet.env != null;
+            if (planet) Zone.k(); // сила заражённой зоны (сглаживание — раз в кадр): цвет и конец тумана (Planet.tinted/fogEnd)
             if (planet) GL11.glFog(GL11.GL_FOG_COLOR, Planet.fogColor()); // на планете — цвет ENV × свет дня
             setMode.invoke(null, GL11.GL_LINEAR);
             // в космосе туман тянется до двойников астероидов (Space.fogEnd): у блоков и двойников он один,
@@ -67,6 +68,7 @@ public final class Edge {
                     start = Math.min(start, end * 0.05f);
                 }
             }
+            start = fogStart(start, end);
             setStart.invoke(null, start);
             setEnd.invoke(null, end);
             if (radial) GL11.glFogi(0x855A, 0x855B); // NV_fog_distance: EYE_RADIAL — по расстоянию, а не по глубине
@@ -74,6 +76,15 @@ public final class Edge {
             failed = true;
             System.err.println("[edge] туман края выключен: " + t);
         }
+    }
+
+    /**
+     * Начало тумана не дальше 0.6 конца: заражённая зона тянет конец к 80 блокам, а начало (0.5 края) при дальности
+     * 11+ чанков оказалось бы дальше конца — LINEAR-туман тогда перевёрнут (близкое в цвет тумана, дальнее видно).
+     * Обычный туман (конец 0.97 края, с двойником ещё дальше) не меняется.
+     */
+    static float fogStart(float start, float end) {
+        return Math.min(start, end * 0.6f);
     }
 
     /** Туман игры — обычный (LINEAR до края), его можно заменить своим: не вода/лава/облака (EXP) и не слепота. */

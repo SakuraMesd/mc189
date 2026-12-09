@@ -153,6 +153,7 @@ public final class Ships {
         ships.clear();
         pilot = null;
         Nav.reset();
+        Drill.reset();
         Screens.reset();
     }
 
@@ -176,6 +177,7 @@ public final class Ships {
     static void onPayload(byte[] d) {
         if (d.length < 1) return;
         int op = d[0];
+        if (op >= 13 && Drill.onPayload(d)) return; // бур корабля: DRILL_INFO, DRILL, BEAM
         if (op >= 6 && Nav.onPayload(d)) return;
         if (op == 1) { // SHOW
             int id = Tall.i32(d, 1);
@@ -210,6 +212,7 @@ public final class Ships {
         } else if (op == 2) { // HIDE
             int id = Tall.i32(d, 1);
             ships.remove(id);
+            Drill.beams.remove(id);
             if (pilot != null && pilot.id == id) end(false);
         } else if (op == 3) { // START
             int id = Tall.i32(d, 1);
@@ -241,6 +244,7 @@ public final class Ships {
         if (p == null) return;
         pilot = null;
         Nav.endPilot();
+        Drill.endPilot();
         Ship s = ships.get(p.id);
         if (s != null) { // корабль остаётся там, где стоял
             s.x = s.fx = p.x; s.y = s.fy = p.y; s.z = s.fz = p.z;
@@ -298,7 +302,7 @@ public final class Ships {
 
     static boolean ready, failed;
     static Field fPX, fPY, fPZ, fPrX, fPrY, fPrZ, fMX, fMY, fMZ, fYaw, fPitch, fPYaw, fPPitch, fHead, fFall, fGround;
-    static Field fGs, fScreen, fTimer, fPartial, fThird, fFov, fRd, fPick, fFont, fK_fwd, fK_left, fK_back, fK_right, fK_jump, fK_sneak, fK_sprint;
+    static Field fGs, fScreen, fTimer, fPartial, fThird, fFov, fRd, fPick, fFont, fK_fwd, fK_left, fK_back, fK_right, fK_jump, fK_sneak, fK_sprint, fK_attack;
     static Method mSetPos, mKeyDown, mDraw, mWidth, mGetState, mStateBlock, mCollBox, mGetChunk, mChunkEmpty;
     static Field fHitType, fHitVec, fVx, fVy, fVz;
 
@@ -318,7 +322,7 @@ public final class Ships {
             fGs = f(mc, "t"); fScreen = f(mc, "m"); fTimer = f(mc, "Y"); fPartial = f(tm, "c"); fPick = f(mc, "s"); fFont = f(mc, "k");
             fThird = f(gs, "aB"); fFov = f(gs, "aI"); fRd = f(gs, "c");
             fK_fwd = f(gs, "Y"); fK_left = f(gs, "Z"); fK_back = f(gs, "aa"); fK_right = f(gs, "ab");
-            fK_jump = f(gs, "ac"); fK_sneak = f(gs, "ad"); fK_sprint = f(gs, "ae");
+            fK_jump = f(gs, "ac"); fK_sneak = f(gs, "ad"); fK_sprint = f(gs, "ae"); fK_attack = f(gs, "ai");
             mSetPos = pk.getDeclaredMethod("b", double.class, double.class, double.class);
             mKeyDown = kb.getDeclaredMethod("d");
             mDraw = fr.getDeclaredMethod("a", String.class, float.class, float.class, int.class);
@@ -346,6 +350,15 @@ public final class Ships {
 
     static boolean down(Object gs, Field key) throws Exception {
         return (Boolean) mKeyDown.invoke(key.get(gs));
+    }
+
+    /** Окно в фокусе: зажатая ЛКМ при Alt+Tab (пауза при потере фокуса выключена) не держит бур включённым. */
+    static boolean focused() {
+        try {
+            return org.lwjgl.opengl.Display.isActive();
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     static Object mc() throws Exception {
@@ -424,6 +437,8 @@ public final class Ships {
             Nav.pollKeys(p, free);
             String am = Nav.autoTick(p, in);
             if (am != null) Nav.say(am, 0xFFD060);
+            // бур: зажатая ЛКМ (меню навигации — первое; клик, выполнивший пункт меню, — не бур)
+            Drill.tick(p, free && focused() && down(gs, fK_attack), Nav.liveMenu() != null || Nav.swallowL);
             if (Planet.holding()) p.correct(p.x, p.y, p.z, p.q); // переход: сервер держит корабль, ждём COMMIT
             else {
                 if (Planet.inputK() < 0.5) in = new Pilot.Input(); // фаза C/L3: клавиши возвращаются с раскадровкой
@@ -616,6 +631,7 @@ public final class Ships {
 
     /** Вшито в начало Minecraft.sendClickBlockToController(held): при меню навигации зажатая ЛКМ не ломает. */
     public static boolean blockClick(boolean held) {
+        if (pilot != null) return false; // в корабле ЛКМ — бур (MC189|ShipC DRILL), ванильное копание выключено
         return Nav.blockClick(held);
     }
 
@@ -695,6 +711,7 @@ public final class Ships {
     public static void render(float pt) {
         Nav.capture(pt); // матрицы камеры — для меток навигации в HUD
         BuilderSelection.render(pt);
+        Zone.render(pt); // луч-маяк над живыми ядрами башен ИИ
         if (renderFailed || (ships.isEmpty() && pilot == null)) return;
         ensure();
         if (failed) return;
@@ -731,6 +748,7 @@ public final class Ships {
                     Planet.pose(pl, pos, rot);
                     drawShip(pl.kind, pos, rot[0], cam, 1e9);
                 }
+                Drill.render(pt, cam); // лучи буров (аддитивно, после кораблей)
             } finally {
                 GL11.glPopAttrib();
                 GL13.glActiveTexture(GL13.GL_TEXTURE1);
@@ -876,6 +894,7 @@ public final class Ships {
                 Nav.drawMenu(fr, w, h, sc);
                 Nav.drawMsg(fr, w, h, sc);
                 Planet.hud(fr, w, h, sc); // мир планеты: координаты и высота; белый экран перехода
+                Zone.hud(fr, w, h, sc);   // заражённая зона башни ИИ
             } finally {
                 end2d();
             }
@@ -988,6 +1007,7 @@ public final class Ships {
             Nav.drawPilot(p, fr, w, h, sc);    // скорость, корпус, щит, варп, цель, автопилот; зарядка, вспышка
             Nav.drawMenu(fr, w, h, sc);        // меню действий по точке
             Planet.hud(fr, w, h, sc);          // мир планеты: координаты и высота; белый экран перехода
+            Zone.hud(fr, w, h, sc);            // заражённая зона башни ИИ
         } finally {
             end2d();
             restoreGs(prevTex);

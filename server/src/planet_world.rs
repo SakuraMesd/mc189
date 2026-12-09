@@ -186,7 +186,13 @@ impl PW {
         let (x0, y0, z0) = (cx * 16, cy * 16, cz * 16);
         let a = self.amp as f64;
         if (y0 as f64) > Y0 as f64 + a + 12.0 {
-            return None;
+            // над рельефом пусто — кроме шпилей башен ИИ (space_towers.rs; граница поднята до их верха)
+            if !crate::space_towers::touches(self.rank, x0, y0, z0) {
+                return None;
+            }
+            let mut c = vec![AIR; 4096];
+            crate::space_towers::stamp(self.rank, x0, y0, z0, &mut c);
+            return c.iter().any(|&b| b != AIR).then_some(c);
         }
         let t = self.t;
         let pc = &self.ctx;
@@ -199,6 +205,7 @@ impl PW {
         if self.deep(y0) {
             let mut c = vec![stone(t); 4096];
             space::veins_c(pc, x0, y0, z0, &mut c, &d0_of);
+            crate::space_towers::stamp(self.rank, x0, y0, z0, &mut c);
             bedrock(&mut c);
             return Some(c);
         }
@@ -255,6 +262,8 @@ impl PW {
         }
         // руины (space_ruins.rs; сетка ячеек замкнута, постройки шов не пересекают) — и в воздушных кубах над рельефом
         crate::space_ruins::stamp(crate::space_ruins::Src::World(self), x0, y0, z0, &mut c);
+        // башни ИИ (space_towers.rs): места, выбранные сервером при старте (towers.json)
+        crate::space_towers::stamp(self.rank, x0, y0, z0, &mut c);
         bedrock(&mut c);
         c.iter().any(|&b| b != AIR).then_some(c)
     }

@@ -214,6 +214,8 @@ final class Verify {
         if (VerifyCreative.shotOk == Boolean.FALSE) fail++;
         if (VerifyGun.shotOk == Boolean.FALSE) fail++;
         fail += VerifyPlanet.run(); // планеты v3: MC189|Planet, Hi 3, небо и модель вблизи (свой Pbuffer — после всех кадров)
+        fail += VerifyZone.run(); // башни ИИ: MC189|Zone, туман и небо зоны, луч-маяк (свой Pbuffer)
+        fail += VerifyDrill.run(); // бур корабля: DRILL_INFO/DRILL/BEAM, ЛКМ в корабле, луч (свой Pbuffer)
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;

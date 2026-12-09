@@ -35,6 +35,8 @@ final class Pilot {
     /** Прицел — отклонение от носа в осях корабля (°): вбок и вверх/вниз (вниз — плюс). */
     double offYaw, offPitch;
     boolean boost;
+    /** Бур работает (ЛКМ зажата, {@link Drill}): без W/S снос гаснет быстро (как сцепление бортов), цель не уезжает. */
+    boolean hold;
     int throttle;
     long tickNo;
 
@@ -165,7 +167,7 @@ final class Pilot {
         double tU = vert * max * LIFT;
         double vF = vx * f[0] + vy * f[1] + vz * f[2], vR = vx * r[0] + vy * r[1] + vz * r[2], vU = vx * u[0] + vy * u[1] + vz * u[2];
         double acc = ACCEL / 400.0;                                            // блоков/с² → блоков/тик за тик
-        vF = thrust(vF, tF, fwd != 0, acc, rate(COAST_TIME));
+        vF = thrust(vF, tF, fwd != 0, acc, rate(hold && fwd == 0 ? GRIP_TIME : COAST_TIME));
         double kG = rate(GRIP_TIME);
         vR += (0 - vR) * kG;
         vU += (tU - vU) * kG;
