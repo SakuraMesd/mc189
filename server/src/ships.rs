@@ -68,10 +68,15 @@ impl PoseBudget {
 
     /// Поза на dist блоков при скорости rate (блоков/с): пропустить ли; пропущенная тратит запас.
     pub fn allow(&mut self, now: Instant, rate: f64, dist: f64) -> bool {
+        self.allow_slack(now, rate, dist, POSE_SLACK)
+    }
+
+    /// То же с своим допуском (поворот: градусы).
+    pub fn allow_slack(&mut self, now: Instant, rate: f64, dist: f64, slack: f64) -> bool {
         let el = now.saturating_duration_since(self.at).as_secs_f64();
         self.at = now;
         self.tokens = (self.tokens + el * rate).min(rate * BUDGET_SECS);
-        if dist <= self.tokens + POSE_SLACK {
+        if dist <= self.tokens + slack {
             self.tokens = (self.tokens - dist).max(0.0);
             true
         } else {
@@ -79,6 +84,11 @@ impl PoseBudget {
         }
     }
 }
+/// Поворот корабля по запасу (как ход): градусов в секунду и допуск, градусов. У клиента крен до 6°/тик, рыскание
+/// ~2.8, тангаж ~2 (вместе ~7°/тик = 140°/с, с навыком больше) — предел 12°/тик с запасом. Раньше угол сравнивался
+/// с «временем с прошлой принятой позы»: после задержки поза на ~9 тиков разворота получала откат и штраф.
+const TURN_RATE: f64 = 240.0;
+const TURN_SLACK: f64 = 15.0;
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// «В бою» — урон был меньше 10 с назад (варп запрещён).
 const COMBAT: Duration = Duration::from_secs(10);
@@ -284,6 +294,8 @@ pub struct Ship {
     last_seen: Instant,
     /// запас хода для проверки поз (`PoseBudget`)
     budget: PoseBudget,
+    /// запас поворота, градусов (тот же `PoseBudget`: после задержки пачка поз с разворотом тоже проходит)
+    turn: PoseBudget,
     /// ник владельца строчными; None — общий (корабль оператора)
     owner: Option<String>,
     state: State,
@@ -318,6 +330,7 @@ impl Ship {
             last_pose: Instant::now(),
             last_seen: Instant::now(),
             budget: PoseBudget::new(Instant::now()),
+            turn: PoseBudget::new(Instant::now()),
             owner,
             state,
             destroyed_at: 0,
@@ -1740,7 +1753,6 @@ impl Conn {
                     if el < Duration::from_millis(25) {
                         Pose::Ignore // чаще 40 Гц — отбрасываем (лишняя работа; скорость проверяет запас хода)
                     } else {
-                        let dt = (el.as_secs_f64() * 20.0).clamp(1.0, 40.0);
                         let boost = s.stats().boost * boost_mult; // форсаж — из двигателя (Stats) и навыка, не из таблицы видов
                         let nq = normalize(q);
                         let qlen = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
@@ -1749,7 +1761,7 @@ impl Conn {
                             && q.iter().all(|v| v.is_finite())
                             && (0.5..=1.5).contains(&qlen)
                             && (MIN_Y as f64..=MAX_Y as f64 + 1.0).contains(&p[1])
-                            && nq.is_some_and(|n| angle_between(n, s.q) <= 90.0 / 20.0 * 1.5 * dt + 10.0)
+                            && nq.is_some_and(|n| s.turn.allow_slack(now, TURN_RATE, angle_between(n, s.q), TURN_SLACK))
                             && s.budget.allow(now, boost * 1.3, dist);
                         let wall = if ok { planet_wall(s, p) } else { None };
                         if let Some(why) = wall {
@@ -2585,6 +2597,38 @@ mod tests {
             }
         }
         assert!(bad > 50, "вдвое быстрее разрешённого — отказов {bad}");
+    }
+
+    /// Разворот во время задержки: пилот крутит корабль (крен + рыскание + тангаж ~7°/тик), сервер стоял 400 мс —
+    /// первая поза после задержки принята, остальные отброшены как частые, следующая — на ~9 тиков поворота дальше.
+    /// Должна пройти (раньше угол мерился от времени с прошлой принятой позы: 16.75° — откат и штраф).
+    #[test]
+    fn turn_budget_accepts_burst_after_stall() {
+        let t0 = Instant::now();
+        let ms = |m: u64| t0 + Duration::from_millis(m);
+        let mut b = PoseBudget::new(t0);
+        let mut t = 0;
+        for _ in 0..200 {
+            t += 50;
+            assert!(b.allow_slack(ms(t), TURN_RATE, 7.0, TURN_SLACK), "ровный разворот 7°/тик");
+        }
+        t += 400;
+        assert!(b.allow_slack(ms(t), TURN_RATE, 7.0, TURN_SLACK));
+        t += 50;
+        assert!(b.allow_slack(ms(t), TURN_RATE, 7.0 * 9.0, TURN_SLACK), "разворот после задержки должен пройти");
+        for _ in 0..20 {
+            t += 50;
+            assert!(b.allow_slack(ms(t), TURN_RATE, 7.0, TURN_SLACK));
+        }
+        // мгновенные развороты на 90° каждый тик — не проходят
+        let mut bad = 0;
+        for _ in 0..100 {
+            t += 50;
+            if !b.allow_slack(ms(t), TURN_RATE, 90.0, TURN_SLACK) {
+                bad += 1;
+            }
+        }
+        assert!(bad > 60, "90°/тик — отказов {bad}");
     }
 
     /// Щит стоит только у корабля в мире внутри зоны: в ангаре и уничтоженный — прежнее место не считается.

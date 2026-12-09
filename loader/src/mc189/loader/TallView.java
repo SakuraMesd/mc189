@@ -19,9 +19,11 @@ public final class TallView {
     public static final int SECTIONS = H >> 4;
     public static final int MAX_RD = 32;
 
-    static final MethodHandle VF_CY, VF_CX, VF_CZ, VF_ARR, RC_POS, RC_SETPOS, RC_NEEDS, RC_IS_NEEDS, RC_TASK, RC_COMPILED, RC_SET_COMPILED,
+    static final MethodHandle VF_CY, VF_CX, VF_CZ, VF_ARR, RC_POS, RC_SETPOS, RC_NEEDS, RC_IS_NEEDS, RC_TASK, TASK_STATUS, RC_COMPILED, RC_SET_COMPILED,
             POS_X, POS_Y, POS_Z, POS_NEW, POS_OFFSET, MC_INST, MC_VIEW, ENT_Y, MC_RG, RG_VF, VBO;
     static final Object DUMMY;
+    /** ChunkCompileTaskGenerator.Status.DONE (bhn$a.d) */
+    static final int DONE = 3;
 
     static {
         if (!Tall.ready) Tall.resolve(Launch.classLoader);
@@ -36,6 +38,7 @@ public final class TallView {
             RC_NEEDS = mh(L, Tall.mRcNeedsUpdate, void.class, Object.class, boolean.class);
             RC_IS_NEEDS = mh(L, Tall.mRcIsNeedsUpdate, boolean.class, Object.class);
             RC_TASK = get(L, Tall.fRcTask, Object.class);
+            TASK_STATUS = get(L, Tall.fTaskStatus, Object.class);
             RC_COMPILED = get(L, Tall.fRcCompiled, Object.class);
             RC_SET_COMPILED = L.unreflectSetter(Tall.fRcCompiled).asType(MethodType.methodType(void.class, Object.class, Object.class));
             POS_X = mh(L, Tall.mPosX, int.class, Object.class);
@@ -287,10 +290,13 @@ public final class TallView {
                     arr[(n * cy + m) * cx + l] = rc;
                     Object p = RC_POS.invokeExact(rc);
                     int ny = (int) POS_Y.invokeExact(p) + dy;
-                    // setPosition отменяет начатую перестройку — запомнить, что кусок её ждал
+                    // setPosition отменяет начатую перестройку — запомнить, что кусок её ждал. Задача построенного
+                    // куска остаётся в поле со статусом DONE: ждёт только задача не в DONE (раньше любая не-null
+                    // задача считалась ждущей — и каждый построенный кусок после сдвига оставался пустым)
                     Object old = (Object) RC_COMPILED.invokeExact(rc);
-                    boolean redo = (boolean) RC_IS_NEEDS.invokeExact(rc) || (Object) RC_TASK.invokeExact(rc) != null
-                            || old == DUMMY;
+                    Object task = (Object) RC_TASK.invokeExact(rc);
+                    boolean redo = (boolean) RC_IS_NEEDS.invokeExact(rc) || old == DUMMY
+                            || task != null && ((Enum<?>) (Object) TASK_STATUS.invokeExact(task)).ordinal() != DONE;
                     int ox = (int) POS_X.invokeExact(p), oz = (int) POS_Z.invokeExact(p);
                     // setPosition (игра и OptiFine) начинает со stopCompileTask: compiledChunk = DUMMY. DUMMY пуст и
                     // «непрозрачен» для обхода видимости — без возврата готовой геометрии после сдвига исчезал весь
@@ -302,12 +308,19 @@ public final class TallView {
                         RC_SET_COMPILED.invokeExact(rc, DUMMY);
                         RC_NEEDS.invokeExact(rc, true);
                         cleared++;
-                    } else if (redo || regions) {
-                        RC_NEEDS.invokeExact(rc, true);
+                    } else if (regions) {
+                        RC_NEEDS.invokeExact(rc, true); // регионы OptiFine хранят геометрию по абсолютной высоте
                         rebuilt++;
                     } else {
-                        RC_SET_COMPILED.invokeExact(rc, old); // геометрия хранится от угла куска — годна
-                        reused++;
+                        // геометрия хранится от угла куска — годна; ждавший перестройки кусок показывает старую,
+                        // пока не построится новая (DUMMY закрыл бы обход видимости и всё за куском)
+                        if (old != DUMMY) RC_SET_COMPILED.invokeExact(rc, old);
+                        if (redo) {
+                            RC_NEEDS.invokeExact(rc, true);
+                            rebuilt++;
+                        } else {
+                            reused++;
+                        }
                     }
                 }
             }

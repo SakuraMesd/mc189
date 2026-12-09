@@ -63,6 +63,9 @@ const MAX_PLAYERS: usize = 100;
 
 enum Out {
     Pkt(Arc<Vec<u8>>),
+    /// тело без сжатия (столбцы высокого клиента, stream.rs): сжимает писатель — вне замков мира и очереди;
+    /// счётчик — байты тел в канале (поток досылки ждёт, пока их много: управляющие пакеты не стоят за рельефом)
+    Body(Vec<u8>, Arc<std::sync::atomic::AtomicUsize>),
     Close,
 }
 
@@ -970,6 +973,20 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
                         break;
                     }
                 }
+                Out::Body(b, pending) => {
+                    let n = b.len();
+                    // большое тело сжимается на потоке для блокирующей работы: не держит поток tokio
+                    let f = if n > 16 * 1024 {
+                        tokio::task::spawn_blocking(move || frame(&b, Some(THRESHOLD))).await.unwrap_or_default()
+                    } else {
+                        frame(&b, Some(THRESHOLD))
+                    };
+                    let ok = wr.write_all(&f).await.is_ok();
+                    pending.fetch_sub(n, Ordering::Relaxed);
+                    if !ok {
+                        break;
+                    }
+                }
                 Out::Close => break,
             }
         }
@@ -1691,7 +1708,7 @@ impl Conn {
         {
             // номера секций в ещё не посланных столбцах считаются от нового окна — вместе со Shift, под замком очереди
             let mut st = self.stream.lock();
-            st.base = nw >> 4;
+            st.shift_base(nw >> 4);
             st.send(Buf::packet(0x3F).string("MC189|Shift").i32(k).i32(nw).take());
         }
         let top = self.ch / 16 - 1;
@@ -1736,45 +1753,32 @@ impl Conn {
         (lo.max(0), hi.min(top))
     }
 
+    /// Слои в вертикальной дальности — во все столбцы обзора, каким их ещё не слали. `sent_lo..=sent_hi` — нужные
+    /// сейчас (с ними идут новые столбцы); что у каждого столбца уже есть, помнит очередь (`stream::State::want_range`):
+    /// ушедшие из дальности слои не шлются новым столбцам, а вернувшиеся — тем, у кого они уже есть.
     fn tall_extend(&mut self, cy: f64) {
         if !self.tall {
             return;
         }
         let (lo, hi) = self.want_layers(cy);
-        let mut layers = Vec::new();
-        if self.sent_hi < self.sent_lo {
-            layers.extend(lo..=hi);
-            self.sent_lo = lo;
-            self.sent_hi = hi;
-        } else {
-            // ушедшие из дальности слои забываем (у клиента они остаются): новые столбцы идут только с нужными,
-            // а не со всем, что когда-то было послано (иначе каждый чанк на высоте нёс бы рельеф далеко внизу)
-            if self.sent_lo < lo - 2 {
-                self.sent_lo = lo;
-            }
-            if self.sent_hi > hi + 2 {
-                self.sent_hi = hi;
-            }
-            if lo < self.sent_lo {
-                layers.extend(lo..self.sent_lo);
-                self.sent_lo = lo;
-            }
-            if hi > self.sent_hi {
-                layers.extend(self.sent_hi + 1..=hi);
-                self.sent_hi = hi;
-            }
+        if (lo, hi) == (self.sent_lo, self.sent_hi) {
+            return;
         }
-        if layers.is_empty() {
+        self.sent_lo = lo;
+        self.sent_hi = hi;
+        if hi < lo {
             return;
         }
         let base = self.wy >> 4;
-        let layers: Vec<i32> = layers.into_iter().map(|i| base + i).collect();
         let mut st = self.stream.lock();
+        let mut any = false;
         for &c in &self.view {
-            st.add_secs(c, &layers);
+            any |= st.want_range(c, base + lo, base + hi);
         }
         drop(st);
-        self.stream.kick();
+        if any {
+            self.stream.kick();
+        }
     }
 
     /// Сообщение высокому клиенту после того, как ему ушли ближние столбцы (ARRIVED перехода: белый спадает, когда

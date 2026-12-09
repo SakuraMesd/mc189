@@ -182,9 +182,14 @@ final class Pilot {
         }
 
         // столкновения: сначала сразу итог (поворот + ход); занято — поворот на месте, потом ход целиком или по осям.
-        // Уже внутри блоков (рельеф пришёл, когда корабль был в незагруженном столбце) — выход свободный, без застревания.
-        boolean stuck = hits(col, x, y, z, q);
-        if (stuck || !hits(col, x + nvx, y + nvy, z + nvz, nq)) {
+        // Уже внутри блоков (рельеф пришёл, когда корабль был в незагруженном столбце) — только наружу: см. unstick.
+        if (hits(col, x, y, z, q)) {
+            double[] m = unstick(col, nq, nvx, nvy, nvz);
+            nvx = m[0];
+            nvy = m[1];
+            nvz = m[2];
+        } else if (!hits(col, x + nvx, y + nvy, z + nvz, nq)) {
+            escape = null;
             offYaw -= yawRate;                                                  // прицел стоит, нос подходит к нему
             offPitch -= pitchRate;
             q = nq;
@@ -192,6 +197,7 @@ final class Pilot {
             y += nvy;
             z += nvz;
         } else {
+            escape = null;
             if (hits(col, x, y, z, nq)) {
                 nq = q;
                 yawRate = pitchRate = rollRate = 0;
@@ -215,6 +221,58 @@ final class Pilot {
         vy = nvy;
         vz = nvz;
         clampAim();
+    }
+
+    /** Направление выхода из блоков (ось), пока корабль внутри; null — снаружи. */
+    double[] escape;
+    /** Дальше стольких блоков выход не ищется (тогда — вверх). */
+    static final int ESCAPE_MAX = 48;
+    /** Выталкивание наружу без ввода, блоков за тик. */
+    static final double PUSH_OUT = 0.25;
+
+    /**
+     * Корабль внутри блоков: поворот — только если не добавляет занятых клеток; ход — только по направлению выхода
+     * (ближайшая по осям поза без блоков), не медленнее PUSH_OUT. Раньше внутри блоков принимался любой ход — корабль
+     * проходил сквозь горы, стены башен и пол базы, пока задевал хоть что-то. Возвращает принятую скорость.
+     */
+    double[] unstick(Collider col, double[] nq, double nvx, double nvy, double nvz) {
+        if (overlap(col, x, y, z, nq) <= overlap(col, x, y, z, q)) {
+            offYaw -= yawRate;
+            offPitch -= pitchRate;
+            q = nq;
+        } else {
+            yawRate = pitchRate = rollRate = 0;
+            offYaw = offPitch = 0;
+        }
+        if (escape == null) escape = findEscape(col);
+        double along = Math.max(PUSH_OUT, nvx * escape[0] + nvy * escape[1] + nvz * escape[2]);
+        double mx = escape[0] * along, my = escape[1] * along, mz = escape[2] * along;
+        x += mx;
+        y += my;
+        z += mz;
+        return new double[] {mx, my, mz};
+    }
+
+    /** Ближайший выход по шести осям (шаг 1 блок); не нашёлся — вверх. */
+    double[] findEscape(Collider col) {
+        double[][] dirs = {{0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}, {0, -1, 0}};
+        for (int d = 1; d <= ESCAPE_MAX; d++) {
+            for (double[] e : dirs) {
+                if (!hits(col, x + e[0] * d, y + e[1] * d, z + e[2] * d, q)) return e;
+            }
+        }
+        return dirs[0];
+    }
+
+    /** Сколько клеток корпуса в блоках. */
+    int overlap(Collider col, double cx, double cy, double cz, double[] o) {
+        float[] h = kind.hull;
+        int n = 0;
+        for (int k = 0; k < h.length; k += 3) {
+            double[] v = Quat.rotate(o, h[k], h[k + 1], h[k + 2]);
+            if (col.solid((int) Math.floor(cx + v[0]), (int) Math.floor(cy + v[1]), (int) Math.floor(cz + v[2]))) n++;
+        }
+        return n;
     }
 
     /** Корабль задевает блоки мира (по серединам клеток корпуса, повёрнутым). */

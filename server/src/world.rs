@@ -292,35 +292,60 @@ pub fn bump_gen_epoch() {
     GEN_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 }
 
-/// Кэш готовых кубов генератора: два поколения (свежее и старое), всего не больше `cap` записей. Запрос из старого
-/// поколения переносит запись в свежее; свежее заполнилось наполовину — старое выбрасывается, свежее становится старым.
+/// Предел памяти кэша готовых кубов на ВЕСЬ сервер (все миры вместе), байт. Куб — 4096 × u16 = 8 КиБ: ~32 тыс. кубов,
+/// пять видов дальности 16 на планете. Раньше у каждого из 12 миров был свой кэш до 24576 кубов (~190 МиБ на планету,
+/// ~1.8 ГиБ на девять планет при пределе контейнера 2.3 ГиБ) и он не освобождался никогда.
+pub const GEN_CACHE_BYTES: usize = 256 << 20;
+/// Учётный размер записи: куб и накладные расходы карты; пустой куб (None) — только накладные.
+const CUBE_BYTES: usize = 4096 * 2 + 96;
+const ENTRY_BYTES: usize = 96;
+
+/// Ключ кэша: мир (вид мира однозначен: Земля, космос, постройки, планета по рангу) и канонический куб.
+type GenKey = (WorldKind, (i32, i32, i32));
+
+/// Кэш готовых кубов генератора: два поколения (свежее и старое), всего не больше `budget` байт. Запрос из старого
+/// поколения переносит запись в свежее; свежее заняло половину предела — старое выбрасывается, свежее становится старым.
 /// None — куб пустой (воздух). Ключ — канонический (по модулю периода у замкнутого мира).
-struct GenCache {
-    cap: usize,
+pub struct GenCache {
+    budget: usize,
     epoch: u64,
-    young: HashMap<(i32, i32, i32), Option<std::sync::Arc<Cube>>>,
-    old: HashMap<(i32, i32, i32), Option<std::sync::Arc<Cube>>>,
+    young: HashMap<GenKey, Option<std::sync::Arc<Cube>>>,
+    young_bytes: usize,
+    old: HashMap<GenKey, Option<std::sync::Arc<Cube>>>,
+    old_bytes: usize,
     hits: u64,
     misses: u64,
 }
 
+fn entry_bytes(v: &Option<std::sync::Arc<Cube>>) -> usize {
+    if v.is_some() { CUBE_BYTES } else { ENTRY_BYTES }
+}
+
 impl GenCache {
+    pub fn new(budget: usize) -> Self {
+        let epoch = GEN_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
+        Self { budget, epoch, young: HashMap::new(), young_bytes: 0, old: HashMap::new(), old_bytes: 0, hits: 0, misses: 0 }
+    }
+
     fn check_epoch(&mut self) {
         let e = GEN_EPOCH.load(std::sync::atomic::Ordering::SeqCst);
         if e != self.epoch {
             self.epoch = e;
             self.young.clear();
             self.old.clear();
+            self.young_bytes = 0;
+            self.old_bytes = 0;
         }
     }
 
-    fn get(&mut self, k: (i32, i32, i32)) -> Option<Option<std::sync::Arc<Cube>>> {
+    fn get(&mut self, k: GenKey) -> Option<Option<std::sync::Arc<Cube>>> {
         self.check_epoch();
         if let Some(v) = self.young.get(&k) {
             self.hits += 1;
             return Some(v.clone());
         }
         if let Some(v) = self.old.remove(&k) {
+            self.old_bytes -= entry_bytes(&v);
             self.hits += 1;
             self.put(k, v.clone());
             return Some(v);
@@ -329,33 +354,49 @@ impl GenCache {
         None
     }
 
-    fn put(&mut self, k: (i32, i32, i32), v: Option<std::sync::Arc<Cube>>) {
-        if self.young.len() >= self.cap / 2 {
+    fn put(&mut self, k: GenKey, v: Option<std::sync::Arc<Cube>>) {
+        self.check_epoch();
+        if self.young_bytes >= self.budget / 2 {
             self.old = std::mem::take(&mut self.young);
+            self.old_bytes = std::mem::replace(&mut self.young_bytes, 0);
         }
-        self.young.insert(k, v);
+        let n = entry_bytes(&v);
+        if let Some(prev) = self.young.insert(k, v) {
+            self.young_bytes -= entry_bytes(&prev);
+        }
+        self.young_bytes += n;
+    }
+
+    #[cfg(test)]
+    pub fn test_put(&mut self, k: GenKey, v: Option<std::sync::Arc<Cube>>) {
+        self.put(k, v)
+    }
+
+    /// Байт в кэше (учётных).
+    #[allow(dead_code)]
+    pub fn bytes(&self) -> usize {
+        self.young_bytes + self.old_bytes
     }
 }
 
-/// Генератор мира и кэш его кубов. Клон дешёвый (общий кэш): поток досылки столбцов генерирует без замка мира.
+/// Один кэш на все миры (предел — на сервер, а не на мир).
+fn gen_cache() -> &'static std::sync::Mutex<GenCache> {
+    static C: std::sync::OnceLock<std::sync::Mutex<GenCache>> = std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(GenCache::new(GEN_CACHE_BYTES)))
+}
+
+/// Генератор мира и кэш его кубов. Клон дешёвый (кэш общий на сервер): поток досылки столбцов генерирует без замка мира.
 /// Генераторы — чистые функции координат (и мест башен/руин, неизменных после старта), поэтому кэш верен всегда;
 /// изменённые кубы мира (`World::cubes`) важнее кэша и проверяются раньше.
 #[derive(Clone)]
 pub struct GenSrc {
     kind: WorldKind,
     wrap: Option<i32>,
-    cache: std::sync::Arc<std::sync::Mutex<GenCache>>,
 }
 
 impl GenSrc {
     fn new(kind: WorldKind, wrap: Option<i32>) -> Self {
-        // планеты дорогие (пещеры, руды): кэш на несколько колец дальности 16; остальным хватает малого
-        let cap = match kind {
-            WorldKind::Planet(_) => 24576,
-            _ => 4096,
-        };
-        let cache = GenCache { cap, epoch: GEN_EPOCH.load(std::sync::atomic::Ordering::SeqCst), young: HashMap::new(), old: HashMap::new(), hits: 0, misses: 0 };
-        Self { kind, wrap, cache: std::sync::Arc::new(std::sync::Mutex::new(cache)) }
+        Self { kind, wrap }
     }
 
     fn ck(&self, cx: i32, cy: i32, cz: i32) -> (i32, i32, i32) {
@@ -373,14 +414,14 @@ impl GenSrc {
     /// То же с кэшем столбца генератора Земли (зона замеров).
     fn cube_col(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<std::sync::Arc<Cube>> {
         let k = self.ck(cx, cy, cz);
-        if let Some(v) = self.cache.lock().unwrap().get(k) {
+        if let Some(v) = gen_cache().lock().unwrap().get((self.kind, k)) {
             return v;
         }
         let t = std::time::Instant::now();
         let v = self.gen_raw(k.0, k.1, k.2, col).map(std::sync::Arc::new);
         // дешёвые (воздух над рельефом, космос) места в кэше не занимают
         if v.is_some() || t.elapsed() > std::time::Duration::from_micros(50) {
-            self.cache.lock().unwrap().put(k, v.clone());
+            gen_cache().lock().unwrap().put((self.kind, k), v.clone());
         }
         v
     }
@@ -397,13 +438,13 @@ impl GenSrc {
 
     /// (попаданий, промахов) кэша — для замеров.
     pub fn stats(&self) -> (u64, u64) {
-        let c = self.cache.lock().unwrap();
+        let c = gen_cache().lock().unwrap();
         (c.hits, c.misses)
     }
 }
 
 /// Вид мира. Космос — пустота вместо земли; мир построек — плоский пол (build_cube).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum WorldKind {
     Earth,
     Space,

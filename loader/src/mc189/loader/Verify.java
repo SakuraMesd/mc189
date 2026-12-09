@@ -193,6 +193,16 @@ final class Verify {
         try {
             Class.forName("mc189.loader.TallView", true, Verify.class.getClassLoader());
             System.out.println("VERIFY: TallView готов, слоёв при дальности 16/32: " + TallView.countY(16) + "/" + TallView.countY(32));
+            // сдвиг окна: «ждёт ли кусок перестройки» — по статусу задачи (у построенного куска задача DONE остаётся в поле)
+            Class<?> cTask = Class.forName("bhn", false, lcl), cStatus = Class.forName("bhn$a", false, lcl);
+            Object task = cTask.getConstructor(Class.forName("bht", false, lcl), Class.forName("bhn$b", false, lcl)).newInstance(null, null);
+            int s0 = ((Enum<?>) (Object) TallView.TASK_STATUS.invoke(task)).ordinal();
+            cTask.getMethod("a", cStatus).invoke(task, cStatus.getEnumConstants()[TallView.DONE]);
+            int s1 = ((Enum<?>) (Object) TallView.TASK_STATUS.invoke(task)).ordinal();
+            boolean okStatus = s0 == 0 && s1 == TallView.DONE && cStatus.getEnumConstants().length == 4;
+            System.out.println("VERIFY: сдвиг окна — статус задачи куска: новая " + s0 + ", готовая " + s1
+                    + (okStatus ? " — построенные куски сохраняют геометрию" : " — НЕ ТОТ СТАТУС"));
+            if (!okStatus) fail++;
         } catch (Throwable t) {
             fail++;
             System.out.println("VERIFY: TallView НЕ собрался: " + t);
@@ -445,6 +455,22 @@ final class Verify {
             System.out.println("VERIFY: полёт: внутри стены (z 320) назад 2 с → z " + String.format(java.util.Locale.ROOT, "%.1f", sk.z)
                     + (sk.z < 318 ? " — вышел" : " — ЗАСТРЯЛ"));
             if (!(sk.z < 318)) fail++;
+            // нос в стене (рельеф пришёл вокруг): вперёд на форсаже 10 с — глубже не идёт, выталкивается наружу
+            double z0 = 300 - k.half[2] + 2;
+            Pilot nz = new Pilot(11, k, 0, 50, z0, Quat.id());
+            Pilot.Input ni = new Pilot.Input();
+            ni.fwd = true;
+            ni.sprint = true;
+            double zmax = nz.z;
+            for (int i = 0; i < 200; i++) {
+                nz.tick(ni, world);
+                zmax = Math.max(zmax, nz.z);
+            }
+            boolean out = !nz.hits(world, nz.x, nz.y, nz.z, nz.q);
+            System.out.println("VERIFY: полёт: нос в стене (z " + String.format(java.util.Locale.ROOT, "%.1f", z0) + ") вперёд 10 с → z не дальше "
+                    + String.format(java.util.Locale.ROOT, "%.1f", zmax) + ", конец z " + String.format(java.util.Locale.ROOT, "%.1f", nz.z)
+                    + (zmax <= z0 + 1e-6 && out ? " — сквозь не прошёл, вытолкнут" : " — ПРОШЁЛ ВГЛУБЬ или застрял"));
+            if (!(zmax <= z0 + 1e-6) || !out) fail++;
             Pilot r =new Pilot(2, k, 0, 50, 0, Quat.id());
             Pilot.Input ri = new Pilot.Input();
             ri.right = true;

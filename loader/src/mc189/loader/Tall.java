@@ -34,7 +34,7 @@ public final class Tall {
     static Field fMcInst, fMcWorld, fMcPlayer, fMcRG, fMcEffects, fMcCtrl, fMcView, fWcProv, fProvList, fProvBlank, fWorldEntities,
             fChStorage, fChEntities, fChTE, fChPrecip, fChHeight, fChHeightMin, fChTerrain, fChLight, fSecY, fSecSky, fNibData,
             fPosY, fPrevY, fLastY, fServerY, fChunkY, fLivingNewY, fOtherY, fSpReportedY,
-            fTePos, fRgVF, fRgDirty, fRgInfos, fVfY, fVfX, fVfZ, fVfArr, fRcCompiled, fRcTask, fDummy, fS3FChannel, fS3FData;
+            fTePos, fRgVF, fRgDirty, fRgInfos, fVfY, fVfX, fVfZ, fVfArr, fRcCompiled, fRcTask, fTaskStatus, fDummy, fS3FChannel, fS3FData;
     static Method mSecEmpty, mHeight, mSecData, mSecRecount, mBox, mSetBox, mBoxOffset, mPosAdd, mPosX, mPosY, mPosZ, mPosOffset,
             mRcPos, mRcSetPos, mRcNeedsUpdate, mRcIsNeedsUpdate, mRgMark, mClearFx, mResetBreak, mSend, mProvide, mPreChunk;
     static Constructor<?> kSec, kMulti, kPos, kC17, kPB;
@@ -72,6 +72,8 @@ public final class Tall {
             fRgVF = fld(cRG, "o", miss); fRgDirty = fld(cRG, "ac", miss); fRgInfos = fld(cRG, "m", miss);
             fVfY = fld(cVF, "c", miss); fVfX = fld(cVF, "d", miss); fVfZ = fld(cVF, "e", miss); fVfArr = fld(cVF, "f", miss);
             fRcCompiled = fld(cRC, "b", miss); fRcTask = fld(cRC, "i", miss); fDummy = fld(cCompiled, "a", miss);
+            // ChunkCompileTaskGenerator.status: у построенного куска задача остаётся в поле i со статусом DONE
+            fTaskStatus = fld(cls(cl, "bhn", miss), "g", miss);
             fS3FChannel = fld(cS3F, "a", miss); fS3FData = fld(cS3F, "b", miss);
 
             mHeight = mth(cChunk, "a", miss); mSecData = mth(cSec, "g", miss); mSecRecount = mth(cSec, "e", miss);

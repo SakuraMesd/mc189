@@ -31,6 +31,10 @@ const BATCH_COLS: usize = 12;
 /// Не больше стольких кубов на генерацию в партии (большие столбцы — партия меньше).
 const BATCH_CUBES: usize = 160;
 
+/// Поток досылки ждёт, пока в канале к игроку больше стольких байт тел рельефа (до сжатия): иначе на медленной
+/// связи весь вид (десятки МБ) вставал бы в общий канал перед позами корабля, движением сущностей и keep-alive.
+const MAX_PENDING: usize = 2 << 20;
+
 /// Сколько потоков генерации сейчас занято (на весь сервер): новой партии — свободные, не меньше одного.
 static BUSY: AtomicUsize = AtomicUsize::new(0);
 
@@ -71,7 +75,12 @@ pub struct State {
     inflight: Vec<(i32, i32)>,
     /// сообщения «после ближних столбцов» (ARRIVED перехода планеты): радиус в столбцах, тело
     deferred: Vec<(i32, Vec<u8>)>,
+    /// какие слои (мировые номера кубов, отрезок lo..=hi; lo > hi — ничего) у столбца в обзоре уже в очереди или
+    /// посланы: при спуске и подъёме слои не шлются второй раз (раньше «забытые» слои слались заново всему виду)
+    held: HashMap<(i32, i32), (i32, i32)>,
     tx: Option<UnboundedSender<Out>>,
+    /// байт тел рельефа в канале (уменьшает писатель после записи)
+    pending: Arc<AtomicUsize>,
 }
 
 impl State {
@@ -79,6 +88,17 @@ impl State {
     pub fn send(&self, body: Vec<u8>) {
         if let Some(tx) = &self.tx {
             crate::send(tx, body);
+        }
+    }
+
+    /// Тело столбца или слоёв: сжимает писатель (вне замков), байты считаются в `pending`.
+    fn send_body(&self, body: Vec<u8>) {
+        if let Some(tx) = &self.tx {
+            let n = body.len();
+            self.pending.fetch_add(n, Ordering::Relaxed);
+            if tx.send(Out::Body(body, self.pending.clone())).is_err() {
+                self.pending.fetch_sub(n, Ordering::Relaxed);
+            }
         }
     }
 
@@ -90,6 +110,36 @@ impl State {
         self.secs = secs;
         self.jobs.clear();
         self.seqs.clear();
+        self.held.clear();
+    }
+
+    /// Окно сдвинулось (MC189|Shift): слои вне нового окна клиент выбросил.
+    pub fn shift_base(&mut self, base: i32) {
+        self.base = base;
+        let top = base + self.secs - 1;
+        for h in self.held.values_mut() {
+            h.0 = h.0.max(base);
+            h.1 = h.1.min(top);
+        }
+    }
+
+    /// Столбцу в обзоре нужны слои lo..=hi (мировые номера): в очередь те, которых у него ещё нет. true — что-то добавлено.
+    pub fn want_range(&mut self, c: (i32, i32), lo: i32, hi: i32) -> bool {
+        let Some(&(a, b)) = self.held.get(&c) else { return false };
+        if lo > hi {
+            return false;
+        }
+        let layers: Vec<i32> = if a > b {
+            (lo..=hi).collect()
+        } else {
+            // отрезок держим сплошным: разрыв между старым и новым тоже шлётся
+            (lo.min(a)..a).chain(b + 1..=hi.max(b)).collect()
+        };
+        if layers.is_empty() {
+            return false;
+        }
+        self.add_secs(c, &layers);
+        true
     }
 
     /// Столбец целиком (вошёл в обзор или окно пересобрано).
@@ -97,12 +147,20 @@ impl State {
         self.next_seq += 1;
         let seq = self.next_seq;
         self.seqs.insert(c, seq);
+        let h = match (layers.first(), layers.last()) {
+            (Some(&a), Some(&b)) => (a, b),
+            _ => (1, 0),
+        };
+        self.held.insert(c, h);
         self.jobs.insert(c, Job { col: true, layers, seq });
     }
 
     /// Ещё слои столбца в обзоре: в задание, которое ещё ждёт, или отдельным заданием.
     pub fn add_secs(&mut self, c: (i32, i32), layers: &[i32]) {
         let Some(&seq) = self.seqs.get(&c) else { return };
+        if let (Some(&a), Some(&b), Some(h)) = (layers.iter().min(), layers.iter().max(), self.held.get_mut(&c)) {
+            *h = if h.0 > h.1 { (a, b) } else { (h.0.min(a), h.1.max(b)) };
+        }
         match self.jobs.get_mut(&c) {
             Some(j) => {
                 j.layers.extend_from_slice(layers);
@@ -119,6 +177,7 @@ impl State {
     pub fn drop_col(&mut self, c: (i32, i32)) {
         self.seqs.remove(&c);
         self.jobs.remove(&c);
+        self.held.remove(&c);
     }
 
     fn d2(&self, c: (i32, i32)) -> i32 {
@@ -184,6 +243,11 @@ impl Stream {
         Arc::new(Self { st: Mutex::new(State { tx: Some(tx), ..Default::default() }), wake: Notify::new() })
     }
 
+    /// Байт тел рельефа, ещё не записанных в сокет.
+    fn pending(&self) -> usize {
+        self.lock().pending.load(Ordering::Relaxed)
+    }
+
     /// Замок очереди. Нельзя брать замок мира, держа этот (порядок замков: мир → очередь).
     pub fn lock(&self) -> MutexGuard<'_, State> {
         self.st.lock().unwrap()
@@ -202,6 +266,11 @@ impl Stream {
                 let closed = s.lock().tx.as_ref().map_or(true, |t| t.is_closed());
                 if Arc::strong_count(&s) == 1 || closed {
                     break;
+                }
+                // канал к игроку полон рельефа — ждать, пока писатель его отдаст (связь медленнее генерации)
+                if s.pending() > MAX_PENDING {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    continue;
                 }
                 let batch = {
                     let mut st = s.lock();
@@ -303,7 +372,8 @@ fn run_batch(sh: &Shared, s: &Stream, epoch: u64, wid: usize, jobs: Vec<((i32, i
     }
     BUSY.fetch_sub(n, Ordering::Relaxed);
     GEN_US.fetch_add(t0.elapsed().as_micros() as u64, Ordering::Relaxed);
-    // 3. сборка и отправка под замком мира (правки блоков не обгонят столбец), проверки — под замком очереди
+    // 3. сборка под замком мира (правки блоков не обгонят столбец: тела встают в канал раньше их рассылки), проверки —
+    //    под замком очереди; сжимает писатель соединения, уже без замков
     let w = wm.lock().unwrap();
     let st = s.lock();
     if st.epoch != epoch || st.wid != wid {
@@ -336,7 +406,7 @@ fn run_batch(sh: &Shared, s: &Stream, epoch: u64, wid: usize, jobs: Vec<((i32, i
         }
         if entries.is_empty() {
             if j.col {
-                st.send(crate::tall_entry_msg("MC189|Col", c.0, c.1, &[]));
+                st.send_body(crate::tall_entry_msg("MC189|Col", c.0, c.1, &[]));
                 SENT_COLS.fetch_add(1, Ordering::Relaxed);
             }
             continue;
@@ -345,7 +415,7 @@ fn run_batch(sh: &Shared, s: &Stream, epoch: u64, wid: usize, jobs: Vec<((i32, i
         for (n, part) in entries.chunks(64).enumerate() {
             let refs: Vec<(u8, &[u16])> = part.iter().map(|(i, c)| (*i, c.as_slice())).collect();
             let first = if n == 0 && j.col { "MC189|Col" } else { "MC189|Sec" };
-            st.send(crate::tall_entry_msg(first, c.0, c.1, &refs));
+            st.send_body(crate::tall_entry_msg(first, c.0, c.1, &refs));
         }
         if j.col {
             SENT_COLS.fetch_add(1, Ordering::Relaxed);
@@ -395,6 +465,65 @@ mod tests {
         let e = s.epoch;
         s.reset(3, 16, 128);
         assert!(s.epoch > e && s.jobs.is_empty() && s.seqs.is_empty());
+    }
+
+    /// Спуск ниже полосы поверхности и подъём обратно (и так много раз): глубокие слои уходят столбцу один раз.
+    /// Раньше посланный отрезок «забывался» при подъёме — каждый спуск слал ~15 слоёв пещер всему виду заново.
+    #[test]
+    fn layers_not_resent_on_bounce() {
+        let mut s = st();
+        s.reset(3, 0, 128);
+        s.add_col((0, 0), (19..=30).collect());
+        let _ = s.take_batch();
+        s.inflight.clear();
+        // вниз: нужны 5..=30 — уходят 5..=18
+        assert!(s.want_range((0, 0), 5, 30));
+        assert_eq!(s.jobs[&(0, 0)].layers, (5..=18).collect::<Vec<_>>());
+        let _ = s.take_batch();
+        // вверх и снова вниз — ничего
+        assert!(!s.want_range((0, 0), 19, 30));
+        assert!(!s.want_range((0, 0), 5, 30));
+        assert!(s.jobs.is_empty());
+        // выше посланного с разрывом — разрыв тоже (отрезок у столбца сплошной)
+        assert!(s.want_range((0, 0), 40, 45));
+        assert_eq!(s.jobs[&(0, 0)].layers, (31..=45).collect::<Vec<_>>());
+        let _ = s.take_batch();
+        // сдвиг окна: слои вне окна клиент выбросил — при возврате их шлют снова
+        s.shift_base(10);
+        assert_eq!(s.held[&(0, 0)], (10, 45));
+        assert!(s.want_range((0, 0), 5, 20));
+        assert!(s.jobs.is_empty() == false);
+        // столбец не в обзоре — ничего
+        assert!(!s.want_range((7, 7), 1, 2));
+    }
+
+    /// Тела столбцов идут в канал несжатыми и учитываются в `pending`; писатель вычитает (здесь — вручную).
+    #[test]
+    fn body_bytes_counted() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let s = State { tx: Some(tx), ..Default::default() };
+        s.send_body(vec![0u8; 1000]);
+        s.send_body(vec![0u8; 500]);
+        assert_eq!(s.pending.load(Ordering::Relaxed), 1500);
+        while let Ok(o) = rx.try_recv() {
+            if let Out::Body(b, p) = o {
+                p.fetch_sub(b.len(), Ordering::Relaxed);
+            }
+        }
+        assert_eq!(s.pending.load(Ordering::Relaxed), 0);
+    }
+
+    /// Кэш генератора: предел в байтах на весь сервер, не на мир — непустые кубы многих миров не растят его выше.
+    #[test]
+    fn gen_cache_budget() {
+        let mut c = crate::world::GenCache::new(1 << 20);
+        let cube = Some(Arc::new(vec![1u16; 4096]));
+        for i in 0..2000 {
+            let kind = WorldKind::Planet((i % 9) as u8);
+            c.test_put((kind, (i, 0, 0)), cube.clone());
+            assert!(c.bytes() <= (1 << 20) + 2 * 8400, "кэш {} байт", c.bytes());
+        }
+        assert!(c.bytes() > (1 << 19), "кэш работает: {}", c.bytes());
     }
 
     /// Сообщение «после ближних» ждёт, пока ближние столбцы в очереди или в работе.
