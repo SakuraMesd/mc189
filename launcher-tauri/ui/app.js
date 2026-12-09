@@ -15,11 +15,10 @@ const IC = {
   "ic_settings.png": ["....###....", ".##.###.##.", ".#########.", "..#######..", "####...####", "####...####", "####...####", "..#######..", ".#########.", ".##.###.##.", "....###...."],
   "logo.png": [".........ww", "...bbbb.ww.", "..bggbbbw..", ".bgggbbwbb.", ".bggbbwbbb.", ".bbbbwbggb.", ".bbbwbbggb.", ".bbwbbbbgb.", "..wbbbbbb..", ".ww.bbbb...", "ww........."],
   min: [".......", ".......", ".......", ".......", ".......", ".......", "#######"],
-  max: ["#######", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#######"],
   close: ["#.....#", ".#...#.", "..#.#..", "...#...", "..#.#..", ".#...#.", "#.....#"],
   play: ["#.....", "##....", "###...", "####..", "#####.", "######", "#####.", "####..", "###...", "##....", "#....."],
 };
-// «ИГРАТЬ» — буквы точками 5×7 в начертании шрифта Minecraft (сам файл шрифта — Mojang, его не вшиваем)
+// Надписи на кнопках рисуются по сетке 5×7, в пиксельном стиле Minecraft.
 const MC = {
   "И": ["#...#", "#...#", "#..##", "#.#.#", "##..#", "#...#", "#...#"],
   "Г": ["#####", "#....", "#....", "#....", "#....", "#....", "#...."],
@@ -30,6 +29,10 @@ const MC = {
   "В": ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
   "О": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
   "Й": ["..#..", ".....", "#...#", "#..##", "#.#.#", "##..#", "#...#"],
+  "З": [".###.", "#...#", "....#", "..##.", "....#", "#...#", ".###."],
+  "Е": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+  "С": [".####", "#....", "#....", "#....", "#....", "#....", ".####"],
+  "Я": [".####", "#...#", "#...#", ".####", "..#.#", ".#..#", "#...#"],
 };
 /** Слово буквами MC, жирное как в игре (§l: буква рисуется дважды со сдвигом на точку); тень — на точку вправо-вниз. */
 const BOLD = 2; // толщина штриха в точках (в игре жирный = 2)
@@ -92,29 +95,6 @@ async function heroSkin() {
   }
 }
 
-// ---- новости: ui/news.json = [{"title": "...", "image": "news/файл.png"}]; пусто → пустое состояние ----
-async function news() {
-  let list = [];
-  try { list = await (await fetch("news.json")).json(); } catch (e) {}
-  const box = $("#newslist");
-  if (!Array.isArray(list) || !list.length) {
-    box.innerHTML = `<div class="box panel card none"><p>Пока новостей нет</p><small>Здесь появятся новости сервера</small></div>`;
-    return;
-  }
-  box.innerHTML = "";
-  for (const n of list) {
-    const c = document.createElement("div");
-    c.className = "box panel card";
-    const im = document.createElement("img");
-    im.onerror = () => im.remove();
-    im.src = "img/" + n.image;
-    const p = document.createElement("p");
-    p.textContent = n.title;
-    c.append(im, p);
-    box.append(c);
-  }
-}
-
 // ---- страницы ----
 function page(name) {
   $$(".page").forEach((p) => p.classList.toggle("on", p.id === name));
@@ -124,26 +104,31 @@ function page(name) {
 // ---- состояние ↔ поля ----
 function fill() {
   $("#acc_nick").textContent = st.nick;
-  $("#p_name").textContent = st.nick;
-  $("#f_server").value = st.server;
   $("#f_ram").value = st.ram_mb;
-  $("#o_ram").textContent = st.ram_mb + " МБ";
+  updateRam();
   $$('input[name="java"]').forEach((r) => (r.checked = +r.value === (st.java === 8 ? 8 : 25)));
   $$('input[name="gc"]').forEach((r) => (r.checked = r.value === st.gc));
-  $("#f_jfr").checked = st.jfr;
-  $("#f_vrd").value = String(st.vrd);
-  $("#f_renderer").checked = st.renderer;
   marks();
 }
+function updateRam() {
+  const ram = $("#f_ram");
+  const progress = (ram.value - ram.min) / (ram.max - ram.min);
+  ram.style.setProperty("--ram-progress", `${progress * 100}%`);
+  $("#o_ram").value = ram.value + " МБ";
+}
 function marks() {
-  const own = (el, v, none) => { el.textContent = v ? "свой, " + v : none; el.classList.toggle("own", !!v); };
-  own($("#skin_cur"), st.skin, "обычный (Стив)");
-  own($("#cape_cur"), st.cape, "нет");
+  const own = (el, v, none) => {
+    el.textContent = v || none;
+    el.title = v || "";
+    el.classList.toggle("own", !!v);
+  };
+  own($("#skin_cur"), st.skin, "Стандартный");
+  own($("#cape_cur"), st.cape, "Не выбран");
   $("#skin_clear").hidden = !st.skin;
   $("#cape_clear").hidden = !st.cape;
   $("#slim_row").hidden = !st.skin;
   $("#f_slim").checked = st.slim;
-  $$(".j25").forEach((e) => (e.hidden = st.java === 8));
+  $("#gc_settings").hidden = st.java === 8;
 }
 
 // ---- вход: отдельный экран, пока нет сохранённого аккаунта ----
@@ -157,6 +142,34 @@ function showAuth(on) {
     setTimeout(() => (st.nick ? $("#a_pass") : $("#a_nick")).focus(), 50);
   }
 }
+
+function showRegistration(on) {
+  const form = $("#registerform");
+  $("#authform").hidden = on;
+  form.hidden = !on;
+  if (on) {
+    $("#r_pass").minLength = st.min_pass ?? mockState.min_pass;
+    $("#r_nick").focus();
+    return;
+  }
+  form.reset();
+  $("#r_msg").textContent = "";
+  $("#r_repeat").removeAttribute("aria-invalid");
+  $("#a_register").focus();
+}
+
+function previewRegistration(e) {
+  e.preventDefault();
+  const repeat = $("#r_repeat");
+  if ($("#r_pass").value !== repeat.value) {
+    $("#r_msg").textContent = "Пароли не совпадают.";
+    repeat.setAttribute("aria-invalid", "true");
+    repeat.focus();
+    return;
+  }
+  $("#r_msg").textContent = "Создание аккаунта пока недоступно в лаунчере.";
+}
+
 async function doLogin(e) {
   e.preventDefault();
   const nick = $("#a_nick").value.trim(), pass = $("#a_pass").value;
@@ -204,16 +217,15 @@ function changed(e) {
 async function save() {
   clearTimeout(saveT);
   const s = {
-    nick: st.nick, server: $("#f_server").value.trim(), ram_mb: +$("#f_ram").value,
+    nick: st.nick, server: st.server, ram_mb: +$("#f_ram").value,
     java: +($('input[name="java"]:checked') || { value: 25 }).value, gc: ($('input[name="gc"]:checked') || { value: "zgc" }).value,
-    jfr: $("#f_jfr").checked, vrd: +$("#f_vrd").value, renderer: $("#f_renderer").checked,
+    jfr: st.jfr, vrd: st.vrd, renderer: st.renderer,
   };
   // пишем файл настроек, только если что-то действительно изменилось
   if (Object.keys(s).every((k) => s[k] === st[k])) return;
   await invoke("save", { s });
   const n = await invoke("state");
   if (n) st = n;
-  $("#o_ram").textContent = st.ram_mb + " МБ";
   marks();
 }
 
@@ -254,11 +266,6 @@ async function poll() {
   }
 }
 
-// ---- окно ----
-async function syncMax() {
-  document.body.classList.toggle("max", !!(await invoke("win", { a: "ismax" })));
-}
-
 async function init() {
   $$(".wbtn button").forEach((b) => {
     // значок — картинка img/w_<имя>.png; если файла нет — точками
@@ -266,19 +273,31 @@ async function init() {
     im.onerror = () => (b.innerHTML = pix(IC[b.dataset.win], 2));
     im.src = "img/w_" + b.dataset.win + ".png";
     b.append(im);
-    b.onclick = async () => { await invoke("win", { a: b.dataset.win }); setTimeout(syncMax, 150); };
+    b.onclick = () => invoke("win", { a: b.dataset.win });
   });
   $("#playtext").innerHTML = PLAY_LABEL();
   const top = $("#top");
   top.onmousedown = (e) => { if (e.button === 0 && !e.target.closest("button") && e.detail === 1) invoke("win", { a: "drag" }); };
-  top.ondblclick = async (e) => { if (!e.target.closest("button")) { await invoke("win", { a: "max" }); setTimeout(syncMax, 150); } };
-  window.addEventListener("resize", syncMax);
   window.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, pre")) e.preventDefault(); });
   $$(".navb").forEach((b) => (b.onclick = () => page(b.dataset.page)));
   $("#play").onclick = play;
+  const odyssey = $("#server-odyssey");
+  odyssey.onclick = () => {
+    odyssey.setAttribute("aria-pressed", "true");
+    $("#odyssey-state").textContent = "Выбрано";
+    page("home");
+  };
 
   $("#a_gotext").innerHTML = mcWord("ВОЙТИ", 4, "#081442", "rgba(8, 20, 66, .25)");
+  $("#r_gotext").innerHTML = mcWord("ЗАРЕГИСТРИРОВАТЬСЯ", 2, "#081442", "rgba(8, 20, 66, .25)");
   $("#authform").addEventListener("submit", doLogin);
+  $("#a_register").onclick = () => showRegistration(true);
+  $("#r_back").onclick = () => showRegistration(false);
+  $("#registerform").addEventListener("submit", previewRegistration);
+  $("#registerform").addEventListener("input", () => {
+    $("#r_msg").textContent = "";
+    $("#r_repeat").removeAttribute("aria-invalid");
+  });
   $("#logout").onclick = doLogout;
 
   st = (await invoke("state")) || mockState;
@@ -286,12 +305,10 @@ async function init() {
   slots();
   heroes = [createHero($("#hero3d"), { mode: "home" }), createHero($("#hero_prof"), { mode: "show" })].filter(Boolean);
   heroSkin();
-  news();
-  syncMax();
   showAuth(!logged());
 
-  $$("#f_server, #f_ram, #f_jfr, #f_vrd, #f_renderer, input[name=java], input[name=gc]").forEach((e) => e.addEventListener("input", changed));
-  $("#f_ram").addEventListener("input", () => ($("#o_ram").textContent = $("#f_ram").value + " МБ"));
+  $$("#f_ram, input[name=java], input[name=gc]").forEach((e) => e.addEventListener("input", changed));
+  $("#f_ram").addEventListener("input", updateRam);
   $("#f_slim").onchange = async () => { await invoke("set_slim", { slim: $("#f_slim").checked }); st.slim = $("#f_slim").checked; heroSkin(); };
   for (const cape of [false, true]) {
     const id = cape ? "cape" : "skin";

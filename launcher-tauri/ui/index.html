@@ -17,7 +17,6 @@
     </div>
     <div class="wbtn">
       <button data-win="min" title="Свернуть"></button>
-      <button data-win="max" title="Развернуть"></button>
       <button data-win="close" title="Закрыть"></button>
     </div>
   </header>
@@ -29,9 +28,24 @@
       <h2>Вход в Cadance</h2>
       <label><span class="k">Ник</span><input id="a_nick" maxlength="16" spellcheck="false"></label>
       <label><span class="k">Пароль</span><input id="a_pass" type="password" autocomplete="off"></label>
-      <p id="a_msg" class="msg"></p>
-      <button class="playbtn" id="a_go" type="submit"><span id="a_gotext"></span></button>
-      <small>Нового ника ещё нет на сервере? Он зарегистрируется с этим паролем при первом входе в игру.</small>
+      <p id="a_msg" class="msg" aria-live="polite"></p>
+      <button class="playbtn" id="a_go" type="submit" aria-label="Войти"><span id="a_gotext"></span></button>
+      <p class="authsignup">Нет аккаунта? <button class="authlink" id="a_register" type="button">Зарегистрироваться!</button></p>
+    </form>
+
+    <form class="box panel authbox registerbox" id="registerform" aria-labelledby="register-title" hidden>
+      <div class="registerhead">
+        <span class="slot authlogo" data-file="logo.png" data-size="256×256"><img data-src="img/logo.png" alt=""></span>
+        <h2 id="register-title">Создать аккаунт</h2>
+      </div>
+      <label>Ник<input id="r_nick" type="text" autocomplete="username" spellcheck="false"
+        required minlength="3" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" title="От 3 до 16 латинских букв, цифр или знаков подчёркивания"></label>
+      <label>Email<input id="r_email" type="email" autocomplete="email" spellcheck="false" required></label>
+      <label>Пароль<input id="r_pass" type="password" autocomplete="new-password" required></label>
+      <label>Повторите пароль<input id="r_repeat" type="password" autocomplete="new-password" required></label>
+      <p id="r_msg" class="msg" role="status"></p>
+      <button class="playbtn" type="submit" aria-label="Зарегистрироваться"><span id="r_gotext" aria-hidden="true"></span></button>
+      <p class="authsignup">Уже есть аккаунт? <button class="authlink" id="r_back" type="button">Войти</button></p>
     </form>
   </section>
 
@@ -55,44 +69,70 @@
       <div class="box panel sheet prof">
         <h2>Профиль</h2>
         <div class="profgrid">
-          <div class="pview">
-            <canvas id="hero_prof"></canvas>
-            <div class="pname" id="p_name"></div>
+          <div class="box pview">
+            <canvas id="hero_prof" aria-label="Предпросмотр персонажа"></canvas>
           </div>
           <div class="pform">
-            <h3>Аккаунт</h3>
-            <div class="row"><span class="k">Ник</span><b id="acc_nick" class="val"></b></div>
-            <div class="row"><span class="k">Пароль</span><span class="v own">сохранён на этом компьютере</span></div>
-            <div class="row left"><button class="box sm" id="logout">Выйти из аккаунта</button></div>
-            <h3>Внешний вид</h3>
-            <div class="row"><span class="k">Скин</span><span id="skin_cur" class="v"></span><button class="box sm" id="skin_pick">Выбрать…</button><button class="box sm" id="skin_clear">Убрать</button></div>
-            <label class="chk" id="slim_row"><input type="checkbox" id="f_slim"> тонкие руки (как у Алекс)</label>
-            <div class="row"><span class="k">Плащ</span><span id="cape_cur" class="v"></span><button class="box sm" id="cape_pick">Выбрать…</button><button class="box sm" id="cape_clear">Убрать</button></div>
-            <p id="prof_msg" class="msg"></p>
+            <section class="box pcard paccount" aria-labelledby="account-title">
+              <h3 id="account-title">Аккаунт</h3>
+              <div class="pidentity"><span>Ник</span><b id="acc_nick"></b></div>
+              <button class="box sm" id="logout">Выйти из аккаунта</button>
+            </section>
+            <section class="box pcard" aria-labelledby="appearance-title">
+              <h3 id="appearance-title">Внешний вид</h3>
+              <div class="pitem">
+                <div class="pitem-info"><span>Скин</span><span id="skin_cur" class="v"></span></div>
+                <div class="pactions">
+                  <button class="box sm" id="skin_pick" aria-label="Выбрать скин">Выбрать…</button>
+                  <button class="box sm" id="skin_clear" aria-label="Убрать скин">Убрать</button>
+                </div>
+              </div>
+              <label class="chk" id="slim_row"><input type="checkbox" id="f_slim">Тонкие руки</label>
+              <div class="pitem">
+                <div class="pitem-info"><span>Плащ</span><span id="cape_cur" class="v"></span></div>
+                <div class="pactions">
+                  <button class="box sm" id="cape_pick" aria-label="Выбрать плащ">Выбрать…</button>
+                  <button class="box sm" id="cape_clear" aria-label="Убрать плащ">Убрать</button>
+                </div>
+              </div>
+            </section>
+            <p id="prof_msg" class="msg" role="status"></p>
           </div>
         </div>
       </div>
     </section>
 
     <section id="settings" class="page">
-      <div class="box panel sheet">
+      <div class="box panel sheet settings-sheet">
         <h2>Настройки</h2>
-        <label>Сервер <input id="f_server" spellcheck="false"></label>
-        <label>Память <input id="f_ram" type="range" min="1024" max="8192" step="512"><output id="o_ram"></output></label>
-        <div class="row"><span class="k">Java</span>
-          <label class="chk"><input type="radio" name="java" value="25"> 25 (быстрее)</label>
-          <label class="chk"><input type="radio" name="java" value="8"> 8 (запасная)</label></div>
-        <div class="row j25"><span class="k">Сборщик</span>
-          <label class="chk"><input type="radio" name="gc" value="zgc"> ZGC (ровнее)</label>
-          <label class="chk"><input type="radio" name="gc" value="g1"> G1 (выше средний)</label></div>
-        <div class="row j25"><span class="k">Профиль</span><label class="chk"><input type="checkbox" id="f_jfr"> писать JFR в папку bench</label></div>
-        <label class="j25">Вертикаль <select id="f_vrd">
-          <option value="8">8 чанков</option><option value="12">12 чанков</option><option value="16">16 чанков</option>
-          <option value="24">24 чанка</option><option value="32">32 чанка</option><option value="0">как по горизонтали</option></select></label>
-        <div class="row"><span class="k">Рендерер</span><label class="chk"><input type="checkbox" id="f_renderer"> свой (эксперимент; с OptiFine выключится)</label></div>
-        <div class="row btns">
-          <button class="box sm" data-open="optifine">Папка OptiFine</button><button class="box sm" data-open="optifine_dl">Скачать OptiFine</button>
-          <button class="box sm" data-open="bench">Замеры</button><button class="box sm" data-open="game">Папка игры</button></div>
+        <div class="box pcard memory-card">
+          <div class="memory-head">
+            <label for="f_ram">Память</label>
+            <output id="o_ram" for="f_ram"></output>
+          </div>
+          <input id="f_ram" type="range" min="1024" max="8192" step="512">
+          <div class="memory-limits" aria-hidden="true"><span>1 ГБ</span><span>8 ГБ</span></div>
+        </div>
+        <div class="settings-grid">
+          <section class="box pcard" aria-labelledby="java-title">
+            <h3 id="java-title">Java</h3>
+            <div class="settings-choices" role="radiogroup" aria-labelledby="java-title">
+              <label class="settings-choice"><input type="radio" name="java" value="25"><span><strong>Java 25</strong><small>Быстрее</small></span></label>
+              <label class="settings-choice"><input type="radio" name="java" value="8"><span><strong>Java 8</strong><small>Запасная</small></span></label>
+            </div>
+          </section>
+          <section class="box pcard" id="gc_settings" aria-labelledby="gc-title">
+            <h3 id="gc-title">Сборщик</h3>
+            <div class="settings-choices" role="radiogroup" aria-labelledby="gc-title">
+              <label class="settings-choice"><input type="radio" name="gc" value="zgc"><span><strong>ZGC</strong><small>Ровнее</small></span></label>
+              <label class="settings-choice"><input type="radio" name="gc" value="g1"><span><strong>G1</strong><small>Выше средний FPS</small></span></label>
+            </div>
+          </section>
+        </div>
+        <button class="box game-folder" type="button" data-open="game">
+          <span class="folder-icon" aria-hidden="true"></span>
+          <span>Папка игры</span>
+        </button>
         <pre id="log"></pre>
       </div>
     </section>
@@ -100,9 +140,25 @@
 
   <div id="foot"></div>
 
-  <aside id="news">
-    <h2>Новости</h2>
-    <div id="newslist"></div>
+  <aside id="servers" aria-labelledby="servers-title">
+    <h2 id="servers-title">Сервера</h2>
+    <div class="server-list">
+      <button class="px server-card server-odyssey" id="server-odyssey" type="button" aria-pressed="false" aria-labelledby="odyssey-title">
+        <img src="img/servers/odyssey.png" alt="">
+        <span class="server-caption">
+          <strong id="odyssey-title">Cadance Odyssey</strong>
+          <span id="odyssey-state" aria-hidden="true">Выбрать</span>
+        </span>
+      </button>
+      <div class="px server-card server-upcoming">
+        <img src="img/servers/nebula.png" alt="">
+        <span class="server-caption">Скоро…</span>
+      </div>
+      <div class="px server-card server-upcoming">
+        <img src="img/servers/outpost.png" alt="">
+        <span class="server-caption">Скоро…</span>
+      </div>
+    </div>
   </aside>
 </div>
 <script src="hero3d.js"></script>

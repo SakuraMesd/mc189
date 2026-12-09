@@ -14,12 +14,11 @@
         "title": "Cadance",
         "width": 1180,
         "height": 664,
-        "minWidth": 980,
-        "minHeight": 560,
         "decorations": false,
         "transparent": true,
         "shadow": false,
-        "resizable": true,
+        "resizable": false,
+        "maximizable": false,
         "center": true
       }
     ],
