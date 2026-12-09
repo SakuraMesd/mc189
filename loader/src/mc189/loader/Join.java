@@ -96,20 +96,41 @@ public final class Join {
         if (applied == 1 || applied == 25 || applied == 100 || applied == 500 || applied == 1089 || applied % 1000 == 0) mark("применено Col: " + applied);
     }
 
-    /** Каждый кадр: экран загрузки закрылся — мир на экране. */
+    /** Есть ли мир у клиента: TRUE/FALSE, null — не узнать (отражение не сработало). */
+    private static Boolean world() {
+        try {
+            return Tall.fMcWorld.get(Tall.fMcInst.get(null)) != null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Каждый кадр: экран загрузки закрылся и мир есть — мир на экране. Мира нет (вышел, выкинули — игра сначала
+     * выгружает мир, потом открывает меню / «Отключено») — вход прерван, JOINED не печатаем.
+     */
     static void tick() {
         if (hello == 0 || shown) return;
         Object s = screen();
-        if (s == terrain) return;
+        if (terrain != null && s == terrain) return;
+        Boolean w = world();
+        if (w != null && !w) {
+            mark("вход прерван: мира нет, экран " + (s == null ? "нет" : s.getClass().getName()));
+            hello = 0;
+            return;
+        }
         shown = true;
         shownAt = System.nanoTime();
         mark("мир на экране (экран загрузки закрыт), Col получено " + cols + ", применено " + applied);
         System.out.println("[mc189] JOINED");
     }
 
-    /** Пока открыт экран загрузки и 3 с после — применять столбцы быстрее (docs/FAST-START.md Б5). */
+    /** дольше этого от Hello ускорение не держим, даже если экран загрузки так и не закрылся */
+    static final long BOOST_MAX_MS = 60_000L;
+
+    /** Пока открыт экран загрузки и 3 с после — применять столбцы быстрее (docs/FAST-START.md Б5); не дольше минуты. */
     static boolean boost() {
-        if (hello == 0) return false;
+        if (hello == 0 || System.currentTimeMillis() - hello > BOOST_MAX_MS) return false;
         return !shown || System.nanoTime() - shownAt < 3_000_000_000L;
     }
 }

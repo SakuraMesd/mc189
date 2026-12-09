@@ -68,6 +68,45 @@ fn body_zlib_level() -> u32 {
     *L.get_or_init(|| std::env::var("MC189_ZLIB_BODY").ok().and_then(|v| v.parse().ok()).unwrap_or(6).min(9))
 }
 
+/// Сколько тел сразу можно сжимать дорогим уровнем на весь сервер: MC189_ZLIB_BODY_SLOTS, по умолчанию половина ядер
+/// (не меньше 1). Сверх — уровень 1, как до Б2: вход открыт всем (ник регистрируется сам), и поток переподключений
+/// не должен съесть больше этой доли процессора — лишняя цена уровня 6 ограничена, остальное как раньше.
+fn body_zlib_slots() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("MC189_ZLIB_BODY_SLOTS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() / 2))
+            .max(1)
+    })
+}
+
+/// Занятые слоты дорогого сжатия (на весь сервер).
+static ZLIB_BUSY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Слот дорогого сжатия; отпускается при удалении.
+struct ZSlot(&'static std::sync::atomic::AtomicUsize);
+
+impl Drop for ZSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Уровень для очередного тела: `want`, если есть свободный слот из `slots` (слот держать до конца сжатия), иначе 1.
+fn body_level(want: u32, busy: &'static std::sync::atomic::AtomicUsize, slots: usize) -> (u32, Option<ZSlot>) {
+    if want <= 1 {
+        return (want, None);
+    }
+    if busy.fetch_add(1, Ordering::AcqRel) < slots {
+        (want, Some(ZSlot(busy)))
+    } else {
+        busy.fetch_sub(1, Ordering::AcqRel);
+        (1, None)
+    }
+}
+
 enum Out {
     Pkt(Arc<Vec<u8>>),
     /// тело без сжатия (столбцы высокого клиента, stream.rs): сжимает писатель — вне замков мира и очереди;
@@ -125,6 +164,34 @@ const EARTH: usize = 0;
 fn build_reach(pos: (f64, f64, f64), target: (i32, i32, i32)) -> bool {
     let (dx, dy, dz) = (target.0 as f64 + 0.5 - pos.0, target.1 as f64 + 0.5 - (pos.1 + 1.62), target.2 as f64 + 0.5 - pos.2);
     dx * dx + dy * dy + dz * dz <= 100.0 * 100.0
+}
+
+#[cfg(test)]
+mod zlib_slot_tests {
+    use super::{body_level, Ordering};
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn expensive_level_only_in_free_slots() {
+        static BUSY: AtomicUsize = AtomicUsize::new(0);
+        let (l1, s1) = body_level(6, &BUSY, 2);
+        let (l2, s2) = body_level(6, &BUSY, 2);
+        assert_eq!((l1, l2), (6, 6));
+        // слоты заняты — уровень 1, счётчик не растёт
+        let (l3, s3) = body_level(6, &BUSY, 2);
+        assert_eq!(l3, 1);
+        assert!(s3.is_none());
+        assert_eq!(BUSY.load(Ordering::Relaxed), 2);
+        drop(s1);
+        assert_eq!(body_level(6, &BUSY, 2).0, 6); // слот освободился (и сразу отпущен)
+        drop(s2);
+        assert_eq!(BUSY.load(Ordering::Relaxed), 0);
+        // уровень 1 настроен — слоты не нужны
+        let (l, s) = body_level(1, &BUSY, 2);
+        assert_eq!(l, 1);
+        assert!(s.is_none());
+        assert_eq!(BUSY.load(Ordering::Relaxed), 0);
+    }
 }
 
 #[cfg(test)]
@@ -974,7 +1041,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
     let (tx, mut rx) = unbounded_channel::<Out>();
     let writer = tokio::spawn(async move {
         // замер сжатия рельефа за соединение: тел, байт до/после, мс CPU
-        let (mut zn, mut zin, mut zout, mut zus) = (0u64, 0u64, 0u64, 0u64);
+        let (mut zn, mut zin, mut zout, mut zus, mut zlow) = (0u64, 0u64, 0u64, 0u64, 0u64);
         let lvl = body_zlib_level();
         while let Some(o) = rx.recv().await {
             match o {
@@ -986,9 +1053,15 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
                 Out::Body(b, pending) => {
                     let n = b.len();
                     // большое тело сжимается на потоке для блокирующей работы: не держит поток tokio
+                    // дорогой уровень — только в свободном слоте на весь сервер (иначе 1): см. body_zlib_slots
+                    let (l, slot) = if n > THRESHOLD { body_level(lvl, &ZLIB_BUSY, body_zlib_slots()) } else { (lvl, None) };
+                    if l != lvl {
+                        zlow += 1;
+                    }
                     let job = move || {
                         let t = std::time::Instant::now();
-                        let f = frame_level(&b, Some(THRESHOLD), lvl);
+                        let f = frame_level(&b, Some(THRESHOLD), l);
+                        drop(slot);
                         (f, t.elapsed().as_micros() as u64)
                     };
                     let (f, us) = if n > 16 * 1024 { tokio::task::spawn_blocking(job).await.unwrap_or_default() } else { job() };
@@ -1003,7 +1076,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
             }
         }
         if zn > 0 {
-            println!("сжатие рельефа за соединение: тел {zn}, {} КБ → {} КБ, {} мс CPU (zlib {lvl})", zin / 1024, zout / 1024, zus / 1000);
+            println!("сжатие рельефа за соединение: тел {zn}, {} КБ → {} КБ, {} мс CPU (zlib {lvl}, из них уровнем 1 — нет слота: {zlow})", zin / 1024, zout / 1024, zus / 1000);
         }
         let _ = wr.shutdown().await;
     });

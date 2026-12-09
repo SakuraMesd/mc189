@@ -130,7 +130,7 @@ fn main() {
                 println!("[time] install {install_ms} мс");
                 // то, что игра делает фоном после запуска: полная sha1 файлов, принятых по штампу (docs/FAST-START.md З3)
                 let t1 = std::time::Instant::now();
-                let (n, bad) = install::verify_later(&p);
+                let (n, bad) = inst.verify.run();
                 for l in p.lock().unwrap().log.iter().filter(|l| l.starts_with("Файл повреждён")) {
                     println!("{l}");
                 }
@@ -260,29 +260,30 @@ impl App {
                     }
                 }
                 c.spawn().map_err(|e| format!("не запустить Java: {e}"))?;
-                Ok(())
+                Ok(inst.verify)
             });
-            let started = r.is_ok();
-            {
+            let verify = {
                 let mut g = p.lock().unwrap();
                 match r {
-                    Ok(()) => {
+                    Ok(v) => {
                         let m = "Игра запущена — подключаемся к серверу".to_string();
                         g.status = m.clone();
                         g.log.push(m);
+                        Some(v)
                     }
                     Err(e) => {
                         let m = format!("Ошибка: {e}");
                         g.status = m.clone();
                         g.log.push(m);
+                        None
                     }
                 }
-            }
+            };
             *busy.lock().unwrap() = false;
             ctx.request_repaint();
-            if started {
+            if let Some(v) = verify {
                 // полная проверка файлов, принятых по штампу, — пока игра грузится (docs/FAST-START.md З3)
-                let (_, bad) = install::verify_later(&p);
+                let (_, bad) = v.run();
                 if bad > 0 {
                     p.lock().unwrap().status = "Найдены повреждённые файлы — перезапусти игру, они скачаются заново".into();
                     ctx.request_repaint();

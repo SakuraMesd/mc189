@@ -7,6 +7,7 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
@@ -390,7 +391,14 @@ public final class Main {
                     paths.game().mkdirs();
                     // отметки времени запуска (docs/FAST-START.md З4): те же часы, что [boot]/[join] загрузчика и log4j
                     long now = System.currentTimeMillis();
-                    Install.write(logf, ("[launch] " + clicked + " Играть нажато\n[launch] " + now + " запуск Java (проверка файлов " + (now - clicked) + " мс)\n").getBytes(Install.UTF8));
+                    // обрезать и писать на месте, а не заменять файл: на Windows его ещё держит прошлая игра (её вывод) —
+                    // удалить нельзя, обрезать можно (как раньше redirectOutput)
+                    FileOutputStream lo = new FileOutputStream(logf);
+                    try {
+                        lo.write(("[launch] " + clicked + " Играть нажато\n[launch] " + now + " запуск Java (проверка файлов " + (now - clicked) + " мс)\n").getBytes(Install.UTF8));
+                    } finally {
+                        lo.close();
+                    }
                     new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logf)).start();
                     prog.status("Игра запущена — подключаемся к серверу");
                     // полная проверка файлов, принятых по штампу, — пока игра грузится (docs/FAST-START.md З3)

@@ -75,22 +75,32 @@ fn sha1_file(path: &Path) -> Option<String> {
 
 // ---------- штамп проверенных файлов (docs/FAST-START.md З3) ----------
 //
-// Полная sha1 всех jar и крупных ресурсов при каждом «Играть» — 0,25 с (на холодном диске 1–2 с). Файл, который уже
+// Полная sha1 всех крупных ресурсов при каждом «Играть» — ~0,2 с (на холодном диске 1–2 с). Файл ресурсов, который уже
 // прошёл полную sha1, записывается в штамп (размер, время изменения, ожидаемая sha1, когда проверен). Пока размер и
 // время те же, а sha1 в описании Mojang не менялась, файл при запуске не читается; полная проверка таких файлов идёт
-// фоном после запуска игры (`verify_later`): испорченный выпадает из штампа и при следующем запуске скачивается заново.
-// Старше суток — проверка сразу, как раньше. Тот же файл пишет и MC189-Launcher.jar (ключ — путь от корня через «/»).
+// фоном после запуска игры (`verify_later` / `Installed::verify`) или сразу, если установка упала: испорченный выпадает
+// из штампа и скачивается заново. Старше суток или «из будущего» (часы уходили вперёд) — проверка сразу. Только данные
+// (ресурсы и их индекс): код — client.jar, библиотеки — проверяется полной sha1 каждый запуск (загрузчик классов
+// подписи не проверяет, подменённый jar не должен запуститься ни разу).
+// Тот же файл пишут MC189-Launcher.jar и Cadance (ключ — путь от корня через «/»), иногда одновременно: при записи
+// свежий файл с диска сливается со своими изменениями (свои записи и удаления поверх, чужие удаления не воскрешаем).
 
 const STAMP_FILE: &str = "verified-v1.txt";
 /// старше — полная проверка при запуске, без доверия штампу
 const STAMP_MAX_AGE: u64 = 24 * 3600;
+/// «когда проверен» позже текущего времени больше чем на это — штамп не годится
+const STAMP_FUTURE_SLACK: u64 = 300;
+
+type StampMap = std::collections::HashMap<String, (u64, u128, String, u64)>;
 
 #[derive(Default)]
 struct Stamps {
     root: PathBuf,
     /// ключ — путь от корня через «/»: (размер, время изменения мс, sha1, когда проверен — с от 1970)
-    map: std::collections::HashMap<String, (u64, u128, String, u64)>,
-    dirty: bool,
+    map: StampMap,
+    /// изменённые и удалённые этим процессом с последней записи
+    touched: std::collections::HashSet<String>,
+    removed: std::collections::HashSet<String>,
     /// приняты по штампу — проверить полностью после запуска
     later: Vec<(PathBuf, String)>,
 }
@@ -101,6 +111,11 @@ fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Проверка в момент `at` ещё годится в момент `now`: не старше суток и не из будущего.
+fn stamp_fresh(at: u64, now: u64) -> bool {
+    at <= now + STAMP_FUTURE_SLACK && now.saturating_sub(at) < STAMP_MAX_AGE
+}
+
 fn mtime_ms(m: &std::fs::Metadata) -> u128 {
     m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0)
 }
@@ -109,35 +124,52 @@ fn stamp_key(root: &Path, path: &Path) -> Option<String> {
     Some(path.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/"))
 }
 
-/// Прочитать штамп (в начале install).
-fn stamps_load(root: &Path) {
-    let mut s = Stamps { root: root.to_path_buf(), ..Default::default() };
-    if let Ok(t) = std::fs::read_to_string(root.join(STAMP_FILE)) {
-        for l in t.lines() {
-            let f: Vec<&str> = l.splitn(5, '\t').collect();
-            if f.len() != 5 {
-                continue;
-            }
-            if let (Ok(sz), Ok(mt), Ok(at)) = (f[0].parse(), f[1].parse(), f[3].parse()) {
-                s.map.insert(f[4].to_string(), (sz, mt, f[2].to_string(), at));
-            }
+fn stamps_parse(t: &str) -> StampMap {
+    let mut m = StampMap::new();
+    for l in t.lines() {
+        let f: Vec<&str> = l.splitn(5, '\t').collect();
+        if f.len() != 5 {
+            continue;
+        }
+        if let (Ok(sz), Ok(mt), Ok(at)) = (f[0].parse(), f[1].parse(), f[3].parse()) {
+            m.insert(f[4].to_string(), (sz, mt, f[2].to_string(), at));
         }
     }
-    *STAMPS.lock().unwrap() = Some(s);
+    m
 }
 
-/// Записать штамп, если менялся (временный файл + переименование).
+/// Прочитать штамп (в начале install).
+fn stamps_load(root: &Path) {
+    let map = std::fs::read_to_string(root.join(STAMP_FILE)).map(|t| stamps_parse(&t)).unwrap_or_default();
+    *STAMPS.lock().unwrap() = Some(Stamps { root: root.to_path_buf(), map, ..Default::default() });
+}
+
+/// Записать штамп, если менялся: свежий файл с диска + свои изменения, через временный файл со своим именем.
 fn stamps_save() {
+    static TMP: AtomicUsize = AtomicUsize::new(0);
     let mut g = STAMPS.lock().unwrap();
-    let Some(s) = g.as_mut().filter(|s| s.dirty) else { return };
+    let Some(s) = g.as_mut().filter(|s| !s.touched.is_empty() || !s.removed.is_empty()) else { return };
+    let f = s.root.join(STAMP_FILE);
+    let mut disk = std::fs::read_to_string(&f).map(|t| stamps_parse(&t)).unwrap_or_default();
+    for k in &s.touched {
+        if let Some(v) = s.map.get(k) {
+            disk.insert(k.clone(), v.clone());
+        }
+    }
+    for k in &s.removed {
+        disk.remove(k);
+    }
     let mut out = String::new();
-    for (k, (sz, mt, h, at)) in &s.map {
+    for (k, (sz, mt, h, at)) in &disk {
         out.push_str(&format!("{sz}\t{mt}\t{h}\t{at}\t{k}\n"));
     }
-    let f = s.root.join(STAMP_FILE);
-    let tmp = s.root.join(format!("{STAMP_FILE}.part"));
+    let tmp = s.root.join(format!("{STAMP_FILE}.{}-{}.part", std::process::id(), TMP.fetch_add(1, Ordering::Relaxed)));
     if std::fs::write(&tmp, out).is_ok() && std::fs::rename(&tmp, &f).is_ok() {
-        s.dirty = false;
+        s.touched.clear();
+        s.removed.clear();
+        s.map = disk;
+    } else {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -147,8 +179,9 @@ fn stamp_ok(path: &Path, sha1: &str) {
     let mut g = STAMPS.lock().unwrap();
     let Some(s) = g.as_mut() else { return };
     let Some(k) = stamp_key(&s.root, path) else { return };
-    s.map.insert(k, (m.len(), mtime_ms(&m), sha1.to_string(), now_secs()));
-    s.dirty = true;
+    s.map.insert(k.clone(), (m.len(), mtime_ms(&m), sha1.to_string(), now_secs()));
+    s.removed.remove(&k);
+    s.touched.insert(k);
 }
 
 /// Верна ли sha1 файла: по штампу (тогда — в список фоновой проверки) или полной проверкой.
@@ -158,7 +191,7 @@ fn sha1_ok(path: &Path, m: &std::fs::Metadata, sha1: &str) -> bool {
         if let Some(s) = g.as_mut() {
             if let Some(k) = stamp_key(&s.root, path) {
                 if let Some((sz, mt, h, at)) = s.map.get(&k) {
-                    if *sz == m.len() && *mt == mtime_ms(m) && h == sha1 && now_secs().saturating_sub(*at) < STAMP_MAX_AGE {
+                    if *sz == m.len() && *mt == mtime_ms(m) && h == sha1 && stamp_fresh(*at, now_secs()) {
                         s.later.push((path.to_path_buf(), sha1.to_string()));
                         return true;
                     }
@@ -173,51 +206,81 @@ fn sha1_ok(path: &Path, m: &std::fs::Metadata, sha1: &str) -> bool {
     ok
 }
 
-/// Полная проверка файлов, принятых при запуске по штампу (фоном, после запуска игры). Испорченные — из штампа вон:
-/// при следующем запуске они скачаются заново. Возвращает (проверено, испорчено).
-pub fn verify_later(p: &Shared) -> (usize, usize) {
+/// Полная проверка файлов, принятых по штампу: испорченные — из штампа вон. Возвращает (проверено, испорченные).
+fn recheck_later() -> (usize, Vec<PathBuf>) {
     let list = match STAMPS.lock().unwrap().as_mut() {
         Some(s) => std::mem::take(&mut s.later),
-        None => return (0, 0),
+        None => return (0, Vec::new()),
     };
     let mut bad = Vec::new();
+    let mut good = Vec::new();
     for (path, h) in &list {
-        if sha1_file(path).as_deref() != Some(h.as_str()) {
+        if sha1_file(path).as_deref() == Some(h.as_str()) {
+            good.push(path);
+        } else {
             bad.push(path.clone());
         }
     }
-    if !bad.is_empty() {
-        {
-            let mut g = STAMPS.lock().unwrap();
-            if let Some(s) = g.as_mut() {
-                for b in &bad {
-                    if let Some(k) = stamp_key(&s.root, b) {
-                        s.map.remove(&k);
-                    }
-                }
-                s.dirty = true;
-            }
-        }
-        stamps_save();
-        for b in &bad {
-            log(p, format!("Файл повреждён: {} — при следующем запуске скачается заново. Перезапусти игру.", b.display()));
-        }
-    } else {
-        // проверено заново — срок штампа отсчитывается с этого раза
+    {
         let mut g = STAMPS.lock().unwrap();
         if let Some(s) = g.as_mut() {
             let now = now_secs();
-            for (path, _) in &list {
-                if let Some(e) = stamp_key(&s.root, path).and_then(|k| s.map.get_mut(&k)) {
-                    e.3 = now;
+            // проверено заново — срок штампа отсчитывается с этого раза
+            for path in good {
+                if let Some(k) = stamp_key(&s.root, path) {
+                    if let Some(e) = s.map.get_mut(&k) {
+                        e.3 = now;
+                        s.touched.insert(k);
+                    }
                 }
             }
-            s.dirty |= !list.is_empty();
+            for b in &bad {
+                if let Some(k) = stamp_key(&s.root, b) {
+                    s.map.remove(&k);
+                    s.touched.remove(&k);
+                    s.removed.insert(k);
+                }
+            }
         }
-        drop(g);
-        stamps_save();
     }
-    (list.len(), bad.len())
+    stamps_save();
+    (list.len(), bad)
+}
+
+/// Полная проверка файлов, принятых при запуске по штампу (фоном, после запуска игры). Испорченные — из штампа вон:
+/// при следующем запуске они скачаются заново. Возвращает (проверено, испорчено).
+pub fn verify_later(p: &Shared) -> (usize, usize) {
+    let (n, bad) = recheck_later();
+    for b in &bad {
+        log(p, format!("Файл повреждён: {} — при следующем запуске скачается заново. Перезапусти игру.", b.display()));
+    }
+    (n, bad.len())
+}
+
+/// Обязательная фоновая проверка после запуска игры (поле `Installed::verify`). `run()` — проверить сейчас; если
+/// вызывающий (например, Cadance) её не позвал, проверка сама уходит в фоновый поток, когда `Installed` удаляется
+/// (это после запуска Java: `command()` берёт `&Installed`).
+pub struct VerifyLater {
+    p: Option<Shared>,
+}
+
+impl VerifyLater {
+    pub fn run(mut self) -> (usize, usize) {
+        match self.p.take() {
+            Some(p) => verify_later(&p),
+            None => (0, 0),
+        }
+    }
+}
+
+impl Drop for VerifyLater {
+    fn drop(&mut self) {
+        if let Some(p) = self.p.take() {
+            std::thread::spawn(move || {
+                verify_later(&p);
+            });
+        }
+    }
 }
 
 pub struct Job {
@@ -225,6 +288,8 @@ pub struct Job {
     pub path: PathBuf,
     pub sha1: Option<String>,
     pub size: Option<u64>,
+    /// можно доверять штампу — только данные (ресурсы и их индекс); код (jar, Java) — полная sha1 каждый запуск
+    pub stamp: bool,
 }
 
 impl Job {
@@ -237,7 +302,13 @@ impl Job {
         }
         match &self.sha1 {
             // большие наборы (ресурсы) сверяем по размеру, jar-ы — по sha1
-            Some(h) if self.size.map_or(true, |s| s > 64 * 1024) => sha1_ok(&self.path, &m, h),
+            Some(h) if self.size.map_or(true, |s| s > 64 * 1024) => {
+                if self.stamp {
+                    sha1_ok(&self.path, &m, h)
+                } else {
+                    sha1_file(&self.path).as_deref() == Some(h.as_str())
+                }
+            }
             _ => true,
         }
     }
@@ -263,7 +334,7 @@ impl Job {
                     let tmp = self.path.with_extension("part");
                     std::fs::write(&tmp, &buf).map_err(|e| e.to_string())?;
                     std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
-                    if let Some(h) = &self.sha1 {
+                    if let (Some(h), true) = (&self.sha1, self.stamp) {
                         stamp_ok(&self.path, h); // sha1 только что сверена по скачанным байтам
                     }
                     return Ok(());
@@ -396,6 +467,7 @@ fn install_java(p: &Shared, paths: &Paths, major: u32) -> Res<PathBuf> {
                     path: dest,
                     sha1: raw["sha1"].as_str().map(String::from),
                     size: raw["size"].as_u64(),
+                    stamp: false,
                 });
             }
             _ => {}
@@ -436,6 +508,9 @@ pub struct Installed {
     pub optifine: Option<PathBuf>,
     /// папка с текстурами блоков новой версии (в classpath)
     pub modern: Option<PathBuf>,
+    /// полная проверка файлов, принятых по штампу: `inst.verify.run()` после запуска игры, иначе — сама фоном,
+    /// когда `Installed` удалится
+    pub verify: VerifyLater,
 }
 
 /// Карта «текстура 1.8.9 = текстура 26.3» (loader/tools/make_retexture_map.py): старые ванильные блоки получают новые текстуры.
@@ -464,7 +539,7 @@ fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
         return Ok(dir);
     }
     let jar = paths.root.join("modern").join(format!("{ver}-client.jar"));
-    download_all(p, &format!("Блоки {ver}"), vec![Job { url: url.into(), path: jar.clone(), sha1: Some(sha1.into()), size: None }])?;
+    download_all(p, &format!("Блоки {ver}"), vec![Job { url: url.into(), path: jar.clone(), sha1: Some(sha1.into()), size: None, stamp: false }])?;
     status(p, &format!("Блоки {ver}: текстуры"));
     let f = std::fs::File::open(&jar).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
@@ -517,7 +592,7 @@ fn install_offhand_assets(p: &Shared, paths: &Paths, dir: &Path) -> Res<()> {
         && OFFHAND_ASSETS.iter().all(|(_, target)| dir.join(target).is_file()) { return Ok(()); }
     let jar = paths.root.join("modern").join("1.21.11-client.jar");
     let url = format!("https://piston-data.mojang.com/v1/objects/{OFFHAND_SHA1}/client.jar");
-    download_all(p, "Ресурсы 1.21.11", vec![Job { url, path: jar.clone(), sha1: Some(OFFHAND_SHA1.into()), size: None }])?;
+    download_all(p, "Ресурсы 1.21.11", vec![Job { url, path: jar.clone(), sha1: Some(OFFHAND_SHA1.into()), size: None, stamp: false }])?;
     let mut z = zip::ZipArchive::new(std::fs::File::open(&jar).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     for (source, target) in OFFHAND_ASSETS {
         let mut entry = z.by_name(source).map_err(|e| e.to_string())?;
@@ -535,7 +610,17 @@ fn install_offhand_assets(p: &Shared, paths: &Paths, dir: &Path) -> Res<()> {
 
 pub fn install(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
     stamps_load(&paths.root);
-    let r = install_inner(p, paths, java_major);
+    let mut r = install_inner(p, paths, java_major);
+    if r.is_err() {
+        // упало (например, не разобрать индекс ресурсов) — возможно, из-за файла, принятого по штампу: проверить такие
+        // файлы полностью сейчас (фоновая проверка после запуска игры не наступит) и, если нашлись испорченные,
+        // повторить уже с полной проверкой — они скачаются заново
+        let (_, bad) = recheck_later();
+        if !bad.is_empty() {
+            log(p, format!("Файлы, принятые по штампу, испорчены ({}) — проверяю и скачиваю заново", bad.len()));
+            r = install_inner(p, paths, java_major);
+        }
+    }
     stamps_save();
     r
 }
@@ -569,6 +654,7 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
         path: client_jar.clone(),
         sha1: cl["sha1"].as_str().map(String::from),
         size: cl["size"].as_u64(),
+        stamp: false,
     }];
 
     let mut classpath = Vec::new();
@@ -586,6 +672,7 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
                 path,
                 sha1: a["sha1"].as_str().map(String::from),
                 size: a["size"].as_u64(),
+                stamp: false,
             });
         }
         if let Some(key) = lib["natives"]["windows"].as_str() {
@@ -599,12 +686,13 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
                     path,
                     sha1: a["sha1"].as_str().map(String::from),
                     size: a["size"].as_u64(),
+                    stamp: false,
                 });
             }
         }
     }
     for (rel, sha) in LOADER_LIBS {
-        jobs.push(Job { url: format!("{MAVEN}{rel}"), path: paths.libs().join(rel), sha1: Some(sha.into()), size: None });
+        jobs.push(Job { url: format!("{MAVEN}{rel}"), path: paths.libs().join(rel), sha1: Some(sha.into()), size: None, stamp: false });
     }
     // Log4Shell: конфиг логов от Mojang, в нём подстановки ${...} в сообщениях выключены
     let mut log_config = None;
@@ -616,6 +704,7 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
             path: path.clone(),
             sha1: f["sha1"].as_str().map(String::from),
             size: f["size"].as_u64(),
+            stamp: false,
         });
         log_config = Some((arg.to_string(), path));
     }
@@ -640,6 +729,7 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
         path: idx_path.clone(),
         sha1: ai["sha1"].as_str().map(String::from),
         size: None,
+        stamp: true,
     };
     if !ij.ok() || !idx_path.exists() {
         ij.fetch()?;
@@ -653,6 +743,7 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
             path: paths.assets().join("objects").join(&h[..2]).join(h),
             sha1: Some(h.to_string()),
             size: o["size"].as_u64(),
+            stamp: true,
         });
     }
     download_all(p, "Ресурсы", jobs)?;
@@ -675,7 +766,7 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
     };
     std::fs::create_dir_all(paths.game().join("mods")).ok();
     status(p, "Готово");
-    Ok(Installed { java, java_major, log_config, classpath, client_jar, version, optifine, modern })
+    Ok(Installed { java, java_major, log_config, classpath, client_jar, version, optifine, modern, verify: VerifyLater { p: Some(p.clone()) } })
 }
 
 fn extract_natives(jar: &Path, dest: &Path) -> Res<()> {
@@ -897,5 +988,88 @@ fn windowed(game: &std::path::Path) {
 ";
     if n.trim_end() != t.trim_end() {
         let _ = std::fs::write(&f, n);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stamp_fresh_rules() {
+        let now = 1_000_000;
+        assert!(stamp_fresh(now, now));
+        assert!(stamp_fresh(now - STAMP_MAX_AGE + 1, now));
+        assert!(!stamp_fresh(now - STAMP_MAX_AGE, now));
+        // часы уходили вперёд: проверка «из будущего» не годится
+        assert!(stamp_fresh(now + STAMP_FUTURE_SLACK, now));
+        assert!(!stamp_fresh(now + STAMP_FUTURE_SLACK + 1, now));
+        assert!(!stamp_fresh(now + 30 * 24 * 3600, now));
+    }
+
+    /// Всё про общий STAMPS — в одном тесте (тесты идут в потоках параллельно).
+    #[test]
+    fn stamps_recheck_and_merge() {
+        let root = std::env::temp_dir().join(format!("mc189-stamps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let a = root.join("assets").join("a.json");
+        let b = root.join("assets").join("b.bin");
+        std::fs::write(&a, b"{\"objects\":{}}").unwrap();
+        std::fs::write(&b, vec![7u8; 1000]).unwrap();
+        let ha = sha1_file(&a).unwrap();
+        let hb = sha1_file(&b).unwrap();
+
+        // 1. полная проверка → штамп; второй раз — по штампу (в список later)
+        stamps_load(&root);
+        let ma = std::fs::metadata(&a).unwrap();
+        assert!(sha1_ok(&a, &ma, &ha));
+        assert!(sha1_ok(&b, &std::fs::metadata(&b).unwrap(), &hb));
+        stamps_save();
+        stamps_load(&root);
+        assert!(sha1_ok(&a, &ma, &ha));
+        assert_eq!(STAMPS.lock().unwrap().as_ref().unwrap().later.len(), 1);
+
+        // 2. файл испорчен с тем же размером и временем — по штампу всё ещё «верен»; recheck находит и выкидывает
+        let mut bytes = std::fs::read(&a).unwrap();
+        bytes[0] = b'x';
+        let f = std::fs::OpenOptions::new().write(true).open(&a).unwrap();
+        use std::io::Write;
+        (&f).write_all(&bytes).unwrap();
+        f.set_modified(ma.modified().unwrap()).unwrap();
+        drop(f);
+        let ma2 = std::fs::metadata(&a).unwrap();
+        assert_eq!(mtime_ms(&ma2), mtime_ms(&ma));
+        let (n, bad) = recheck_later();
+        assert_eq!((n, bad.len()), (1, 1));
+        stamps_load(&root);
+        assert!(!STAMPS.lock().unwrap().as_ref().unwrap().map.contains_key("assets/a.json"), "испорченный остался в штампе");
+        assert!(!sha1_ok(&a, &ma2, &ha), "после recheck — полная проверка");
+
+        // 3. два процесса: «мы» загрузили штамп с b; «другой» выкинул b и записал; мы штампуем a и пишем —
+        //    b не воскресает, a — наш
+        std::fs::write(&a, b"{\"objects\":{}}").unwrap();
+        stamps_load(&root);
+        assert!(STAMPS.lock().unwrap().as_ref().unwrap().map.contains_key("assets/b.bin"));
+        std::fs::write(root.join(STAMP_FILE), "").unwrap(); // другой процесс: b испорчен, штамп пуст
+        assert!(sha1_ok(&a, &std::fs::metadata(&a).unwrap(), &ha));
+        stamps_save();
+        let disk = stamps_parse(&std::fs::read_to_string(root.join(STAMP_FILE)).unwrap());
+        assert!(disk.contains_key("assets/a.json"));
+        assert!(!disk.contains_key("assets/b.bin"), "чужое удаление воскресло");
+        // временных файлов не осталось
+        assert!(std::fs::read_dir(&root).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+
+        // 4. Installed::verify без run() — проверка уходит в фон при удалении
+        stamps_load(&root);
+        assert!(sha1_ok(&a, &std::fs::metadata(&a).unwrap(), &ha));
+        let p: Shared = Arc::new(Mutex::new(Progress::default()));
+        drop(VerifyLater { p: Some(p) });
+        let t0 = std::time::Instant::now();
+        while !STAMPS.lock().unwrap().as_ref().unwrap().later.is_empty() && t0.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(STAMPS.lock().unwrap().as_ref().unwrap().later.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
