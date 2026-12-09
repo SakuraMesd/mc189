@@ -33,6 +33,8 @@ mod space_legacy;
 mod planets_migrate;
 mod space_ruins;
 mod ruins;
+mod space_towers;
+mod towers;
 #[cfg(test)]
 mod space_guard;
 #[cfg(test)]
@@ -102,6 +104,8 @@ struct Player {
     items: bool,
     /// действия модулей для соединения этого игрока (урон, запись ячеек) — modules::Pending
     pending: Vec<modules::Pending>,
+    /// заражённая зона башни ИИ: тикер towers.rs пишет, соединение читает без замка players
+    zone: Arc<towers::ZoneCell>,
     tx: UnboundedSender<Out>,
 }
 
@@ -176,6 +180,8 @@ struct Shared {
     furn: Mutex<furnace::Furnaces>,
     /// сундуки (chest.rs): содержимое по координатам
     chests: Mutex<chest::Chests>,
+    /// башни ИИ (towers.rs): места миров планет, зоны, прочность. Под этим замком — никаких других
+    towers: Mutex<towers::Towers>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -466,6 +472,16 @@ async fn main() -> Result<()> {
         planet_world::preview(std::path::Path::new(&dir))?;
         return Ok(());
     }
+    // башни ИИ (docs/TOWERS-DRILL-5G.md §2.3): --tower-check <папка мира> (ничего не пишет), --tower-preview <папка>
+    if let Some(i) = std::env::args().position(|a| a == "--tower-check") {
+        let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "world".into());
+        std::process::exit(towers::check_cli(&dir));
+    }
+    if let Some(i) = std::env::args().position(|a| a == "--tower-preview") {
+        let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "tower-preview".into());
+        space_towers::preview(std::path::Path::new(&dir))?;
+        return Ok(());
+    }
     // превью руин без игры (docs/RUINS-V1.md §2): --ruin-preview <папка>
     if let Some(i) = std::env::args().position(|a| a == "--ruin-preview") {
         let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "ruin-preview".into());
@@ -522,7 +538,14 @@ async fn main() -> Result<()> {
         placed: Mutex::new(skills::Placed::load(world_dirs(&dir))),
         furn: Mutex::new(furnace::Furnaces::load(world_dirs(&dir))),
         chests: Mutex::new(chest::Chests::load(world_dirs(&dir))),
+        towers: Mutex::new(towers::Towers::default()),
     });
+    // башни ИИ: места из towers.json (новые — сверкой с миром), генератор узнаёт их до первого куба мира планеты
+    if let Err(e) = towers::init(&sh, &world_dirs(&dir)) {
+        eprintln!("не запускаюсь: {e}");
+        std::process::exit(1);
+    }
+    towers::spawn_ticker(sh.clone());
     furnace::spawn_ticker(sh.clone());
     ruins::preload();
     chest::spawn_ticker(sh.clone());
@@ -552,6 +575,8 @@ async fn main() -> Result<()> {
                 n += 1;
                 sh.expire_drops();
                 if n % 30 == 0 {
+                    // башни раньше миров (docs/TOWERS-DRILL-5G.md §4)
+                    towers::save(&sh, false);
                     // сундуки раньше профилей: при сбое между ними предмет скорее пропадёт, чем размножится
                     chest::save_shared(&sh.chests, false);
                     sh.save_profiles();
@@ -613,6 +638,7 @@ async fn main() -> Result<()> {
 
 /// Сохранить миры, выключить модули, выйти.
 fn stop(sh: &Shared) -> ! {
+    towers::save(sh, true);
     chest::save_shared(&sh.chests, true);
     sh.save_profiles();
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
@@ -684,6 +710,10 @@ fn console(sh: &Arc<Shared>, line: &str) {
 
 /// Поставить блок в мире и показать всем (кроме except — он уже видит). None — не изменился. Возвращает старый.
 fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, except: Option<i32>) -> Option<BlockState> {
+    // ядро живой башни ИИ — только путём башен (кирка-молот, модули, редактор — мимо)
+    if towers::guarded(sh, wid, x, y, z) {
+        return None;
+    }
     let old = {
         let mut w = sh.worlds[wid].lock().unwrap();
         // стена космоса и дно мира планеты — никому, в том числе модулям (h_set_block) и печам/кнопкам
@@ -719,6 +749,9 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
     if old >> 4 == chest::BLOCK && b >> 4 != chest::BLOCK {
         chest::removed(sh, (wid, x, y, z));
     }
+    if old >> 4 == 1036 {
+        towers::on_block_changed(sh, wid, x, y, z, old, b, except); // узел башни ИИ
+    }
     if b == AIR && old != AIR {
         // частицы и звук разрушения для остальных
         let data = ((old >> 4) as i32) | (((old & 15) as i32) << 12);
@@ -735,6 +768,21 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
 fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>) -> Vec<(i32, i32, i32, BlockState)> {
     let mut old = Vec::new();
     let mut now: HashMap<(i32, i32, i32), BlockState> = HashMap::new();
+    // ядра живых башен ИИ редактор пропускает (проверка — до замка мира; сообщение в консоль)
+    let changes: Vec<(i32, i32, i32, BlockState)> = if planet_world::planet_of(wid).is_some() {
+        changes
+            .into_iter()
+            .filter(|&(x, y, z, _)| {
+                let g = space_towers::core_at(wid, x, y, z).is_some() && towers::guarded(sh, wid, x, y, z);
+                if g {
+                    println!("редактор: ядро башни ИИ в {x} {y} {z} пропущено");
+                }
+                !g
+            })
+            .collect()
+    } else {
+        changes
+    };
     {
         let w = sh.worlds[wid].lock().unwrap();
         let mut rd = edit::Reader::new(&w);
@@ -742,6 +790,7 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
             if !(MIN_Y..=MAX_Y).contains(&y) || w.protected(x, y, z) {
                 continue;
             }
+
             let o = match now.get(&(x, y, z)) {
                 Some(&v) => v,
                 None => rd.get(x, y, z),
@@ -753,6 +802,7 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
             now.insert((x, y, z), b);
         }
     }
+    let nodes_hit: Vec<(i32, i32, i32, BlockState, BlockState)> = old.iter().filter(|o| o.3 >> 4 == 1036).map(|o| (o.0, o.1, o.2, o.3, now.get(&(o.0, o.1, o.2)).copied().unwrap_or(AIR))).collect();
     if now.is_empty() {
         return old;
     }
@@ -814,6 +864,9 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
                 send(&tx, body);
             }
         }
+    }
+    for (x, y, z, o, b) in nodes_hit {
+        towers::on_block_changed(sh, wid, x, y, z, o, b, None);
     }
     old
 }
@@ -950,6 +1003,9 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         planet_client: false,
         planet_wall_at: None,
         maps_sent: [0; planet_world::PLANET_COUNT],
+        zone: Arc::new(towers::ZoneCell::default()),
+        rad_seen: 0,
+        core_hit_at: None,
     };
     let res = conn.play(&mut rd, name.clone(), uuid).await;
     conn.close_table(false);
@@ -1030,6 +1086,12 @@ struct Conn {
     planet_wall_at: Option<std::time::Instant>,
     /// какие карты планет (MAP, сторона n) уже посланы клиенту v3: 0 — никакой
     maps_sent: [usize; planet_world::PLANET_COUNT],
+    /// заражённая зона башни ИИ (общая с Player): тикер пишет зону и счётчик доз
+    zone: Arc<towers::ZoneCell>,
+    /// сколько доз излучения уже применено
+    rad_seen: u32,
+    /// последний удар по ядру башни
+    core_hit_at: Option<std::time::Instant>,
 }
 
 impl Conn {
@@ -1198,6 +1260,7 @@ impl Conn {
             build_inv: prof.as_ref().and_then(|p| p.build_inv.clone()),
             items: false,
             pending: Vec::new(),
+            zone: self.zone.clone(),
             tx: self.tx.clone(),
         };
         // здоровье — не больше максимума по выносливости
@@ -2233,6 +2296,7 @@ impl Conn {
             "group" | "perm" => Some("group"),
             "item" | "items" => items::item_perm(&args[1..]),
             "ruin" | "ruins" => ruins::ruin_perm(&args[1..]),
+            "tower" | "towers" => towers::tower_perm(&args[1..]),
             "planet" => Some("planet.admin"),
             _ => None,
         };
@@ -2252,6 +2316,7 @@ impl Conn {
             "builder" => self.builder_open(),
             "item" | "items" => self.item_command(&args[1..]),
             "ruin" | "ruins" => self.ruin_command(&args[1..]),
+            "tower" | "towers" => self.tower_command(&args[1..]),
             "point" => self.point_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
@@ -2274,7 +2339,7 @@ impl Conn {
             }
             "help" => {
                 let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]", "/item list|info"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -2403,6 +2468,7 @@ impl Conn {
             self.send(Buf::packet(0x3F).string("MC189|HoBuild").u8(0).take());
             modules::plugin_message(self.eid, "MC189|HoReset", &[]);
         }
+        self.zone_tick(); // дозы излучения башни ИИ (towers.rs) — и мёртвому: счётчик не копится
         // мёртвый (экран смерти): только чат, настройки, свои сообщения и «Возродиться»
         if self.dead && !matches!(id, 0x00 | 0x01 | 0x0F | 0x15 | 0x16 | 0x17) {
             return Ok(());
@@ -2493,6 +2559,7 @@ impl Conn {
                 // выживание: ломать можно только начатый (статус 0) блок в пределах досягаемости; мгновенно
                 // ломающиеся (трава, цветы, факелы) клиент присылает одним статусом 0
                 let mut status = status;
+                let mut dig_since: Option<std::time::Instant> = None;
                 if !creative {
                     if status == 1 {
                         self.dig = None;
@@ -2511,8 +2578,13 @@ impl Conn {
                             self.resync_block(x, y, z);
                             return Ok(());
                         }
+                        dig_since = self.dig.map(|d| d.1);
                         self.dig = None;
                     }
+                }
+                // башня ИИ (towers.rs): ядро — удары, узел — инструмент по классу, тайник — замок 5 мин
+                if ((status == 0 && creative) || (status == 2 && !creative)) && self.tower_dig(x, y, z, creative, dig_since) {
+                    return Ok(());
                 }
                 if (status == 0 && creative) || (status == 2 && !creative) {
                     if self.gamemode == 2 || self.gamemode == 3 || (!creative && y == MIN_Y) {

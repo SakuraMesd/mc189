@@ -316,6 +316,11 @@ impl World {
         self.cubes.contains_key(&self.ck(cx, cy, cz))
     }
 
+    /// Ключи всех изменённых кубов (сверка мест башен при старте — один проход, без запроса на каждый куб).
+    pub fn modified_keys(&self) -> Vec<(i32, i32, i32)> {
+        self.cubes.keys().copied().collect()
+    }
+
     /// Ключ куба: у замкнутого мира планеты номера по X и Z берутся по модулю W/16.
     fn ck(&self, cx: i32, cy: i32, cz: i32) -> (i32, i32, i32) {
         match self.wrap {

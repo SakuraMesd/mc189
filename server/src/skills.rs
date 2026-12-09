@@ -270,6 +270,11 @@ impl Placed {
         self.worlds.get(wid).is_some_and(|w| w.1.contains(&(x, y, z)))
     }
 
+    /// Все поставленные блоки мира (сверка мест башен при старте).
+    pub fn positions(&self, wid: usize) -> Vec<(i32, i32, i32)> {
+        self.worlds.get(wid).map_or(Vec::new(), |w| w.1.iter().copied().collect())
+    }
+
     pub fn mark(&mut self, wid: usize, x: i32, y: i32, z: i32) {
         let (x, z) = (crate::wrap::canon_i(wid, x), crate::wrap::canon_i(wid, z));
         if let Some(w) = self.worlds.get_mut(wid) {

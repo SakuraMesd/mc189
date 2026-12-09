@@ -518,9 +518,50 @@ impl Conn {
         self.inv_changed();
     }
 
+    /// Дозы излучения башни ИИ (тикер towers.rs копит их в атомике): применить все накопленные — урон не зависит
+    /// от частоты пакетов. В среднем кольце излучение не опускает ниже 2 ед.; опыта выносливости нет.
+    pub fn zone_tick(&mut self) {
+        use std::sync::atomic::Ordering;
+        self.zone.in_ship.store(self.ship.is_some(), Ordering::Relaxed);
+        let now = self.zone.rad.load(Ordering::Relaxed);
+        let n = now.wrapping_sub(self.rad_seen);
+        self.rad_seen = now;
+        if n == 0 || n > 1000 || self.dead || !self.survival() {
+            return;
+        }
+        let k = crate::towers::unpack_k(self.zone.zone.load(Ordering::Relaxed));
+        let floor = if k > 0.0 && crate::towers::ring(k) < 3 { 2.0 } else { 0.0 };
+        self.damage_env(n as f32, "погиб от излучения ИИ", floor);
+    }
+
+    /// Урон средой (излучение): без опыта выносливости; floor — ниже не опускать (0 — может убить).
+    pub fn damage_env(&mut self, amount: f32, why: &str, floor: f32) {
+        if !self.survival() || self.dead || amount <= 0.0 {
+            return;
+        }
+        let target = (self.health - amount).max(floor.min(self.health)).max(0.0);
+        if target >= self.health {
+            return;
+        }
+        self.health = target;
+        self.regen_at = Instant::now();
+        self.send_health();
+        self.sh.broadcast_world(self.wid, Buf::packet(0x1A).i32(self.eid).i8(2).take(), None);
+        if self.health <= 0.0 {
+            self.die(why);
+        } else {
+            self.mirror_inv(false);
+        }
+    }
+
     /// Каждый пакет: восстановление здоровья (голода нет — просто со временем).
     pub fn regen(&mut self) {
         if self.dead {
+            return;
+        }
+        // заражённая зона (среднее и внутреннее кольцо): не восстанавливается
+        if crate::towers::unpack_k(self.zone.zone.load(std::sync::atomic::Ordering::Relaxed)) >= 0.3 {
+            self.regen_at = Instant::now();
             return;
         }
         let max = self.max_health();

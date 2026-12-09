@@ -582,6 +582,11 @@ impl crate::Conn {
         if !in_reach(self.wid, self.cur_pos(), x, y, z) {
             return;
         }
+        // тайник башни ИИ первые 5 минут — только участникам зачистки
+        if let Some(left) = crate::towers::chest_lock(&self.sh, self.wid, x, y, z, &self.name) {
+            self.msg(&format!("§cТайник открыт участникам зачистки ещё {left} с"));
+            return;
+        }
         let key = norm((self.wid, x, y, z));
         let pre = prefetch(&self.sh.chests, key);
         let (over, fresh) = self.sh.chests.lock().unwrap().open_with(key, self.eid, &expand_loot, &|_| pre.clone());

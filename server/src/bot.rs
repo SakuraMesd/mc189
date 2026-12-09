@@ -2519,6 +2519,8 @@ async fn main() -> Result<()> {
     //     остальное на месте; сломать, поставить новый на том же месте → пусто (лута второй раз нет). Уборка: блок и инвентарь.
     if std::env::var("MC189_BOT_RUINS").is_ok() {
         ruin_step(&addr).await?;
+        // 38. башня ИИ (docs/TOWERS-DRILL-5G.md §11): зона, узлы, ядро, тайник, повторное заражение
+        tower_step(&addr).await?;
     }
 
     // 35а. миры планет (docs/PLANETS-V3.md C, этап 1; BotT — оператор): /planet list; /planet tp Гея → MC189|World 100,
@@ -4498,4 +4500,344 @@ async fn ruin_step(addr: &str) -> Result<()> {
     tokio::time::sleep(Duration::from_millis(500)).await;
     println!("34) уборка сделана");
     res
+}
+
+/// Шаг 38: башня ИИ (docs/TOWERS-DRILL-5G.md §11; только MC189_BOT_RUINS=1; BotT — оператор). Верда, учебная вышка:
+/// ZONES и метка вида 5 → /tower tp → у ядра в выживании: урон излучения, INSIDE k ≥ 0.7, надпись «Излучение» →
+/// ядро рукой «нужна кирка» → железной киркой «под щитом» → узлы сломаны (жила гаснет 1039 → 1038) → удар: трещина 0x25 →
+/// /tower hp 15 → два удара: STATE 5, затем сундук-тайник, ZONES без живой башни, метки без неё, опыт шахтёрства →
+/// тайник открывается с лутом. Уборка: тайник сломан, /tower reset (ядро и узлы на месте, ZONES alive 1), инвентарь, /earth.
+async fn tower_step(addr: &str) -> Result<()> {
+    #[derive(Default)]
+    struct Seen {
+        tp: Option<(f64, f64, f64)>,
+        chats: Vec<(String, i8)>,
+        blocks: Vec<((i32, i32, i32), i32)>,
+        cracks: Vec<((i32, i32, i32), i8)>,
+        /// последние ZONES: (id, core_y, alive)
+        zones: Option<Vec<(String, f64, f64, i32, u8)>>,
+        /// последняя метка: виды
+        marks: Option<Vec<(String, u8)>>,
+        states: Vec<(String, f32, u8)>,
+        inside: Option<(String, f32)>,
+        health: Option<f32>,
+        window: Option<(u8, Vec<Option<(i16, u8)>>)>,
+    }
+    async fn pump(b: &mut Bot, s: &mut Seen, ms: u64, done: impl Fn(&Seen) -> bool) -> Result<bool> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            if done(s) {
+                return Ok(true);
+            }
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed()).min(Duration::from_millis(300));
+            let Ok(p) = tokio::time::timeout(left, b.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    s.tp = Some((x, y, z));
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x02 => {
+                    let t = r.string(32767)?;
+                    let pos = r.i8().unwrap_or(0);
+                    s.chats.push((t, pos));
+                }
+                0x06 => s.health = Some(r.f32()?),
+                0x23 => {
+                    let at = r.position()?;
+                    s.blocks.push((at, r.varint()?));
+                }
+                0x25 => {
+                    let _e = r.varint()?;
+                    let at = r.position()?;
+                    s.cracks.push((at, r.i8()?));
+                }
+                0x30 => {
+                    let w = r.u8()?;
+                    let n = r.i16()?;
+                    let v = (0..n).map(|_| Ok(r.slot()?.map(|i| (i.0, i.1)))).collect::<Result<Vec<_>>>()?;
+                    s.window = Some((w, v));
+                }
+                0x3F => {
+                    let ch = r.string(64)?;
+                    if ch == "MC189|Zone" {
+                        match r.u8()? {
+                            0 => {
+                                let n = r.u16()?;
+                                let mut v = Vec::new();
+                                for _ in 0..n {
+                                    let id = r.string(64)?;
+                                    let _class = r.u8()?;
+                                    let (x, z) = (r.f64()?, r.f64()?);
+                                    let (_g, cy) = (r.i32()?, r.i32()?);
+                                    let _rad = r.f32()?;
+                                    v.push((id, x, z, cy, r.u8()?));
+                                }
+                                if !r.rest().is_empty() {
+                                    bail!("ZONES: лишние байты");
+                                }
+                                s.zones = Some(v);
+                            }
+                            1 => {
+                                let id = r.string(64)?;
+                                let hp = r.f32()?;
+                                let (_max, left, _all) = (r.f32()?, r.u8()?, r.u8()?);
+                                s.states.push((id, hp, left));
+                            }
+                            2 => {
+                                let id = r.string(64)?;
+                                s.inside = Some((id, r.f32()?));
+                            }
+                            op => bail!("MC189|Zone: неизвестная операция {op}"),
+                        }
+                    } else if ch == "MC189|Ship" && r.u8()? == 11 {
+                        let n = r.u16()?;
+                        let mut v = Vec::new();
+                        for _ in 0..n {
+                            let id = r.string(64)?;
+                            let _name = r.string(256)?;
+                            let _pos = (r.f64()?, r.f64()?, r.f64()?);
+                            let (_rad, _rgb, kind) = (r.f32()?, r.i32()?, r.u8()?);
+                            let _info = r.string(4096)?;
+                            v.push((id, kind));
+                        }
+                        s.marks = Some(v);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(done(s))
+    }
+    fn chat_has(s: &Seen, needle: &str) -> bool {
+        s.chats.iter().any(|c| c.0.contains(needle))
+    }
+    fn nums(t: &str, after: &str) -> Option<Vec<i32>> {
+        let rest = t.split(after).nth(1)?;
+        let v: Vec<i32> = rest.split(|c: char| !(c.is_ascii_digit() || c == '-')).filter(|t| !t.is_empty()).take(3).filter_map(|t| t.parse().ok()).collect();
+        (v.len() == 3).then_some(v)
+    }
+    async fn cmd(b: &mut Bot, text: &str) -> Result<()> {
+        b.send(Buf::packet(0x01).string(text).take()).await
+    }
+    async fn clear_inv(b: &mut Bot, s: &mut Seen) -> Result<()> {
+        cmd(b, "/gm 1").await?;
+        pump(b, s, 300, |_| false).await?;
+        for i in 9..45i16 {
+            b.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+        }
+        pump(b, s, 300, |_| false).await?;
+        Ok(())
+    }
+    let dig = |c: (i32, i32, i32), st: i8| Buf::packet(0x07).i8(st).position(c.0, c.1, c.2).i8(1).take();
+    let pos = |x: f64, y: f64, z: f64| Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take();
+
+    let mut b = login_retry(addr, "BotT").await?;
+    let mut s = Seen::default();
+    pump(&mut b, &mut s, 10000, |s| s.tp.is_some()).await?;
+    let mut core_c: Option<(i32, i32, i32)> = None;
+    let res: Result<()> = async {
+        clear_inv(&mut b, &mut s).await?;
+        s.zones = None;
+        s.marks = None;
+        cmd(&mut b, "/planet tp Верда").await?;
+        if !pump(&mut b, &mut s, 15000, |s| s.zones.is_some() && s.marks.is_some()).await? {
+            bail!("38) Верда: нет ZONES или меток");
+        }
+        let zones = s.zones.clone().unwrap();
+        if !zones.iter().any(|z| z.4 == 1) {
+            bail!("38) ZONES Верды без живой башни: {zones:?}");
+        }
+        if !s.marks.as_ref().unwrap().iter().any(|m| m.1 == 5) {
+            bail!("38) метки Верды без башни (вид 5): {:?}", s.marks);
+        }
+        println!("38) Верда: ZONES {} (живых {}), метка башни вида 5", zones.len(), zones.iter().filter(|z| z.4 == 1).count());
+        s.tp = None;
+        s.chats.clear();
+        cmd(&mut b, "/tower tp").await?;
+        if !pump(&mut b, &mut s, 10000, |s| s.tp.is_some() && chat_has(s, "ты на y")).await? {
+            bail!("38) /tower tp: нет ответа (нужны права towers.admin)");
+        }
+        let line = s.chats.iter().find(|c| c.0.contains("ты на y")).unwrap().0.clone();
+        let abs_y: i32 = line.split("ты на y ").nth(1).and_then(|t| t.split(|c: char| !(c.is_ascii_digit() || c == '-')).next()).and_then(|v| v.parse().ok()).context("y в ответе /tower tp")?;
+        let wy = abs_y - s.tp.unwrap().1.floor() as i32;
+        pump(&mut b, &mut s, 1500, |_| false).await?;
+        s.chats.clear();
+        cmd(&mut b, "/tower near").await?;
+        if !pump(&mut b, &mut s, 5000, |s| chat_has(s, "Башня ИИ:")).await? {
+            bail!("38) /tower near: нет ответа");
+        }
+        let near = s.chats.iter().find(|c| c.0.contains("Башня ИИ:")).unwrap().0.clone();
+        let core = nums(&near, "ядро x").context("ядро в /tower near")?;
+        let core = (core[0], core[1], core[2]);
+        let mut nodes = Vec::new();
+        for part in near.split("узел ").skip(1) {
+            let v: Vec<i32> = part.split(|c: char| !(c.is_ascii_digit() || c == '-')).filter(|t| !t.is_empty()).take(3).filter_map(|t| t.parse().ok()).collect();
+            if v.len() == 3 {
+                nodes.push((v[0], v[1], v[2]));
+            }
+        }
+        if nodes.len() != 2 {
+            bail!("38) у учебной вышки ждали 2 узла: {near}");
+        }
+        core_c = Some((core.0, core.1 - wy, core.2));
+        let cc = core_c.unwrap();
+        let g = core.1 - 2; // плита основания
+        println!("38) /tower tp + near: ядро {core:?}, узлы {nodes:?}");
+        // в выживание, в проём камеры (внутреннее кольцо)
+        let at_core = pos(core.0 as f64 + 3.5, (g + 1 - wy) as f64, core.2 as f64 + 0.5);
+        cmd(&mut b, "/gm 0").await?;
+        b.send(at_core.clone()).await?;
+        let h0 = 20.0f32;
+        s.inside = None;
+        s.health = None;
+        s.chats.clear();
+        let t0 = tokio::time::Instant::now();
+        let mut ok = false;
+        while t0.elapsed() < Duration::from_secs(25) {
+            b.send(at_core.clone()).await?;
+            pump(&mut b, &mut s, 500, |_| false).await?;
+            if s.health.is_some_and(|h| h < h0) && s.inside.as_ref().is_some_and(|i| i.1 >= 0.7) && s.chats.iter().any(|c| c.1 == 2 && c.0.contains("Излучение")) {
+                ok = true;
+                break;
+            }
+        }
+        if !ok {
+            bail!("38) у ядра за 25 с: здоровье {:?}, INSIDE {:?}, надпись излучения {}", s.health, s.inside, s.chats.iter().any(|c| c.0.contains("Излучение")));
+        }
+        println!("38) излучение: здоровье {:?}, INSIDE k {:.2}, надпись «Излучение»", s.health, s.inside.as_ref().unwrap().1);
+        // ядро рукой: блок на месте, «нужна кирка»
+        s.blocks.clear();
+        s.chats.clear();
+        b.send(dig(cc, 0)).await?;
+        b.send(dig(cc, 2)).await?;
+        if !pump(&mut b, &mut s, 3000, |s| chat_has(s, "нужна кирка") && s.blocks.iter().any(|e| e.0 == cc && e.1 >> 4 == 1037)).await? {
+            bail!("38) ядро рукой: ждали «нужна кирка» и 0x23 ядра; чат {:?}", s.chats);
+        }
+        println!("38) ядро рукой: «нужна кирка», ядро на месте");
+        // железная кирка в руку (творческая ячейка) и снова выживание
+        cmd(&mut b, "/gm 1").await?;
+        pump(&mut b, &mut s, 300, |_| false).await?;
+        let mut pick = Buf::default();
+        pick.i16(257).u8(1).i16(0).u8(0);
+        b.send(Buf::packet(0x10).i16(36).bytes(&pick.0).take()).await?;
+        pump(&mut b, &mut s, 300, |_| false).await?;
+        cmd(&mut b, "/gm 0").await?;
+        pump(&mut b, &mut s, 400, |_| false).await?;
+        s.chats.clear();
+        b.send(at_core.clone()).await?;
+        b.send(dig(cc, 0)).await?;
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        b.send(dig(cc, 2)).await?;
+        if !pump(&mut b, &mut s, 3000, |s| chat_has(s, "под щитом: узлов осталось 2")).await? {
+            bail!("38) ядро киркой при целых узлах: ждали «под щитом: узлов осталось 2»; чат {:?}", s.chats);
+        }
+        println!("38) ядро под щитом: узлов 2");
+        // узлы
+        s.blocks.clear();
+        for n in &nodes {
+            let nc = (n.0, n.1 - wy, n.2);
+            let stand = pos(n.0 as f64 + 0.5, (n.1 - 2 - wy) as f64, n.2 as f64 + 1.5);
+            b.send(stand.clone()).await?;
+            pump(&mut b, &mut s, 300, |_| false).await?;
+            b.send(dig(nc, 0)).await?;
+            pump(&mut b, &mut s, 300, |_| false).await?;
+            b.send(dig(nc, 2)).await?;
+            if !pump(&mut b, &mut s, 3000, |s| s.blocks.iter().any(|e| e.0 == nc && e.1 == 0)).await? {
+                bail!("38) узел {n:?} не сломан; чат {:?}", s.chats);
+            }
+        }
+        if !pump(&mut b, &mut s, 2000, |s| s.blocks.iter().any(|e| e.1 >> 4 == 1038)).await? {
+            bail!("38) жила узла не погасла (нет 0x23 с 1038)");
+        }
+        println!("38) узлы сломаны, жилы погасли (1039 → 1038)");
+        // удар по ядру: трещина
+        b.send(at_core.clone()).await?;
+        s.cracks.clear();
+        s.states.clear();
+        b.send(dig(cc, 0)).await?;
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        b.send(dig(cc, 2)).await?;
+        if !pump(&mut b, &mut s, 3000, |s| s.cracks.iter().any(|c| c.0 == cc && c.1 >= 0)).await? {
+            bail!("38) удар по ядру: нет трещины 0x25; чат {:?}", s.chats);
+        }
+        println!("38) удар по ядру: трещина {:?}", s.cracks.last());
+        // прочность 15 → два удара: 5, потом тайник
+        cmd(&mut b, "/tower hp 15").await?;
+        pump(&mut b, &mut s, 500, |_| false).await?;
+        s.states.clear();
+        b.send(dig(cc, 0)).await?;
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        b.send(dig(cc, 2)).await?;
+        // урон удара — 10 × (1 + (шахтёрство − 1)/100): после опыта за узлы чуть больше 10
+        if !pump(&mut b, &mut s, 3000, |s| s.states.iter().any(|e| e.1 > 0.0 && e.1 <= 5.0)).await? {
+            bail!("38) после /tower hp 15 и удара ждали STATE ≈5: {:?}", s.states);
+        }
+        s.blocks.clear();
+        s.zones = None;
+        s.marks = None;
+        s.chats.clear();
+        b.send(dig(cc, 0)).await?;
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        b.send(dig(cc, 2)).await?;
+        let cleared = |s: &Seen| {
+            s.blocks.iter().any(|e| e.0 == cc && e.1 >> 4 == 54)
+                && s.zones.as_ref().is_some_and(|z| z.iter().all(|e| e.4 == 0))
+                && s.marks.as_ref().is_some_and(|m| m.iter().all(|e| e.1 != 5))
+                && s.chats.iter().any(|c| c.1 == 2 && c.0.contains("Шахтёрство"))
+        };
+        if !pump(&mut b, &mut s, 6000, cleared).await? {
+            bail!(
+                "38) зачистка: сундук {}, ZONES {:?}, метки {:?}, опыт {}",
+                s.blocks.iter().any(|e| e.0 == cc && e.1 >> 4 == 54),
+                s.zones,
+                s.marks,
+                s.chats.iter().any(|c| c.0.contains("Шахтёрство"))
+            );
+        }
+        println!("38) ядро снесено: тайник на месте ядра, ZONES без живой башни, метка убрана, опыт шахтёрства");
+        // тайник: участник открывает сразу
+        s.window = None;
+        b.send(Buf::packet(0x08).position(cc.0, cc.1, cc.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        if !pump(&mut b, &mut s, 4000, |s| s.window.as_ref().is_some_and(|w| w.0 == 5)).await? {
+            bail!("38) тайник не открылся; чат {:?}", s.chats);
+        }
+        let n = s.window.as_ref().unwrap().1[..27].iter().flatten().count();
+        if n == 0 {
+            bail!("38) тайник пуст");
+        }
+        b.send(Buf::packet(0x0D).u8(5).take()).await?;
+        println!("38) тайник открыт участником: стопок лута {n}");
+        // дать «смерти» башни догореть (≈3 с)
+        pump(&mut b, &mut s, 3500, |_| false).await?;
+        Ok(())
+    }
+    .await;
+    // уборка: тайник сломать, башню заразить снова, инвентарь, на Землю
+    let mut clean = Ok(());
+    if let Some(cc) = core_c {
+        cmd(&mut b, "/gm 1").await?;
+        pump(&mut b, &mut s, 300, |_| false).await?;
+        b.send(dig(cc, 0)).await?;
+        pump(&mut b, &mut s, 800, |_| false).await?;
+        s.zones = None;
+        s.chats.clear();
+        cmd(&mut b, "/tower reset").await?;
+        let back = pump(&mut b, &mut s, 5000, |s| s.zones.as_ref().is_some_and(|z| z.iter().any(|e| e.4 == 1)) && s.blocks.iter().any(|e| e.0 == cc && e.1 >> 4 == 1037)).await?;
+        if !back && res.is_ok() {
+            clean = Err(anyhow::anyhow!("38) /tower reset: башня не ожила; чат {:?}", s.chats));
+        } else if back {
+            println!("38) /tower reset: ядро и узлы на месте, ZONES alive 1");
+        }
+    }
+    clear_inv(&mut b, &mut s).await?;
+    pump(&mut b, &mut s, 800, |_| false).await?;
+    clear_inv(&mut b, &mut s).await?;
+    cmd(&mut b, "/earth").await?;
+    pump(&mut b, &mut s, 500, |_| false).await?;
+    println!("38) уборка сделана");
+    res?;
+    clean
 }

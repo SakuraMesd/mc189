@@ -235,6 +235,18 @@ pub fn save_skills(name: &str, skills: &BTreeMap<String, u64>, visited: Option<&
     write_profile(name, &v)
 }
 
+/// Ники всех сохранённых профилей (перенос игроков из места новой башни ИИ).
+pub fn profile_names() -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(players_dir()) else { return Vec::new() };
+    rd.flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| {
+            let v: Value = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
+            Some(v["name"].as_str()?.to_string())
+        })
+        .collect()
+}
+
 /// Навыки всех сохранённых профилей: (ник, опыт по навыкам) — для /skills top.
 pub fn all_skills() -> Vec<(String, BTreeMap<String, u64>)> {
     let Ok(rd) = std::fs::read_dir(players_dir()) else { return Vec::new() };

@@ -112,7 +112,7 @@ impl Conn {
     }
 
     /// Свой инструмент в руке потратил прочность (бережливость может спасти). false — инструмента нет или сломан.
-    fn wear_tool(&mut self) -> bool {
+    pub(crate) fn wear_tool(&mut self) -> bool {
         let slot = HOTBAR + self.held;
         let Some(it) = self.inv.s[slot] else { return false };
         let Some((_, st)) = items::held_tool(Some(it)) else { return false };

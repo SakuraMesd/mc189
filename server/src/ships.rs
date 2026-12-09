@@ -411,6 +411,22 @@ impl Ships {
         }
     }
 
+    /// Припаркованные в мире wid корабли (без пилота), чья позиция попадает под hit, — в точку to (новая башня ИИ
+    /// при старте, docs/TOWERS-DRILL-5G.md §2.3). Возвращает их число; файл мира записывается.
+    pub fn relocate(&mut self, wid: usize, hit: &dyn Fn(f64, f64, f64) -> bool, to: [f64; 3]) -> usize {
+        let mut n = 0;
+        for s in self.list.iter_mut().filter(|s| s.wid == wid && s.state == State::World && s.pilot.is_none()) {
+            if hit(s.pos[0], s.pos[1], s.pos[2]) {
+                s.pos = to;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            self.save_world(wid);
+        }
+        n
+    }
+
     fn get(&self, id: i32) -> Option<&Ship> {
         self.list.iter().find(|s| s.id == id)
     }
@@ -450,6 +466,8 @@ fn marks_for(st: &Ships, name: &str, wid: usize) -> Vec<Mark> {
         .filter(|p| p.world == wid)
         .map(|p| Mark { id: p.id.clone(), name: p.title.clone(), pos: p.pos, r: p.radius, rgb: p.rgb, kind: p.kind, info: p.info.clone() })
         .collect();
+    // мир планеты: живые башни ИИ (вид 5; старый клиент покажет «Точка»)
+    v.extend(crate::towers::alive_marks(wid));
     if wid != SPACE {
         return v;
     }
@@ -1071,13 +1089,17 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
                 let mut st = sh.ships.lock().unwrap();
                 let stale: Vec<i32> = st.list.iter().filter(|s| s.pilot.is_some() && s.last_pose.elapsed() > POSE_TIMEOUT).filter_map(|s| s.pilot).collect();
                 let mut regen = false;
+                // заражённая зона башни ИИ: щит не восстанавливается (порядок замков ships → towers)
+                let tw = sh.towers.lock().unwrap();
                 for s in st.list.iter_mut().filter(|s| s.state != State::Destroyed) {
                     let sts = s.stats();
-                    if s.shield < sts.shield_max && s.last_damage.map_or(true, |t| t.elapsed() >= REGEN_DELAY) {
+                    let zone = crate::planet_world::planet_of(s.wid).is_some() && crate::towers::k_locked(&tw, s.wid, s.pos[0], s.pos[1], s.pos[2]).is_some();
+                    if s.shield < sts.shield_max && !zone && s.last_damage.map_or(true, |t| t.elapsed() >= REGEN_DELAY) {
                         s.shield = (s.shield + sts.shield_regen).min(sts.shield_max);
                         regen = true;
                     }
                 }
+                drop(tw);
                 st.dirty |= regen;
                 let status: Vec<(i32, Vec<u8>)> = st.list.iter().filter_map(|s| s.pilot.map(|p| (p, status_msg(s)))).collect();
                 let flying = !status.is_empty();
@@ -1165,6 +1187,11 @@ impl Conn {
         let (mx, _, mz) = self.cur_pos();
         let msg = marks_msg(&marks_near(marks_for(&self.sh.ships.lock().unwrap(), &self.name, self.wid), self.wid, mx, mz));
         self.send(msg);
+        // заражённые зоны башен ИИ (MC189|Zone ZONES): вход и смена мира
+        if crate::planet_world::planet_of(self.wid).is_some() {
+            let z = crate::towers::zones_msg(&self.sh, self.wid);
+            self.send(z);
+        }
     }
 
     /// После каждого пакета: если пилота вывели (таймаут, удаление корабля, провалы проверок) — телепорт к кораблю;
