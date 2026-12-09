@@ -109,6 +109,16 @@ final class VerifyUi {
         boolean keepSpace = Space.active;
         List<byte[]> sent = new ArrayList<byte[]>();
         try {
+            byte[] selection = {1, 0,0,0,1, (byte)0xff,(byte)0xfe,(byte)0xa0,0x60, 0,0,0,3, 0};
+            BuilderSelection.clear();
+            BuilderSelection.onPayload(selection);
+            boolean okSelection = Arrays.equals(BuilderSelection.first, new int[] {1, -90016, 3}) && BuilderSelection.second == null;
+            BuilderSelection.onPayload(new byte[] {1, 0}); // неполный пакет не должен повредить прежнее выделение
+            okSelection &= Arrays.equals(BuilderSelection.first, new int[] {1, -90016, 3});
+            BuilderSelection.onPayload(new byte[] {0, 0});
+            okSelection &= BuilderSelection.first == null && BuilderSelection.second == null;
+            System.out.println("VERIFY: рамка редактора: координаты, неполный пакет, очистка" + (okSelection ? " — верно" : " — НЕВЕРНО"));
+            if (!okSelection) fail++;
             // 1. JSON → модель
             UiModel m = UiModel.parse(hangarJson("ship11", true));
             boolean okJson = m.id.equals("hangar") && m.title.equals("Ангар") && m.tabs.size() == 2 && m.tabs.get(0).active

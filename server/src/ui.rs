@@ -192,6 +192,8 @@ impl Conn {
                 // "navigator" — окно клиента, сервер его не описывает
                 if id == "hangar" {
                     self.ui_open(&id);
+                } else if id == "builder" {
+                    self.builder_open();
                 } else if id == "skills" {
                     // клавиша K — свои навыки (вкладка «Все»)
                     crate::skills::view_set(self.eid, None);
@@ -200,6 +202,7 @@ impl Conn {
             }
             2 => {
                 let (window, key) = (r.string(32)?, r.string(64)?);
+                if window == "builder" { self.builder_select(&key); return Ok(()); }
                 // клик в окне, которое сервер уже забыл (запоздалый SHOW открыл его снова), — как открытое
                 if self.ui_is_open(&window) || window == "hangar" || window == "skills" {
                     self.ui_show(&window, &key);
@@ -207,12 +210,14 @@ impl Conn {
             }
             3 => {
                 let (window, button, key) = (r.string(32)?, r.string(64)?, r.string(64)?);
+                if window == "builder" { self.builder_button(&button, &key); return Ok(()); }
                 if self.ui_is_open(&window) || window == "hangar" || window == "skills" {
                     self.ui_button(&window, &button, &key);
                 }
             }
             4 => {
                 let window = r.string(32)?;
+                if window == "builder" { self.edit.panel_open = false; self.edit.confirm_action = None; }
                 let mut o = open().lock().unwrap();
                 if o.get(&self.eid).is_some_and(|o| o.window == window) {
                     o.remove(&self.eid);

@@ -9,6 +9,7 @@ mod accounts;
 mod bbmesh;
 mod blocks;
 mod build;
+mod builder;
 mod craft;
 mod drops;
 mod furnace;
@@ -1537,6 +1538,7 @@ impl Conn {
         self.sent_lo = 0;
         self.sent_hi = -1;
         self.wid = nw;
+        self.edit_world_changed();
         self.rocks_at = None;
         // мир и (для мира построек) инвентарь/режим — одним замком: автосохранение не увидит смесь
         let sh = self.sh.clone();
@@ -1597,7 +1599,7 @@ impl Conn {
     /// Установка блока / правый клик (0x08). item — что в руке (в выживании — по серверу).
     fn on_place(&mut self, r: &mut Reader, x: i32, y: i32, z: i32, face: u8, item: Option<inventory::Item>) -> Result<()> {
         if item.is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
-            self.wand_click(false, x, y, z);
+            if face <= 5 && !self.edit_brush_click(x, y, z) { self.wand_click(false, x, y, z); }
             self.resync_block(x, y, z);
             return Ok(());
         }
@@ -1864,6 +1866,7 @@ impl Conn {
             "nav" => self.nav_command(&args[1..]),
             "hangar" => self.ui_open("hangar"),
             "skills" => self.skills_command(&args[1..]),
+            "builder" => self.builder_open(),
             "item" | "items" => self.item_command(&args[1..]),
             "point" => self.point_command(&args[1..]),
             "op" | "deop" => match args.get(1) {

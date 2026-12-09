@@ -240,6 +240,11 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    if std::env::args().nth(2).as_deref() == Some("--builder") {
+        builder_step(&addr).await?;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
 
     // 1. список серверов
     let mut s = Bot::connect(&addr, 1).await?;
@@ -2467,7 +2472,115 @@ async fn main() -> Result<()> {
         infowindows_step(&addr).await?;
     }
 
+    if std::env::var("MC189_BOT_BUILDER").is_ok() {
+        builder_step(&addr).await?;
+    }
+
     println!("ВСЁ ОК");
+    Ok(())
+}
+
+async fn builder_step(addr: &str) -> Result<()> {
+    fn uic(op: u8, parts: &[&str]) -> Vec<u8> {
+        let mut b = Buf::packet(0x17);
+        b.string("MC189|UiC").u8(op);
+        for part in parts { b.string(part); }
+        b.take()
+    }
+    async fn show(bot: &mut Bot, stats: &mut Stats) -> Result<serde_json::Value> {
+        let data = wait_payload(bot, stats, "MC189|Ui").await?;
+        let mut r = Reader::new(&data);
+        if r.u8()? != 1 { bail!("builder: ожидался SHOW"); }
+        Ok(serde_json::from_str(&r.string(30000)?)?)
+    }
+    async fn count_stone(bot: &mut Bot, stats: &mut Stats, expected: &str) -> Result<()> {
+        bot.send(Buf::packet(0x01).string("//count stone").take()).await?;
+        loop {
+            let msg = bot.wait_for(0x02, stats).await?;
+            let text = String::from_utf8_lossy(&msg);
+            if text.contains("stone:") {
+                if !text.contains(expected) { bail!("builder: неверное число блоков: {text}"); }
+                wait_payload(bot, stats, "MC189|EditSel").await?;
+                return Ok(());
+            }
+        }
+    }
+    let mut bot = Bot::login(addr, "BotS").await?;
+    let mut stats = Stats::default();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bot.send(Buf::packet(0x01).string("/builder").take()).await?;
+    let first = show(&mut bot, &mut stats).await?;
+    if first["id"] != "builder" { bail!("builder: неверное окно"); }
+    let initial = wait_payload(&mut bot, &mut stats, "MC189|EditSel").await?;
+    if initial != [0, 0] { bail!("builder: новое выделение не пустое"); }
+    let mut point = (0, 0, 0);
+    for (key, flags) in [("pos1", (1, 0)), ("pos2", (1, 1))] {
+        bot.send(uic(3, &["builder", "apply", key])).await?;
+        let data = wait_payload(&mut bot, &mut stats, "MC189|EditSel").await?;
+        let mut r = Reader::new(&data);
+        if r.u8()? != flags.0 { bail!("builder: первая точка отсутствует"); }
+        point = (r.i32()?, r.i32()?, r.i32()?);
+        if r.u8()? != flags.1 { bail!("builder: неверная вторая точка"); }
+        let result = show(&mut bot, &mut stats).await?;
+        if result["selected"] != key { bail!("builder: неверная выбранная команда"); }
+    }
+    bot.send(uic(3, &["builder", "apply", "stone"])).await?;
+    let v = show(&mut bot, &mut stats).await?;
+    if v["buttons"][0]["label"] != "Подтвердить" { bail!("builder: нет подтверждения заполнения"); }
+    bot.send(uic(3, &["builder", "apply", "stone"])).await?;
+    let v = show(&mut bot, &mut stats).await?;
+    if v["selected"] != "stone" { bail!("builder: заполнение не выполнено"); }
+    count_stone(&mut bot, &mut stats, "stone: 1").await?;
+    bot.send(uic(3, &["builder", "apply", "undo"])).await?;
+    let v = show(&mut bot, &mut stats).await?;
+    if v["selected"] != "undo" { bail!("builder: отмена не подтверждена"); }
+    count_stone(&mut bot, &mut stats, "stone: 0").await?;
+    bot.send(uic(3, &["builder", "apply", "clear"])).await?;
+    let data = wait_payload(&mut bot, &mut stats, "MC189|EditSel").await?;
+    if data != [0, 0] { bail!("builder: выделение не очищено"); }
+    show(&mut bot, &mut stats).await?;
+    bot.send(uic(3, &["builder", "apply", "brush_stone"])).await?;
+    let brush = show(&mut bot, &mut stats).await?;
+    if !brush["detail"]["rows"][3][1].as_str().unwrap_or("").contains("stone") { bail!("builder: кисть не включена"); }
+    println!("33) кисть включена, проверяем мазок");
+    bot.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    let mut axe = Buf::default();
+    axe.i16(271).u8(1).i16(0).u8(0);
+    let client_base = ((point.1 - 128) >> 4) << 4;
+    bot.send(Buf::packet(0x08).position(point.0, point.1 - 1 - client_base, point.2).u8(1).bytes(&axe.0).u8(8).u8(8).u8(8).take()).await?;
+    loop {
+        let chat = tokio::time::timeout(Duration::from_secs(8), bot.wait_for(0x02, &mut stats)).await.context("builder: нет ответа кисти")??;
+        let text = String::from_utf8_lossy(&chat);
+        if text.contains("Кисть:") && !text.contains("изменено блоков") { bail!("builder: ошибка мазка: {text}"); }
+        if text.contains("Кисть: изменено блоков") {
+            if text.contains("блоков 0") { bail!("builder: кисть не изменила блоки"); }
+            break;
+        }
+    }
+    bot.send(uic(3, &["builder", "apply", "undo"])).await?;
+    show(&mut bot, &mut stats).await?;
+    bot.send(uic(3, &["builder", "apply", "brush_off"])).await?;
+    show(&mut bot, &mut stats).await?;
+    bot.send(Buf::packet(0x01).string("//sphere stone 1").take()).await?;
+    loop {
+        let chat = tokio::time::timeout(Duration::from_secs(8), bot.wait_for(0x02, &mut stats)).await.context("builder: нет ответа шара")??;
+        let text = String::from_utf8_lossy(&chat);
+        if text.contains("Шар: изменено блоков") {
+            if text.contains("блоков 0") { bail!("builder: шар не изменил блоки"); }
+            break;
+        }
+    }
+    bot.send(uic(3, &["builder", "apply", "undo"])).await?;
+    show(&mut bot, &mut stats).await?;
+    bot.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    let mut guest = Bot::login(addr, "BotN").await?;
+    let mut gs = Stats::default();
+    guest.send(Buf::packet(0x01).string("/builder").take()).await?;
+    loop {
+        let chat = guest.wait_for(0x02, &mut gs).await?;
+        if String::from_utf8_lossy(&chat).contains("Нет прав") { break; }
+    }
+    println!("33) строитель: панель, точки, заполнение, кисть, шар, отмена и очистка — ок");
     Ok(())
 }
 
