@@ -245,6 +245,11 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    if std::env::args().nth(2).as_deref() == Some("--credits") {
+        credits_step(&addr).await?;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
 
     // 1. список серверов
     let mut s = Bot::connect(&addr, 1).await?;
@@ -2468,6 +2473,10 @@ async fn main() -> Result<()> {
         building_step(&addr).await?;
     }
 
+    if std::env::var("MC189_BOT_CREDITS").is_ok() {
+        credits_step(&addr).await?;
+    }
+
     if std::env::var("MC189_BOT_INFOWINDOWS").is_ok() {
         infowindows_step(&addr).await?;
     }
@@ -2477,6 +2486,57 @@ async fn main() -> Result<()> {
     }
 
     println!("ВСЁ ОК");
+    Ok(())
+}
+
+/// Шаг модуля credits: отдельные счета ботов и обязательная уборка, даже при ошибке проверки.
+async fn credits_step(addr: &str) -> Result<()> {
+    async fn chat(b: &mut Bot, st: &mut Stats, needle: &str) -> Result<String> {
+        loop {
+            let data = b.wait_for(0x02, st).await?;
+            let text = String::from_utf8_lossy(&data).to_string();
+            if text.to_lowercase().contains(&needle.to_lowercase()) { return Ok(text); }
+        }
+    }
+    async fn cmd(b: &mut Bot, text: &str) -> Result<()> { b.send(Buf::packet(0x01).string(text).take()).await }
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut t = Bot::login(addr, "BotT").await?;
+    let (mut ss, mut ts) = (Stats::default(), Stats::default());
+    t.wait_for(0x08, &mut ts).await.context("32) BotT не вошёл в мир")?;
+    let result: Result<()> = async {
+        cmd(&mut s, "/credits reset BotS").await?; chat(&mut s, &mut ss, "счёт BotS удалён").await?;
+        cmd(&mut s, "/credits reset BotT").await?; chat(&mut s, &mut ss, "счёт BotT удалён").await?;
+        cmd(&mut s, "/credits set BotS 100").await?; chat(&mut s, &mut ss, "Установлено 100").await?;
+        cmd(&mut s, "/balance").await?;
+        let balance = chat(&mut s, &mut ss, "Кредиты:").await?;
+        if !balance.contains("100") { bail!("32) баланс ожидался 100: {balance}"); }
+        println!("32) кредиты: счёт BotS = 100");
+        cmd(&mut s, "/pay BotT 30").await?;
+        let sent = chat(&mut s, &mut ss, "Переведено").await?;
+        if !sent.contains("30") || !sent.contains("70") { bail!("32) неверный перевод: {sent}"); }
+        let received = chat(&mut t, &mut ts, "Получено").await?;
+        if !received.contains("30") || !received.contains("BotS") { bail!("32) неверное зачисление: {received}"); }
+        println!("32) BotS → BotT: 30, остаток 70, получатель уведомлён");
+        cmd(&mut s, "/pay BotT 1000").await?; chat(&mut s, &mut ss, "не хватает").await?;
+        cmd(&mut s, "/balance").await?;
+        let balance = chat(&mut s, &mut ss, "Кредиты:").await?;
+        if !balance.contains("70") { bail!("32) после отказа баланс не 70: {balance}"); }
+        cmd(&mut s, "/pay BotS 5").await?; chat(&mut s, &mut ss, "самому себе").await?;
+        println!("32) недостаток средств и перевод себе отклонены");
+        Ok(())
+    }.await;
+    let cleanup: Result<()> = async {
+        cmd(&mut s, "/credits reset BotS").await?; chat(&mut s, &mut ss, "счёт BotS удалён").await?;
+        cmd(&mut s, "/credits reset BotT").await?; chat(&mut s, &mut ss, "счёт BotT удалён").await?;
+        Ok(())
+    }.await;
+    match (result, cleanup) {
+        (Err(e), Err(c)) => bail!("32) ошибка проверки: {e:#}; уборка счетов также не удалась: {c:#}"),
+        (Ok(()), Err(c)) => return Err(c.context("32) не удалась уборка счетов BotS/BotT")),
+        (Err(e), Ok(())) => return Err(e),
+        (Ok(()), Ok(())) => {}
+    }
+    println!("32) кредиты — ок; счета BotS и BotT удалены");
     Ok(())
 }
 
