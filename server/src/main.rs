@@ -480,6 +480,15 @@ async fn main() -> Result<()> {
         }
     }
     let dir = std::env::var("MC189_WORLD").unwrap_or_else(|_| "world".into());
+    // замок папки космоса на всё время работы: перенос --planets-v3-migrate --apply при работающем сервере откажется,
+    // а второй сервер на тот же мир (или сервер посреди переноса) не стартует
+    let _world_lock = match planets_migrate::lock_world(&world_dirs(&dir)[SPACE]) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("не запускаюсь: {e}");
+            std::process::exit(1);
+        }
+    };
     planets_migrate::startup_warning(&world_dirs(&dir)[SPACE]);
     planet_transit::warm_maps(); // карты планет для клиентов v3 (MAP) — в фоне
     let motd = std::env::var("MC189_MOTD").unwrap_or_else(|_| "§bСервер 1.8.9 на Rust".into());
@@ -1106,11 +1115,12 @@ impl Conn {
                 (w, x, y, z, yaw, 0.0)
             }
         };
-        // страховка планет v3: блочных планет в космосе больше нет — игрок, чья сохранённая позиция внутри модели планеты
-        // (s < 0; мир не перенесли инструментом --planets-v3-migrate), появляется на станции-хабе
+        // страховка планет v3: блочных планет в космосе больше нет — игрок, чья сохранённая позиция там, где мог быть блок
+        // старой планеты (s ≤ A + 13: внутри модели, на горе, дереве, руине; мир не перенесли --planets-v3-migrate или
+        // перенесли с --zone body), появляется на станции-хабе, а не падает в пустоте
         let mut hubbed = false;
-        if wid == SPACE && planet_transit::nearest([sx, sy, sz]).is_some_and(|(_, s)| s < 0.0) {
-            println!("{name}: сохранённая позиция ({sx:.0} {sy:.0} {sz:.0}) внутри планеты — на станцию-хаб");
+        if wid == SPACE && planet_transit::in_old_planet([sx, sy, sz]) {
+            println!("{name}: сохранённая позиция ({sx:.0} {sy:.0} {sz:.0}) на месте блочной планеты — на станцию-хаб");
             (wid, sx, sy, sz, yaw0) = hub();
             hubbed = true;
         }

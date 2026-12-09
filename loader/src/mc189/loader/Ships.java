@@ -390,6 +390,7 @@ public final class Ships {
 
     /** Вшито в начало EntityPlayerSP.onUpdate: true — обновление игры пропустить. */
     public static boolean playerTick(Object player) {
+        Tall.checkSession(); // вышли с нашего сервера — планета, космос, корабли сброшены
         Screens.tick(); // M — навигатор, H — ангар (docs/UI-V1.md)
         if (Nav.menu != null || Nav.swallowL || Nav.swallowR) Nav.tick(); // меню навигации: окна, отпущенные кнопки
         Planet.tick(); // переход на планету: READY на пике белого

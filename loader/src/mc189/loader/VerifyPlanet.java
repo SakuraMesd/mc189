@@ -362,6 +362,37 @@ final class VerifyPlanet {
                     + String.format(Locale.ROOT, "%.3f", sAt) + "), по оси " + sdAx + ", вне космоса " + sdEarth + "; «" + am + "»"
                     + (okAuto ? " — верно" : " — НЕВЕРНО"));
             if (!okAuto) fail++;
+
+            // туман края: свой только поверх обычного LINEAR; вода и лава (EXP, FOG_END игра не трогает) и слепота — нет
+            float rr = 256f;
+            boolean fogOwn = Edge.owns(GL11.GL_LINEAR, rr * 0.75f, rr) && Edge.owns(GL11.GL_LINEAR, rr, rr);
+            boolean fogMedium = !Edge.owns(0x0800 /* GL_EXP: вода, лава, облака */, 1f, rr) && !Edge.owns(0x0800, rr, rr)
+                    && !Edge.owns(0x0801 /* GL_EXP2 */, rr, rr) && !Edge.owns(GL11.GL_LINEAR, 5f, rr) && !Edge.owns(GL11.GL_LINEAR, Float.NaN, rr);
+            boolean okFog = fogOwn && fogMedium;
+            System.out.println("VERIFY: планеты — туман края: обычный " + fogOwn + ", вода/лава (EXP) и слепота не трогаются (ни цвет, ни дальность) " + fogMedium
+                    + (okFog ? " — верно" : " — НЕВЕРНО"));
+            if (!okFog) fail++;
+
+            // выход с нашего сервера (другое соединение: одиночная игра, чужой сервер) — окружение, переход, космос сброшены
+            Object ours = new Object(), foreign = new Object();
+            Planet.onPayload(env);
+            Space.active = false;
+            Tall.session = new java.lang.ref.WeakReference<Object>(ours);
+            Tall.onConn(ours);
+            Tall.onConn(null);
+            boolean stays = Planet.env != null && Tall.session != null;
+            Planet.onPayload(new B().u8(1).u8(0).u8(0).f32(2.6f).f64(0).f64(0).f64(0).take()); // START
+            boolean started = Planet.transit != null;
+            Space.active = true;
+            Tall.onConn(foreign);
+            boolean cleared = Planet.env == null && Planet.transit == null && !Space.active && Tall.session == null && Planet.white() == 0;
+            Planet.onPayload(env);
+            Tall.onConn(new Object()); // сессии нет — больше ничего не трогает
+            boolean once = Planet.env != null;
+            boolean okSess = stays && started && cleared && once;
+            System.out.println("VERIFY: планеты — выход с сервера: своё соединение держит " + stays + ", чужое сбрасывает ENV/переход/космос " + (started && cleared)
+                    + ", один раз " + once + (okSess ? " — верно" : " — НЕВЕРНО"));
+            if (!okSess) fail++;
         } catch (Throwable t) {
             fail++;
             System.out.println("VERIFY: планеты — разбор: ошибка " + t);
@@ -373,6 +404,7 @@ final class VerifyPlanet {
             Planet.env = keepEnv;
             Planet.transit = null;
             Planet.soundSink = null;
+            Tall.session = null;
             Tall.queue.clear();
             System.arraycopy(keepMaps, 0, Planet.maps, 0, keepMaps.length);
             Ships.pilot = keepPilot;

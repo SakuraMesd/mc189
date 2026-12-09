@@ -5,8 +5,11 @@
 //! висит в пустоте. Без `--apply` инструмент ТОЛЬКО считает и пишет отчёт (консоль и `planets-v3-report.txt` в папке
 //! космоса). С `--apply`: файлы кубов зоны ПЕРЕНОСЯТСЯ (не удаляются) в `<папка космоса>_planets_v2_removed/`, записи
 //! зоны убираются из chests.json / furnaces.json / placed.bin / ships.json / navpoints.json и профилей игроков (старые
-//! файлы — туда же, правка атомарна: временный файл и rename), ставится метка `planets_v3_done`. Сервер должен быть
-//! остановлен. Вернуть всё — переложить файлы из `_planets_v2_removed` обратно (см. MANIFEST.txt там же).
+//! файлы — туда же, правка атомарна: временный файл и rename), ставится метка `planets_v3_done`. Каждый прогон с
+//! `--apply` пишет в свою подпапку `run-<время>/` (ничего прежнего не перезаписывается), строка MANIFEST.txt
+//! дописывается сразу после каждой копии или переноса. Сервер должен быть остановлен: `--apply` отказывается, пока
+//! папку держит сервер (замок `mc189-server.lock`, его берёт сервер при старте) или отвечает его порт (MC189_ADDR /
+//! SERVER_PORT, если заданы). Вернуть — переложить файлы обратно по MANIFEST.txt (блок прогона, снизу вверх).
 //!
 //! `<папка мира>` — папка космоса (`world_space`) или базовая (`world`, тогда берётся `world_space` рядом). Профили —
 //! `<корень>/players` (или MC189_PLAYERS), точки — `<корень>/navpoints.json` (или MC189_NAVPOINTS), корень — папка
@@ -16,7 +19,7 @@ use crate::space_legacy;
 use flate2::read::ZlibDecoder;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// Метка «перенос сделан» в папке космоса.
@@ -24,6 +27,43 @@ pub const MARKER: &str = "planets_v3_done";
 /// Граница зоны входа: s ≤ 300 до модели.
 const ENTRY_S: f64 = 300.0;
 const REPORT: &str = "planets-v3-report.txt";
+/// Замок папки космоса: сервер держит его всё время работы, инструмент — на время `--apply`.
+pub const LOCK: &str = "mc189-server.lock";
+
+/// Взять замок папки космоса (без ожидания). Ok(Some) — взят, держится, пока жив File; Ok(None) — файловая система
+/// замков не умеет (работаем без него); Err — папку держит другой процесс (сервер или перенос).
+pub fn lock_world(dir: &Path) -> Result<Option<std::fs::File>, String> {
+    let _ = std::fs::create_dir_all(dir);
+    let path = dir.join(LOCK);
+    let f = match std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("замок {}: не открыть ({e}), без замка", path.display());
+            return Ok(None);
+        }
+    };
+    match f.try_lock() {
+        Ok(()) => Ok(Some(f)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(format!("папку {} держит запущенный сервер (или другой перенос): замок {LOCK} занят", dir.display())),
+        Err(std::fs::TryLockError::Error(e)) => {
+            eprintln!("замок {}: {e}, без замка", path.display());
+            Ok(None)
+        }
+    }
+}
+
+/// Отвечает ли сервер на адресе (0.0.0.0 → 127.0.0.1), за полсекунды.
+fn port_answers(addr: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    let addr = addr.trim().replacen("0.0.0.0", "127.0.0.1", 1).replacen("[::]", "[::1]", 1);
+    let Ok(list) = addr.to_socket_addrs() else { return false };
+    list.into_iter().any(|a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(500)).is_ok())
+}
+
+/// Адрес сервера из окружения (как в main), только если он задан явно: MC189_ADDR или SERVER_PORT.
+fn server_addr_from_env() -> Option<String> {
+    std::env::var("MC189_ADDR").ok().or_else(|| std::env::var("SERVER_PORT").ok().map(|p| format!("127.0.0.1:{}", p.trim())))
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Zone {
@@ -46,6 +86,8 @@ pub struct Opts {
     pub apply: bool,
     pub players: PathBuf,
     pub navpoints: PathBuf,
+    /// адрес сервера: отвечает — `--apply` отказывается (None — не проверять)
+    pub server_addr: Option<String>,
 }
 
 fn planet_list() -> Vec<&'static Body> {
@@ -150,22 +192,51 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::remove_file(from)
 }
 
+/// Перенести кубы в `<rd>/cubes/` (ничего не перезаписывая); строка MANIFEST — сразу после каждого переноса.
+fn move_cubes(files: &[PathBuf], rd: &Path, run: &str, note: &mut dyn FnMut(String) -> Result<(), String>) -> Result<usize, String> {
+    let mut moved = 0;
+    for f in files {
+        let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let to = rd.join("cubes").join(&name);
+        if to.exists() {
+            return Err(format!("перенос {name}: {} уже есть", to.display()));
+        }
+        move_file(f, &to).map_err(|e| format!("перенос {name}: {e}"))?;
+        note(format!("{run}/cubes/{name} -> {}", f.display()))?;
+        moved += 1;
+    }
+    Ok(moved)
+}
+
 fn removed_dir(dir: &Path) -> PathBuf {
     let mut s = dir.as_os_str().to_os_string();
     s.push("_planets_v2_removed");
     PathBuf::from(s)
 }
 
-/// Папка космоса по аргументу: `<arg>_space`, если есть такая, иначе сам аргумент.
-pub fn space_dir(arg: &str) -> PathBuf {
-    let sp = PathBuf::from(format!("{arg}_space"));
-    if sp.is_dir() { sp } else { PathBuf::from(arg) }
+/// Папка космоса по аргументу: `<arg>_space`, если есть такая, иначе сам аргумент, если это папка космоса (имя
+/// кончается на `_space`). Косые черты в конце не считаются (`world/` = `world`). Иначе — ошибка: иначе инструмент
+/// принял бы Землю за космос.
+pub fn space_dir(arg: &str) -> Result<PathBuf, String> {
+    let a = arg.trim_end_matches(['/', '\\']);
+    if a.is_empty() {
+        return Err(format!("папка мира «{arg}»: пусто"));
+    }
+    let sp = PathBuf::from(format!("{a}_space"));
+    if sp.is_dir() {
+        return Ok(sp);
+    }
+    let own = PathBuf::from(a);
+    if own.file_name().is_some_and(|n| n.to_string_lossy().ends_with("_space")) {
+        return Ok(own);
+    }
+    Err(format!("{a}: это не папка космоса (нет {a}_space, и имя не кончается на _space)"))
 }
 
 pub fn opts_from_args(args: &[String]) -> Result<Opts, String> {
     let i = args.iter().position(|a| a == "--planets-v3-migrate").ok_or("нет --planets-v3-migrate")?;
     let arg = args.get(i + 1).filter(|a| !a.starts_with("--")).ok_or("использование: --planets-v3-migrate <папка мира> [--zone body|entry] [--apply]")?;
-    let dir = space_dir(arg);
+    let dir = space_dir(arg)?;
     let opt = |name: &str| args.iter().position(|a| a == name).and_then(|j| args.get(j + 1)).cloned();
     let zone = match opt("--zone").as_deref() {
         None | Some("entry") => Zone::Entry,
@@ -178,7 +249,7 @@ pub fn opts_from_args(args: &[String]) -> Result<Opts, String> {
     if std::env::var("MC189_SPAWN").is_err() && root.join("spawn.json").exists() {
         std::env::set_var("MC189_SPAWN", root.join("spawn.json"));
     }
-    Ok(Opts { dir, zone, apply: args.iter().any(|a| a == "--apply"), players, navpoints })
+    Ok(Opts { dir, zone, apply: args.iter().any(|a| a == "--apply"), players, navpoints, server_addr: server_addr_from_env() })
 }
 
 /// Итог прогона (для тестов): текст отчёта и что было сделано.
@@ -193,6 +264,15 @@ pub fn run(o: &Opts) -> Result<Outcome, String> {
         return Err(format!("нет папки мира: {}", o.dir.display()));
     }
     let rm = removed_dir(&o.dir);
+    // применение — только при остановленном сервере: замок папки (держится до конца прогона) и порт
+    let _lock = if o.apply {
+        if let Some(a) = o.server_addr.as_deref().filter(|a| port_answers(a)) {
+            return Err(format!("сервер отвечает на {a} — останови его перед --apply"));
+        }
+        lock_world(&o.dir)?
+    } else {
+        None
+    };
     let mut out: Vec<String> = Vec::new();
     let mut say = |s: String| out.push(s);
     say(format!(
@@ -449,64 +529,65 @@ pub fn run(o: &Opts) -> Result<Outcome, String> {
 
     let mut moved = 0;
     if o.apply {
-        let mut manifest = vec![format!("# planets-v3: перенос из {} (папка: {})", o.dir.display(), rm.display()), "# строки ниже: файл в архиве -> куда вернуть".to_string()];
+        // свой подпапкой на прогон: прежние копии и кубы не перезаписываются
         std::fs::create_dir_all(&rm).map_err(|e| format!("не создать {}: {e}", rm.display()))?;
-        // копии правимых файлов (до правки) — в папку переноса
-        let backup = |src: &Path, rel: &str, manifest: &mut Vec<String>| -> Result<(), String> {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let run = (0..)
+            .map(|k| if k == 0 { format!("run-{stamp}") } else { format!("run-{stamp}-{k}") })
+            .find(|n| !rm.join(n).exists())
+            .unwrap();
+        let rd = rm.join(&run);
+        std::fs::create_dir_all(&rd).map_err(|e| format!("не создать {}: {e}", rd.display()))?;
+        // MANIFEST.txt: заголовок прогона, затем строка сразу после каждой копии/переноса (оборвётся — всё сделанное записано)
+        let mut mf = std::fs::OpenOptions::new().create(true).append(true).open(rm.join("MANIFEST.txt")).map_err(|e| format!("MANIFEST.txt: {e}"))?;
+        let mut note = |line: String| -> Result<(), String> {
+            mf.write_all(format!("{line}\n").as_bytes()).and_then(|_| mf.sync_data()).map_err(|e| format!("MANIFEST.txt: {e}"))
+        };
+        note(format!("# planets-v3: прогон {run}, перенос из {} (зона {:?})", o.dir.display(), o.zone))?;
+        note("# строки ниже: файл в архиве -> куда вернуть (вернуть прогон — его строки снизу вверх)".to_string())?;
+        // копии правимых файлов (до правки)
+        let mut backup = |src: &Path, rel: &str| -> Result<(), String> {
             if !src.exists() {
                 return Ok(());
             }
-            let to = rm.join(rel);
+            let to = rd.join(rel);
             if let Some(p) = to.parent() {
                 std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
             }
-            if !to.exists() {
-                std::fs::copy(src, &to).map_err(|e| format!("копия {}: {e}", src.display()))?;
-            }
-            manifest.push(format!("{rel} -> {}", src.display()));
-            Ok(())
+            std::fs::copy(src, &to).map_err(|e| format!("копия {}: {e}", src.display()))?;
+            note(format!("{run}/{rel} -> {}", src.display()))
         };
         if chest_drop > 0 {
-            backup(&chests_path, "chests.json", &mut manifest)?;
+            backup(&chests_path, "chests.json")?;
             write_atomic(&chests_path, &serde_json::to_vec_pretty(chests.as_ref().unwrap()).unwrap()).map_err(|e| e.to_string())?;
         }
         if furn_drop > 0 {
-            backup(&furn_path, "furnaces.json", &mut manifest)?;
+            backup(&furn_path, "furnaces.json")?;
             write_atomic(&furn_path, &serde_json::to_vec_pretty(furn.as_ref().unwrap()).unwrap()).map_err(|e| e.to_string())?;
         }
         if placed_drop > 0 {
-            backup(&placed_path, "placed.bin", &mut manifest)?;
+            backup(&placed_path, "placed.bin")?;
             write_atomic(&placed_path, &placed_keep).map_err(|e| e.to_string())?;
         }
         if ships_hangar + ships_del > 0 {
-            backup(&ships_path, "ships.json", &mut manifest)?;
+            backup(&ships_path, "ships.json")?;
             write_atomic(&ships_path, &serde_json::to_vec_pretty(ships.as_ref().unwrap()).unwrap()).map_err(|e| e.to_string())?;
         }
         if nav_drop > 0 {
-            backup(&o.navpoints, "navpoints.json", &mut manifest)?;
+            backup(&o.navpoints, "navpoints.json")?;
             write_atomic(&o.navpoints, &serde_json::to_vec_pretty(navs.as_ref().unwrap()).unwrap()).map_err(|e| e.to_string())?;
         }
         for (name, path, v) in &profiles {
-            backup(path, &format!("players/{name}.json"), &mut manifest)?;
+            backup(path, &format!("players/{name}.json"))?;
             write_atomic(path, &serde_json::to_vec_pretty(v).unwrap()).map_err(|e| e.to_string())?;
         }
+        drop(backup);
         // кубы — переносом (после правок записей: оборвётся посередине — кубы на месте, повтор доведёт)
-        for a in acc.values() {
-            for f in &a.move_files {
-                let name = f.file_name().unwrap().to_string_lossy().to_string();
-                move_file(f, &rm.join("cubes").join(&name)).map_err(|e| format!("перенос {name}: {e}"))?;
-                manifest.push(format!("cubes/{name} -> {}", f.display()));
-                moved += 1;
-            }
-        }
-        // манифест дописывается к прежнему (повторные запуски)
-        let mf = rm.join("MANIFEST.txt");
-        let mut text = std::fs::read_to_string(&mf).unwrap_or_default();
-        text.push_str(&manifest.join("\n"));
-        text.push('\n');
-        std::fs::write(&mf, text).map_err(|e| e.to_string())?;
+        let files: Vec<PathBuf> = acc.values().flat_map(|a| a.move_files.iter().cloned()).collect();
+        moved = move_cubes(&files, &rd, &run, &mut note)?;
+        drop(note);
         std::fs::write(o.dir.join(MARKER), format!("planets-v3 перенос применён, кубов перенесено {moved}\n")).map_err(|e| e.to_string())?;
-        say(format!("ПРИМЕНЕНО: кубов перенесено {moved} в {}; метка {MARKER} поставлена. Вернуть — переложить файлы обратно по MANIFEST.txt.", rm.display()));
+        say(format!("ПРИМЕНЕНО: кубов перенесено {moved} в {}; метка {MARKER} поставлена. Вернуть — переложить файлы обратно по MANIFEST.txt.", rd.display()));
     } else {
         say("Это только отчёт. Применить: добавь --apply (сервер остановить, копию мира сделать заранее).".into());
     }
@@ -585,6 +666,9 @@ mod tests {
             for e in std::fs::read_dir(p).unwrap().flatten() {
                 if e.path().is_dir() {
                     walk(base, &e.path(), m);
+                } else if e.file_name() == LOCK {
+                    // замок: в Windows занятый файл не читается; содержимого у него нет
+                    m.insert(e.path().strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/"), Vec::new());
                 } else {
                     m.insert(e.path().strip_prefix(base).unwrap().to_string_lossy().replace('\\', "/"), std::fs::read(e.path()).unwrap());
                 }
@@ -652,7 +736,7 @@ mod tests {
         std::fs::write(players.join("backonly.json"), prof(0.5, 65.0, 0.5, Some((bx as f64, by as f64, bz as f64)))).unwrap();
         std::fs::write(players.join("fine.json"), prof(0.5, 65.0, 0.5, None)).unwrap();
 
-        let o = Opts { dir: dir.clone(), zone: Zone::Entry, apply: false, players: players.clone(), navpoints: navp.clone() };
+        let o = Opts { dir: dir.clone(), zone: Zone::Entry, apply: false, players: players.clone(), navpoints: navp.clone(), server_addr: None };
         let before = snapshot(&root);
         let r = run(&o).unwrap();
         // отчёт без --apply — ничего не менял, кроме файла отчёта
@@ -668,11 +752,11 @@ mod tests {
         assert!(r.report.contains("ИТОГО к переносу: кубов 2; записей сундуков/looted 2; печей 1; поставленных блоков 1; кораблей в ангар 1, удалить 1; точек навигации 1; профилей 2"), "{}", r.report);
 
         // --zone body: пояс остаётся
-        let ob = Opts { zone: Zone::Body, ..Opts { dir: dir.clone(), zone: Zone::Body, apply: false, players: players.clone(), navpoints: navp.clone() } };
+        let ob = Opts { zone: Zone::Body, ..Opts { dir: dir.clone(), zone: Zone::Body, apply: false, players: players.clone(), navpoints: navp.clone(), server_addr: None } };
         assert!(run(&ob).unwrap().report.contains("ИТОГО к переносу: кубов 1;"));
 
         // --apply
-        let oa = Opts { apply: true, ..Opts { dir: dir.clone(), zone: Zone::Entry, apply: true, players: players.clone(), navpoints: navp.clone() } };
+        let oa = Opts { apply: true, ..Opts { dir: dir.clone(), zone: Zone::Entry, apply: true, players: players.clone(), navpoints: navp.clone(), server_addr: None } };
         let before_apply = snapshot(&root);
         let r = run(&oa).unwrap();
         assert_eq!(r.moved_cubes, 2);
@@ -680,7 +764,9 @@ mod tests {
         assert!(!dir.join(format!("c.{}.{}.{}.bin", body_c.0, body_c.1, body_c.2)).exists());
         assert!(dir.join(format!("c.{}.{}.{}.bin", far_c.0, far_c.1, far_c.2)).exists());
         assert!(dir.join(format!("c.{}.{}.{}.bin", base_c.0, base_c.1, base_c.2)).exists());
-        assert!(rm.join("cubes").join(format!("c.{}.{}.{}.bin", body_c.0, body_c.1, body_c.2)).exists() && rm.join("MANIFEST.txt").exists());
+        let runs: Vec<PathBuf> = std::fs::read_dir(&rm).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].join("cubes").join(format!("c.{}.{}.{}.bin", body_c.0, body_c.1, body_c.2)).exists() && rm.join("MANIFEST.txt").exists());
         assert!(dir.join(MARKER).exists());
         let ch = read_json(&dir.join("chests.json")).unwrap();
         assert_eq!(ch["chests"].as_array().unwrap().len(), 1);
@@ -702,19 +788,163 @@ mod tests {
         // повтор — ничего к переносу
         assert!(run(&oa).unwrap().report.contains("В зоне ничего нет"));
 
-        // откат: всё из папки переноса — на прежние места по MANIFEST.txt
-        let mf = std::fs::read_to_string(rm.join("MANIFEST.txt")).unwrap();
-        for l in mf.lines().filter(|l| !l.starts_with('#') && l.contains(" -> ")) {
-            let (rel, to) = l.split_once(" -> ").unwrap();
-            std::fs::copy(rm.join(rel), to).unwrap();
-        }
+        // откат: всё из папки переноса — на прежние места по MANIFEST.txt (снизу вверх)
+        restore(&rm, None);
         std::fs::remove_file(dir.join(MARKER)).unwrap();
         let mut now = snapshot(&root);
         let mut want = before_apply;
         for m in [&mut now, &mut want] {
-            m.retain(|k, _| !k.contains("_planets_v2_removed") && !k.ends_with("planets-v3-report.txt"));
+            m.retain(|k, _| !k.contains("_planets_v2_removed") && !k.ends_with("planets-v3-report.txt") && !k.ends_with(LOCK));
         }
         assert_eq!(want, now, "после отката мир не совпал с прежним");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Откат по MANIFEST.txt: строки прогона run (или всех) снизу вверх — копия из архива на место.
+    fn restore(rm: &Path, run: Option<&str>) {
+        let mf = std::fs::read_to_string(rm.join("MANIFEST.txt")).unwrap();
+        let lines: Vec<&str> = mf.lines().filter(|l| !l.starts_with('#') && l.contains(" -> ")).filter(|l| run.is_none_or(|r| l.starts_with(&format!("{r}/")))).collect();
+        assert!(!lines.is_empty());
+        for l in lines.iter().rev() {
+            let (rel, to) = l.split_once(" -> ").unwrap();
+            std::fs::copy(rm.join(rel), to).unwrap();
+        }
+    }
+
+    /// Мир с одним кубом тела Геи и сундуком в поясе — для повторных прогонов.
+    fn small_world(name: &str) -> (PathBuf, PathBuf, Opts, (i32, i32, i32), (i32, i32, i32)) {
+        let root = tmp(name);
+        let dir = root.join("world_space");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(root.join("players")).unwrap();
+        let g = space::planets().next().unwrap();
+        let top = g.y + g.r;
+        let body_c = (g.x >> 4, (top + 5) >> 4, g.z >> 4);
+        let (bx, by, bz) = (g.x, top + 200, g.z);
+        write_cube(&dir, body_c, &vec![5 << 4; 4096]);
+        let o = Opts { dir: dir.clone(), zone: Zone::Body, apply: true, players: root.join("players"), navpoints: root.join("navpoints.json"), server_addr: None };
+        (root, dir, o, body_c, (bx, by, bz))
+    }
+
+    /// Два прогона (body, потом entry), между ними куб с тем же именем записан снова и сундуки менялись: обе копии
+    /// куба целы (каждый прогон — своя подпапка), откат последнего прогона возвращает состояние перед ним, а не перед первым.
+    #[test]
+    fn two_runs_keep_both_copies_and_restore_last() {
+        let (root, dir, mut o, body_c, (bx, by, bz)) = small_world("runs");
+        let rm = removed_dir(&dir);
+        let cube = dir.join(format!("c.{}.{}.{}.bin", body_c.0, body_c.1, body_c.2));
+        let first = std::fs::read(&cube).unwrap();
+        assert_eq!(run(&o).unwrap().moved_cubes, 1);
+        // неделю играли: сундук в поясе, куб тела снова записан (по ошибке старым сервером)
+        let chests = serde_json::json!({"version": 1, "chests": [{"x": bx, "y": by, "z": bz, "slots": [[0, 1, 5, 0, 3]]}, {"x": 5, "y": 65, "z": 5, "slots": []}], "looted": []});
+        std::fs::write(dir.join("chests.json"), serde_json::to_vec_pretty(&chests).unwrap()).unwrap();
+        write_cube(&dir, body_c, &vec![7 << 4; 4096]);
+        let second = std::fs::read(&cube).unwrap();
+        assert_ne!(first, second);
+        let before_second = snapshot(&root);
+        o.zone = Zone::Entry;
+        assert_eq!(run(&o).unwrap().moved_cubes, 1);
+        let mut copies: Vec<Vec<u8>> = std::fs::read_dir(&rm)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path().join("cubes").join(cube.file_name().unwrap()))
+            .filter(|p| p.exists())
+            .map(|p| std::fs::read(p).unwrap())
+            .collect();
+        copies.sort();
+        let mut want = vec![first, second];
+        want.sort();
+        assert_eq!(copies, want, "обе копии куба в архиве");
+        assert_eq!(read_json(&dir.join("chests.json")).unwrap()["chests"].as_array().unwrap().len(), 1);
+        // откат только второго прогона
+        let mf = std::fs::read_to_string(rm.join("MANIFEST.txt")).unwrap();
+        let last = mf.lines().filter(|l| !l.starts_with('#')).last().unwrap().split('/').next().unwrap().to_string();
+        restore(&rm, Some(&last));
+        std::fs::remove_file(dir.join(MARKER)).unwrap();
+        std::fs::write(dir.join(MARKER), b"").unwrap();
+        let clean = |m: &mut BTreeMap<String, Vec<u8>>| m.retain(|k, _| !k.contains("_planets_v2_removed") && !k.ends_with("planets-v3-report.txt") && !k.ends_with(LOCK) && !k.ends_with(MARKER));
+        let (mut a, mut b) = (snapshot(&root), before_second);
+        clean(&mut a);
+        clean(&mut b);
+        assert_eq!(a, b, "откат второго прогона — состояние перед ним");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Сбой посреди переноса кубов: всё, что уже перенесено, — в MANIFEST (строка сразу после переноса); имя, уже
+    /// лежащее в архиве прогона, не перезаписывается.
+    #[test]
+    fn failure_midway_keeps_manifest_of_done_moves() {
+        let root = tmp("fail");
+        let rd = root.join("rm").join("run-1");
+        let (a, b, c) = (root.join("c.1.2.3.bin"), root.join("c.9.9.9.bin"), root.join("c.4.5.6.bin"));
+        std::fs::write(&a, b"A").unwrap();
+        std::fs::write(&c, b"C").unwrap();
+        let mut lines: Vec<String> = Vec::new();
+        // второй файл пропал (диск, права) — ошибка; первый уже перенесён и записан
+        let e = move_cubes(&[a.clone(), b.clone(), c.clone()], &rd, "run-1", &mut |l| {
+            lines.push(l);
+            Ok(())
+        })
+        .err()
+        .expect("ошибка");
+        assert!(e.contains("c.9.9.9.bin"), "{e}");
+        assert_eq!(lines, vec![format!("run-1/cubes/c.1.2.3.bin -> {}", a.display())]);
+        assert!(!a.exists() && rd.join("cubes/c.1.2.3.bin").exists() && c.exists());
+        // тот же файл ещё раз в тот же прогон — отказ, копия цела
+        std::fs::write(&a, b"A2").unwrap();
+        let e = move_cubes(&[a.clone()], &rd, "run-1", &mut |_| Ok(())).err().expect("отказ");
+        assert!(e.contains("уже есть"), "{e}");
+        assert_eq!(std::fs::read(rd.join("cubes/c.1.2.3.bin")).unwrap(), b"A");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// --apply при работающем сервере: замок папки занят — отказ, ничего не тронуто; порт отвечает — отказ.
+    #[test]
+    fn apply_refuses_while_server_holds_world() {
+        let (root, dir, mut o, _, _) = small_world("lock");
+        let held = lock_world(&dir).unwrap().expect("замок взят");
+        let before = snapshot(&root);
+        let e = run(&o).err().expect("отказ");
+        assert!(e.contains("держит запущенный сервер"), "{e}");
+        assert_eq!(snapshot(&root), before);
+        // без --apply — отчёт можно и при работающем сервере
+        o.apply = false;
+        assert!(run(&o).is_ok());
+        o.apply = true;
+        drop(held);
+        // порт отвечает
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        o.server_addr = Some(format!("0.0.0.0:{}", l.local_addr().unwrap().port()));
+        let e = run(&o).err().expect("отказ");
+        assert!(e.contains("сервер отвечает"), "{e}");
+        drop(l);
+        // никого — применяется; замок после прогона свободен (сервер сможет стартовать)
+        o.server_addr = Some("127.0.0.1:1".into());
+        assert_eq!(run(&o).unwrap().moved_cubes, 1);
+        assert!(lock_world(&dir).unwrap().is_some());
+        assert!(!port_answers("мусор") && !port_answers(""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Папка мира: `w` и `w/` — одно и то же (космос рядом); папка без `_space` — ошибка, а не Земля вместо космоса.
+    #[test]
+    fn space_dir_resolves_only_space_worlds() {
+        let root = tmp("dirs");
+        std::fs::create_dir_all(root.join("w_space")).unwrap();
+        std::fs::create_dir_all(root.join("w")).unwrap();
+        std::fs::create_dir_all(root.join("lone")).unwrap();
+        let w = root.join("w").to_string_lossy().to_string();
+        let want = PathBuf::from(format!("{w}_space"));
+        assert_eq!(space_dir(&w).unwrap(), want);
+        assert_eq!(space_dir(&format!("{w}/")).unwrap(), want);
+        assert_eq!(space_dir(&format!("{w}\\")).unwrap(), want);
+        assert_eq!(space_dir(&format!("{w}_space/")).unwrap(), want);
+        assert!(space_dir(&root.join("lone").to_string_lossy()).is_err());
+        assert!(space_dir(&format!("{}/", root.join("lone").to_string_lossy())).is_err());
+        assert!(space_dir("/").is_err() && space_dir("").is_err());
+        // из аргументов
+        let args: Vec<String> = ["x", "--planets-v3-migrate", &format!("{w}/")].iter().map(|s| s.to_string()).collect();
+        assert_eq!(opts_from_args(&args).unwrap().dir, want);
         let _ = std::fs::remove_dir_all(&root);
     }
 

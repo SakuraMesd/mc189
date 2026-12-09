@@ -54,6 +54,13 @@ pub fn nearest(p: [f64; 3]) -> Option<(usize, f64)> {
     space::planets().map(|b| space::shell_dist(b, p[0], p[1], p[2])).enumerate().min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
+/// Точка космоса там, где мог стоять блок старой блочной планеты (`s ≤ A + 13`, зона `body` раздела G): блоков там
+/// больше нет — страховка при входе в игру и при возврате из мира построек отправляет такого игрока в хаб (иначе он
+/// упадёт в пустоте с горы или постройки на ~100 тысяч блоков).
+pub fn in_old_planet(p: [f64; 3]) -> bool {
+    p.iter().all(|v| v.is_finite()) && space::planets().any(|b| space::shell_dist(b, p[0], p[1], p[2]) <= b.amp as f64 + 13.0)
+}
+
 /// Центр и радиус планеты ранга rank в космосе.
 pub fn body(rank: usize) -> ([f64; 3], f64) {
     let b = space::planets().nth(rank).expect("ранг планеты");
@@ -288,6 +295,24 @@ pub fn map_want(rank: usize, in_planet: Option<usize>, space_s: Option<f64>, sen
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Страховка: внутри модели и на старой поверхности (гора, дерево, руина до A + 13) — да; выше и вдали — нет.
+    #[test]
+    fn old_planet_zone_for_safety_net() {
+        for (rank, b) in space::planets().enumerate() {
+            let (c, r) = body(rank);
+            let at = |s: f64| [c[0], c[1] + r + s, c[2]];
+            for s in [-500.0, -1.0, 0.0, 20.0, b.amp as f64, b.amp as f64 + 12.9] {
+                assert!(in_old_planet(at(s)), "ранг {rank}, s {s}");
+            }
+            for s in [b.amp as f64 + 13.5, 200.0, 300.0, 5000.0] {
+                assert!(!in_old_planet(at(s)), "ранг {rank}, s {s}");
+            }
+        }
+        assert!(!in_old_planet([0.5, 65.0, 0.5]));
+        assert!(!in_old_planet([f64::NAN, 0.0, 0.0]));
+        assert!(!in_old_planet([f64::INFINITY, 0.0, 0.0]));
+    }
 
     #[test]
     fn shell_distance() {

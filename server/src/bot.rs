@@ -2542,7 +2542,8 @@ async fn main() -> Result<()> {
     // 37. космос без блочных планет (docs/PLANETS-V3.md D.1/D.4, этап 5; BotW — оператор): варп к Гее по диагонали
     //     модели останавливается на s = 400 (не по шару «радиус + 400»), корабль убирается.
     //     MC189_BOT_PLAYERS=<папка players локального сервера>: страховка при входе — игрок с сохранённой позицией
-    //     внутри модели планеты появляется на станции-хабе (пишет и стирает файл профиля — только локально).
+    //     там, где была блочная планета (внутри модели, на её поверхности, точка возврата из мира построек), появляется
+    //     на станции-хабе (пишет и стирает файл профиля — только локально).
     planet_warp_step(&addr).await?;
     if let Ok(dir) = std::env::var("MC189_BOT_PLAYERS") {
         planet_safety_step(&addr, &dir).await?;
@@ -3516,21 +3517,35 @@ async fn planet_warp_step(addr: &str) -> Result<()> {
     Ok(())
 }
 
-/// Шаг 37б (только локально): профиль игрока с позицией внутри модели планеты → при входе он на станции-хабе.
+/// Шаг 37б (только локально): профиль игрока там, где была блочная планета, → при входе он на станции-хабе. Три случая:
+/// внутри модели (s = −100), на старой поверхности (гора, s = +20 ≤ A + 13 — блоков там больше нет, иначе падал бы
+/// в пустоте) и в мире построек без права build с точкой возврата на старой поверхности (возврат → хаб).
 async fn planet_safety_step(addr: &str, players_dir: &str) -> Result<()> {
+    // Гея (planet0): центр (−18000, −3000, 12000), радиус 2500
+    let g = (-18_000i32, -3_000i32, 12_000i32, 2_500i32);
+    let at = |s: i32| (g.0 as f64 + 0.5, (g.1 + g.3 + s) as f64, g.2 as f64 + 0.5);
+    let prof = |wid: u32, p: (f64, f64, f64)| {
+        serde_json::json!({"name": "SafeNet", "world": wid, "x": p.0, "y": p.1, "z": p.2,
+            "yaw": 0.0, "pitch": 0.0, "gamemode": 0, "credits": 0, "health": 20.0, "inventory": {}})
+    };
+    let inside = prof(1, at(-100));
+    let hill = prof(1, at(20));
+    let mut build = prof(2, (0.5, 65.0, 0.5));
+    build["gamemode"] = 1.into();
+    build["back"] = serde_json::json!({"world": 1, "x": at(20).0, "y": at(20).1, "z": at(20).2, "yaw": 0.0, "pitch": 0.0, "gamemode": 0, "health": 20.0, "inventory": {}});
+    for (label, p) in [("внутри планеты", inside), ("на старой поверхности (s = +20)", hill), ("в мире построек, возврат на старую поверхность", build)] {
+        safety_case(addr, players_dir, &p, label).await?;
+    }
+    Ok(())
+}
+
+async fn safety_case(addr: &str, players_dir: &str, prof: &serde_json::Value, label: &str) -> Result<()> {
     let dir = std::path::PathBuf::from(players_dir);
     std::fs::create_dir_all(&dir)?;
     let file = dir.join("safenet.json");
-    // Гея: центр и радиус — из «внутри»: поверхность планеты 0, точка на 100 ниже верха
-    // Гея (planet0): центр (−18000, −3000, 12000), радиус 2500
-    let g = (-18_000i32, -3_000i32, 12_000i32, 2_500i32);
-    let prof = serde_json::json!({"name": "SafeNet", "world": 1, "x": g.0 as f64 + 0.5, "y": (g.1 + g.3 - 100) as f64, "z": g.2 as f64 + 0.5,
-        "yaw": 0.0, "pitch": 0.0, "gamemode": 0, "credits": 0, "health": 20.0, "inventory": {}});
-    std::fs::write(&file, serde_json::to_vec_pretty(&prof)?)?;
+    std::fs::write(&file, serde_json::to_vec_pretty(prof)?)?;
     let res: Result<()> = async {
         let mut b = Bot::login(addr, "SafeNet").await?;
-        let mut st = Stats::default();
-        let _ = &mut st;
         // позиция (0x08) и сообщение про хаб приходят в любом порядке
         let (mut pos, mut msg) = (None::<(f64, f64)>, None::<String>);
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -3555,12 +3570,12 @@ async fn planet_safety_step(addr: &str, players_dir: &str) -> Result<()> {
             Ok::<(), anyhow::Error>(())
         })
         .await
-        .context("37б) нет позиции или сообщения про хаб")??;
+        .with_context(|| format!("37б) {label}: нет позиции или сообщения про хаб"))??;
         let ((x, z), msg) = (pos.unwrap(), msg.unwrap());
         if (x - 0.5).abs() > 3.0 || z.abs() > 3.0 {
-            bail!("37б) игрок внутри планеты появился в ({x:.1} _ {z:.1}), а не на хабе: {msg}");
+            bail!("37б) {label}: игрок появился в ({x:.1} _ {z:.1}), а не на хабе: {msg}");
         }
-        println!("37б) вход с позицией внутри планеты → станция-хаб ({x:.1} {z:.1}): {msg}");
+        println!("37б) вход {label} → станция-хаб ({x:.1} {z:.1}): {msg}");
         Ok(())
     }
     .await;

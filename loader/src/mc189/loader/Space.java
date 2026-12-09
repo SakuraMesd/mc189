@@ -29,6 +29,7 @@ public final class Space {
 
     /** Вшито в начало RenderGlobal.renderSky(partialTicks, pass): true — небо нарисовано, игровое не нужно. */
     public static boolean sky(float partial) {
+        Tall.checkSession(); // первый кадр другого мира может прийти раньше тика игрока
         if (!active) return Planet.sky(partial); // мир планеты (MC189|Planet ENV) — своё небо
         try {
             double[] cam = camera(partial);

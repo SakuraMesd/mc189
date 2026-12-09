@@ -195,6 +195,7 @@ public final class Tall {
                 sendHi(handler);
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 Planet.reset();
+                session = new java.lang.ref.WeakReference<Object>(handler); // наш сервер: соединение (checkSession)
                 BuilderSelection.clear();
                 byte[] skin = Skins.mine();
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
@@ -246,6 +247,58 @@ public final class Tall {
             t.printStackTrace();
         }
         return true;
+    }
+
+    /** Соединение (NetHandlerPlayClient), по которому пришёл MC189|Hello; null — не наш сервер или уже вышли. */
+    static volatile java.lang.ref.WeakReference<Object> session;
+    static Field fPlayerConn;
+    static boolean connFailed;
+
+    /**
+     * Каждый тик игрока и кадр неба: соединение игрока не то, что было с нашим сервером (вышел из сети, другой сервер,
+     * одиночная игра) — состояние нашего сервера сбросить: окружение и переход планеты, космос, корабли. Иначе небо,
+     * туман, облака и строка HUD планеты (и белый экран перехода) остаются в чужом мире.
+     */
+    static void checkSession() {
+        if (session == null || connFailed) return;
+        try {
+            Object player = fMcPlayer.get(fMcInst.get(null)); // только свой игрок (у чужих соединения нет)
+            if (player == null) return;
+            onConn(conn(player));
+        } catch (Throwable t) {
+            connFailed = true;
+        }
+    }
+
+    /** Соединение игрока (поле типа NetHandlerPlayClient у EntityPlayerSP); null — не найдено. */
+    static Object conn(Object player) throws Exception {
+        if (fPlayerConn == null) {
+            if (connFailed || cHandler == null) return null;
+            for (Class<?> c = player.getClass(); c != null && fPlayerConn == null; c = c.getSuperclass())
+                for (Field f : c.getDeclaredFields())
+                    if (f.getType() == cHandler && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        f.setAccessible(true);
+                        fPlayerConn = f;
+                        break;
+                    }
+            if (fPlayerConn == null) {
+                connFailed = true;
+                System.err.println("[tall] соединение игрока не найдено: состояние сервера при выходе не сбрасывается");
+                return null;
+            }
+        }
+        return fPlayerConn.get(player);
+    }
+
+    /** Сейчас соединение conn: не наше — сбросить состояние нашего сервера (один раз). null — неизвестно, не трогаем. */
+    static void onConn(Object conn) {
+        java.lang.ref.WeakReference<Object> s = session;
+        if (s == null || conn == null || conn == s.get()) return;
+        session = null;
+        Planet.reset();
+        Space.active = false;
+        Space.clearRocks();
+        Ships.reset();
     }
 
     static int i32(byte[] d, int at) {

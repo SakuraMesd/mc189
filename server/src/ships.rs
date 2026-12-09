@@ -259,6 +259,9 @@ pub struct Ship {
     warp_charge: Option<Instant>,
     /// варп снова готов с этого момента
     warp_ready: Option<Instant>,
+    /// счётчик переездов между мирами (в файле `wgen`): процесс оборвался между записями двух ships.json —
+    /// корабль окажется в обоих, при загрузке берётся запись с большим счётчиком (`Ships::load`)
+    wgen: u64,
 }
 
 impl Ship {
@@ -283,6 +286,7 @@ impl Ship {
             last_damage: None,
             warp_charge: None,
             warp_ready: None,
+            wgen: 0,
         }
     }
 
@@ -354,7 +358,13 @@ impl Ships {
                 sh.hull = e["hull"].as_f64().filter(|h| h.is_finite()).unwrap_or(st.hull_max).min(st.hull_max);
                 sh.shield = e["shield"].as_f64().filter(|h| h.is_finite()).unwrap_or(st.shield_max).clamp(0.0, st.shield_max);
                 sh.destroyed_at = e["destroyed_at"].as_u64().unwrap_or(0);
-                s.list.push(sh);
+                sh.wgen = e["wgen"].as_u64().unwrap_or(0);
+                // один id в двух файлах (оборвалась смена мира между записями) — новее тот, у кого счётчик больше
+                match s.list.iter_mut().find(|o| o.id == sh.id) {
+                    Some(o) if o.wgen < sh.wgen => *o = sh,
+                    Some(_) => {}
+                    None => s.list.push(sh),
+                }
             }
         }
         if !s.list.is_empty() {
@@ -374,7 +384,7 @@ impl Ships {
                 // замкнутый мир планеты: в файл — канонические x и z (docs/PLANETS-V3.md B.2)
                 json!({"id": s.id, "kind": kinds()[s.kind].name, "x": wrap::canon(s.wid, s.pos[0]), "y": s.pos[1], "z": wrap::canon(s.wid, s.pos[2]), "q": s.q,
                     "owner": s.owner, "state": s.state.id(), "destroyed_at": s.destroyed_at, "hull": s.hull, "shield": s.shield,
-                    "mods": s.mods})
+                    "mods": s.mods, "wgen": s.wgen})
             })
             .collect();
         let v = json!({"next": self.next, "ships": ships});
@@ -384,6 +394,15 @@ impl Ships {
         if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap()).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
         }
+    }
+
+    /// Корабль переехал из мира old в мир nw (счётчик `wgen` уже увеличен): сначала новый файл, потом старый —
+    /// оборвётся между ними, корабль будет в обоих, и загрузка возьмёт новую запись (а не потеряет его).
+    fn save_moved(&self, old: usize, nw: usize) {
+        if old != nw {
+            self.save_world(nw);
+        }
+        self.save_world(old);
     }
 
     pub fn save_all(&self) {
@@ -591,6 +610,21 @@ fn warp_path(from: [f64; 3], nose: [f64; 3], target: Option<&Mark>, bodies: &[([
         return Err("Некуда прыгнуть");
     }
     Ok((dir, len))
+}
+
+/// Место входа в мир планеты (p на Y_IN) занято блоками — вверх: шагами по 16 до Y_OUT − 32 (чтобы сразу не сработал
+/// выход), потом (вся высота до выхода застроена) — дальше по 64 до 20 раз; свободного нет — последняя проба.
+fn free_entry(w: &World, kind: usize, p: [f64; 3], q: [f64; 4], y_out: f64) -> [f64; 3] {
+    let below = (0..).map(|k| p[1] + 16.0 * k as f64).take_while(|y| *y <= y_out - 32.0);
+    let above = (1..=pt::OUT_TRIES).map(|k| (y_out - 32.0).max(p[1]) + k as f64 * pt::OUT_STEP);
+    let mut last = p;
+    for y in below.chain(above).filter(|y| *y <= MAX_Y as f64 - 16.0) {
+        last = [p[0], y, p[2]];
+        if !box_hits_blocks(w, kind, last, q) {
+            return last;
+        }
+    }
+    last
 }
 
 /// Коробка корабля вида kind в позе (p, q) задевает непустой блок мира?
@@ -1739,6 +1773,9 @@ impl Conn {
                         } else {
                             let old = (s.state == State::World).then_some(s.wid);
                             let old_wid = s.wid;
+                            if old_wid != wid {
+                                s.wgen += 1;
+                            }
                             s.wid = wid;
                             s.pos = pos;
                             s.q = q;
@@ -1747,10 +1784,7 @@ impl Conn {
                             s.strikes = 0;
                             let show = shown(s);
                             let owner = s.owner.clone();
-                            st.save_world(old_wid);
-                            if old_wid != wid {
-                                st.save_world(wid);
-                            }
+                            st.save_moved(old_wid, wid);
                             Ok((old, show, owner))
                         }
                     }
@@ -2057,8 +2091,11 @@ impl Conn {
         }
         let dest = match dir {
             Dir::In => {
+                // (X, Y_IN, Z); там постройка (башня выше Y_IN) — выше, пока коробка корабля не свободна (как у выхода)
                 let (p, nose) = pt::entry_pose(rank, pos, sub(pos, prev));
-                (p, look_q(nose))
+                let q = look_q(nose);
+                let w = self.sh.worlds[planet_world::planet_wid(rank)].lock().unwrap();
+                (free_entry(&w, kind, p, q, planet_world::get(rank).y_out() as f64), q)
             }
             Dir::Out => {
                 // над тем же местом модели на s = 500, нос от планеты; занято блоками — наружу по 64 до 20 раз
@@ -2137,6 +2174,9 @@ impl Conn {
             let me = self.eid;
             let r = st.list.iter_mut().find(|s| s.id == t.ship && s.pilot == Some(me) && s.state == State::World).map(|s| {
                 let old = s.wid;
+                if old != nw {
+                    s.wgen += 1;
+                }
                 s.wid = nw;
                 s.pos = pos;
                 s.q = q;
@@ -2150,8 +2190,7 @@ impl Conn {
                 (old, shown(s), (sw[0], sw[1] - EYE, sw[2]), yaw, pitch, pose_msg(10, None, s))
             });
             if let Some((old, ..)) = &r {
-                st.save_world(*old);
-                st.save_world(nw);
+                st.save_moved(*old, nw);
             }
             r
         };
@@ -2491,6 +2530,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Вход: над местом входа (Y_IN) постройка — корабль ставится выше, на свободное место ниже Y_OUT; свободно — как было.
+    #[test]
+    fn entry_rises_above_buildings() {
+        let dir = std::env::temp_dir().join(format!("mc189-entry-box-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut w = World::new(dir.clone(), crate::world::WorldKind::Planet(0));
+        let k = kind_index("corabll").unwrap();
+        let pw = planet_world::get(0);
+        let (y_in, y_out) = (pw.y_in() as f64, pw.y_out() as f64);
+        let (p, nose) = pt::entry_pose(0, [1e9, 0.0, 0.0], [-1.0, 0.0, 0.0]);
+        let q = look_q(nose);
+        assert_eq!(p[1], y_in);
+        assert_eq!(free_entry(&w, k, p, q, y_out), p);
+        // башня 3×3 от Y_IN − 10 до Y_IN + 40 под местом входа (и её образ через период)
+        let (bx, bz) = (p[0].floor() as i32, p[2].floor() as i32);
+        for y in (y_in as i32 - 10)..=(y_in as i32 + 40) {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    w.set(bx + dx, y, bz + dz, crate::world::STONE);
+                }
+            }
+        }
+        assert!(box_hits_blocks(&w, k, p, q));
+        let e = free_entry(&w, k, p, q, y_out);
+        assert_eq!((e[0], e[2]), (p[0], p[2]));
+        assert!(e[1] > y_in + 40.0 && e[1] < y_out - 31.0 && !box_hits_blocks(&w, k, e, q), "{e:?}");
+        // образ x + W — то же самое
+        let pi = [p[0] + pw.w as f64, p[1], p[2]];
+        assert!(box_hits_blocks(&w, k, pi, q));
+        // вся высота до выхода застроена — выше выхода, но не в блоках
+        for y in (y_in as i32 + 40)..=(y_out as i32 + 20) {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    w.set(bx + dx, y, bz + dz, crate::world::STONE);
+                }
+            }
+        }
+        let e = free_entry(&w, k, p, q, y_out);
+        assert!(e[1] > y_out && !box_hits_blocks(&w, k, e, q), "{e:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn marks_and_perms() {
         let st = Ships { list: Vec::new(), next: 1, dirs: Vec::new(), pending_tp: HashMap::new(), nav: HashMap::new(), last_save: Instant::now(), dirty: false };
@@ -2532,6 +2613,42 @@ mod tests {
         let st2 = Ships::load(vec![dir.clone()]);
         assert_eq!(st2.get(3).unwrap().mods, s.mods);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Смена мира оборвалась между записями двух ships.json: корабль в обоих файлах — загрузка берёт запись с большим
+    /// `wgen` (новый мир), а не теряет и не удваивает корабль. Порядок записи: сначала новый мир.
+    #[test]
+    fn load_dedupes_ship_moved_between_worlds() {
+        let root = std::env::temp_dir().join(format!("mc189-ships-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs: Vec<PathBuf> = (0..3).map(|i| root.join(format!("w{i}"))).collect();
+        for d in &dirs {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let k = kind_index("corabll").unwrap();
+        let q = [0.0, 0.0, 0.0, 1.0];
+        let mut st = Ships { list: Vec::new(), next: 9, dirs: dirs.clone(), pending_tp: HashMap::new(), nav: HashMap::new(), last_save: Instant::now(), dirty: false };
+        st.list.push(Ship::new(7, k, 1, [1.0, 70.0, 2.0], q, Some("bob".into()), State::World));
+        st.save_all();
+        // переезд 1 → 2, «процесс умер» после записи нового мира (старый файл не переписан)
+        st.list[0].wgen += 1;
+        st.list[0].wid = 2;
+        st.list[0].pos = [5.0, 400.0, 6.0];
+        st.save_world(2);
+        let a = std::fs::read_to_string(dirs[1].join("ships.json")).unwrap();
+        let b = std::fs::read_to_string(dirs[2].join("ships.json")).unwrap();
+        assert!(a.contains("\"id\": 7") && b.contains("\"id\": 7"));
+        let ld = Ships::load(dirs.clone());
+        assert_eq!(ld.list.len(), 1);
+        assert_eq!((ld.list[0].wid, ld.list[0].pos[1], ld.list[0].wgen), (2, 400.0, 1));
+        // и в обратном порядке файлов (большой счётчик в первом прочитанном)
+        let ld2 = Ships::load(vec![dirs[0].clone(), dirs[2].clone(), dirs[1].clone()]);
+        assert_eq!((ld2.list.len(), ld2.list[0].wid), (1, 1));
+        assert_eq!(ld2.list[0].pos[1], 400.0);
+        // save_moved пишет оба; после него — одна запись
+        ld.save_moved(1, 2);
+        assert!(!std::fs::read_to_string(dirs[1].join("ships.json")).unwrap().contains("\"id\": 7"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Окно «Ангар»: строки, подробности, кнопки доступны/недоступны по состоянию (docs/UI-V1.md §3, §5).
