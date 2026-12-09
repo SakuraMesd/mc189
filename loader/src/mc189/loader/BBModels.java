@@ -100,6 +100,7 @@ public final class BBModels {
             t.printStackTrace();
         }
         Items.inject(registry, bakery); // свои предметы с сервера
+        Join.boot("модели: готовы (ModelBakery, атлас сшит, модели запечены)");
     }
 
     /** Четырёхугольники: поворот r×90° по часовой вокруг центра клетки, fit — {масштаб, сдвиг x, y, z} для предмета. */

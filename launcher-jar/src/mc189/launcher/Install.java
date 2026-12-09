@@ -196,9 +196,7 @@ public final class Install {
             if (!path.isFile()) return false;
             if (size >= 0 && path.length() != size) return false;
             // большие наборы (ресурсы) сверяем по размеру, jar-ы — по sha1
-            if (sha1 != null && (size < 0 || size > 64 * 1024)) {
-                try { return sha1(read(path)).equals(sha1); } catch (IOException e) { return false; }
-            }
+            if (sha1 != null && (size < 0 || size > 64 * 1024)) return Stamps.sha1Ok(path, sha1);
             return true;
         }
 
@@ -209,10 +207,124 @@ public final class Install {
                 if (sha1 != null && !sha1(b).equals(sha1)) { last = "sha1 не совпал"; continue; }
                 write(path, b);
                 if (exec) path.setExecutable(true, false);
+                if (sha1 != null) Stamps.ok(path, sha1); // sha1 только что сверена по скачанным байтам
                 return;
             }
             throw new IOException(url + ": " + last);
         }
+    }
+
+    // ---------- штамп проверенных файлов (docs/FAST-START.md З3) ----------
+
+    /**
+     * Файл, прошедший полную sha1, записывается в штамп (размер, время изменения, ожидаемая sha1, когда проверен). Пока
+     * размер и время те же, а sha1 у Mojang не менялась, при запуске файл не читается; полная проверка — фоном после
+     * запуска игры ({@link #verifyLater}): испорченный выпадает из штампа и при следующем запуске скачивается заново.
+     * Старше суток — проверка сразу. Тот же файл и формат, что у Launcher189.exe (launcher/src/install.rs).
+     */
+    static final class Stamps {
+        static final String FILE = "verified-v1.txt";
+        static final long MAX_AGE = 24 * 3600;
+        static File root;
+        /** ключ — путь от корня через «/»: {размер, время изменения мс, когда проверен} и sha1 */
+        static final Map<String, long[]> nums = new HashMap<String, long[]>();
+        static final Map<String, String> sums = new HashMap<String, String>();
+        static final List<String[]> later = new ArrayList<String[]>();
+        static boolean dirty;
+
+        static long now() { return System.currentTimeMillis() / 1000; }
+
+        static String key(File f) {
+            if (root == null) return null;
+            String r = root.getAbsolutePath(), p = f.getAbsolutePath();
+            if (!p.startsWith(r + File.separator)) return null;
+            return p.substring(r.length() + 1).replace('\\', '/');
+        }
+
+        static synchronized void load(File r) {
+            root = r;
+            nums.clear(); sums.clear(); later.clear(); dirty = false;
+            File f = new File(r, FILE);
+            if (!f.isFile()) return;
+            try {
+                for (String l : new String(read(f), UTF8).split("\n")) {
+                    String[] x = l.split("\t", 5);
+                    if (x.length != 5) continue;
+                    try {
+                        nums.put(x[4], new long[] {Long.parseLong(x[0]), Long.parseLong(x[1]), Long.parseLong(x[3])});
+                        sums.put(x[4], x[2]);
+                    } catch (NumberFormatException ignored) {}
+                }
+            } catch (IOException ignored) {}
+        }
+
+        static synchronized void save() {
+            if (root == null || !dirty) return;
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, long[]> e : nums.entrySet()) {
+                long[] n = e.getValue();
+                sb.append(n[0]).append('\t').append(n[1]).append('\t').append(sums.get(e.getKey())).append('\t').append(n[2]).append('\t').append(e.getKey()).append('\n');
+            }
+            try {
+                write(new File(root, FILE), sb.toString().getBytes(UTF8));
+                dirty = false;
+            } catch (IOException ignored) {}
+        }
+
+        static synchronized void ok(File f, String sha1) {
+            String k = key(f);
+            if (k == null || !f.isFile()) return;
+            nums.put(k, new long[] {f.length(), f.lastModified(), now()});
+            sums.put(k, sha1);
+            dirty = true;
+        }
+
+        /** Верна ли sha1: по штампу (тогда — в список фоновой проверки) или полной проверкой. */
+        static boolean sha1Ok(File f, String sha1) {
+            synchronized (Stamps.class) {
+                String k = key(f);
+                long[] n = k == null ? null : nums.get(k);
+                if (n != null && n[0] == f.length() && n[1] == f.lastModified() && sha1.equals(sums.get(k)) && now() - n[2] < MAX_AGE) {
+                    later.add(new String[] {f.getPath(), sha1});
+                    return true;
+                }
+            }
+            boolean ok;
+            try { ok = sha1(read(f)).equals(sha1); } catch (IOException e) { ok = false; }
+            if (ok) ok(f, sha1);
+            return ok;
+        }
+    }
+
+    /** Полная проверка файлов, принятых при запуске по штампу (фоном, после запуска игры): {проверено, испорчено}. */
+    static int[] verifyLater(Progress p) {
+        List<String[]> list;
+        synchronized (Stamps.class) {
+            list = new ArrayList<String[]>(Stamps.later);
+            Stamps.later.clear();
+        }
+        int bad = 0;
+        for (String[] e : list) {
+            File f = new File(e[0]);
+            boolean ok;
+            try { ok = sha1(read(f)).equals(e[1]); } catch (IOException x) { ok = false; }
+            synchronized (Stamps.class) {
+                String k = Stamps.key(f);
+                if (k == null) continue;
+                if (ok) {
+                    long[] n = Stamps.nums.get(k);
+                    if (n != null) n[2] = Stamps.now(); // проверено заново — срок штампа с этого раза
+                } else {
+                    Stamps.nums.remove(k);
+                    Stamps.sums.remove(k);
+                    bad++;
+                    p.log("Файл повреждён: " + f + " — при следующем запуске скачается заново. Перезапусти игру.");
+                }
+                Stamps.dirty = true;
+            }
+        }
+        Stamps.save();
+        return new int[] {list.size(), bad};
     }
 
     /** Качает список файлов в 16 потоков (уже скачанные пропускает). */
@@ -445,6 +557,15 @@ public final class Install {
     }
 
     static Installed install(Progress p, Paths paths, int javaMajor) throws IOException {
+        Stamps.load(paths.root);
+        try {
+            return installInner(p, paths, javaMajor);
+        } finally {
+            Stamps.save();
+        }
+    }
+
+    static Installed installInner(Progress p, Paths paths, int javaMajor) throws IOException {
         Installed in = new Installed();
         in.javaMajor = javaMajor;
         in.java = installJava(p, paths, javaMajor);
@@ -648,10 +769,10 @@ public final class Install {
 
         List<String> a = new ArrayList<String>();
         a.add(in.java.getPath());
-        // вся память сразу: Java не тратит время на расширение кучи во время игры
+        // вся память сразу: Java не тратит время на расширение кучи во время игры. Без -XX:+AlwaysPreTouch: он трогал
+        // каждую страницу кучи до старта — +1,1 с к каждому запуску (docs/FAST-START.md З1)
         a.add("-Xmx" + o.ramMb + "M");
         a.add("-Xms" + o.ramMb + "M");
-        a.add("-XX:+AlwaysPreTouch");
         if (in.javaMajor >= 25) {
             if ("g1".equals(o.gc)) { a.add("-XX:+UseG1GC"); a.add("-XX:MaxGCPauseMillis=10"); } else a.add("-XX:+UseZGC");
             a.add("-XX:+UseCompactObjectHeaders");

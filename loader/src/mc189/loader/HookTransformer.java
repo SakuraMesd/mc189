@@ -48,6 +48,7 @@ public class HookTransformer implements IClassTransformer {
         boolean clouds = "anm".equals(transformedName);
         boolean skins = "bdc".equals(transformedName);
         boolean bakery = "bot".equals(transformedName);
+        boolean reload = "bnn".equals(transformedName); // SimpleReloadableResourceManager: отметки времени слушателей
         boolean renderItem = "bjh".equals(transformedName);
         boolean font = "avn".equals(transformedName);
         boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
@@ -58,7 +59,7 @@ public class HookTransformer implements IClassTransformer {
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -70,6 +71,7 @@ public class HookTransformer implements IClassTransformer {
             if (clouds) changed |= patchClouds(cn);
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
+            if (reload) changed |= patchReloadTiming(cn);
             if (renderItem) changed |= patchItemOverlay(cn);
             if (mc) changed |= patchRefresh(cn);
             if (font) changed |= patchFont(cn);
@@ -370,10 +372,41 @@ public class HookTransformer implements IClassTransformer {
         return changed;
     }
 
-    /** ModelBakery.setupModelRegistry()IRegistry: перед return — BBModels.inject(реестр, this), реестр остаётся на стеке. */
+    /** сколько вызовов слушателей перезагрузки ресурсов обёрнуто отметками времени (docs/FAST-START.md З4) */
+    static volatile int injectedReload;
+
+    /**
+     * SimpleReloadableResourceManager (bnn): каждый вызов IResourceManagerReloadListener.onResourceManagerReload
+     * (bnj.a(bni)) — между Join.reloadStart(слушатель, менеджер) и Join.reloadEnd(): в логе видно, кто сколько грузит.
+     */
+    private boolean patchReloadTiming(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() != Opcodes.INVOKEINTERFACE) continue;
+                MethodInsnNode mi = (MethodInsnNode) in;
+                if (!mi.owner.equals("bnj") || !mi.name.equals("a") || !mi.desc.equals("(Lbni;)V")) continue;
+                InsnList before = new InsnList();
+                before.add(new InsnNode(Opcodes.DUP2));
+                before.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Join", "reloadStart", "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
+                m.instructions.insertBefore(in, before);
+                m.instructions.insert(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Join", "reloadEnd", "()V", false));
+                injectedReload++;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /** ModelBakery.setupModelRegistry()IRegistry: перед return — BBModels.inject(реестр, this), реестр остаётся на стеке;
+     *  в начало — отметка времени (docs/FAST-START.md З4). */
     private boolean patchBakery(ClassNode cn) {
         for (MethodNode m : cn.methods) {
             if (!m.name.equals("a") || !m.desc.equals("()Ldb;")) continue;
+            InsnList start = new InsnList();
+            start.add(new LdcInsnNode("модели: начало (ModelBakery)"));
+            start.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Join", "boot", "(Ljava/lang/String;)V", false));
+            m.instructions.insert(start);
             for (AbstractInsnNode in : m.instructions.toArray()) {
                 if (in.getOpcode() != Opcodes.ARETURN) continue;
                 InsnList l = new InsnList();

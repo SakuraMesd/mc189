@@ -97,6 +97,7 @@ public final class Main {
             };
             Install.Paths paths = new Install.Paths();
             Install.Installed in;
+            long t0 = System.nanoTime();
             try {
                 in = Install.install(p, paths, jm);
             } catch (IOException e) {
@@ -109,6 +110,11 @@ public final class Main {
             List<String> cmd = Install.command(paths, in, opts(cfg, validNick(cfg.nick) ? cfg.nick : "Player"));
             System.out.println("OptiFine: " + (in.optifine != null ? in.optifine : "нет"));
             System.out.println(cmd);
+            System.out.println("[time] install " + (System.nanoTime() - t0) / 1000000 + " мс");
+            // то, что окно делает фоном после запуска игры: полная sha1 файлов, принятых по штампу (docs/FAST-START.md З3)
+            long t1 = System.nanoTime();
+            int[] vl = Install.verifyLater(p);
+            System.out.println("[time] фоновая проверка " + (System.nanoTime() - t1) / 1000000 + " мс: " + vl[0] + " файлов по штампу, испорчено " + vl[1]);
             if (av.contains("--verify")) {
                 List<String> v = new ArrayList<String>(cmd);
                 v.set(0, Install.findJava(in.java.getParentFile().getParentFile(), false).getPath());
@@ -376,13 +382,19 @@ public final class Main {
         new Thread(new Runnable() {
             public void run() {
                 Install.Paths paths = new Install.Paths();
+                long clicked = System.currentTimeMillis();
                 try {
                     Install.Installed in = Install.install(prog, paths, cfg.java);
                     List<String> cmd = Install.command(paths, in, opts(cfg, cfg.nick));
                     File logf = new File(paths.root, "last-game.log");
                     paths.game().mkdirs();
-                    new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(logf).start();
+                    // отметки времени запуска (docs/FAST-START.md З4): те же часы, что [boot]/[join] загрузчика и log4j
+                    long now = System.currentTimeMillis();
+                    Install.write(logf, ("[launch] " + clicked + " Играть нажато\n[launch] " + now + " запуск Java (проверка файлов " + (now - clicked) + " мс)\n").getBytes(Install.UTF8));
+                    new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logf)).start();
                     prog.status("Игра запущена — подключаемся к серверу");
+                    // полная проверка файлов, принятых по штампу, — пока игра грузится (docs/FAST-START.md З3)
+                    if (Install.verifyLater(prog)[1] > 0) prog.status("Найдены повреждённые файлы — перезапусти игру, они скачаются заново");
                 } catch (Exception e) {
                     prog.status("Ошибка: " + e.getMessage());
                 }

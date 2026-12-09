@@ -114,7 +114,9 @@ fn main() {
                 }
             }
         });
+        let t0 = std::time::Instant::now();
         let r = install::install(&p, &paths, java_major);
+        let install_ms = t0.elapsed().as_millis();
         std::thread::sleep(std::time::Duration::from_millis(600));
         p.lock().unwrap().status = "__end".into();
         let _ = printer.join();
@@ -125,6 +127,14 @@ fn main() {
                 let c = install::command(&paths, &inst, &LaunchOpts { nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc.clone(), jfr: cfg.jfr, vrd: cfg.vrd, renderer: cfg.renderer });
                 println!("OptiFine: {}", inst.optifine.as_ref().map(|p| p.display().to_string()).unwrap_or("нет".into()));
                 println!("{:?}", c);
+                println!("[time] install {install_ms} мс");
+                // то, что игра делает фоном после запуска: полная sha1 файлов, принятых по штампу (docs/FAST-START.md З3)
+                let t1 = std::time::Instant::now();
+                let (n, bad) = install::verify_later(&p);
+                for l in p.lock().unwrap().log.iter().filter(|l| l.starts_with("Файл повреждён")) {
+                    println!("{l}");
+                }
+                println!("[time] фоновая проверка {} мс: {n} файлов по штампу, испорчено {bad}", t1.elapsed().as_millis());
                 if argv.iter().any(|a| a == "--verify") {
                     // java.exe вместо javaw, чтобы видеть вывод; игра не стартует
                     let mut v = std::process::Command::new(inst.java.with_file_name("java.exe"));
@@ -235,10 +245,16 @@ impl App {
         let (p, busy, cfg, ctx) = (self.prog.clone(), self.busy.clone(), self.cfg.clone(), ctx.clone());
         std::thread::spawn(move || {
             let paths = Paths::new();
+            let ms = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+            let clicked = ms();
             let r = install::install(&p, &paths, cfg.java).and_then(|inst| {
                 let mut c = install::command(&paths, &inst, &LaunchOpts { nick: cfg.nick, server: cfg.server, ram_mb: cfg.ram_mb, gc: cfg.gc, jfr: cfg.jfr, vrd: cfg.vrd, renderer: cfg.renderer });
                 let log = paths.root.join("last-game.log");
-                if let Ok(f) = std::fs::File::create(&log) {
+                if let Ok(mut f) = std::fs::File::create(&log) {
+                    // отметки времени запуска (docs/FAST-START.md З4): те же часы, что [boot]/[join] загрузчика и log4j
+                    use std::io::Write;
+                    let now = ms();
+                    let _ = writeln!(f, "[launch] {clicked} Играть нажато\n[launch] {now} запуск Java (проверка файлов {} мс)", now - clicked);
                     if let Ok(f2) = f.try_clone() {
                         c.stdout(f).stderr(f2);
                     }
@@ -246,6 +262,7 @@ impl App {
                 c.spawn().map_err(|e| format!("не запустить Java: {e}"))?;
                 Ok(())
             });
+            let started = r.is_ok();
             {
                 let mut g = p.lock().unwrap();
                 match r {
@@ -263,6 +280,14 @@ impl App {
             }
             *busy.lock().unwrap() = false;
             ctx.request_repaint();
+            if started {
+                // полная проверка файлов, принятых по штампу, — пока игра грузится (docs/FAST-START.md З3)
+                let (_, bad) = install::verify_later(&p);
+                if bad > 0 {
+                    p.lock().unwrap().status = "Найдены повреждённые файлы — перезапусти игру, они скачаются заново".into();
+                    ctx.request_repaint();
+                }
+            }
         });
     }
 }

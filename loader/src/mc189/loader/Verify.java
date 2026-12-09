@@ -71,6 +71,8 @@ final class Verify {
         System.out.println("VERIFY: хук startGame вшит: " + HookTransformer.injectedGameStarted);
         System.out.println("VERIFY: хук смены кадра вшит: " + HookTransformer.injectedSwap);
         System.out.println("VERIFY: профайлер вшит: " + HookTransformer.injectedProfiler);
+        System.out.println("VERIFY: отметки времени слушателей ресурсов вшиты: " + HookTransformer.injectedReload);
+        if (HookTransformer.injectedReload < 2) fail++; // оба вызова слушателей в SimpleReloadableResourceManager (docs/FAST-START.md З4)
         System.out.println("VERIFY: вызовы отрисовки подменены: " + HookTransformer.sites());
         // свои блоки: начальная загрузка игры (как у выделенного сервера, без графики) и проверка
         try {
@@ -161,7 +163,7 @@ final class Verify {
         patched.add("nt");
         patched.add("bcy");
         patched.add("anm");
-        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk", "wm", "yz", "ayu", "bfn", "bky", "bbj", "avh"));
+        patched.addAll(java.util.Arrays.asList("adm", "amy", "adv", "bff", "bdb", "bfr", "bga", "bfk", "zw", "bjh", "bnt", "pk", "bew", "avo", "bfk", "wm", "yz", "ayu", "bfn", "bky", "bbj", "avh", "bnn", "bot"));
         int verr = 0;
         for (String c : patched) {
             try {

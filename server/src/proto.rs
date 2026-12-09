@@ -296,6 +296,11 @@ pub fn unpack_pos(v: i64) -> (i32, i32, i32) {
 /// Обёртка «тело пакета (id + поля)» → готовые байты для сокета.
 /// threshold = None — сжатие не включено.
 pub fn frame(body: &[u8], threshold: Option<usize>) -> Vec<u8> {
+    frame_level(body, threshold, 1)
+}
+
+/// То же с уровнем zlib (1 — быстро, 6 — на 45 % меньше рельефа при ~3× CPU; docs/FAST-START.md Б2).
+pub fn frame_level(body: &[u8], threshold: Option<usize>, level: u32) -> Vec<u8> {
     let mut out = Buf::default();
     match threshold {
         None => {
@@ -308,7 +313,7 @@ pub fn frame(body: &[u8], threshold: Option<usize>) -> Vec<u8> {
             out.bytes(body);
         }
         Some(_) => {
-            let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::new(level.min(9)));
             enc.write_all(body).unwrap();
             let z = enc.finish().unwrap();
             out.varint((varint_len(body.len() as i32) + z.len()) as i32);

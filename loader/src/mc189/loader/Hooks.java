@@ -27,6 +27,7 @@ public final class Hooks {
         if (started) return;
         started = true;
         System.out.println("[loader] игра запущена, модов: " + MODS.size());
+        Join.boot("игра запущена (конец startGame)");
         Tall.init();
         for (Mod m : MODS) {
             try { m.onGameStarted(); } catch (Throwable t) { t.printStackTrace(); }
