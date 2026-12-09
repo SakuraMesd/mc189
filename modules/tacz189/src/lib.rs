@@ -179,6 +179,42 @@ fn cfg_path() -> std::path::PathBuf {
     std::path::Path::new("module").join("tacz189").join("guns.json")
 }
 
+/// Кто из игроков был «с HELLO» на момент выгрузки модуля: при перезагрузке модуля (`module reload`, выкладка модулей)
+/// клиент HELLO заново не шлёт — без этого файла модуль считал бы всех старыми клиентами (нет MC189|GunFx: пропадают
+/// анимации выстрела и перезарядки и звуки TACZ) до перезахода игрока.
+fn hello_path() -> std::path::PathBuf {
+    std::path::Path::new("module").join("tacz189").join("hello.reload")
+}
+
+/// Файл живёт недолго: это перезагрузка модуля, а не перезапуск сервера.
+const HELLO_KEEP: Duration = Duration::from_secs(120);
+
+fn save_hello(path: &std::path::Path, names: &[String]) {
+    if names.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let tmp = path.with_extension("reload.tmp");
+    if std::fs::write(&tmp, names.join("
+")).is_err() || std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// Прочитать и удалить файл; старый (сервер перезапускался, а не модуль) — не учитывать.
+fn take_hello(path: &std::path::Path, keep: Duration) -> Vec<String> {
+    let fresh = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age <= keep);
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let _ = std::fs::remove_file(path);
+    if !fresh {
+        return Vec::new();
+    }
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && l.len() <= 16).map(String::from).collect()
+}
+
 /// Конфиг с диска; нет файла — записать пример; ошибка — пример из модуля (и сообщение в консоль).
 fn load_cfg(s: &Server) -> Cfg {
     let def: Cfg = serde_json::from_str(DEFAULT_CFG).expect("guns.json модуля");
@@ -877,7 +913,17 @@ impl Module for Tacz {
         s.register_command("gun", "оружие: /gun give|ammo|mode|reload|list");
         let cfg = load_cfg(s);
         s.log(&format!("оружие: {}", cfg.guns.values().map(|g| format!("{} (предмет {})", g.name, g.item)).collect::<Vec<_>>().join(", ")));
-        *self.st.lock().unwrap() = Some(St { cfg, ps: HashMap::new(), shots: Vec::new(), rng: seed(), bullet_seq: 0, tick_dmg: HashMap::new() });
+        // после перезагрузки модуля — вернуть «HELLO» игрокам, которые его уже присылали (см. hello_path)
+        let mut ps: HashMap<Player, Ps> = HashMap::new();
+        for name in take_hello(&hello_path(), HELLO_KEEP) {
+            if let Some(p) = s.find_player(&name) {
+                ps.entry(p).or_default().hello = true;
+            }
+        }
+        if !ps.is_empty() {
+            s.log(&format!("после перезагрузки: клиентов с поддержкой оружия {}", ps.len()));
+        }
+        *self.st.lock().unwrap() = Some(St { cfg, ps, shots: Vec::new(), rng: seed(), bullet_seq: 0, tick_dmg: HashMap::new() });
         self.stop.store(false, Ordering::SeqCst);
         // Server живёт, пока модуль загружен; поток останавливается в disable до выгрузки
         let srv: &'static Server = unsafe { &*(s as *const Server) };
@@ -909,12 +955,21 @@ impl Module for Tacz {
         *self.th.lock().unwrap() = Some(h);
     }
 
-    fn disable(&self, _s: &Server) {
+    fn disable(&self, s: &Server) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(h) = self.th.lock().unwrap().take() {
             let _ = h.join();
         }
-        *self.st.lock().unwrap() = None;
+        // кто с HELLO — запомнить на время перезагрузки модуля (имена берём уже без замка)
+        let hello: Vec<Player> = match self.st.lock() {
+            Ok(mut g) => g.take().map(|st| st.ps.iter().filter(|(_, x)| x.hello).map(|(p, _)| *p).collect()).unwrap_or_default(),
+            Err(e) => {
+                *e.into_inner() = None;
+                Vec::new()
+            }
+        };
+        let names: Vec<String> = hello.into_iter().filter_map(|p| s.player_name(p)).collect();
+        save_hello(&hello_path(), &names);
     }
 
     fn quit(&self, _s: &Server, p: Player) {
@@ -1078,6 +1133,26 @@ module!(Tacz, "tacz189", "0.2.0");
 
 #[cfg(test)]
 mod tests {
+    /// Список «с HELLO» переживает перезагрузку модуля: записали → прочитали один раз; старый файл не учитывается.
+    #[test]
+    fn hello_survives_module_reload() {
+        let dir = std::env::temp_dir().join(format!("tacz189-hello-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("tacz189").join("hello.reload");
+        save_hello(&path, &["Alice".to_string(), "Bob_2".to_string()]);
+        assert_eq!(take_hello(&path, super::HELLO_KEEP), vec!["Alice".to_string(), "Bob_2".to_string()]);
+        assert!(!path.exists(), "файл читается один раз");
+        assert!(take_hello(&path, super::HELLO_KEEP).is_empty());
+        // пустой список не оставляет файла
+        save_hello(&path, &[]);
+        assert!(!path.exists());
+        // «старый» файл (сервер перезапускался) — не учитывать, но убрать
+        save_hello(&path, &["Alice".to_string()]);
+        assert!(take_hello(&path, std::time::Duration::ZERO).is_empty());
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

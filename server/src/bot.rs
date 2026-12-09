@@ -3021,6 +3021,29 @@ async fn tacz_step(addr: &str) -> Result<()> {
     s.send(gun(5)).await?;
     until_fx(&mut s, 1200, |_, _| Ok(false)).await?;
     println!("30) HELLO: строки над хотбаром нет");
+    // Перезагрузка модуля не должна «забывать» HELLO (иначе у игрока пропадают анимации и звуки оружия до перезахода).
+    // MC189_BOT_GUN_RELOAD=<секунд>: бот ждёт столько, пока снаружи в консоль сервера дают «module reload», и стреляет снова.
+    if let Some(wait) = std::env::var("MC189_BOT_GUN_RELOAD").ok().and_then(|v| v.parse::<u64>().ok()) {
+        println!("30) жду перезагрузку модуля {wait} с…");
+        until_fx(&mut s, wait * 1000, |_, _| Ok(false)).await?;
+        s.send(gun(1)).await?;
+        s.send(gun(0)).await?;
+        let (mut shot, mut snd) = (false, false);
+        until_fx(&mut s, 4000, |id, d| {
+            if id == 0x29 && Reader::new(d).string(256)? == "tacz189:ak47.shoot" {
+                snd = true;
+            }
+            if fx_of(id, d).is_some_and(|f| f[0] == 1) {
+                shot = true;
+            }
+            Ok(shot && snd)
+        })
+        .await?;
+        if !shot || !snd {
+            bail!("после перезагрузки модуля: SHOT {shot}, звук tacz189 {snd} — модуль забыл HELLO");
+        }
+        println!("30) после перезагрузки модуля: SHOT и звук tacz189:ak47.shoot на месте");
+    }
     // уборка
     s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
