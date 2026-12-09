@@ -2476,6 +2476,10 @@ async fn main() -> Result<()> {
         builder_step(&addr).await?;
     }
 
+    // 33. сундуки (docs/RUINS-V1.md §1): поставить, положить, закрыть/открыть (на месте), забрать, shift-клик,
+    //     второй сундук рядом отказан, слом → окно больше не открывается. Уборка: блоки и инвентарь.
+    chest_step(&addr).await?;
+
     println!("ВСЁ ОК");
     Ok(())
 }
@@ -2922,4 +2926,142 @@ async fn tacz_step(addr: &str) -> Result<()> {
     tokio::time::sleep(Duration::from_millis(300)).await;
     println!("30) оружие: выдача, выстрел, урон, перезарядка, автоогонь — ок; уборка сделана");
     Ok(())
+}
+
+/// Шаг 33: сундук (блок 54, окно 5, 63 ячейки).
+async fn chest_step(addr: &str) -> Result<()> {
+    type Sl = Option<(i16, u8)>;
+    async fn read_win(s: &mut Bot, wid: u8) -> Result<(Vec<Sl>, Sl)> {
+        let t0 = tokio::time::Instant::now();
+        let (mut w, mut cur): (Option<Vec<Sl>>, Option<Sl>) = (None, None);
+        while t0.elapsed() < Duration::from_secs(3) && !(w.is_some() && cur.is_some()) {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(500), s.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x30 => {
+                    if r.u8()? == wid {
+                        let n = r.i16()?;
+                        w = Some((0..n).map(|_| Ok(r.slot()?.map(|i| (i.0, i.1)))).collect::<Result<Vec<_>>>()?);
+                        cur = None;
+                    }
+                }
+                0x2F => {
+                    if r.i8()? == -1 && r.i16()? == -1 && w.is_some() {
+                        cur = Some(r.slot()?.map(|i| (i.0, i.1)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok((w.context("окно не пришло")?, cur.context("курсор не пришёл")?))
+    }
+    async fn click(s: &mut Bot, wid: u8, slot: i16, mode: u8) -> Result<(Vec<Sl>, Sl)> {
+        s.send(Buf::packet(0x0E).u8(wid).i16(slot).u8(0).i16(1).u8(mode).i16(-1).take()).await?;
+        read_win(s, wid).await
+    }
+    /// За ms: пришёл ли пакет окна (0x2D) / чат с текстом.
+    async fn seen(s: &mut Bot, ms: u64, id: i32, text: &str) -> Result<bool> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed());
+            let Ok(p) = tokio::time::timeout(left, s.recv()).await else { break };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            if r.varint()? == id && (text.is_empty() || String::from_utf8_lossy(&p).contains(text)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut ss = Stats::default();
+    let pl = s.wait_for(0x08, &mut ss).await?;
+    let mut r = Reader::new(&pl);
+    let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+    s.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+    let gy = y0 as i32 - 1;
+    let c1 = (x0.floor() as i32 + 3, gy + 1, z0.floor() as i32 + 3);
+    let c2 = (c1.0 + 1, c1.1, c1.2);
+    let mut chest = Buf::default();
+    chest.i16(54).u8(1).i16(0).u8(0);
+    let place = |c: (i32, i32, i32)| Buf::packet(0x08).position(c.0, c.1 - 1, c.2).u8(1).bytes(&chest.0).u8(8).u8(16).u8(8).take();
+    let open = |c: (i32, i32, i32)| Buf::packet(0x08).position(c.0, c.1, c.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take();
+    let dig = |c: (i32, i32, i32)| Buf::packet(0x07).i8(0).position(c.0, c.1, c.2).i8(1).take();
+    let res: Result<()> = async {
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for i in 9..45i16 {
+            s.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+        }
+        let mut cobble = Buf::default();
+        cobble.i16(4).u8(5).i16(0).u8(0);
+        s.send(Buf::packet(0x10).i16(9).bytes(&cobble.0).take()).await?;
+        s.send(place(c1)).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(place(c2)).await?;
+        if !seen(&mut s, 2000, 0x02, "рядом").await? {
+            bail!("сундук: второй сундук вплотную не отклонён (нет сообщения)");
+        }
+        println!("33) сундуки: второй рядом отказан с сообщением");
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(open(c1)).await?;
+        let (w, _) = read_win(&mut s, 5).await.context("ПКМ по блоку 54 — окно сундука не открылось")?;
+        if w.len() != 63 || w[27] != Some((4, 5)) {
+            bail!("окно сундука: {} ячеек, ячейка 27 {:?} (ждали 63 и булыжник ×5)", w.len(), w[27]);
+        }
+        click(&mut s, 5, 27, 0).await?;
+        let (w, cur) = click(&mut s, 5, 0, 0).await?;
+        if w[0] != Some((4, 5)) || w[27].is_some() || cur.is_some() {
+            bail!("сундук: после укладки ячейка 0 {:?}, 27 {:?}, курсор {:?}", w[0], w[27], cur);
+        }
+        // shift-клик: из сундука в игрока (хотбар) и обратно
+        let (w, _) = click(&mut s, 5, 0, 1).await?;
+        if w[0].is_some() || w[54] != Some((4, 5)) {
+            bail!("shift из сундука: ячейка 0 {:?}, хотбар {:?}", w[0], w[54]);
+        }
+        let (w, _) = click(&mut s, 5, 54, 1).await?;
+        if w[0] != Some((4, 5)) || w[54].is_some() {
+            bail!("shift в сундук: ячейка 0 {:?}, хотбар {:?}", w[0], w[54]);
+        }
+        s.send(Buf::packet(0x0D).u8(5).take()).await?;
+        read_win(&mut s, 0).await?;
+        s.send(open(c1)).await?;
+        let (w, _) = read_win(&mut s, 5).await.context("повторное открытие сундука")?;
+        if w[0] != Some((4, 5)) {
+            bail!("сундук после закрытия и открытия: ячейка 0 {:?} (ждали булыжник ×5)", w[0]);
+        }
+        click(&mut s, 5, 0, 0).await?;
+        let (w, cur) = click(&mut s, 5, 27, 0).await?;
+        if w[0].is_some() || w[27] != Some((4, 5)) || cur.is_some() {
+            bail!("сундук: после забора ячейка 0 {:?}, 27 {:?}, курсор {:?}", w[0], w[27], cur);
+        }
+        s.send(Buf::packet(0x0D).u8(5).take()).await?;
+        println!("33) сундук: положить, закрыть, открыть (на месте), shift туда-обратно, забрать — ок");
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(dig(c1)).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(open(c1)).await?;
+        if seen(&mut s, 1200, 0x2D, "").await? {
+            bail!("сундук сломан, а окно открылось");
+        }
+        println!("33) сундук сломан — окно больше не открывается");
+        Ok(())
+    }
+    .await;
+    // уборка: блоки и инвентарь
+    s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.send(dig(c1)).await?;
+    s.send(dig(c2)).await?;
+    for i in 9..45i16 {
+        s.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    println!("33) уборка сделана");
+    res
 }

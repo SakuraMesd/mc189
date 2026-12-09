@@ -13,6 +13,7 @@ mod builder;
 mod craft;
 mod drops;
 mod furnace;
+mod chest;
 mod repair;
 mod inventory;
 mod items;
@@ -140,6 +141,8 @@ struct Shared {
     placed: Mutex<skills::Placed>,
     /// печи (furnace.rs): содержимое и ход плавки по координатам
     furn: Mutex<furnace::Furnaces>,
+    /// сундуки (chest.rs): содержимое по координатам
+    chests: Mutex<chest::Chests>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -409,8 +412,10 @@ async fn main() -> Result<()> {
         drops: Mutex::new(HashMap::new()),
         placed: Mutex::new(skills::Placed::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
         furn: Mutex::new(furnace::Furnaces::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
+        chests: Mutex::new(chest::Chests::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
     });
     furnace::spawn_ticker(sh.clone());
+    chest::spawn_ticker(sh.clone());
     ships::spawn_ticker(sh.clone());
     ui::spawn_ticker(sh.clone()); // окна интерфейса: обновление открытого ангара раз в секунду
     skills::spawn_ticker(sh.clone()); // навыки: строки опыта, посещение точек навигации
@@ -441,6 +446,7 @@ async fn main() -> Result<()> {
                     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
                     skills::Placed::save_shared(&sh.placed);
                     furnace::save_shared(&sh.furn, false);
+                    chest::save_shared(&sh.chests, false);
                     if c > 0 {
                         println!("сохранено чанков: {c}");
                     }
@@ -490,6 +496,7 @@ fn stop(sh: &Shared) -> ! {
     sh.ships.lock().unwrap().save_all();
     skills::Placed::save_shared(&sh.placed);
     furnace::save_shared(&sh.furn, true);
+    chest::save_shared(&sh.chests, true);
     println!("остановка: сохранено чанков {c}");
     modules::shutdown();
     std::process::exit(0);
@@ -574,6 +581,9 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
     };
     for ((cx, cz), cubes) in groups {
         sh.broadcast_with(None, |v| if v.tall && v.wid == wid { cubes_msg(cx, cz, v.wy >> 4, v.ch >> 4, &cubes) } else { None });
+    }
+    if old >> 4 == chest::BLOCK && b >> 4 != chest::BLOCK {
+        chest::removed(sh, (wid, x, y, z));
     }
     if b == AIR && old != AIR {
         // частицы и звук разрушения для остальных
@@ -768,6 +778,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         inv: inventory::Inv::default(),
         table: None,
         furnace: None,
+        chest: None,
         repair: None,
         craft_x: 0,
         health: survival::MAX_HEALTH,
@@ -815,6 +826,8 @@ struct Conn {
     table: Option<craft::Table>,
     /// открытая печь (furnace.rs)
     furnace: Option<furnace::Key>,
+    /// открытый сундук (chest.rs)
+    chest: Option<chest::View>,
     /// открытая станция ремонта (repair.rs)
     repair: Option<repair::Repair>,
     craft_x: u64,
@@ -1537,6 +1550,7 @@ impl Conn {
         self.center = (i32::MAX, 0);
         self.sent_lo = 0;
         self.sent_hi = -1;
+        self.close_chest(true);
         self.wid = nw;
         self.edit_world_changed();
         self.rocks_at = None;
@@ -1612,6 +1626,10 @@ impl Conn {
         }
         if !sneak && hit >> 4 == repair::BLOCK && self.gamemode < 3 && !self.dead {
             self.open_repair();
+            return Ok(());
+        }
+        if !sneak && hit >> 4 == chest::BLOCK && self.gamemode < 3 && !self.dead {
+            self.open_chest(x, y, z);
             return Ok(());
         }
         if !sneak && matches!(hit >> 4, 61 | 62) && self.gamemode < 3 && !self.dead {
@@ -1735,9 +1753,28 @@ impl Conn {
             let (id, _, dmg, _) = item.unwrap();
             let meta = match own {
                 Some(d) => blocks::place_meta(d.kind, face, hy, yaw),
+                None if id as u16 == chest::BLOCK => chest::facing_meta(yaw),
                 None => (dmg & 15) as u16,
             };
+            if id as u16 == chest::BLOCK {
+                // только одинарные сундуки: клиент 1.8.9 нарисовал бы двойной, которого сервер не знает
+                let near = {
+                    let w = self.sh.worlds[self.wid].lock().unwrap();
+                    chest::has_neighbour(|a, b, c| w.get(a, b, c), tx, ty, tz)
+                };
+                if near {
+                    self.msg("§cСундуки рядом ставить нельзя: двойных сундуков нет");
+                    self.resync_block(tx, ty, tz);
+                    self.resync_block(x, y, z);
+                    return Ok(());
+                }
+            }
             self.place_counted(tx, ty, tz, block(id as u16, meta));
+            if id as u16 == chest::BLOCK {
+                // старая запись на этом месте (блок убрали мимо хука) — содержимое наружу, лут не раскрываем
+                let old = self.sh.chests.lock().unwrap().forget((self.wid, tx, ty, tz));
+                self.spawn_block_drops(tx, ty, tz, old);
+            }
         } else {
             self.resync_block(tx, ty, tz);
             self.resync_block(x, y, z);
