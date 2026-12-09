@@ -26,6 +26,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("item.admin", "/item give <ключ> [кол-во] [редкость 0..5], /item reload — свои предметы"),
     ("ruins.admin", "/ruin near|tp — найти руину на планете и телепортироваться к ней"),
     ("blocks.give", "/blocks give <материал|all> [кол-во] — строительные блоки (модуль building)"),
+    ("credits.admin", "/credits give|take|set|reset и /balance <ник> — управление кредитами"),
 ];
 
 pub struct Perms {
