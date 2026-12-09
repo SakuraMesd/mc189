@@ -172,7 +172,9 @@ public final class Tall {
         try {
             infos = ((List<?>) fRgInfos.get(fMcRG.get(fMcInst.get(null)))).size();
         } catch (Throwable ignored) {}
-        return "TALL WY " + wy + "  SHIFTS " + shifts + "  LAST " + lastShiftUs / 1000 + "MS  QUEUE " + queue.size() + "  VISIBLE " + infos;
+        String sky = SkyLight.status();
+        return "TALL WY " + wy + "  SHIFTS " + shifts + "  LAST " + lastShiftUs / 1000 + "MS  QUEUE " + queue.size() + "  VISIBLE " + infos
+                + (sky == null ? "" : "  " + sky);
     }
 
     /** При старте игры: найти всё заранее. */
@@ -205,6 +207,7 @@ public final class Tall {
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 Planet.reset();
                 Zone.reset();
+                SkyLight.reset(); // флаг света неба шлёт сервер в MC189|World (docs/SAO-MODE.md §5)
                 session = new java.lang.ref.WeakReference<Object>(handler); // наш сервер: соединение (checkSession)
                 BuilderSelection.clear();
                 byte[] skin = Skins.mine();
@@ -238,6 +241,7 @@ public final class Tall {
                 if (nw != wy || cull != TallView.cull) {
                     wy = nw;
                     epoch++; // столбцы старого окна в очереди больше не нужны
+                    SkyLight.clearQueue();
                     TallView.clearRanges();
                 }
                 TallView.cull = cull;
@@ -260,6 +264,7 @@ public final class Tall {
                 if (!Space.active) Space.clearRocks();
                 Planet.onWorld(i32(d, 0));
                 Zone.onWorld(i32(d, 0));
+                SkyLight.onWorld(d); // второе поле (необязательное): флаги, бит 0 — настоящий свет неба (режим sao)
                 Drill.beams.clear(); // лучи прошлого мира; горящие в космосе сервер пришлёт заново (BEAM при входе)
             } else if (ch.equals("MC189|Zone")) {
                 Zone.onPayload(d); // заражённые зоны башен ИИ (docs/TOWERS-DRILL-5G.md §6)
@@ -323,6 +328,7 @@ public final class Tall {
         Space.active = false;
         Space.clearRocks();
         Ships.reset();
+        SkyLight.reset();
     }
 
     static int i32(byte[] d, int at) {
@@ -359,6 +365,7 @@ public final class Tall {
         Object world = fMcWorld.get(mc);
         if (world == null || k == 0) return;
         lightQueue.clear(); // координаты окна сдвигаются; столбцы придут заново со своими лампами
+        SkyLight.clearQueue();
 
         // 1. существа (позиции, рамки, цели плавного движения)
         List<?> entities = new ArrayList<Object>((List<?>) fWorldEntities.get(world));
@@ -473,11 +480,13 @@ public final class Tall {
     /** Вызывается каждый кадр (Perf.beforeSwap). */
     static void pump() {
         Join.tick();
-        if (queue.isEmpty() && !lightQueue.isEmpty() && ready) {
+        if (queue.isEmpty() && ready && (!lightQueue.isEmpty() || SkyLight.enabled)) {
             try {
                 Object w = fMcWorld.get(fMcInst.get(null));
-                if (w != null) relight(w);
-                else lightQueue.clear();
+                if (w != null) {
+                    relight(w);
+                    SkyLight.pump(w, BUDGET_NS);
+                } else lightQueue.clear();
             } catch (Throwable ignored) {
             }
         }
@@ -494,6 +503,7 @@ public final class Tall {
             Object blank = fProvBlank.get(prov);
             Object rg = fMcRG.get(mc);
             long budget = Join.boost() ? BUDGET_JOIN_NS : BUDGET_NS;
+            boolean sky = SkyLight.enabled;
             while (!queue.isEmpty() && System.nanoTime() - t0 < budget) {
                 Pending p = queue.poll();
                 int cx = i32(p.d, 0), cz = i32(p.d, 4);
@@ -521,7 +531,8 @@ public final class Tall {
                     char[] data = (char[]) mSecData.invoke(sec);
                     byte[] d = p.d;
                     for (int j = 0, a = at + 1; j < 4096; j++, a += 2) data[j] = (char) ((d[a] & 0xFF) | (d[a + 1] & 0xFF) << 8);
-                    Arrays.fill((byte[]) fNibData.get(fSecSky.get(sec)), (byte) 0xFF); // свет неба — полный
+                    // свет неба — полный; в режиме sao считается ниже по всему столбцу (SkyLight)
+                    if (!sky) Arrays.fill((byte[]) fNibData.get(fSecSky.get(sec)), (byte) 0xFF);
                     findEmitters(data, cx, i, cz); // свет блоков сервер не шлёт — светящиеся досчитаем сами
                     mSecRecount.invoke(sec);
                     st[i] = sec;
@@ -536,6 +547,7 @@ public final class Tall {
                     hi = st.length - 1;
                 }
                 mHeight.invoke(ch);
+                if (sky) SkyLight.column(prov, blank, ch, cx, cz); // после Col и после Sec — весь столбец
                 if (hi >= lo) mRgMark.invoke(rg, cx << 4, lo << 4, cz << 4, (cx << 4) + 15, (hi << 4) + 15, (cz << 4) + 15);
                 // диапазон высот с блоками — для отсечения пустого в обходе видимости
                 int blo = Integer.MAX_VALUE, bhi = Integer.MIN_VALUE;
@@ -549,6 +561,7 @@ public final class Tall {
                 fRgDirty.setBoolean(rg, true);
             }
             relight(world);
+            if (sky) SkyLight.pump(world, 0); // только очередь краёв: время кадра уже ушло на столбцы
         } catch (Throwable t) {
             queue.clear();
             System.err.println("[tall] ошибка разбора столбцов: " + t);

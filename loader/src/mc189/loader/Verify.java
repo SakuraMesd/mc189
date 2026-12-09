@@ -142,6 +142,7 @@ final class Verify {
                 fail++;
                 System.out.println("VERIFY: свет блоков — таблица не строится: " + t);
             }
+            fail += skyLight(lcl); // режим sao: настоящий свет неба (docs/SAO-MODE.md §3, §5)
             fail += VerifyGun.run(lcl); // оружие TACZ: вставки, домен tacz189, модель, GunFx
             fail += VerifyGun.real(lcl); // 3-е лицо настоящим путём RenderPlayer (и с OptiFine)
             fail += VerifyItems.run(lcl); // свои предметы: пакет, кэш, подсказка, скорость копания (до выпечки моделей)
@@ -231,6 +232,72 @@ final class Verify {
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
+    }
+
+    /** Свет неба по колонкам (SkyLight): непрозрачность из игры, флаг MC189|World, слои плоского мира, навес, листва. */
+    static int skyLight(ClassLoader lcl) {
+        int fail = 0;
+        try {
+            SkyLight.init(lcl);
+            int[] o = SkyLight.opacity;
+            boolean okOp = o[0] == 0 && o[1] == 255 && o[2] == 255 && o[7] == 255 && o[20] == 0 && o[18] == 1 && o[9] == 3
+                    && SkyLight.mCheck != null && "SKY".equals(((Enum<?>) SkyLight.sky).name());
+            System.out.println("VERIFY: свет неба — непрозрачность воздух/камень/трава/бедрок/стекло/листва/вода " + o[0] + "/" + o[1] + "/" + o[2]
+                    + "/" + o[7] + "/" + o[20] + "/" + o[18] + "/" + o[9] + ", checkLightFor(" + SkyLight.sky + ")" + (okOp ? " — верно" : " — НЕВЕРНО"));
+            if (!okOp) fail++;
+            // флаг: 4 байта — выкл (старый сервер, космос), 8 байт с битом 0 — вкл и пересчёт пришедших, сброс при входе
+            SkyLight.reset();
+            SkyLight.onWorld(new byte[] {0, 0, 0, 0});
+            boolean f1 = SkyLight.enabled;
+            SkyLight.onWorld(new byte[] {0, 0, 0, 0, 0, 0, 0, 1});
+            boolean f2 = SkyLight.enabled && SkyLight.redoAll;
+            SkyLight.onWorld(new byte[] {0, 0, 0, 1, 0, 0, 0, 2});
+            boolean f3 = SkyLight.enabled;
+            SkyLight.onWorld(new byte[] {0, 0, 0, 0, 0, 0, 0, 1});
+            SkyLight.reset();
+            boolean okFlag = !f1 && f2 && !f3 && !SkyLight.enabled;
+            System.out.println("VERIFY: свет неба — флаг MC189|World: 4 байта " + f1 + ", флаги 1 " + f2 + ", флаги 2 " + f3 + ", после сброса "
+                    + SkyLight.enabled + (okFlag ? " — верно" : " — НЕВЕРНО"));
+            if (!okFlag) fail++;
+            // столбец: секция 0 — плоский мир (бедрок, 2 земли, трава), 1 — нет, 2 — навес из камня над x 0..7 на y 40
+            // и лист над (10, 0), 3 — пустая
+            char[][] data = new char[4][];
+            byte[][] sky = new byte[4][];
+            for (int i = 0; i < 4; i++) sky[i] = new byte[2048];
+            data[0] = new char[4096];
+            data[2] = new char[4096];
+            data[3] = new char[4096];
+            for (int c = 0; c < 256; c++) {
+                data[0][c] = (char) (7 << 4);
+                data[0][1 << 8 | c] = (char) (3 << 4);
+                data[0][2 << 8 | c] = (char) (3 << 4);
+                data[0][3 << 8 | c] = (char) (2 << 4);
+                if ((c & 15) < 8) data[2][8 << 8 | c] = (char) (1 << 4);
+            }
+            data[2][8 << 8 | 10] = (char) (18 << 4);
+            int[] h = new int[256];
+            SkyLight.columns(data, sky, o, h);
+            boolean top = true;
+            for (byte b : sky[3]) top &= b == (byte) 0xFF;
+            int open = nib(sky[2], 12, 4, 5), roof = nib(sky[2], 3, 7, 5), leaf = nib(sky[2], 10, 7, 0), grassUp = nib(sky[0], 12, 4, 5),
+                    grass = nib(sky[0], 12, 3, 5), under = nib(sky[0], 3, 5, 5);
+            boolean okCol = top && open == 15 && roof == 0 && leaf == 13 && grassUp == 15 && grass == 0 && under == 0
+                    && h[5 << 4 | 12] == 4 && h[5 << 4 | 3] == 41 && h[10] == 41;
+            System.out.println("VERIFY: свет неба — столбец: верх 15 " + top + ", открыто " + open + ", под навесом " + roof + ", под листом " + leaf
+                    + ", над травой " + grassUp + ", трава " + grass + ", у земли под навесом " + under + ", высоты " + h[5 << 4 | 12] + "/" + h[5 << 4 | 3]
+                    + "/" + h[10] + (okCol ? " — верно" : " — НЕВЕРНО"));
+            if (!okCol) fail++;
+        } catch (Throwable t) {
+            fail++;
+            System.out.println("VERIFY: свет неба — ошибка: " + t);
+            t.printStackTrace(System.out);
+        }
+        return fail;
+    }
+
+    static int nib(byte[] s, int x, int y, int z) {
+        int j = y << 8 | z << 4 | x;
+        return (s[j >> 1] >> ((j & 1) << 2)) & 15;
     }
 
     /**
