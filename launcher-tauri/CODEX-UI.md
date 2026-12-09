@@ -28,7 +28,7 @@
   имя, что принимает и что возвращает. Пока её нет, в `app.js` сделай заглушку в `mock` (см. §4), Claude допишет Rust.
 
 ## 3. Как устроено
-Tauri 2: окно — это WebView с файлами `launcher-tauri/ui/`, которые вшиваются в `CadanceApp.exe` при сборке. Игрокам раздаётся один файл `Cadance.exe` (`launcher-tauri/stub`): внутри сжатые CadanceApp.exe и WebView2Loader.dll, при запуске распаковываются в `%LOCALAPPDATA%\Cadancepp\<хэш>`. Сборка для игроков: `cargo build --release -p cadance-launcher` и затем `cargo build --release -p cadance-stub`. Иконка — `icons/icon.ico` из `ui/img/logo.png`.
+Tauri 2: окно — это WebView с файлами `launcher-tauri/ui/`, которые вшиваются в `CadanceApp.exe` при сборке. Игрокам раздаётся один файл `Cadance.exe` (`launcher-tauri/stub`): внутри сжатые CadanceApp.exe и WebView2Loader.dll, при запуске распаковываются в `%LOCALAPPDATA%\Cadance\app\<хэш>`. Сборка для игроков: `cargo build --release -p cadance-launcher` и затем `cargo build --release -p cadance-stub`. Иконка — `icons/icon.ico` из `ui/img/logo.png`.
 Вся работа (вход, запуск игры, скины) — команды Rust, окно зовёт их через `invoke(имя, аргументы)`.
 
 ### Файлы интерфейса
@@ -83,7 +83,7 @@ Tauri 2: окно — это WebView с файлами `launcher-tauri/ui/`, к�
    - Сборка: `cargo build --release -p cadance-launcher` из корня рабочей копии. Тулчейн GNU (MinGW), как на этом ПК. Рядом с exe нужен `WebView2Loader.dll`, он лежит в `target/release`.
    - Запускай ТОЛЬКО с отдельной папкой данных, чтобы не трогать настройки и аккаунт юзера (`$alt` — любая пустая папка у тебя):
      ```
-     powershell -File launcher-tauri\tools\shot.ps1 -exe target\release\Cadance.exe -out shot.png -alt <пустая папка> [-cx X -cy Y]
+     powershell -File launcher-tauri\tools\shot.ps1 -exe target\release\CadanceApp.exe -out shot.png -alt <пустая папка> [-cx X -cy Y]
      ```
      Скрипт запускает окно, при `-cx -cy` кликает в точку окна, снимает окно в PNG и закрывает его.
    - Снимки до и после присылай юзеру.
