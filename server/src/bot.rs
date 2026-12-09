@@ -3110,6 +3110,40 @@ async fn planet_entry_step(addr: &str, ver: i32) -> Result<()> {
             bail!("{tag} /space: нет MARKS");
         }
         let md = s.ev.iter().rev().find_map(|e| match e { Ev::Ship(11, d) => Some(d.clone()), _ => None }).unwrap();
+        // карты планет (MAP, op 5): клиенту v3 при входе в космос — малые 64² всех девяти, старому — ничего
+        /// (ранг, n) карт среди событий; данные распакованы и проверены по длине.
+        fn maps(s: &S) -> Result<Vec<(u8, usize)>> {
+            let mut v = Vec::new();
+            for e in &s.ev {
+                if let Ev::Planet(5, d) = e {
+                    if d.len() < 4 {
+                        bail!("MAP короче заголовка");
+                    }
+                    let n = u16::from_be_bytes([d[1], d[2]]) as usize;
+                    let mut raw = Vec::new();
+                    std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&d[3..]), &mut raw)?;
+                    if raw.len() != n * n * 4 {
+                        bail!("MAP ранга {}: {} байт вместо {}", d[0], raw.len(), n * n * 4);
+                    }
+                    v.push((d[0], n));
+                }
+            }
+            Ok(v)
+        }
+        if ver >= 3 {
+            pump(&mut b, &mut s, 15000, |s| s.ev.iter().filter(|e| matches!(e, Ev::Planet(5, _))).count() >= 9).await?;
+            let mut m = maps(&s)?;
+            m.sort();
+            if m != (0..9u8).map(|r| (r, 64usize)).collect::<Vec<_>>() {
+                bail!("{tag} /space: карты планет {m:?} — ждали 64² всех девяти");
+            }
+            println!("{tag} MAP: малые карты 64² всех девяти планет");
+        } else {
+            pump(&mut b, &mut s, 800, |_| false).await?;
+            if s.ev.iter().any(|e| matches!(e, Ev::Planet(..))) {
+                bail!("{tag} старому клиенту в космосе пришёл MC189|Planet");
+            }
+        }
         let (c, r) = {
             let mut rd = Reader::new(&md);
             let n = rd.u16()?;
@@ -3135,6 +3169,18 @@ async fn planet_entry_step(addr: &str, ver: i32) -> Result<()> {
         s.ev.clear();
         b.send(Buf::packet(0x01).string(&format!("/tp {} {} {}", at[0], at[1], at[2])).take()).await?;
         pump(&mut b, &mut s, 15000, |s| s.ev.iter().any(|e| matches!(e, Ev::Tp))).await?;
+        // ближе 5000 к модели — большая карта 256² Геи (одна, остальным планетам — нет)
+        if ver >= 3 {
+            let big = |s: &S| maps(s).map_or(false, |m| m.contains(&(0, 256)));
+            if !pump(&mut b, &mut s, 5000, big).await? {
+                bail!("{tag} у Геи (s ≈ 330) нет MAP 256²: {:?}", maps(&s)?);
+            }
+            let m = maps(&s)?;
+            if m.iter().any(|&(r, n)| r != 0 || n != 256) {
+                bail!("{tag} у Геи лишние карты: {m:?}");
+            }
+            println!("{tag} MAP: у Геи — большая карта 256²");
+        }
         b.send(Buf::packet(0x01).string("/ship give BotW").take()).await?;
         pump(&mut b, &mut s, 10000, |s| s.ev.iter().any(|e| matches!(e, Ev::Chat(c) if c.contains("выдан корабль")))).await?;
         let t = s.ev.iter().find_map(|e| match e { Ev::Chat(c) if c.contains("выдан корабль") => Some(c.clone()), _ => None }).context("нет ответа /ship give")?;

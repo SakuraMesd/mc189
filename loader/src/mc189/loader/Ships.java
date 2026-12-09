@@ -392,6 +392,7 @@ public final class Ships {
     public static boolean playerTick(Object player) {
         Screens.tick(); // M — навигатор, H — ангар (docs/UI-V1.md)
         if (Nav.menu != null || Nav.swallowL || Nav.swallowR) Nav.tick(); // меню навигации: окна, отпущенные кнопки
+        Planet.tick(); // переход на планету: READY на пике белого
         Pilot p = pilot;
         if (p == null) return false;
         ensure();
@@ -422,7 +423,8 @@ public final class Ships {
             Nav.pollKeys(p, free);
             String am = Nav.autoTick(p, in);
             if (am != null) Nav.say(am, 0xFFD060);
-            p.tick(in, new WorldCollider(world));
+            if (Planet.holding()) p.correct(p.x, p.y, p.z, p.q); // переход: сервер держит корабль, ждём COMMIT
+            else p.tick(in, new WorldCollider(world));
             if (exitReq) {
                 exitReq = false;
                 if (p.tickNo - exitTick >= 10) { // не чаще раза в полсекунды, пока ждём END
@@ -821,7 +823,7 @@ public final class Ships {
     public static boolean crosshair() {
         Pilot p = pilot;
         if (p == null) {
-            if (Space.active && Nav.haveCam && !Nav.marks.isEmpty()) marksOnFoot();
+            if (Nav.navWorld() && Nav.haveCam && !Nav.marks.isEmpty() || Planet.env != null || Planet.white() > 0) marksOnFoot();
             return false;
         }
         ensure();
@@ -841,7 +843,7 @@ public final class Ships {
     static boolean footWarned;
     static Method mGsBind, mGsColor;
 
-    /** Пешему в космосе — метки навигации поверх, ванильный крестик остаётся (после — вернуть текстуру значков игре). */
+    /** Пешему в космосе и на планете — метки навигации поверх, ванильный крестик остаётся (после — вернуть текстуру значков игре). */
     static void marksOnFoot() {
         ensure();
         if (failed) return;
@@ -856,6 +858,7 @@ public final class Ships {
                 Nav.drawMarks(fr, w, h, sc);
                 Nav.drawMenu(fr, w, h, sc);
                 Nav.drawMsg(fr, w, h, sc);
+                Planet.hud(fr, w, h, sc); // мир планеты: координаты и высота; белый экран перехода
             } finally {
                 end2d();
             }
@@ -967,6 +970,7 @@ public final class Ships {
             Nav.drawMarks(fr, w, h, sc);       // метки навигации (в космосе)
             Nav.drawPilot(p, fr, w, h, sc);    // скорость, корпус, щит, варп, цель, автопилот; зарядка, вспышка
             Nav.drawMenu(fr, w, h, sc);        // меню действий по точке
+            Planet.hud(fr, w, h, sc);          // мир планеты: координаты и высота; белый экран перехода
         } finally {
             end2d();
             restoreGs(prevTex);

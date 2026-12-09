@@ -214,6 +214,77 @@ pub fn abort_msg(why: &str) -> Vec<u8> {
     pkt(4).string(why).take()
 }
 
+// ---------- MAP (op 5): карта планеты для текстуры модели и двойника поверхности (D.3, F.2) ----------
+
+/// Малая карта — всем клиентам v3 при входе в космос (все девять планет).
+pub const MAP_SMALL: usize = 64;
+/// Большая — ближе `MAP_NEAR` к модели и в самом мире планеты.
+pub const MAP_BIG: usize = 256;
+/// Ближе этого (s, блоков) к модели — большая карта.
+pub const MAP_NEAR: f64 = 5000.0;
+
+/// 5 MAP: ранг u8, n u16, zlib(n·n·4: R, G, B, высота u8) — строки по Z (j), в строке по X (i); пиксель (i, j)
+/// — столбец мира ((i + 0.5)/n·W, (j + 0.5)/n·W), как `planet_world::map`. Строится долго (256² — сотни мс): только
+/// из фонового потока (`warm_maps`) или тестов.
+pub fn map_msg(rank: usize, n: usize) -> Vec<u8> {
+    let m = planet_world::map(rank, n);
+    let mut raw = Vec::with_capacity(m.n * m.n * 4);
+    for (c, h) in m.rgb.iter().zip(&m.height) {
+        raw.extend_from_slice(&[(c >> 16) as u8, (c >> 8) as u8, *c as u8, *h]);
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut z, &raw).expect("zlib в память");
+    let packed = z.finish().expect("zlib в память");
+    let mut b = pkt(5);
+    b.u8(rank as u8).u16(m.n as u16);
+    let mut out = b.take();
+    out.extend_from_slice(&packed);
+    out
+}
+
+type MapCache = std::sync::Mutex<std::collections::HashMap<(usize, usize), std::sync::Arc<Vec<u8>>>>;
+
+fn map_cache() -> &'static MapCache {
+    static C: std::sync::OnceLock<MapCache> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// Готовое сообщение MAP, если фоновый поток его уже собрал (без ожидания: соединение не стоит на сборке карты).
+pub fn map_cached(rank: usize, n: usize) -> Option<std::sync::Arc<Vec<u8>>> {
+    map_cache().lock().unwrap().get(&(rank, n)).cloned()
+}
+
+/// Фоновый поток при старте сервера: малые карты всех планет, затем большие. Сборка — вне замка кэша.
+pub fn warm_maps() {
+    std::thread::Builder::new()
+        .name("planet-maps".into())
+        .spawn(|| {
+            let t = Instant::now();
+            for n in [MAP_SMALL, MAP_BIG] {
+                for rank in 0..planet_world::PLANET_COUNT {
+                    let m = std::sync::Arc::new(map_msg(rank, n));
+                    map_cache().lock().unwrap().insert((rank, n), m);
+                }
+            }
+            let bytes: usize = map_cache().lock().unwrap().values().map(|m| m.len()).sum();
+            println!("карты планет готовы: {:.1} с, {} КБ сообщений MAP", t.elapsed().as_secs_f64(), bytes / 1024);
+        })
+        .expect("поток карт планет");
+}
+
+/// Какую карту планеты rank слать клиенту v3: в космосе — малую всем, большую ближе `MAP_NEAR`; в мире планеты —
+/// большую этой планеты. `sent` — что уже послано этой планете (0 — ничего). None — ничего нового.
+pub fn map_want(rank: usize, in_planet: Option<usize>, space_s: Option<f64>, sent: usize) -> Option<usize> {
+    let want = match (in_planet, space_s) {
+        (Some(r), _) if r == rank => MAP_BIG,
+        (Some(_), _) => 0,
+        (None, Some(s)) if s.is_finite() && s < MAP_NEAR => MAP_BIG,
+        (None, Some(_)) => MAP_SMALL,
+        (None, None) => 0,
+    };
+    (want > sent).then_some(want)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -393,5 +464,38 @@ mod tests {
         assert_eq!(rd(&arrived_msg()).1, vec![3]);
         let (_, d) = rd(&abort_msg("x"));
         assert_eq!(d, vec![4, 1, b'x']);
+    }
+
+    #[test]
+    fn map_message() {
+        use crate::proto::Reader;
+        let m = map_msg(0, MAP_SMALL);
+        let mut r = Reader::new(&m);
+        assert_eq!(r.varint().unwrap(), 0x3F);
+        assert_eq!(r.string(64).unwrap(), "MC189|Planet");
+        let d = r.rest();
+        assert_eq!(d[0], 5);
+        assert_eq!(d[1], 0);
+        assert_eq!(u16::from_be_bytes([d[2], d[3]]) as usize, MAP_SMALL);
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&d[4..]), &mut raw).unwrap();
+        assert_eq!(raw.len(), MAP_SMALL * MAP_SMALL * 4);
+        let pm = planet_world::map(0, MAP_SMALL);
+        for k in [0, 1, 77, MAP_SMALL * MAP_SMALL - 1] {
+            let c = pm.rgb[k];
+            assert_eq!(&raw[k * 4..k * 4 + 4], &[(c >> 16) as u8, (c >> 8) as u8, c as u8, pm.height[k]]);
+        }
+        // карта не одноцветная (рельеф и тень видны)
+        let first = &raw[0..3];
+        assert!(raw.chunks(4).filter(|p| &p[..3] != first).count() > MAP_SMALL * MAP_SMALL / 4);
+        // что слать
+        assert_eq!(map_want(3, None, Some(20_000.0), 0), Some(MAP_SMALL));
+        assert_eq!(map_want(3, None, Some(20_000.0), MAP_SMALL), None);
+        assert_eq!(map_want(3, None, Some(4_000.0), MAP_SMALL), Some(MAP_BIG));
+        assert_eq!(map_want(3, None, Some(4_000.0), MAP_BIG), None);
+        assert_eq!(map_want(3, None, Some(f64::NAN), 0), Some(MAP_SMALL));
+        assert_eq!(map_want(3, Some(3), None, MAP_SMALL), Some(MAP_BIG));
+        assert_eq!(map_want(3, Some(2), None, 0), None);
+        assert_eq!(map_want(3, None, None, 0), None);
     }
 }

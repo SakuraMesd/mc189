@@ -481,6 +481,7 @@ async fn main() -> Result<()> {
     }
     let dir = std::env::var("MC189_WORLD").unwrap_or_else(|_| "world".into());
     planets_migrate::startup_warning(&world_dirs(&dir)[SPACE]);
+    planet_transit::warm_maps(); // карты планет для клиентов v3 (MAP) — в фоне
     let motd = std::env::var("MC189_MOTD").unwrap_or_else(|_| "§bСервер 1.8.9 на Rust".into());
     let sh = Arc::new(Shared {
         worlds: world_dirs(&dir).into_iter().zip(WORLD_KINDS).map(|(d, k)| Mutex::new(World::new(d, k))).collect(),
@@ -922,6 +923,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         planet_cd: None,
         planet_client: false,
         planet_wall_at: None,
+        maps_sent: [0; planet_world::PLANET_COUNT],
     };
     let res = conn.play(&mut rd, name.clone(), uuid).await;
     conn.close_table(false);
@@ -1000,6 +1002,8 @@ struct Conn {
     planet_client: bool,
     /// когда последний раз писали «вход закрыт» (мягкая стена)
     planet_wall_at: Option<std::time::Instant>,
+    /// какие карты планет (MAP, сторона n) уже посланы клиенту v3: 0 — никакой
+    maps_sent: [usize; planet_world::PLANET_COUNT],
 }
 
 impl Conn {
@@ -1401,6 +1405,7 @@ impl Conn {
                 self.send(m);
             }
         }
+        self.planet_maps(x, y, z);
         if y < (MIN_Y - 64) as f64 {
             return self.go_hub();
         }
@@ -1694,6 +1699,7 @@ impl Conn {
         self.send_env(self.wid);
         println!("клиент высокого мира: eid {}, дальность {}, по вертикали {}", self.eid, self.vd, self.vvd());
         self.teleport_world_ex(x, y, z, yaw, pitch, true);
+        self.planet_maps(x, y, z);
     }
 
     /// /planet list | tp <имя> (право planet.admin): девять миров планет (docs/PLANETS-V3.md C.6).
@@ -1852,6 +1858,31 @@ impl Conn {
         self.send_drops();
         if let Some(gm) = gm {
             self.send_build_state(gm, nw == BUILD);
+        }
+        let (x, y, z) = (at.0, at.1, at.2);
+        self.planet_maps(x, y, z);
+    }
+
+    /// Клиенту v3 — карты планет (MAP, docs/PLANETS-V3.md D.3/E.4): в космосе малые всем планетам и большая ближе
+    /// 5000 к модели, в мире планеты — большая её. Готовые сообщения из фонового кэша (пока не собраны — в другой раз).
+    fn planet_maps(&mut self, x: f64, y: f64, z: f64) {
+        if !self.tall || !self.planet_client {
+            return;
+        }
+        let here = planet_world::planet_of(self.wid);
+        if here.is_none() && self.wid != SPACE {
+            return;
+        }
+        for rank in 0..planet_world::PLANET_COUNT {
+            let s = (self.wid == SPACE).then(|| {
+                let (c, r) = planet_transit::body(rank);
+                space::shell_s(c, r, [x, y, z])
+            });
+            let Some(n) = planet_transit::map_want(rank, here, s, self.maps_sent[rank]) else { continue };
+            if let Some(m) = planet_transit::map_cached(rank, n) {
+                self.maps_sent[rank] = n;
+                self.send(m.to_vec());
+            }
         }
     }
 

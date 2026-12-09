@@ -29,7 +29,7 @@ public final class Space {
 
     /** Вшито в начало RenderGlobal.renderSky(partialTicks, pass): true — небо нарисовано, игровое не нужно. */
     public static boolean sky(float partial) {
-        if (!active) return false;
+        if (!active) return Planet.sky(partial); // мир планеты (MC189|Planet ENV) — своё небо
         try {
             double[] cam = camera(partial);
             drawSky(cam[0], cam[1] + Tall.wy, cam[2]);
@@ -41,7 +41,7 @@ public final class Space {
 
     /** Вшито в начало RenderGlobal.renderClouds: в космосе облаков нет. */
     public static boolean noClouds() {
-        return active;
+        return active || Planet.noClouds(); // на планете облака только у живой
     }
 
     /** Цвет тумана края в космосе — тьма, а не голубое небо. */
@@ -258,13 +258,19 @@ public final class Space {
         });
         GL11.glEnable(GL11.GL_CULL_FACE);
         for (Body b : order) {
-            if (b.dist < b.r * 1.02) continue; // внутри тела
-            if (b.list < 0) b.list = bodyList(b, sun);
+            // солнце — шар; планета — скруглённый куб: внутри модели (s < 0) не рисуем (docs/PLANETS-V3.md D.3)
+            if (b.kind == 0 ? b.dist < b.r * 1.02 : Planet.shellS(b.x, b.y, b.z, b.r, cx, cy, cz) < 1) continue;
             double k = D / b.dist;
             GL11.glPushMatrix();
             GL11.glTranslated((b.x - cx) * k, (b.y - cy) * k, (b.z - cz) * k);
             GL11.glScaled(b.r * k, b.r * k, b.r * k);
             GL11.glDisable(GL11.GL_BLEND);
+            if (b.kind != 0) { // планета: текстура карты, сетка по размеру на экране, ореол (Planet)
+                Planet.drawModel(b, sun, new double[] {(cx - b.x) / b.dist, (cy - b.y) / b.dist, (cz - b.z) / b.dist}, Math.atan(b.r / b.dist));
+                GL11.glPopMatrix();
+                continue;
+            }
+            if (b.list < 0) b.list = bodyList(b, sun);
             GL11.glCallList(b.list);
             if (b.kind == 0) { // свечение солнца
                 GL11.glEnable(GL11.GL_BLEND);

@@ -50,12 +50,15 @@ public final class Edge {
             lastFog = GL11.glIsEnabled(GL11.GL_FOG);
             if (!lastFog) return; // туман выключен в настройках — не включаем
             if (Space.active) GL11.glFog(GL11.GL_FOG_COLOR, Space.fogColor()); // в космосе — растворение в тьму
+            boolean planet = !Space.active && Planet.env != null;
+            if (planet) GL11.glFog(GL11.GL_FOG_COLOR, Planet.fogColor()); // на планете — цвет ENV × свет дня
             if (GL11.glGetFloat(GL11.GL_FOG_END) < r * 0.4f) return; // вода, лава, слепота — свой туман
             setMode.invoke(null, GL11.GL_LINEAR);
             setStart.invoke(null, r * START);
             // в космосе туман тянется до двойников астероидов (Space.fogEnd): у блоков и двойников он один,
             // и загрузка настоящих блоков поверх двойника незаметна
-            setEnd.invoke(null, Space.active ? Space.fogEnd(r) : r * END);
+            // на планете с двойником поверхности — так же до него (Planet.fogEnd)
+            setEnd.invoke(null, Space.active ? Space.fogEnd(r) : planet ? Planet.fogEnd(r) : r * END);
             if (radial) GL11.glFogi(0x855A, 0x855B); // NV_fog_distance: EYE_RADIAL — по расстоянию, а не по глубине
         } catch (Throwable t) {
             failed = true;

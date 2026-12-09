@@ -12,7 +12,7 @@ import java.util.*;
  * отрисовка по вертикали — кольцо как по горизонтали (TallView).
  *
  * Протокол (сообщения MC189|*, числа big-endian):
- *   S→C Hello; C→S Hi(версия 2)
+ *   S→C Hello; C→S Hi(версия 3: 2 — высокий мир, 3 — ещё и планеты v3, MC189|Planet)
  *   S→C Win(wy, высота)            окно заменено целиком (телепорт): столбцы придут заново
  *   S→C Shift(k, wy); C→S Ack(wy)  окно сдвинуто на k секций, клиент переносит всё у себя
  *   S→C Col(cx, cz, n, n×(idx u8, 4096×u16 LE))  столбец целиком (остальные секции — пусто)
@@ -21,7 +21,7 @@ import java.util.*;
  * Мировой Y = клиентский + wy. Имена 1.8.9 — по таблицам MCP, проверяются в --mc189-verify.
  */
 public final class Tall {
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
     /** низ окна (мировой Y = клиентский + wy) */
     static volatile int wy;
     static boolean ready;
@@ -194,6 +194,7 @@ public final class Tall {
                 sendBytes(handler, "MC189|Auth", Auth.answer(d)); // пароль — до всего остального
                 sendHi(handler);
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
+                Planet.reset();
                 BuilderSelection.clear();
                 byte[] skin = Skins.mine();
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
@@ -227,6 +228,8 @@ public final class Tall {
                 send(handler, "MC189|Ack", wy);
             } else if (ch.equals("MC189|Col") || ch.equals("MC189|Sec")) {
                 queue.add(new Pending(ch.equals("MC189|Col") ? Pending.COL : Pending.SEC, d, wy >> 4, epoch));
+            } else if (ch.equals("MC189|Planet")) {
+                Planet.onPayload(d); // планеты v3: ENV, переход, карты (docs/PLANETS-V3.md E.4)
             } else if (ch.equals("MC189|Bodies")) {
                 Space.onBodies(d);
             } else if (ch.equals("MC189|Rocks")) {
@@ -234,6 +237,7 @@ public final class Tall {
             } else if (ch.equals("MC189|World")) {
                 Space.active = i32(d, 0) == 1;
                 if (!Space.active) Space.clearRocks();
+                Planet.onWorld(i32(d, 0));
             } else if (ch.equals("MC189|Unl")) {
                 queue.add(new Pending(Pending.UNL, d, 0, epoch));
             }
@@ -522,7 +526,8 @@ public final class Tall {
 
     /** Вшито в WorldProvider.getCloudHeight: высота облаков в координатах окна. */
     public static float cloudHeight(float h) {
-        return h - wy;
+        float py = Planet.cloudY(); // живая планета: облака на Y0 + A + 150
+        return (Float.isNaN(py) ? h : py) - wy;
     }
 
     private Tall() {}
