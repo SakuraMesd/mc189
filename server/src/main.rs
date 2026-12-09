@@ -6,6 +6,7 @@
 //!   MC189_MOTD  — описание в списке серверов
 
 mod accounts;
+mod admin;
 mod bbmesh;
 mod blocks;
 mod build;
@@ -804,7 +805,7 @@ fn console(sh: &Arc<Shared>, line: &str) {
     match args.first().copied().unwrap_or("") {
         "" => {}
         "stop" | "end" | "exit" => stop(sh),
-        "help" | "?" => println!("stop, list, say <текст>, save, op|deop <ник>, ops, group …, account reset <ник>, accounts, module list|reload [id]|load <файл>|unload <id>"),
+        "help" | "?" => println!("stop, list, say <текст>, save, day|night|time set|add …, weather clear|rain, tp <кого> <к кому>|<x y z>, heal|kill|clear <ник>, gm <0-3> <ник>, kick|ban <ник> [причина], unban <ник>, banlist, op|deop <ник>, ops, group …, account reset <ник>, accounts, module list|reload [id]|load <файл>|unload <id>"),
         "accounts" => println!("аккаунтов: {}", sh.accounts.lock().unwrap().count()),
         "account" => match (args.get(1).copied(), args.get(2)) {
             (Some("reset"), Some(n)) => {
@@ -838,7 +839,10 @@ fn console(sh: &Arc<Shared>, line: &str) {
             println!("сохранено кубов: {c}");
         }
         "module" | "modules" => modules::console(&args[1..]),
-        c => println!("неизвестная команда {c}. help — список"),
+        c => match admin::on_player(sh, c, &args[1..], "Сервер") {
+            Some(t) => println!("{}", strip_colors(&t)),
+            None => println!("неизвестная команда {c}. help — список"),
+        },
     }
 }
 
@@ -1492,6 +1496,11 @@ impl Conn {
         let mut brand = Buf::default();
         brand.string("mc189-rust");
         self.send(Buf::packet(0x3F).string("MC|Brand").bytes(&brand.0).take());
+        if let Some(why) = admin::banned(&name) {
+            println!("{name}: в бане — вход отклонён");
+            self.kick(&admin::ban_text(&why));
+            return Ok(());
+        }
         // вход по паролю (accounts.rs): вызов → ответ загрузчика; до него игрок не в мире
         let nonce = accounts::nonce();
         let registered = self.sh.accounts.lock().unwrap().key(&name).is_some();
@@ -1533,6 +1542,9 @@ impl Conn {
         self.send(abilities(self.gamemode));
         let t = self.sh.ticks.load(Ordering::Relaxed);
         self.send(Buf::packet(0x03).i64(t).i64(if space_sky(wid) { -6000 } else { t % 24000 }).take());
+        if let Some(w) = admin::weather_packet(wid) {
+            self.send(w);
+        }
         if hi.is_none() {
             self.update_view(sx, sz, false);
         }
@@ -1648,6 +1660,7 @@ impl Conn {
             let id = r.varint()?;
             self.on_packet(id, &mut r)?;
             self.module_inbox();
+            self.admin_inbox();
             if !mode::sao() {
                 self.ship_tick();
             }
@@ -1723,6 +1736,7 @@ impl Conn {
         {
             let mut st = self.sh.ships.lock().unwrap();
             st.pending_tp.remove(&self.eid);
+            admin::forget(self.eid);
             st.nav.remove(&self.eid);
         }
         ui::gone(self.eid);
@@ -2253,6 +2267,8 @@ impl Conn {
         }
         let t = self.sh.ticks.load(Ordering::Relaxed);
         self.send(Buf::packet(0x03).i64(t).i64(if space_sky(nw) { -6000 } else { t % 24000 }).take());
+        // погода (admin.rs): в космосе дождя нет — выключить, на земле — как у всех
+        self.send(admin::weather_packet(nw).unwrap_or_else(|| Buf::packet(0x2B).u8(1).f32(0.0).take()));
         for m in pre {
             self.send(m);
         }
@@ -2631,6 +2647,7 @@ impl Conn {
             "tower" | "towers" => towers::tower_perm(&args[1..]),
             "planet" => Some("planet.admin"),
             "rock" => Some("ship"),
+            c if admin::perm(c).is_some() => admin::perm(c),
             _ => None,
         };
         if let Some(p) = need {
@@ -2674,10 +2691,10 @@ impl Conn {
             "help" => {
                 let sao = mode::sao();
                 let mut cmds = if sao { vec!["/spawn", "/list", "/skills [top <навык>]", "/item list|info"] } else { vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"] };
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp|reset"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3> [ник]"), ("tp", "/tp <ник>|<кого> <к кому>, /tphere <ник>, /y <высота>, /bench"), ("time", "/day, /night, /time set|add"), ("weather", "/weather clear|rain"), ("heal", "/heal [ник]"), ("kill", "/kill [ник]"), ("clear", "/clear [ник] — очистить инвентарь"), ("kick", "/kick <ник> [причина]"), ("ban", "/ban <ник> [причина], /unban, /banlist"), ("say", "/say <текст>"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp|reset"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     // sao: без команд космоса (/space, /earth, /build, /bench, корабли, руины, башни, планеты)
-                    let c = if sao && p == "tp" { "/tp <ник>, /y <высота>" } else if sao && p == "ship" { continue } else { c };
+                    let c = if sao && p == "tp" { "/tp <ник>|<кого> <к кому>, /tphere <ник>, /y <высота>" } else if sao && p == "ship" { continue } else { c };
                     if sao && matches!(p, "world" | "earth" | "build" | "ship.admin" | "ruins.admin" | "towers.admin" | "planet.admin") {
                         continue;
                     }
@@ -2717,6 +2734,9 @@ impl Conn {
                 self.msg("§bТочка замера. Дождись прогрузки (5–10 с), не трогай мышь и клавиши.");
                 self.msg("§bF6 — замер 30 с, F7 — показать/скрыть счётчик. Отчёт: папка игры → bench.");
             }
+            "gm" | "gamemode" if args.len() >= 3 => {
+                self.admin_command("gm", &args[1..]);
+            }
             "gm" | "gamemode" => match args.get(1).and_then(|s| s.parse::<u8>().ok()) {
                 Some(g @ 0..=3) => {
                     self.set_gamemode(g);
@@ -2737,6 +2757,10 @@ impl Conn {
             "list" => {
                 let names: Vec<String> = self.sh.players.lock().unwrap().values().map(|p| p.name.clone()).collect();
                 self.msg(&format!("§7Онлайн ({}): {}", names.len(), names.join(", ")));
+            }
+            "tp" if args.len() >= 3 && args[1].parse::<f64>().is_err() => {
+                // /tp <кого> <к кому> | /tp <кого> <x> <y> <z> (admin.rs)
+                self.admin_command("tp", &args[1..]);
             }
             "tp" => {
                 let Some(target) = args.get(1) else { return self.msg("§c/tp <ник> | <x> <y> <z> | <точка навигации>") };
@@ -2793,6 +2817,7 @@ impl Conn {
                 let c: usize = self.sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
                 self.msg(&format!("§aСохранено кубов: {c}"));
             }
+            name if admin::perm(name).is_some() && self.admin_command(name, &args[1..]) => {}
             name => {
                 let rest = line.trim_start().strip_prefix(name).unwrap_or("").trim();
                 if !modules::command(self.eid, name, rest) {

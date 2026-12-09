@@ -346,6 +346,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // только команды администратора (admin.rs): время, погода, режим, телепорт, лечение, очистка, кик, бан
+    if std::env::args().nth(2).as_deref() == Some("--admin") {
+        tokio::time::timeout(std::time::Duration::from_secs(120), admin_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только шаг SAO (сервер с MC189_MODE=sao; docs/SAO-MODE.md §8)
     if std::env::args().nth(2).as_deref() == Some("--sao") {
         tokio::time::timeout(std::time::Duration::from_secs(120), sao_step(&addr)).await??;
@@ -6060,5 +6066,94 @@ async fn sao_step(addr: &str) -> Result<()> {
         }
         println!("SAO-5) диск: папок миров космоса нет, navpoints.json без солнца и планет");
     }
+    Ok(())
+}
+
+/// Команды администратора (server/src/admin.rs). BotA — оператор, BotB — цель; BotC — бан и разбан.
+/// Уборка: разбан BotC, ясно, день, режим BotB 0.
+async fn admin_step(addr: &str) -> Result<()> {
+    async fn cmd(b: &mut Bot, text: &str) -> Result<()> {
+        b.send(Buf::packet(0x01).string(text).take()).await
+    }
+    /// Пакет с id, для которого ok(тело) — true; цель «шевелится» (0x03), чтобы сервер разобрал её очередь.
+    async fn until(b: &mut Bot, id: i32, ok: impl Fn(&[u8]) -> bool, what: &str) -> Result<Vec<u8>> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(8);
+        loop {
+            if tokio::time::Instant::now() > end {
+                bail!("A) не дождался: {what}");
+            }
+            b.send(Buf::packet(0x03).u8(1).take()).await?;
+            let p = match tokio::time::timeout(Duration::from_millis(300), b.rd.packet(b.comp.is_some())).await {
+                Ok(p) => p?,
+                Err(_) => continue,
+            };
+            let mut r = Reader::new(&p);
+            if r.varint()? == id && ok(r.rest()) {
+                return Ok(r.rest().to_vec());
+            }
+        }
+    }
+    let tod = |d: &[u8]| -> i64 { let mut r = Reader::new(d); let _ = r.i64(); r.i64().unwrap_or(-1) };
+    let state = |d: &[u8]| -> (u8, f32) { let mut r = Reader::new(d); (r.u8().unwrap_or(255), r.f32().unwrap_or(-1.0)) };
+    let mut a = Bot::login(addr, "BotA").await?;
+    let mut b = Bot::login(addr, "BotB").await?;
+    let (mut sa, mut sb) = (Stats::default(), Stats::default());
+    a.wait_for(0x08, &mut sa).await.context("A) BotA не вошёл")?;
+    b.wait_for(0x08, &mut sb).await.context("A) BotB не вошёл")?;
+    let res: Result<()> = async {
+        cmd(&mut a, "/day").await?;
+        until(&mut a, 0x03, |d| (1000..1200).contains(&tod(d)), "/day → время 1000").await?;
+        cmd(&mut a, "/night").await?;
+        until(&mut b, 0x03, |d| (13000..13200).contains(&tod(d)), "/night у BotB → 13000").await?;
+        cmd(&mut a, "/time set 6000").await?;
+        until(&mut a, 0x03, |d| (6000..6200).contains(&tod(d)), "/time set 6000").await?;
+        println!("A) /day, /night, /time set — время суток у всех");
+        cmd(&mut a, "/weather rain").await?;
+        until(&mut b, 0x2B, |d| state(d).0 == 2, "дождь у BotB").await?;
+        cmd(&mut a, "/weather clear").await?;
+        until(&mut b, 0x2B, |d| state(d).0 == 1, "ясно у BotB").await?;
+        println!("A) /weather rain|clear");
+        cmd(&mut a, "/gm 1 BotB").await?;
+        until(&mut b, 0x2B, |d| state(d) == (3, 1.0), "BotB режим 1").await?;
+        cmd(&mut a, "/gm 0 BotB").await?;
+        until(&mut b, 0x2B, |d| state(d) == (3, 0.0), "BotB режим 0").await?;
+        println!("A) /gm <режим> <ник>");
+        cmd(&mut a, "/tp BotB 120 60 -40").await?;
+        until(&mut b, 0x08, |d| { let mut r = Reader::new(d); let x = r.f64().unwrap_or(0.0); let _ = r.f64(); let z = r.f64().unwrap_or(0.0); (x - 120.0).abs() < 1.0 && (z + 40.0).abs() < 1.0 }, "/tp BotB 120 60 -40").await?;
+        cmd(&mut a, "/tphere BotB").await?;
+        until(&mut b, 0x08, |d| { let mut r = Reader::new(d); let x = r.f64().unwrap_or(99.0); let _ = r.f64(); let z = r.f64().unwrap_or(99.0); x.abs() < 3.0 && z.abs() < 3.0 }, "/tphere BotB к BotA").await?;
+        println!("A) /tp <кого> <x y z>, /tphere");
+        cmd(&mut a, "/heal BotB").await?;
+        until(&mut b, 0x02, |d| String::from_utf8_lossy(d).contains("вылечили"), "/heal").await?;
+        cmd(&mut a, "/clear BotB").await?;
+        until(&mut b, 0x02, |d| String::from_utf8_lossy(d).contains("очищен"), "/clear").await?;
+        println!("A) /heal, /clear");
+        cmd(&mut b, "/day").await?; // BotB — оператор локально; без прав проверяет чат-ответ «Нет прав» на живом
+        cmd(&mut a, "/kick BotB проверка").await?;
+        until(&mut b, 0x40, |d| String::from_utf8_lossy(d).contains("проверка"), "/kick").await?;
+        println!("A) /kick — BotB выкинут с причиной");
+        cmd(&mut a, "/ban BotC проверка бана").await?;
+        until(&mut a, 0x02, |d| String::from_utf8_lossy(d).contains("забанен"), "/ban").await?;
+        // забаненного выкидывают сразу после входа, до MC189|Hello (Disconnect 0x40 с причиной)
+        let mut c = Bot::login_raw(addr, "BotC").await?;
+        let kicked = matches!(c.wait_for(0x40, &mut Stats::default()).await, Ok(d) if String::from_utf8_lossy(&d).contains("забанен"));
+        if !kicked {
+            bail!("A) забаненный BotC вошёл");
+        }
+        cmd(&mut a, "/unban BotC").await?;
+        until(&mut a, 0x02, |d| String::from_utf8_lossy(d).contains("разбанен"), "/unban").await?;
+        let mut c = Bot::login(addr, "BotC").await?;
+        c.wait_for(0x08, &mut Stats::default()).await.context("A) BotC после разбана не вошёл")?;
+        println!("A) /ban — вход отклонён, /unban — вход есть");
+        Ok(())
+    }
+    .await;
+    // уборка: всегда
+    let _ = cmd(&mut a, "/unban BotC").await;
+    let _ = cmd(&mut a, "/weather clear").await;
+    let _ = cmd(&mut a, "/day").await;
+    let _ = until(&mut a, 0x03, |d| (1000..1200).contains(&tod(d)), "уборка: день").await;
+    res?;
+    println!("A) команды администратора — ок");
     Ok(())
 }
