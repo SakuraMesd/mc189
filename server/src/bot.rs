@@ -2501,8 +2501,163 @@ async fn main() -> Result<()> {
         ruin_step(&addr).await?;
     }
 
+    // 35а. миры планет (docs/PLANETS-V3.md C, этап 1; BotT — оператор): /planet list; /planet tp Гея → MC189|World 100,
+    //      блок под ногами — трава или земля; столбец cx с содержимым как у cx + W/16 (мир замкнут: игрок уходит на x + W);
+    //      /planet tp Нексус → MC189|World 108. Уборка: /earth.
+    planet_world_step(&addr).await?;
+
     println!("ВСЁ ОК");
     Ok(())
+}
+
+/// Миры планет: вход командой, блок под ногами, замыкание столбцов (шаг 35а).
+async fn planet_world_step(addr: &str) -> Result<()> {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut t = Bot::login(addr, "BotT").await?;
+    let mut st = Stats::default();
+    let pl = t.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+    t.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+    t.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(0).take()).await?;
+    wait_payload(&mut t, &mut st, "MC189|Win").await?;
+    let res: Result<()> = async {
+        // список миров: размер Геи
+        t.send(Buf::packet(0x01).string("/planet list").take()).await?;
+        let mut w_geya = 0i32;
+        let mut seen = 0;
+        while seen < 9 {
+            let c = t.wait_for(0x02, &mut st).await?;
+            let text = String::from_utf8_lossy(&c).to_string();
+            if text.contains("Нет прав") {
+                bail!("35а) /planet list: {text}");
+            }
+            if text.contains("размер") {
+                seen += 1;
+                if text.contains("Гея") {
+                    let a = text.split("размер ").nth(1).context("нет размера")?;
+                    w_geya = a.split(|c: char| !c.is_ascii_digit()).next().unwrap_or("").parse()?;
+                }
+            }
+        }
+        if w_geya < 2560 || w_geya % 512 != 0 {
+            bail!("35а) размер Геи {w_geya}");
+        }
+        println!("35а) /planet list: 9 миров, W Геи = {w_geya}");
+        // вход на Гею
+        t.send(Buf::packet(0x01).string("/planet tp Гея").take()).await?;
+        let (mut world, mut wy, mut pos) = (None::<i32>, None::<i32>, None::<(f64, f64, f64)>);
+        let mut rel = (0.0, 0.0, 0.0);
+        let mut cols: std::collections::HashMap<(i32, i32), Vec<(i32, Vec<u8>)>> = std::collections::HashMap::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let under = loop {
+            if std::time::Instant::now() > deadline {
+                bail!("35а) после /planet tp Гея нет столбца под ногами (мир {world:?}, позиция {pos:?}, столбцов {})", cols.len());
+            }
+            let p = t.recv().await?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 if wy.is_some() => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    rel = (x, y, z);
+                    pos = Some((x, y + wy.unwrap() as f64, z));
+                    t.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x3F => {
+                    let ch = r.string(64)?;
+                    let d = r.rest();
+                    if ch == "MC189|World" {
+                        world = Some(i32::from_be_bytes(d[0..4].try_into()?));
+                    } else if ch == "MC189|Win" && world.is_some() {
+                        wy = Some(i32::from_be_bytes(d[0..4].try_into()?));
+                        cols.clear();
+                    } else if (ch == "MC189|Col" || ch == "MC189|Sec") && wy.is_some() {
+                        let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+                        let w = wy.unwrap();
+                        let mut at = 9;
+                        let e = cols.entry((cx, cz)).or_default();
+                        for _ in 0..d[8] {
+                            e.push((d[at] as i32 + (w >> 4), d[at + 1..at + 8193].to_vec()));
+                            at += 8193;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some((x, y, z)) = pos {
+                let (bx, by, bz) = (x.floor() as i32, y.floor() as i32 - 1, z.floor() as i32);
+                if let Some(secs) = cols.get(&(bx >> 4, bz >> 4)) {
+                    if let Some((_, data)) = secs.iter().rev().find(|(cy, _)| *cy == by >> 4) {
+                        let i = ((((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15)) * 2) as usize;
+                        break (u16::from_le_bytes([data[i], data[i + 1]]), (bx, by, bz));
+                    }
+                }
+            }
+        };
+        if world != Some(100) {
+            bail!("35а) MC189|World на Гее {world:?}, ждали 100");
+        }
+        let (state, at) = under;
+        if state >> 4 != 2 && state >> 4 != 3 {
+            bail!("35а) под ногами на Гее не трава/земля: {}:{} в {at:?}", state >> 4, state & 15);
+        }
+        println!("35а) /planet tp Гея → мир 100, блок под ногами {}:{} в {at:?}", state >> 4, state & 15);
+        // замыкание: уходим на x + W — столбцы за швом совпадают с исходными побайтно
+        let w = wy.unwrap();
+        let (bx, bz) = (at.0, at.2);
+        let base: std::collections::HashMap<i32, Vec<u8>> = cols.get(&(bx >> 4, bz >> 4)).context("нет исходного столбца")?.iter().cloned().collect();
+        if base.len() < 3 {
+            bail!("35а) в исходном столбце секций {}", base.len());
+        }
+        t.send(Buf::packet(0x06).f64(rel.0 + w_geya as f64).f64(rel.1).f64(rel.2).f32(0.0).f32(0.0).bool(true).take()).await?;
+        let want = ((bx >> 4) + w_geya / 16, bz >> 4);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut other: std::collections::HashMap<i32, Vec<u8>> = std::collections::HashMap::new();
+        while other.len() < base.len() && std::time::Instant::now() < deadline {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(500), t.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            if r.varint()? != 0x3F {
+                continue;
+            }
+            let ch = r.string(64)?;
+            let d = r.rest();
+            if (ch == "MC189|Col" || ch == "MC189|Sec") && (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?)) == want {
+                let mut at = 9;
+                for _ in 0..d[8] {
+                    other.insert(d[at] as i32 + (w >> 4), d[at + 1..at + 8193].to_vec());
+                    at += 8193;
+                }
+            }
+        }
+        let mut same = 0;
+        for (cy, data) in &other {
+            if let Some(b) = base.get(cy) {
+                if b != data {
+                    bail!("35а) столбец {want:?} секция {cy} не совпала с исходной (шов W = {w_geya})");
+                }
+                same += 1;
+            }
+        }
+        if same < 3 {
+            bail!("35а) за швом пришло совпавших секций {same} из {}", base.len());
+        }
+        println!("35а) столбец cx+{} совпал с исходным побайтно ({same} секций)", w_geya / 16);
+        // другая планета: номер мира 100 + ранг
+        t.send(Buf::packet(0x01).string("/planet tp Нексус").take()).await?;
+        let d = wait_payload(&mut t, &mut st, "MC189|World").await?;
+        let wd = i32::from_be_bytes(d[0..4].try_into()?);
+        if wd != 108 {
+            bail!("35а) Нексус: MC189|World {wd}, ждали 108");
+        }
+        println!("35а) /planet tp Нексус → мир 108");
+        Ok(())
+    }
+    .await;
+    // уборка: назад на землю
+    let _ = t.send(Buf::packet(0x01).string("/earth").take()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(3), wait_payload(&mut t, &mut st, "MC189|World")).await;
+    res
 }
 
 /// Только для изолированного тестового мира: обмен и сохранность стопки на сервере.

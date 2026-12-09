@@ -22,6 +22,7 @@ mod edit;
 mod modules;
 mod navpoints;
 mod perms;
+mod planet_world;
 mod proto;
 mod shipmods;
 mod ships;
@@ -105,8 +106,15 @@ const SPACE: usize = 1;
 pub const BUILD: usize = 2;
 
 /// Номер мира для клиента (MC189|World): мир построек клиент рисует как космос (небо, свет солнца).
+/// Миры планет — 100 + ранг (старый клиент: «не космос», ванильное небо; новый знает планету, docs/PLANETS-V3.md A.4).
 fn client_world(wid: usize) -> i32 {
-    if wid == BUILD { SPACE as i32 } else { wid as i32 }
+    if wid == BUILD {
+        SPACE as i32
+    } else if let Some(r) = planet_world::planet_of(wid) {
+        100 + r as i32
+    } else {
+        wid as i32
+    }
 }
 
 /// Небо космоса (время стоит) — в космосе и в мире построек.
@@ -171,11 +179,16 @@ fn is_test_bot(name: &str) -> bool {
 
 /// Профиль из того, что знает сервер об игроке (мировые координаты).
 fn profile_of(p: &Player) -> accounts::Profile {
+    // мир планеты замкнут: в профиль — координаты в [0, W)
+    let (x, z) = match planet_world::wrap_of(p.wid) {
+        Some(w) => (p.x.rem_euclid(w as f64), p.z.rem_euclid(w as f64)),
+        None => (p.x, p.z),
+    };
     accounts::Profile {
         wid: p.wid,
-        x: p.x,
+        x,
         y: p.y,
-        z: p.z,
+        z,
         yaw: p.yaw,
         pitch: p.pitch,
         gamemode: p.gamemode,
@@ -201,6 +214,7 @@ pub fn world_name(wid: usize) -> &'static str {
     match wid {
         SPACE => "космос",
         BUILD => "мир построек",
+        w if planet_world::planet_of(w).is_some() => planet_world::title(planet_world::planet_of(w).unwrap()),
         _ => "земля",
     }
 }
@@ -400,12 +414,14 @@ async fn main() -> Result<()> {
     }
     if std::env::args().any(|a| a == "--space-info") {
         space::info();
+        planet_world::info();
         return Ok(());
     }
     // превью планет без игры (docs/PLANETS-V2.md §5): --planet-preview <папка>
     if let Some(i) = std::env::args().position(|a| a == "--planet-preview") {
         let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "planet-preview".into());
         space::preview(std::path::Path::new(&dir))?;
+        planet_world::preview(std::path::Path::new(&dir))?;
         return Ok(());
     }
     // превью руин без игры (docs/RUINS-V1.md §2): --ruin-preview <папка>
@@ -658,7 +674,7 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
         let w = sh.worlds[wid].lock().unwrap();
         let mut rd = edit::Reader::new(&w);
         for (x, y, z, b) in changes {
-            if !(MIN_Y..=MAX_Y).contains(&y) || (wid == SPACE && space::is_wall(x, y, z)) {
+            if !(MIN_Y..=MAX_Y).contains(&y) || w.protected(x, y, z) {
                 continue;
             }
             let o = match now.get(&(x, y, z)) {
@@ -1010,7 +1026,7 @@ impl Conn {
             }
             p.build_inv = Some(creative);
         }
-        let (wid, sx, sy, sz, yaw0, pitch0) = match &prof {
+        let (wid, mut sx, mut sy, mut sz, yaw0, pitch0) = match &prof {
             Some(p) => (p.wid, p.x, p.y, p.z, p.yaw, p.pitch),
             None if test => (EARTH, SPAWN.0, SPAWN.1, SPAWN.2, 0.0, 0.0),
             None => {
@@ -1018,6 +1034,18 @@ impl Conn {
                 (w, x, y, z, yaw, 0.0)
             }
         };
+        // мир планеты: координаты в [0, W); нет опоры в 4 блоках под ногами (вышел из сети в воздухе) — на поверхность столбца
+        if let Some(r) = planet_world::planet_of(wid) {
+            let pw = planet_world::get(r);
+            sx = sx.rem_euclid(pw.w as f64);
+            sz = sz.rem_euclid(pw.w as f64);
+            let w = self.sh.worlds[wid].lock().unwrap();
+            let supported = (1..=4).any(|d| w.get(sx.floor() as i32, sy.floor() as i32 - d, sz.floor() as i32) != AIR);
+            drop(w);
+            if !supported && sy > planet_world::FALL_Y as f64 {
+                sy = pw.surface_stand(sx, sz);
+            }
+        }
         match &prof {
             Some(p) => {
                 self.gamemode = p.gamemode;
@@ -1296,6 +1324,12 @@ impl Conn {
         if y < (MIN_Y - 64) as f64 {
             return self.go_hub();
         }
+        if let Some(r) = planet_world::planet_of(self.wid).filter(|_| y < planet_world::FALL_Y as f64 && self.ship.is_none()) {
+            // выпал под мир планеты: на поверхность этого столбца
+            let sy = planet_world::get(r).surface_stand(x, z);
+            self.msg("§7Ты выпал из мира — на поверхность");
+            return self.teleport_world(x, sy, z, yaw, 0.0);
+        }
         if self.wid == BUILD && y < 0.0 && self.ship.is_none() {
             // мир построек: под полом пустота — обратно на пол
             let (bx, by, bz) = BUILD_SPAWN;
@@ -1566,6 +1600,32 @@ impl Conn {
         }
         println!("клиент высокого мира: eid {}, дальность {}, по вертикали {}", self.eid, self.vd, self.vvd());
         self.teleport_world_ex(x, y, z, yaw, pitch, true);
+    }
+
+    /// /planet list | tp <имя> (право planet.admin): девять миров планет (docs/PLANETS-V3.md C.6).
+    fn planet_command(&mut self, args: &[&str]) {
+        match args.first().copied() {
+            Some("list") => {
+                for p in planet_world::all() {
+                    self.msg(&format!("§7{} — {} (мир {}, размер {}×{}, высота поверхности ~{})", p.name, p.t.title(), planet_world::planet_wid(p.rank), p.w, p.w, planet_world::Y0));
+                }
+            }
+            Some("tp") => {
+                let Some(r) = args.get(1).and_then(|n| planet_world::by_name(n)) else {
+                    return self.msg("§c/planet tp <имя> — названия в /planet list");
+                };
+                let (x, y, z) = planet_world::get(r).landing();
+                let nw = planet_world::planet_wid(r);
+                self.ship_drop();
+                self.msg(&format!("§aТелепорт: {}", planet_world::title(r)));
+                if nw == self.wid {
+                    self.teleport_world(x, y, z, 0.0, 0.0);
+                } else {
+                    self.world_change(nw, (x, y, z, 0.0, 0.0));
+                }
+            }
+            _ => self.msg("§7/planet list — миры планет, /planet tp <имя> — на поверхность"),
+        }
     }
 
     /// На станцию-хаб (другой мир — переходом).
@@ -1866,9 +1926,9 @@ impl Conn {
     }
 
     fn set_block(&self, x: i32, y: i32, z: i32, b: BlockState) {
-        if self.wid == SPACE && space::is_wall(x, y, z) {
+        if self.sh.worlds[self.wid].lock().unwrap().protected(x, y, z) {
             self.resync_block(x, y, z);
-            self.msg("§cСтену на краю карты сломать нельзя");
+            self.msg(if self.wid == SPACE { "§cСтену на краю карты сломать нельзя" } else { "§cБедрок на дне мира сломать нельзя" });
             return;
         }
         if self.wid == EARTH && in_bench(x, z) {
@@ -1964,6 +2024,7 @@ impl Conn {
             "group" | "perm" => Some("group"),
             "item" | "items" => items::item_perm(&args[1..]),
             "ruin" | "ruins" => ruins::ruin_perm(&args[1..]),
+            "planet" => Some("planet.admin"),
             _ => None,
         };
         if let Some(p) = need {
@@ -2004,7 +2065,7 @@ impl Conn {
             }
             "help" => {
                 let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]", "/item list|info"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -2015,6 +2076,7 @@ impl Conn {
                     self.msg(&format!("§7/{c} — {h}"));
                 }
             }
+            "planet" => self.planet_command(&args[1..]),
             "space" => self.switch_world(SPACE),
             "earth" => self.switch_world(EARTH),
             "build" => self.build_command(),
