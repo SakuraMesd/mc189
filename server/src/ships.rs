@@ -26,7 +26,9 @@
 use crate::proto::*;
 use crate::shipmods::{self, Effect, Slot};
 use crate::world::{World, AIR, MAX_Y, MIN_Y};
-use crate::{chat_packet, send, Conn, Shared, SPACE};
+use crate::planet_transit::{self as pt, Dir, Transit};
+use crate::wrap;
+use crate::{chat_packet, planet_world, send, Conn, Shared, SPACE};
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -257,6 +259,9 @@ pub struct Ship {
     warp_charge: Option<Instant>,
     /// варп снова готов с этого момента
     warp_ready: Option<Instant>,
+    /// счётчик переездов между мирами (в файле `wgen`): процесс оборвался между записями двух ships.json —
+    /// корабль окажется в обоих, при загрузке берётся запись с большим счётчиком (`Ships::load`)
+    wgen: u64,
 }
 
 impl Ship {
@@ -281,6 +286,7 @@ impl Ship {
             last_damage: None,
             warp_charge: None,
             warp_ready: None,
+            wgen: 0,
         }
     }
 
@@ -352,7 +358,13 @@ impl Ships {
                 sh.hull = e["hull"].as_f64().filter(|h| h.is_finite()).unwrap_or(st.hull_max).min(st.hull_max);
                 sh.shield = e["shield"].as_f64().filter(|h| h.is_finite()).unwrap_or(st.shield_max).clamp(0.0, st.shield_max);
                 sh.destroyed_at = e["destroyed_at"].as_u64().unwrap_or(0);
-                s.list.push(sh);
+                sh.wgen = e["wgen"].as_u64().unwrap_or(0);
+                // один id в двух файлах (оборвалась смена мира между записями) — новее тот, у кого счётчик больше
+                match s.list.iter_mut().find(|o| o.id == sh.id) {
+                    Some(o) if o.wgen < sh.wgen => *o = sh,
+                    Some(_) => {}
+                    None => s.list.push(sh),
+                }
             }
         }
         if !s.list.is_empty() {
@@ -369,9 +381,10 @@ impl Ships {
             .iter()
             .filter(|s| s.wid == wid)
             .map(|s| {
-                json!({"id": s.id, "kind": kinds()[s.kind].name, "x": s.pos[0], "y": s.pos[1], "z": s.pos[2], "q": s.q,
+                // замкнутый мир планеты: в файл — канонические x и z (docs/PLANETS-V3.md B.2)
+                json!({"id": s.id, "kind": kinds()[s.kind].name, "x": wrap::canon(s.wid, s.pos[0]), "y": s.pos[1], "z": wrap::canon(s.wid, s.pos[2]), "q": s.q,
                     "owner": s.owner, "state": s.state.id(), "destroyed_at": s.destroyed_at, "hull": s.hull, "shield": s.shield,
-                    "mods": s.mods})
+                    "mods": s.mods, "wgen": s.wgen})
             })
             .collect();
         let v = json!({"next": self.next, "ships": ships});
@@ -381,6 +394,15 @@ impl Ships {
         if std::fs::write(&tmp, serde_json::to_vec_pretty(&v).unwrap()).is_ok() {
             let _ = std::fs::rename(&tmp, &path);
         }
+    }
+
+    /// Корабль переехал из мира old в мир nw (счётчик `wgen` уже увеличен): сначала новый файл, потом старый —
+    /// оборвётся между ними, корабль будет в обоих, и загрузка возьмёт новую запись (а не потеряет его).
+    fn save_moved(&self, old: usize, nw: usize) {
+        if old != nw {
+            self.save_world(nw);
+        }
+        self.save_world(old);
     }
 
     pub fn save_all(&self) {
@@ -446,6 +468,17 @@ fn marks_for(st: &Ships, name: &str, wid: usize) -> Vec<Mark> {
     v
 }
 
+/// Метки — в образах, ближайших к зрителю (x, z) мира wid (в незамкнутом мире без изменений).
+fn marks_near(mut v: Vec<Mark>, wid: usize, x: f64, z: f64) -> Vec<Mark> {
+    if wrap::period(wid).is_some() {
+        for m in v.iter_mut() {
+            m.pos[0] = wrap::near(wid, x, m.pos[0]);
+            m.pos[2] = wrap::near(wid, z, m.pos[2]);
+        }
+    }
+    v
+}
+
 /// Расстояние для игрока: в космосе 1 блок = 1 км, от 1000 блоков — световые годы (1000 блоков = 1 св. год,
 /// одна цифра после запятой); на Земле — блоки.
 pub fn fmt_dist(d: f64, wid: usize) -> String {
@@ -481,7 +514,7 @@ fn find_mark<'a>(marks: &'a [Mark], q: &str) -> Option<&'a Mark> {
 
 /// Длина мини-варпа, блоки.
 const WARP_JUMP: f64 = 5000.0;
-/// Отрезок прыжка не входит в сферу «радиус тела + 400».
+/// Отрезок прыжка не входит ближе 400 блоков к поверхности модели тела (s = 400).
 const BODY_MARGIN: f64 = 400.0;
 /// Граница карты космоса для конца прыжка по X/Z и запас по высоте.
 const WARP_XZ: f64 = 199_000.0;
@@ -513,7 +546,7 @@ fn along(p: [f64; 3], d: [f64; 3], t: f64) -> [f64; 3] {
 
 /// Отрезок мини-варпа (без проверки блоков): (направление, длина).
 /// Направление — на центр цели, нет цели — нос; длина 5000, к близкой цели — до стоп-радиуса; отрезок обрезается
-/// у входа в сферу (радиус + 400) любого тела bodies (центр, радиус) и у края карты. Err — прыгать некуда.
+/// на s = 400 от модели любого тела bodies (центр, радиус; по шагу вдоль отрезка) и у края карты. Err — прыгать некуда.
 fn warp_path(from: [f64; 3], nose: [f64; 3], target: Option<&Mark>, bodies: &[([f64; 3], f64)]) -> Result<([f64; 3], f64), &'static str> {
     let mut len = WARP_JUMP;
     let dir = match target {
@@ -535,28 +568,31 @@ fn warp_path(from: [f64; 3], nose: [f64; 3], target: Option<&Mark>, bodies: &[([
             [nose[0] / n, nose[1] / n, nose[2] / n]
         }
     };
-    // тела: вход в сферу на отрезке. Начало уже внутри сферы (у самой планеты): от тела — можно (уйти с орбиты),
-    // к телу — нельзя (иначе прыжок прошёл бы сквозь планету)
+    // тела: остановка на s = 400 (расстояние до поверхности МОДЕЛИ, скруглённого куба, PLANETS-V3 D.4), а не по шару:
+    // по диагонали модель достаёт до 1.44 r. Начало уже в оболочке (s ≤ 400, у самой планеты): от тела — можно
+    // (уйти с орбиты), на тело (путь дошёл бы до s ≤ 0) — нельзя.
     for (c, r) in bodies {
-        let rr = r + BODY_MARGIN;
-        let oc = sub(from, *c);
-        let cc = dot(oc, oc) - rr * rr;
-        if cc <= 0.0 {
-            // летим к центру (или по касательной внутрь поверхности)? — путь пересекает само тело
-            let b = dot(oc, dir);
-            let cs = dot(oc, oc) - r * r;
-            if b < 0.0 && b * b - cs >= 0.0 {
-                return Err("Впереди планета — развернись");
+        let s_at = |t: f64| crate::space::shell_s(*c, *r, along(from, dir, t));
+        if s_at(0.0) <= BODY_MARGIN {
+            let mut t = 0.0;
+            while t < len {
+                let s = s_at(t);
+                if s <= 0.0 {
+                    return Err("Впереди планета — развернись");
+                }
+                t += s.max(0.5);
             }
             continue;
         }
-        let b = dot(oc, dir);
-        let disc = b * b - cc;
-        if disc < 0.0 {
-            continue;
+        let mut t = 0.0;
+        for _ in 0..4000 {
+            let gap = s_at(t) - BODY_MARGIN;
+            if gap <= 0.02 || t >= len {
+                break;
+            }
+            t += gap; // s меняется не быстрее 1 на блок — дальше этого шага граница не лежит
         }
-        let t = -b - disc.sqrt();
-        if t >= 0.0 && t < len {
+        if t < len && s_at(t) - BODY_MARGIN <= 0.02 {
             len = t;
         }
     }
@@ -574,6 +610,21 @@ fn warp_path(from: [f64; 3], nose: [f64; 3], target: Option<&Mark>, bodies: &[([
         return Err("Некуда прыгнуть");
     }
     Ok((dir, len))
+}
+
+/// Место входа в мир планеты (p на Y_IN) занято блоками — вверх: шагами по 16 до Y_OUT − 32 (чтобы сразу не сработал
+/// выход), потом (вся высота до выхода застроена) — дальше по 64 до 20 раз; свободного нет — последняя проба.
+fn free_entry(w: &World, kind: usize, p: [f64; 3], q: [f64; 4], y_out: f64) -> [f64; 3] {
+    let below = (0..).map(|k| p[1] + 16.0 * k as f64).take_while(|y| *y <= y_out - 32.0);
+    let above = (1..=pt::OUT_TRIES).map(|k| (y_out - 32.0).max(p[1]) + k as f64 * pt::OUT_STEP);
+    let mut last = p;
+    for y in below.chain(above).filter(|y| *y <= MAX_Y as f64 - 16.0) {
+        last = [p[0], y, p[2]];
+        if !box_hits_blocks(w, kind, last, q) {
+            return last;
+        }
+    }
+    last
 }
 
 /// Коробка корабля вида kind в позе (p, q) задевает непустой блок мира?
@@ -656,7 +707,7 @@ fn qmul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
 }
 
 /// Поворот без крена, уводящий нос (+Z) в направление f (единичное): курс вокруг Y, затем тангаж вокруг X.
-fn look_q(f: [f64; 3]) -> [f64; 4] {
+pub(crate) fn look_q(f: [f64; 3]) -> [f64; 4] {
     let yaw = f[0].atan2(f[2]);
     let pitch = -f[1].clamp(-1.0, 1.0).asin();
     let qy = [0.0, (yaw / 2.0).sin(), 0.0, (yaw / 2.0).cos()];
@@ -670,8 +721,9 @@ fn angle_between(a: [f64; 4], b: [f64; 4]) -> f64 {
     2.0 * d.acos().to_degrees()
 }
 
-/// Расстояние от точки до ориентированной коробки корабля (0 — внутри).
+/// Расстояние от точки до ориентированной коробки корабля (0 — внутри). В замкнутом мире — до ближайшего образа.
 fn dist_to_box(s: &Ship, p: [f64; 3]) -> f64 {
+    let p = [wrap::near(s.wid, s.pos[0], p[0]), p[1], wrap::near(s.wid, s.pos[2], p[2])];
     let h = kinds()[s.kind].half;
     let l = rot(conj(s.q), [p[0] - s.pos[0], p[1] - s.pos[1], p[2] - s.pos[2]]);
     let d = [(l[0].abs() - h[0]).max(0.0), (l[1].abs() - h[1]).max(0.0), (l[2].abs() - h[2]).max(0.0)];
@@ -686,13 +738,47 @@ fn ship_pkt(op: u8) -> Buf {
     b
 }
 
-fn show_msg(s: &Ship) -> Vec<u8> {
-    let mut b = ship_pkt(1);
-    b.i32(s.id).string(&kinds()[s.kind].name);
-    b.f64(s.pos[0]).f64(s.pos[1]).f64(s.pos[2]);
-    b.f32(s.q[0] as f32).f32(s.q[1] as f32).f32(s.q[2] as f32).f32(s.q[3] as f32);
-    b.i32(s.pilot.unwrap_or(-1));
-    b.take()
+/// Корабль для SHOW: снимок под замком кораблей, пакет — под каждого зрителя (замкнутый мир: свой образ).
+#[derive(Clone)]
+pub struct Shown {
+    wid: usize,
+    id: i32,
+    kind: usize,
+    pos: [f64; 3],
+    q: [f64; 4],
+    pilot: Option<i32>,
+}
+
+fn shown(s: &Ship) -> Shown {
+    Shown { wid: s.wid, id: s.id, kind: s.kind, pos: s.pos, q: s.q, pilot: s.pilot }
+}
+
+impl Shown {
+    /// SHOW со сдвигом позиции на (dx, dz).
+    fn msg(&self, dx: f64, dz: f64) -> Vec<u8> {
+        let mut b = ship_pkt(1);
+        b.i32(self.id).string(&kinds()[self.kind].name);
+        b.f64(self.pos[0] + dx).f64(self.pos[1]).f64(self.pos[2] + dz);
+        b.f32(self.q[0] as f32).f32(self.q[1] as f32).f32(self.q[2] as f32).f32(self.q[3] as f32);
+        b.i32(self.pilot.unwrap_or(-1));
+        b.take()
+    }
+    /// SHOW для зрителя в (x, z): образ корабля, ближайший к нему.
+    fn msg_for(&self, x: f64, z: f64) -> Vec<u8> {
+        self.msg(wrap::shift(self.wid, x, self.pos[0]), wrap::shift(self.wid, z, self.pos[2]))
+    }
+}
+
+impl Shared {
+    /// SHOW всем игрокам мира корабля (кроме except): в незамкнутом мире — один общий пакет, как раньше;
+    /// в замкнутом мире планеты — каждому свой ближайший образ (docs/PLANETS-V3.md B.2).
+    pub fn broadcast_ship(&self, v: &Shown, except: Option<i32>) {
+        if wrap::period(v.wid).is_none() {
+            return self.broadcast_world(v.wid, v.msg(0.0, 0.0), except);
+        }
+        let wid = v.wid;
+        self.broadcast_with(except, |p| (p.wid == wid).then(|| v.msg_for(p.x, p.z)));
+    }
 }
 
 fn hide_msg(id: i32) -> Vec<u8> {
@@ -821,7 +907,7 @@ impl Shared {
     /// Пилот eid выходит из корабля (если летел): END ему, остальным — SHOW без пилота, сохранить.
     /// teleport — поставить его рядом с кораблём (при ближайшем пакете от него, Conn::ship_tick).
     pub fn ship_release(&self, eid: i32, why: &str, teleport: bool) {
-        let (wid, msg, charging, owner) = {
+        let (_wid, msg, charging, owner) = {
             let mut st = self.ships.lock().unwrap();
             let Some(i) = st.list.iter().position(|s| s.pilot == Some(eid)) else { return };
             let owner = st.list[i].owner.clone();
@@ -833,7 +919,10 @@ impl Shared {
                 st.pending_tp.insert(eid, spot);
             }
             let wid = st.list[i].wid;
-            let msg = show_msg(&st.list[i]);
+            // пилота нет — корабль стоит в каноническом образе (место выхода выше посчитано в образе пилота)
+            st.list[i].pos[0] = wrap::canon(wid, st.list[i].pos[0]);
+            st.list[i].pos[2] = wrap::canon(wid, st.list[i].pos[2]);
+            let msg = shown(&st.list[i]);
             st.save_world(wid);
             (wid, msg, charging, owner)
         };
@@ -848,7 +937,7 @@ impl Shared {
             }
         }
         drop(ps);
-        self.broadcast_world(wid, msg, Some(eid));
+        self.broadcast_ship(&msg, Some(eid));
         // корабль встал на новом месте — метка «Мой корабль» у владельца туда же
         if let Some(o) = owner {
             self.send_marks_to(&o);
@@ -857,18 +946,18 @@ impl Shared {
 
     /// Метки игрока name (если онлайн) — заново (вызов/уборка/уничтожение его корабля).
     pub fn send_marks_to(&self, name: &str) {
-        let who = self.players.lock().unwrap().values().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| (p.wid, p.tx.clone()));
-        let Some((wid, tx)) = who else { return };
-        let msg = marks_msg(&marks_for(&self.ships.lock().unwrap(), name, wid));
+        let who = self.players.lock().unwrap().values().find(|p| p.name.eq_ignore_ascii_case(name)).map(|p| (p.wid, p.x, p.z, p.tx.clone()));
+        let Some((wid, x, z, tx)) = who else { return };
+        let msg = marks_msg(&marks_near(marks_for(&self.ships.lock().unwrap(), name, wid), wid, x, z));
         send(&tx, msg);
     }
 
     /// Метки заново всем игрокам мира wid (после правки точек навигации).
     pub fn send_marks_world(&self, wid: usize) {
-        let who: Vec<(String, _)> = self.players.lock().unwrap().values().filter(|p| p.wid == wid).map(|p| (p.name.clone(), p.tx.clone())).collect();
+        let who: Vec<(String, f64, f64, _)> = self.players.lock().unwrap().values().filter(|p| p.wid == wid).map(|p| (p.name.clone(), p.x, p.z, p.tx.clone())).collect();
         let st = self.ships.lock().unwrap();
-        for (name, tx) in who {
-            send(&tx, marks_msg(&marks_for(&st, &name, wid)));
+        for (name, x, z, tx) in who {
+            send(&tx, marks_msg(&marks_near(marks_for(&st, &name, wid), wid, x, z)));
         }
     }
 
@@ -942,7 +1031,10 @@ impl Shared {
             return Some((s.hull, s.shield, false));
         };
         // уничтожение: взрыв каждому зрителю мира (Y — в его окне), пилот выходит, корабль прячется
-        self.broadcast_with(None, |p| if p.wid == wid { Some(explosion_msg(pos[0], pos[1] - p.wy as f64, pos[2])) } else { None });
+        self.broadcast_with(None, |p| {
+            let f = p.view(pos[0], pos[2]);
+            if p.wid == wid { Some(explosion_msg(f.x(pos[0]), f.y(pos[1]), f.z(pos[2]))) } else { None }
+        });
         if let Some(pe) = pilot {
             self.ship_release(pe, "", true);
         }
@@ -1012,8 +1104,10 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
 }
 
 enum Pose {
-    Ok { wid: usize, show: Vec<u8>, feet: (f64, f64, f64), moved: f64 },
+    Ok { wid: usize, show: Shown, feet: (f64, f64, f64), moved: f64, prev: [f64; 3] },
     Bad(Vec<u8>),
+    /// мягкая стена у планеты (вход закрыт): CORRECT без штрафа
+    Wall(Vec<u8>, &'static str),
     Ignore,
     Kick,
 }
@@ -1022,7 +1116,7 @@ enum Pose {
 enum Warp {
     Wait,
     Cancel(&'static str),
-    Jump { wid: usize, jump: Vec<u8>, show: Vec<u8>, feet: (f64, f64, f64), yaw: f32, pitch: f32 },
+    Jump { wid: usize, jump: Vec<u8>, show: Shown, feet: (f64, f64, f64), yaw: f32, pitch: f32 },
 }
 
 impl Conn {
@@ -1032,6 +1126,7 @@ impl Conn {
 
     /// Корабли мира → мне (вход, смена мира); old — мир, чьи корабли надо спрятать.
     pub fn ship_sync(&self, old: Option<usize>) {
+        let (mx, _, mz) = self.cur_pos(); // до замка кораблей
         let st = self.sh.ships.lock().unwrap();
         for s in &st.list {
             if Some(s.wid) == old && s.wid != self.wid {
@@ -1040,20 +1135,42 @@ impl Conn {
         }
         for s in &st.list {
             if s.wid == self.wid && s.state == State::World {
-                self.send(show_msg(s));
+                self.send(shown(s).msg_for(mx, mz));
             }
+        }
+    }
+
+    /// Замкнутый мир: я ушёл из old в new — SHOW кораблей и метки, чей ближайший образ сменился
+    /// (корабль под чужим пилотом шлётся при каждой его позе, но и его образ поправим сразу).
+    pub fn rewrap_ships(&self, old: (f64, f64), new: (f64, f64)) {
+        let wid = self.wid;
+        let moved = |p: [f64; 3]| wrap::image_moved(wid, old, new, (p[0], p[2]));
+        let marks = {
+            let st = self.sh.ships.lock().unwrap();
+            for s in &st.list {
+                if s.wid == wid && s.state == State::World && s.pilot != Some(self.eid) && moved(s.pos) {
+                    self.send(shown(s).msg_for(new.0, new.1));
+                }
+            }
+            let v = marks_for(&st, &self.name, wid);
+            v.iter().any(|m| moved(m.pos)).then(|| marks_msg(&marks_near(v, wid, new.0, new.1)))
+        };
+        if let Some(m) = marks {
+            self.send(m);
         }
     }
 
     /// Метки навигации мне (вход, смена мира).
     pub fn send_marks(&self) {
-        let msg = marks_msg(&marks_for(&self.sh.ships.lock().unwrap(), &self.name, self.wid));
+        let (mx, _, mz) = self.cur_pos();
+        let msg = marks_msg(&marks_near(marks_for(&self.sh.ships.lock().unwrap(), &self.name, self.wid), self.wid, mx, mz));
         self.send(msg);
     }
 
     /// После каждого пакета: если пилота вывели (таймаут, удаление корабля, провалы проверок) — телепорт к кораблю;
     /// если зарядка варпа закончилась — прыжок.
     pub fn ship_tick(&mut self) {
+        self.transit_tick();
         if self.ship.is_none() {
             return;
         }
@@ -1077,11 +1194,15 @@ impl Conn {
             Warp::Cancel(why) => self.send(warp_cancel_msg(why)),
             Warp::Jump { wid, jump, show, feet, yaw, pitch } => {
                 self.send(jump);
-                self.sh.broadcast_world(wid, show, Some(self.eid));
+                let _ = wid;
+                self.sh.broadcast_ship(&show, Some(self.eid));
                 // игрок — на место пилота, окно и столбцы — заново
                 self.teleport_world_ex(feet.0, feet.1, feet.2, yaw, pitch, true);
                 self.msg("§bВарп-прыжок");
                 self.sh.add_xp(self.eid, "navigation", 40); // навигация: 40 опыта за прыжок
+                // прыжок кончился у самой модели планеты — вход сразу (скорость подлёта — по носу)
+                let nose = rot(show.q, [0.0, 0.0, 1.0]);
+                self.planet_trigger(sub(show.pos, nose), show.pos);
             }
         }
     }
@@ -1097,7 +1218,8 @@ impl Conn {
         st.list[i].warp_charge = None;
         let target = st.nav.get(&self.eid).cloned().unwrap_or_default();
         let wid = st.list[i].wid;
-        let marks = marks_for(st, &self.name, wid);
+        // цели — в образе, ближайшем к кораблю (замкнутый мир планеты)
+        let marks = marks_near(marks_for(st, &self.name, wid), wid, st.list[i].pos[0], st.list[i].pos[2]);
         let own = format!("ship{}", st.list[i].id);
         // цель пропала (убрали точку, корабль) — прыжок по носу
         let m = marks.iter().find(|m| !target.is_empty() && m.id == target && m.id != own);
@@ -1129,7 +1251,7 @@ impl Conn {
         let f = rot(q, [0.0, 0.0, 1.0]);
         let yaw = (-f[0]).atan2(f[2]).to_degrees() as f32;
         let pitch = (-f[1].clamp(-1.0, 1.0).asin()).to_degrees() as f32;
-        let w = Warp::Jump { wid: s.wid, jump: pose_msg(10, None, s), show: show_msg(s), feet: (sw[0], sw[1] - EYE, sw[2]), yaw, pitch };
+        let w = Warp::Jump { wid: s.wid, jump: pose_msg(10, None, s), show: shown(s), feet: (sw[0], sw[1] - EYE, sw[2]), yaw, pitch };
         let to = m.map_or("носу".to_string(), |m| m.id.clone());
         let dist = dot(sub(dest, from), sub(dest, from)).sqrt();
         println!("{}: мини-варп корабля {} по {to}: {dist:.0} блоков → ({:.0} {:.0} {:.0})", self.name, s.id, dest[0], dest[1], dest[2]);
@@ -1241,6 +1363,8 @@ impl Conn {
         }
         let Some(id) = args.get(1).copied() else { return self.msg(usage) };
         let (x, y, z) = self.cur_pos();
+        // замкнутый мир планеты: точка хранится канонически (каждому игроку — ближайший образ, marks_near)
+        let (x, z) = (wrap::canon(self.wid, x), wrap::canon(self.wid, z));
         let here = [x, y, z];
         // итог: (сообщение, миры, где разослать метки)
         let res: Result<(String, Vec<usize>), String> = match sub {
@@ -1357,6 +1481,7 @@ impl Conn {
     fn ship_warp(&mut self) {
         let Some(id) = self.ship else { return self.send(warp_cancel_msg("Ты не в корабле")) };
         let charge_mult = crate::skills::warp_charge_mult(self.skill_level("navigation"));
+        let transit = self.transit.is_some();
         let res: Result<f64, String> = {
             let mut st = self.sh.ships.lock().unwrap();
             match st.get_mut(id).filter(|s| s.pilot == Some(self.eid)) {
@@ -1367,7 +1492,9 @@ impl Conn {
                 }
                 Some(s) => {
                     let sts = s.stats();
-                    if sts.warp_charge <= 0.0 {
+                    if transit {
+                        Err("Идёт переход — варп недоступен".into())
+                    } else if sts.warp_charge <= 0.0 {
                         Err("Нет варп-привода".into())
                     } else if s.wid != SPACE {
                         Err("Варп — только в космосе".into())
@@ -1414,6 +1541,9 @@ impl Conn {
                     s.strikes = 0;
                     s.last_pose = Instant::now();
                     s.warp_charge = None;
+                    // замкнутый мир: корабль — в образ рядом с пилотом (START и все позы дальше — в его координатах)
+                    s.pos[0] = wrap::near(s.wid, eye[0], s.pos[0]);
+                    s.pos[2] = wrap::near(s.wid, eye[2], s.pos[2]);
                     Ok((pose_msg(3, Some(s.id), s), stats_msg(&pilot_stats(s.stats(), pil, nav)), status_msg(s)))
                 }
             }
@@ -1425,12 +1555,13 @@ impl Conn {
                 self.send(start);
                 self.send(stats);
                 self.send(status);
-                let (show, wid) = {
+                let show = {
                     let st = self.sh.ships.lock().unwrap();
-                    let s = st.get(id).unwrap();
-                    (show_msg(s), s.wid)
+                    st.get(id).map(shown)
                 };
-                self.sh.broadcast_world(wid, show, Some(self.eid));
+                if let Some(show) = show {
+                    self.sh.broadcast_ship(&show, Some(self.eid));
+                }
             }
         }
     }
@@ -1438,6 +1569,9 @@ impl Conn {
     /// POSE: проверки как VesselMath.check; принятая поза — в корабль, игрока на место пилота, остальным SHOW.
     fn ship_pose(&mut self, p: [f64; 3], q: [f64; 4]) {
         let Some(id) = self.ship else { return };
+        if self.transit.is_some() {
+            return; // идёт вход или выход (docs/PLANETS-V3.md E.2): корабль стоит, позы не принимаются
+        }
         let eid = self.eid;
         // форсаж с бонусом пилотирования — так же, как в STATS у клиента
         let boost_mult = crate::skills::speed_mult(self.skill_level("piloting"));
@@ -1461,12 +1595,16 @@ impl Conn {
                             && (MIN_Y as f64..=MAX_Y as f64 + 1.0).contains(&p[1])
                             && dist <= boost / 20.0 * 1.3 * dt + 1.5
                             && nq.is_some_and(|n| angle_between(n, s.q) <= 90.0 / 20.0 * 1.5 * dt + 10.0);
-                        if ok {
+                        let wall = if ok { planet_wall(s, p) } else { None };
+                        if let Some(why) = wall {
+                            Pose::Wall(pose_msg(5, None, s), why)
+                        } else if ok {
+                            let prev = s.pos;
                             s.pos = p;
                             s.q = nq.unwrap();
                             s.last_pose = Instant::now();
                             let sw = seat_world(s);
-                            Pose::Ok { wid: s.wid, show: show_msg(s), feet: (sw[0], sw[1] - EYE, sw[2]), moved: dist }
+                            Pose::Ok { wid: s.wid, show: shown(s), feet: (sw[0], sw[1] - EYE, sw[2]), moved: dist, prev }
                         } else {
                             s.strikes += 1;
                             if s.strikes > MAX_STRIKES {
@@ -1482,16 +1620,26 @@ impl Conn {
         match verdict {
             Pose::Ignore => {}
             Pose::Bad(m) => self.send(m),
+            Pose::Wall(m, why) => {
+                self.send(m);
+                if self.planet_wall_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(3)) {
+                    self.planet_wall_at = Some(Instant::now());
+                    self.msg(why);
+                }
+            }
             Pose::Kick => {
                 self.sh.ship_release(eid, "§cСлишком много неверных поз — автовыход", true);
                 self.ship_tick();
             }
-            Pose::Ok { wid, show, feet, moved } => {
-                self.sh.broadcast_world(wid, show, Some(eid));
+            Pose::Ok { wid, show, feet, moved, prev } => {
+                let _ = wid;
+                self.sh.broadcast_ship(&show, Some(eid));
                 let _ = moved;
                 self.sh.pilot_moved(eid, [feet.0, feet.1, feet.2]); // пилотирование: смещение раз в секунду
                 // игрок сидит на месте пилота: другие видят его там, окно по высоте сдвигается как при ходьбе
                 self.moved(Some(feet), None);
+                // вход на планету или выход на орбиту (docs/PLANETS-V3.md E.2)
+                self.planet_trigger(prev, show.pos);
             }
         }
     }
@@ -1544,12 +1692,12 @@ impl Conn {
                     let mut st = self.sh.ships.lock().unwrap();
                     let id = st.take_id();
                     let s = Ship::new(id, k, self.wid, pos, q, None, State::World);
-                    let show = show_msg(&s);
+                    let show = shown(&s);
                     st.list.push(s);
                     st.save_world(self.wid);
                     (id, show)
                 };
-                self.sh.broadcast_world(self.wid, show, None);
+                self.sh.broadcast_ship(&show, None);
                 self.msg(&format!("§aКорабль {} создан, id {id}. ПКМ по нему — сесть, F — выйти", kinds()[k].title));
             }
             "remove" | "rm" => {
@@ -1563,7 +1711,7 @@ impl Conn {
                             .iter()
                             .filter(|s| s.wid == self.wid && s.state == State::World)
                             .min_by(|a, b| {
-                                let d = |s: &Ship| (s.pos[0] - me.0).powi(2) + (s.pos[1] - me.1).powi(2) + (s.pos[2] - me.2).powi(2);
+                                let d = |s: &Ship| wrap::delta(s.wid, s.pos[0], me.0).powi(2) + (s.pos[1] - me.1).powi(2) + wrap::delta(s.wid, s.pos[2], me.2).powi(2);
                                 d(a).total_cmp(&d(b))
                             })
                             .map(|s| s.id)
@@ -1601,7 +1749,7 @@ impl Conn {
                 };
                 let k = self.sh.ships.lock().unwrap().get(id).map(|s| s.kind).unwrap_or(0);
                 let (pos, q) = self.front_pose(k);
-                let res: Result<(Option<usize>, Vec<u8>, Option<String>), String> = {
+                let res: Result<(Option<usize>, Shown, Option<String>), String> = {
                     let mut st = self.sh.ships.lock().unwrap();
                     let wid = self.wid;
                     let Some(s) = st.get_mut(id) else { return self.msg("§cТакого корабля нет") };
@@ -1625,18 +1773,18 @@ impl Conn {
                         } else {
                             let old = (s.state == State::World).then_some(s.wid);
                             let old_wid = s.wid;
+                            if old_wid != wid {
+                                s.wgen += 1;
+                            }
                             s.wid = wid;
                             s.pos = pos;
                             s.q = q;
                             s.state = State::World;
                             s.warp_charge = None;
                             s.strikes = 0;
-                            let show = show_msg(s);
+                            let show = shown(s);
                             let owner = s.owner.clone();
-                            st.save_world(old_wid);
-                            if old_wid != wid {
-                                st.save_world(wid);
-                            }
+                            st.save_moved(old_wid, wid);
                             Ok((old, show, owner))
                         }
                     }
@@ -1647,7 +1795,7 @@ impl Conn {
                         if let Some(ow) = old {
                             self.sh.broadcast_world(ow, hide_msg(id), None);
                         }
-                        self.sh.broadcast_world(self.wid, show, None);
+                        self.sh.broadcast_ship(&show, None);
                         if let Some(o) = owner {
                             self.sh.send_marks_to(&o);
                         }
@@ -1702,7 +1850,7 @@ impl Conn {
                             .iter()
                             .filter(|s| s.wid == self.wid && s.state == State::World)
                             .min_by(|a, b| {
-                                let d = |s: &Ship| (s.pos[0] - me.0).powi(2) + (s.pos[1] - me.1).powi(2) + (s.pos[2] - me.2).powi(2);
+                                let d = |s: &Ship| wrap::delta(s.wid, s.pos[0], me.0).powi(2) + (s.pos[1] - me.1).powi(2) + wrap::delta(s.wid, s.pos[2], me.2).powi(2);
                                 d(a).total_cmp(&d(b))
                             })
                             .map(|s| s.id)
@@ -1859,8 +2007,12 @@ impl Conn {
                 };
                 let Some((wid, (x, y, z))) = spot else { return self.msg("§cТакого корабля в мире нет") };
                 if wid != self.wid {
-                    self.switch_world(wid);
+                    // другой мир — сразу к кораблю (столбцы один раз)
+                    self.go_world(wid, (x, y, z, 0.0, 0.0));
+                    return;
                 }
+                // замкнутый мир: к ближайшему образу корабля
+                let (x, z) = self.near_me(x, z);
                 self.teleport_world(x, y, z, 0.0, 0.0);
             }
             _ => {
@@ -1873,6 +2025,190 @@ impl Conn {
                 }
             }
         }
+    }
+}
+
+// ---- вход на планету и выход на орбиту (docs/PLANETS-V3.md D.4, E; математика и протокол — planet_transit.rs) ----
+
+/// Точка расширения: может ли корабль сесть на планету rank (v1 — всегда; потом — «корабль не допущен»).
+fn can_land(_s: &Ship, _rank: usize) -> Result<(), &'static str> {
+    Ok(())
+}
+
+/// Мягкая стена у модели планеты: вход закрыт (`MC189_PLANETS=off` или `can_land`), а новая поза глубже 300 и ближе
+/// к поверхности, чем прежняя → Some(причина). Отлетать от планеты можно всегда.
+fn planet_wall(s: &Ship, p: [f64; 3]) -> Option<&'static str> {
+    if s.wid != SPACE {
+        return None;
+    }
+    let (rank, sn) = pt::nearest(p)?;
+    if sn > pt::TRIGGER {
+        return None;
+    }
+    let why = if !pt::enabled() { "§eВход на планеты закрыт" } else { can_land(s, rank).err()? };
+    let b = crate::space::planets().nth(rank)?;
+    let so = crate::space::shell_dist(b, s.pos[0], s.pos[1], s.pos[2]);
+    (sn < so).then_some(why)
+}
+
+impl Conn {
+    /// После принятой позы пилота (и после варп-прыжка): вход в мир планеты (космос, s ≤ 300) или выход на орбиту
+    /// (мир планеты, y ≥ Y_OUT). prev — прошлая позиция (скорость подлёта задаёт курс в мире планеты).
+    fn planet_trigger(&mut self, prev: [f64; 3], pos: [f64; 3]) {
+        if self.transit.is_some() || self.planet_cd.is_some_and(|t| Instant::now() < t) {
+            return;
+        }
+        let Some(id) = self.ship else { return };
+        let (dir, rank) = if self.wid == SPACE {
+            if !pt::enabled() {
+                return;
+            }
+            match pt::nearest(pos) {
+                Some((r, s)) if s <= pt::TRIGGER => (Dir::In, r),
+                _ => return,
+            }
+        } else if let Some(r) = planet_world::planet_of(self.wid) {
+            if !(pos[1] >= planet_world::get(r).y_out() as f64) {
+                return;
+            }
+            (Dir::Out, r)
+        } else {
+            return;
+        };
+        let (kind, charging) = {
+            let mut st = self.sh.ships.lock().unwrap();
+            let Some(s) = st.list.iter_mut().find(|s| s.id == id && s.pilot == Some(self.eid) && s.state == State::World) else { return };
+            if dir == Dir::In && can_land(s, rank).is_err() {
+                return;
+            }
+            s.last_pose = Instant::now();
+            s.strikes = 0;
+            (s.kind, s.warp_charge.take().is_some())
+        };
+        let what = if dir == Dir::In { "Вход в атмосферу" } else { "Выход на орбиту" };
+        if charging {
+            self.send(warp_cancel_msg(what));
+        }
+        let dest = match dir {
+            Dir::In => {
+                // (X, Y_IN, Z); там постройка (башня выше Y_IN) — выше, пока коробка корабля не свободна (как у выхода)
+                let (p, nose) = pt::entry_pose(rank, pos, sub(pos, prev));
+                let q = look_q(nose);
+                let w = self.sh.worlds[planet_world::planet_wid(rank)].lock().unwrap();
+                (free_entry(&w, kind, p, q, planet_world::get(rank).y_out() as f64), q)
+            }
+            Dir::Out => {
+                // над тем же местом модели на s = 500, нос от планеты; занято блоками — наружу по 64 до 20 раз
+                let (p0, n) = pt::exit_pose(rank, pos[0], pos[2]);
+                let q = look_q(n);
+                let w = self.sh.worlds[SPACE].lock().unwrap();
+                let p = (0..=pt::OUT_TRIES).map(|k| along(p0, n, k as f64 * pt::OUT_STEP)).find(|p| !box_hits_blocks(&w, kind, *p, q));
+                (p.unwrap_or_else(|| along(p0, n, pt::OUT_TRIES as f64 * pt::OUT_STEP)), q)
+            }
+        };
+        let name = planet_world::get(rank).name;
+        println!("{}: {} — {name}, корабль {id} → ({:.0} {:.0} {:.0}){}", self.name, what.to_lowercase(), dest.0[0], dest.0[1], dest.0[2],
+            if self.planet_client { ", клиент v3" } else { "" });
+        let t = Transit { dir, rank, ship: id, t0: Instant::now(), ready: false, dest };
+        if self.planet_client {
+            // клиент v3 играет анимацию и ответит READY; до тех пор корабль стоит (E.5)
+            let look = match dir {
+                Dir::In => pt::body(rank).0,
+                Dir::Out => [pos[0], pos[1] + 1000.0, pos[2]],
+            };
+            self.send(pt::start_msg(&t, look));
+            self.transit = Some(t);
+        } else {
+            // старый клиент (E.6): сразу смена мира, корабль — WARP_JUMP
+            self.msg(&format!("§b{what}: {name}"));
+            self.planet_switch(t);
+        }
+    }
+
+    /// Идущий переход (клиент v3): корабль потерян (выход, смерть, уничтожение, смена мира командой) — ABORT;
+    /// пора (READY или срок вышел) — смена мира. Иначе корабль просто стоит (нет таймаута поз).
+    fn transit_tick(&mut self) {
+        let Some(t) = self.transit.as_ref() else { return };
+        let (ship, due) = (t.ship, t.due(Instant::now()));
+        let alive = self.ship == Some(ship) && {
+            let mut st = self.sh.ships.lock().unwrap();
+            match st.list.iter_mut().find(|s| s.id == ship && s.pilot == Some(self.eid) && s.state == State::World) {
+                Some(s) => {
+                    s.last_pose = Instant::now();
+                    true
+                }
+                None => false,
+            }
+        };
+        if !alive {
+            self.transit = None;
+            self.planet_cd = Some(Instant::now() + pt::COOLDOWN);
+            return self.send(pt::abort_msg("Переход отменён"));
+        }
+        if due {
+            let t = self.transit.take().unwrap();
+            self.planet_switch(t);
+        }
+    }
+
+    /// MC189|PlanetC от клиента: 1 READY — экран закрыт.
+    pub fn on_planet_packet(&mut self, d: &[u8]) {
+        if d.first() == Some(&1) {
+            if let Some(t) = self.transit.as_mut() {
+                t.ready = true;
+            }
+        }
+    }
+
+    /// Смена мира кораблём (E.5 шаг 3): корабль — в новый мир (оба ships.json), HIDE зрителям старого мира (не пилоту),
+    /// пилот — общей частью смены мира с ENV и COMMIT (v3) или WARP_JUMP (старый клиент) перед телепортом, SHOW
+    /// зрителям нового, ARRIVED (v3). Перезарядка входа и выхода — 3 с.
+    fn planet_switch(&mut self, t: Transit) {
+        let nw = match t.dir {
+            Dir::In => planet_world::planet_wid(t.rank),
+            Dir::Out => SPACE,
+        };
+        let (pos, q) = t.dest;
+        let moved = {
+            let mut st = self.sh.ships.lock().unwrap();
+            let me = self.eid;
+            let r = st.list.iter_mut().find(|s| s.id == t.ship && s.pilot == Some(me) && s.state == State::World).map(|s| {
+                let old = s.wid;
+                if old != nw {
+                    s.wgen += 1;
+                }
+                s.wid = nw;
+                s.pos = pos;
+                s.q = q;
+                s.last_pose = Instant::now();
+                s.strikes = 0;
+                s.warp_charge = None;
+                let sw = seat_world(s);
+                let f = rot(q, [0.0, 0.0, 1.0]);
+                let yaw = (-f[0]).atan2(f[2]).to_degrees() as f32;
+                let pitch = (-f[1].clamp(-1.0, 1.0).asin()).to_degrees() as f32;
+                (old, shown(s), (sw[0], sw[1] - EYE, sw[2]), yaw, pitch, pose_msg(10, None, s))
+            });
+            if let Some((old, ..)) = &r {
+                st.save_moved(*old, nw);
+            }
+            r
+        };
+        let Some((old, show, feet, yaw, pitch, jump)) = moved else {
+            self.planet_cd = Some(Instant::now() + pt::COOLDOWN);
+            if self.planet_client {
+                self.send(pt::abort_msg("Корабля нет"));
+            }
+            return;
+        };
+        self.sh.broadcast_world(old, hide_msg(t.ship), Some(self.eid));
+        let pre = if self.planet_client { vec![pt::commit_msg(pos, q)] } else { vec![jump] };
+        self.world_change_ex(nw, (feet.0, feet.1, feet.2, yaw, pitch), pre);
+        self.sh.broadcast_ship(&show, Some(self.eid));
+        if self.planet_client {
+            self.send(pt::arrived_msg());
+        }
+        self.planet_cd = Some(Instant::now() + pt::COOLDOWN); // перезарядка — от прибытия
     }
 }
 
@@ -1905,7 +2241,10 @@ fn hangar_state(s: &Ship, me: &Viewer, pilots: &HashMap<i32, String>) -> String 
     match s.state {
         State::World => match s.pilot {
             Some(p) => format!("Летит: {}", pilots.get(&p).map_or("?", |n| n.as_str())),
-            None if s.wid == me.wid => format!("В мире · {}", fmt_dist(dot(sub(s.pos, me.pos), sub(s.pos, me.pos)).sqrt(), me.wid)),
+            None if s.wid == me.wid => {
+                let d = [wrap::delta(s.wid, s.pos[0], me.pos[0]), s.pos[1] - me.pos[1], wrap::delta(s.wid, s.pos[2], me.pos[2])];
+                format!("В мире · {}", fmt_dist(dot(d, d).sqrt(), me.wid))
+            }
             None => format!("В мире · {}", world_title(s.wid)),
         },
         State::Hangar => "В ангаре".into(),
@@ -2127,7 +2466,7 @@ mod tests {
         // старт внутри сферы (на орбите) — тело не мешает улететь
         let (_, len) = warp_path([0.0, 0.0, 1800.0], [0.0, 0.0, -1.0], None, &[body]).unwrap();
         assert_eq!(len, WARP_JUMP);
-        // старт внутри сферы носом в планету — сквозь неё нельзя (ревью 5 дек)
+        // старт внутри оболочки носом в планету — сквозь неё нельзя (ревью 5 дек)
         assert!(warp_path([0.0, 0.0, 1800.0], [0.0, 0.0, 1.0], None, &[body]).is_err());
         // внутри сферы по касательной мимо самого тела — можно
         assert!(warp_path([0.0, 1300.0, 3000.0], [1.0, 0.0, 0.0], None, &[body]).is_ok());
@@ -2135,6 +2474,35 @@ mod tests {
         let (_, len) = warp_path([198_000.0, 0.0, 0.0], [1.0, 0.0, 0.0], None, &[]).unwrap();
         assert!((len - 1000.0).abs() < 1e-6);
         assert!(warp_path([199_000.0, 0.0, 0.0], [1.0, 0.0, 0.0], None, &[]).is_err());
+    }
+
+    #[test]
+    fn warp_stops_at_model_shell_s400() {
+        let body = ([0.0, 0.0, 0.0], 1000.0);
+        let s_of = |p: [f64; 3]| crate::space::shell_s(body.0, body.1, p);
+        // по диагонали: модель достаёт до 1.44 r, остановка по шару r + 400 вошла бы внутрь (s < 0)
+        let k = 5_000.0 / 3f64.sqrt();
+        let from = [k, k, k];
+        let nose = [-1.0, -1.0, -1.0];
+        let (dir, len) = warp_path(from, nose, None, &[body]).unwrap();
+        let end = along(from, dir, len);
+        assert!((s_of(end) - 400.0).abs() < 0.1, "s = {}", s_of(end));
+        let r_end = dot(end, end).sqrt();
+        assert!(r_end > 1400.0 + 400.0, "остановка не по шару: {r_end}");
+        // по оси — как раньше: центр на 1400
+        let (dir, len) = warp_path([0.0, 0.0, 4000.0], [0.0, 0.0, -1.0], None, &[body]).unwrap();
+        assert!((along([0.0, 0.0, 4000.0], dir, len)[2] - 1400.0).abs() < 0.1);
+        // под углом: точка остановки всегда на s = 400 и не дальше пути
+        for ang in [0.2f64, 0.5, 0.8, 1.1] {
+            let from = [9000.0, 0.0, 0.0];
+            let nose = [-ang.cos(), ang.sin() * 0.3, -ang.sin() * 0.2];
+            let (dir, len) = warp_path(from, nose, None, &[body]).unwrap();
+            let e = along(from, dir, len);
+            assert!(s_of(e) >= 399.9, "угол {ang}: s = {}", s_of(e));
+            if len < WARP_JUMP - 1.0 {
+                assert!((s_of(e) - 400.0).abs() < 0.1, "угол {ang}: s = {}", s_of(e));
+            }
+        }
     }
 
     #[test]
@@ -2149,7 +2517,7 @@ mod tests {
     #[test]
     fn box_against_blocks() {
         let dir = std::env::temp_dir().join(format!("mc189-warp-box-{}", std::process::id()));
-        let mut w = World::new(dir.clone(), true);
+        let mut w = World::new(dir.clone(), crate::world::WorldKind::Space);
         let k = kind_index("corabll").unwrap();
         let q = [0.0, 0.0, 0.0, 1.0];
         let p = [100.5, 500.5, 100.5];
@@ -2159,6 +2527,48 @@ mod tests {
         w.set(100, 500, 105, AIR);
         w.set(100, 500, 120, crate::world::STONE); // далеко за носом
         assert_eq!(!box_hits_blocks(&w, k, p, q), free);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Вход: над местом входа (Y_IN) постройка — корабль ставится выше, на свободное место ниже Y_OUT; свободно — как было.
+    #[test]
+    fn entry_rises_above_buildings() {
+        let dir = std::env::temp_dir().join(format!("mc189-entry-box-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut w = World::new(dir.clone(), crate::world::WorldKind::Planet(0));
+        let k = kind_index("corabll").unwrap();
+        let pw = planet_world::get(0);
+        let (y_in, y_out) = (pw.y_in() as f64, pw.y_out() as f64);
+        let (p, nose) = pt::entry_pose(0, [1e9, 0.0, 0.0], [-1.0, 0.0, 0.0]);
+        let q = look_q(nose);
+        assert_eq!(p[1], y_in);
+        assert_eq!(free_entry(&w, k, p, q, y_out), p);
+        // башня 3×3 от Y_IN − 10 до Y_IN + 40 под местом входа (и её образ через период)
+        let (bx, bz) = (p[0].floor() as i32, p[2].floor() as i32);
+        for y in (y_in as i32 - 10)..=(y_in as i32 + 40) {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    w.set(bx + dx, y, bz + dz, crate::world::STONE);
+                }
+            }
+        }
+        assert!(box_hits_blocks(&w, k, p, q));
+        let e = free_entry(&w, k, p, q, y_out);
+        assert_eq!((e[0], e[2]), (p[0], p[2]));
+        assert!(e[1] > y_in + 40.0 && e[1] < y_out - 31.0 && !box_hits_blocks(&w, k, e, q), "{e:?}");
+        // образ x + W — то же самое
+        let pi = [p[0] + pw.w as f64, p[1], p[2]];
+        assert!(box_hits_blocks(&w, k, pi, q));
+        // вся высота до выхода застроена — выше выхода, но не в блоках
+        for y in (y_in as i32 + 40)..=(y_out as i32 + 20) {
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    w.set(bx + dx, y, bz + dz, crate::world::STONE);
+                }
+            }
+        }
+        let e = free_entry(&w, k, p, q, y_out);
+        assert!(e[1] > y_out && !box_hits_blocks(&w, k, e, q), "{e:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2203,6 +2613,42 @@ mod tests {
         let st2 = Ships::load(vec![dir.clone()]);
         assert_eq!(st2.get(3).unwrap().mods, s.mods);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Смена мира оборвалась между записями двух ships.json: корабль в обоих файлах — загрузка берёт запись с большим
+    /// `wgen` (новый мир), а не теряет и не удваивает корабль. Порядок записи: сначала новый мир.
+    #[test]
+    fn load_dedupes_ship_moved_between_worlds() {
+        let root = std::env::temp_dir().join(format!("mc189-ships-dup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs: Vec<PathBuf> = (0..3).map(|i| root.join(format!("w{i}"))).collect();
+        for d in &dirs {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let k = kind_index("corabll").unwrap();
+        let q = [0.0, 0.0, 0.0, 1.0];
+        let mut st = Ships { list: Vec::new(), next: 9, dirs: dirs.clone(), pending_tp: HashMap::new(), nav: HashMap::new(), last_save: Instant::now(), dirty: false };
+        st.list.push(Ship::new(7, k, 1, [1.0, 70.0, 2.0], q, Some("bob".into()), State::World));
+        st.save_all();
+        // переезд 1 → 2, «процесс умер» после записи нового мира (старый файл не переписан)
+        st.list[0].wgen += 1;
+        st.list[0].wid = 2;
+        st.list[0].pos = [5.0, 400.0, 6.0];
+        st.save_world(2);
+        let a = std::fs::read_to_string(dirs[1].join("ships.json")).unwrap();
+        let b = std::fs::read_to_string(dirs[2].join("ships.json")).unwrap();
+        assert!(a.contains("\"id\": 7") && b.contains("\"id\": 7"));
+        let ld = Ships::load(dirs.clone());
+        assert_eq!(ld.list.len(), 1);
+        assert_eq!((ld.list[0].wid, ld.list[0].pos[1], ld.list[0].wgen), (2, 400.0, 1));
+        // и в обратном порядке файлов (большой счётчик в первом прочитанном)
+        let ld2 = Ships::load(vec![dirs[0].clone(), dirs[2].clone(), dirs[1].clone()]);
+        assert_eq!((ld2.list.len(), ld2.list[0].wid), (1, 1));
+        assert_eq!(ld2.list[0].pos[1], 400.0);
+        // save_moved пишет оба; после него — одна запись
+        ld.save_moved(1, 2);
+        assert!(!std::fs::read_to_string(dirs[1].join("ships.json")).unwrap().contains("\"id\": 7"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Окно «Ангар»: строки, подробности, кнопки доступны/недоступны по состоянию (docs/UI-V1.md §3, §5).

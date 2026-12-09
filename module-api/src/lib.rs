@@ -31,6 +31,12 @@ use std::ffi::c_void;
 /// client_y_base (сдвиг высокого мира у клиента).
 pub const ABI: u32 = 3;
 
+/// Миры планет (docs/PLANETS-V3.md): планета ранга r (0 — Гея … 8 — Нексус) — мир PLANET_BASE + r; всего PLANET_COUNT.
+/// Миры планет плоские и замкнуты по X и Z (период 2560…5120, кратен 512): координаты можно давать любые, сервер замкнёт.
+/// ABI не меняется: номер мира — тот же u32 в get_block/set_block/Pos.world.
+pub const PLANET_BASE: u32 = 3;
+pub const PLANET_COUNT: u32 = 9;
+
 /// Строка UTF-8 (указатель + длина), живёт только во время вызова.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -262,7 +268,7 @@ impl Server {
         let id = (self.h().find_player)(self.h().ctx, Str::new(name));
         (id >= 0).then_some(id)
     }
-    /// Блок (id << 4 | meta) в мире world (0 — Земля, 1 — космос, 2 — мир построек).
+    /// Блок (id << 4 | meta) в мире world (0 — Земля, 1 — космос, 2 — мир построек, PLANET_BASE… — миры планет).
     pub fn get_block(&self, world: u32, x: i32, y: i32, z: i32) -> u32 {
         (self.h().get_block)(self.h().ctx, world, x, y, z)
     }

@@ -12,7 +12,7 @@ import java.util.*;
  * отрисовка по вертикали — кольцо как по горизонтали (TallView).
  *
  * Протокол (сообщения MC189|*, числа big-endian):
- *   S→C Hello; C→S Hi(версия 2)
+ *   S→C Hello; C→S Hi(версия 3: 2 — высокий мир, 3 — ещё и планеты v3, MC189|Planet)
  *   S→C Win(wy, высота)            окно заменено целиком (телепорт): столбцы придут заново
  *   S→C Shift(k, wy); C→S Ack(wy)  окно сдвинуто на k секций, клиент переносит всё у себя
  *   S→C Col(cx, cz, n, n×(idx u8, 4096×u16 LE))  столбец целиком (остальные секции — пусто)
@@ -21,7 +21,7 @@ import java.util.*;
  * Мировой Y = клиентский + wy. Имена 1.8.9 — по таблицам MCP, проверяются в --mc189-verify.
  */
 public final class Tall {
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
     /** низ окна (мировой Y = клиентский + wy) */
     static volatile int wy;
     static boolean ready;
@@ -191,15 +191,21 @@ public final class Tall {
             byte[] d = new byte[(Integer) mBufReadable.invoke(buf)];
             mBufReadBytes.invoke(buf, (Object) d);
             if (ch.equals("MC189|Hello")) {
+                HoBuild.reset();
                 sendBytes(handler, "MC189|Auth", Auth.answer(d)); // пароль — до всего остального
                 sendHi(handler);
+                sendBytes(handler, "MC189|HoHello", new byte[] {1});
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
+                Planet.reset();
+                session = new java.lang.ref.WeakReference<Object>(handler); // наш сервер: соединение (checkSession)
                 BuilderSelection.clear();
                 byte[] skin = Skins.mine();
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
                 Items.hello(handler); // свои предметы: хэш пакета из кэша (docs/ITEMS-V1.md §7)
                 Guns.hello(handler); // оружие TACZ: клиент с поддержкой (docs/TACZ-CLIENT.md)
                 Offhand.reset(handler);
+            } else if (ch.equals("MC189|HoBuild")) {
+                HoBuild.onPayload(d);
             } else if (ch.equals("MC189|Ship")) {
                 Ships.onPayload(d);
             } else if (ch.equals("MC189|Items") || ch.equals("MC189|ItemsP")) {
@@ -227,6 +233,8 @@ public final class Tall {
                 send(handler, "MC189|Ack", wy);
             } else if (ch.equals("MC189|Col") || ch.equals("MC189|Sec")) {
                 queue.add(new Pending(ch.equals("MC189|Col") ? Pending.COL : Pending.SEC, d, wy >> 4, epoch));
+            } else if (ch.equals("MC189|Planet")) {
+                Planet.onPayload(d); // планеты v3: ENV, переход, карты (docs/PLANETS-V3.md E.4)
             } else if (ch.equals("MC189|Bodies")) {
                 Space.onBodies(d);
             } else if (ch.equals("MC189|Rocks")) {
@@ -234,6 +242,7 @@ public final class Tall {
             } else if (ch.equals("MC189|World")) {
                 Space.active = i32(d, 0) == 1;
                 if (!Space.active) Space.clearRocks();
+                Planet.onWorld(i32(d, 0));
             } else if (ch.equals("MC189|Unl")) {
                 queue.add(new Pending(Pending.UNL, d, 0, epoch));
             }
@@ -242,6 +251,58 @@ public final class Tall {
             t.printStackTrace();
         }
         return true;
+    }
+
+    /** Соединение (NetHandlerPlayClient), по которому пришёл MC189|Hello; null — не наш сервер или уже вышли. */
+    static volatile java.lang.ref.WeakReference<Object> session;
+    static Field fPlayerConn;
+    static boolean connFailed;
+
+    /**
+     * Каждый тик игрока и кадр неба: соединение игрока не то, что было с нашим сервером (вышел из сети, другой сервер,
+     * одиночная игра) — состояние нашего сервера сбросить: окружение и переход планеты, космос, корабли. Иначе небо,
+     * туман, облака и строка HUD планеты (и белый экран перехода) остаются в чужом мире.
+     */
+    static void checkSession() {
+        if (session == null || connFailed) return;
+        try {
+            Object player = fMcPlayer.get(fMcInst.get(null)); // только свой игрок (у чужих соединения нет)
+            if (player == null) return;
+            onConn(conn(player));
+        } catch (Throwable t) {
+            connFailed = true;
+        }
+    }
+
+    /** Соединение игрока (поле типа NetHandlerPlayClient у EntityPlayerSP); null — не найдено. */
+    static Object conn(Object player) throws Exception {
+        if (fPlayerConn == null) {
+            if (connFailed || cHandler == null) return null;
+            for (Class<?> c = player.getClass(); c != null && fPlayerConn == null; c = c.getSuperclass())
+                for (Field f : c.getDeclaredFields())
+                    if (f.getType() == cHandler && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                        f.setAccessible(true);
+                        fPlayerConn = f;
+                        break;
+                    }
+            if (fPlayerConn == null) {
+                connFailed = true;
+                System.err.println("[tall] соединение игрока не найдено: состояние сервера при выходе не сбрасывается");
+                return null;
+            }
+        }
+        return fPlayerConn.get(player);
+    }
+
+    /** Сейчас соединение conn: не наше — сбросить состояние нашего сервера (один раз). null — неизвестно, не трогаем. */
+    static void onConn(Object conn) {
+        java.lang.ref.WeakReference<Object> s = session;
+        if (s == null || conn == null || conn == s.get()) return;
+        session = null;
+        Planet.reset();
+        Space.active = false;
+        Space.clearRocks();
+        Ships.reset();
     }
 
     static int i32(byte[] d, int at) {
@@ -522,7 +583,8 @@ public final class Tall {
 
     /** Вшито в WorldProvider.getCloudHeight: высота облаков в координатах окна. */
     public static float cloudHeight(float h) {
-        return h - wy;
+        float py = Planet.cloudY(); // живая планета: облака на Y0 + A + 150
+        return (Float.isNaN(py) ? h : py) - wy;
     }
 
     private Tall() {}

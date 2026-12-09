@@ -167,12 +167,10 @@ pub fn preload() {
     let _ = tables();
 }
 
-/// Сундук руины на позиции (мир, x, y, z): таблица и зерно (чистая функция генератора), только в мире космоса.
+/// Сундук руины на позиции (мир, x, y, z): таблица и зерно (чистая функция генератора): в мирах планет (в космосе блочных
+/// планет больше нет). Ключ разный (номер мира), так что один сундук лута дважды не даёт.
 pub fn chest_at(key: (usize, i32, i32, i32)) -> Option<(String, u64)> {
-    if key.0 != crate::SPACE {
-        return None;
-    }
-    gen::chest_at(key.1, key.2, key.3)
+    gen::chest_at_world(key.0, key.1, key.2, key.3)
 }
 
 pub fn ruin_perm(_args: &[&str]) -> Option<&'static str> {
@@ -181,45 +179,53 @@ pub fn ruin_perm(_args: &[&str]) -> Option<&'static str> {
 
 impl crate::Conn {
     pub fn ruin_command(&mut self, args: &[&str]) {
-        let (x, y, z) = self.cur_pos();
-        if self.wid != crate::SPACE {
-            return self.msg("§cРуины есть только в космосе (/space), на планетах");
+        use crate::space_ruins::Src;
+        let (x, _, z) = self.cur_pos();
+        let here = crate::planet_world::planet_of(self.wid);
+        if self.wid != crate::SPACE && here.is_none() {
+            return self.msg("§cРуины есть в космосе (/space) и на планетах (/planet tp <имя>)");
         }
-        // /ruin near|tp [планета]: с названием — от центра верхней грани этой планеты, иначе — от игрока (он на планете)
-        let (b, from) = match args.get(1) {
-            Some(n) => {
-                let n = n.to_lowercase();
-                let Some(b) = crate::space::planets().find(|b| b.name.to_lowercase() == n || crate::space::translit_of(b.name) == n) else {
-                    return self.msg("§cНет такой планеты. Названия — в /nav");
-                };
-                (b, (b.x, b.z))
-            }
-            None => match gen::planet_for(x, y, z) {
-                Some(b) => (b, (x.floor() as i32, z.floor() as i32)),
-                None => return self.msg("§cТы не на планете (подлети ближе к верхней грани или добавь название: /ruin near Гея)"),
-            },
+        let named = args.get(1).map(|n| n.to_lowercase());
+        // /ruin near|tp: в мире планеты — по этой планете, от игрока (в космосе блочных планет больше нет)
+        let Some(rank) = here else {
+            return self.msg("§cРуины теперь только на планетах: /planet tp <имя>");
         };
+        let p = crate::planet_world::get(rank);
+        if named.is_some_and(|n| p.name.to_lowercase() != n && crate::space::translit_of(p.name) != n) {
+            return self.msg("§cТы на другой планете: руины ищутся здесь, на другую — /planet tp <имя>");
+        }
+        let (b, from) = (Src::World(p), (x.floor() as i32, z.floor() as i32));
         let Some((s, d)) = gen::nearest(b, from.0, from.1, 40) else {
             return self.msg("§7Руин в пределах 5000 блоков от этой точки нет");
         };
         match args.first().copied() {
             Some("near") => {
                 let plan = gen::plan(b, &s);
-                let ch: Vec<String> = plan.chests.iter().map(|c| format!("сундук {} {} {}", c.0, c.1, c.2)).collect();
-                self.msg(&format!("§aРуина: {} ({}), x {} z {} y {}, до неё {:.0} блоков. {}", s.kind.title(), b.name, s.x, s.z, s.ground, d, ch.join("; ")));
+                // в замкнутом мире — образ, ближайший к игроку
+                let ch: Vec<String> = plan
+                    .chests
+                    .iter()
+                    .map(|c| {
+                        let (cx, cz) = self.near_me(c.0 as f64 + 0.5, c.2 as f64 + 0.5);
+                        format!("сундук {} {} {}", cx.floor() as i32, c.1, cz.floor() as i32)
+                    })
+                    .collect();
+                let (sx, sz) = self.near_me(s.x as f64 + 0.5, s.z as f64 + 0.5);
+                self.msg(&format!("§aРуина: {} ({}), x {} z {} y {}, до неё {:.0} блоков. {}", s.kind.title(), b.name(), sx.floor() as i32, sz.floor() as i32, s.ground, d, ch.join("; ")));
             }
             Some("tp") => {
                 let (w, dd) = gen::size(s.kind, s.variant);
                 let tx = s.x + w.max(dd) / 2 + 3;
-                let ty = match crate::space::surface_y(b, tx, s.z) {
+                let ty = match b.surface(tx, s.z) {
                     Some((sy, _)) => sy + 3,
                     None => s.ground + 3,
                 };
                 if self.gamemode != 1 && self.gamemode != 3 {
                     self.set_gamemode(1);
                 }
-                self.teleport_world(tx as f64 + 0.5, ty as f64, s.z as f64 + 0.5, 90.0, 0.0);
-                self.msg(&format!("§aТелепорт к руине: {} ({}), центр x {} z {}, ты на y {ty}", s.kind.title(), b.name, s.x, s.z));
+                let (x, z) = self.near_me(tx as f64 + 0.5, s.z as f64 + 0.5); // замкнутый мир: ближайший образ
+                self.teleport_world(x, ty as f64, z, 90.0, 0.0);
+                self.msg(&format!("§aТелепорт к руине: {} ({}), центр x {} z {}, ты на y {ty}", s.kind.title(), b.name(), s.x, s.z));
             }
             _ => self.msg("§7/ruin near [планета] — ближайшая руина, /ruin tp [планета] — телепорт к ней"),
         }

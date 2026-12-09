@@ -72,15 +72,15 @@ fn fixed(v: f64) -> i32 {
     (v * 32.0).floor() as i32
 }
 
-/// Предмет на земле для одного зрителя (у каждого своё окно по высоте wy): появление + метаданные с предметом.
-pub fn drop_spawn(eid: i32, d: &Drop, wy: i32, vel: (f64, f64, f64)) -> Vec<Vec<u8>> {
+/// Предмет на земле для одного зрителя (у каждого свой кадр: окно по высоте и образ): появление + метаданные с предметом.
+pub fn drop_spawn(eid: i32, d: &Drop, f: crate::Frame, vel: (f64, f64, f64)) -> Vec<Vec<u8>> {
     let v = |a: f64| (a.clamp(-3.9, 3.9) * 8000.0) as i16;
     let spawn = Buf::packet(0x0E)
         .varint(eid)
         .i8(2)
-        .i32(fixed(d.x))
-        .i32(fixed(d.y - wy as f64))
-        .i32(fixed(d.z))
+        .i32(fixed(f.x(d.x)))
+        .i32(fixed(f.y(d.y)))
+        .i32(fixed(f.z(d.z)))
         .i8(0)
         .i8(0)
         .i32(1)
@@ -111,9 +111,10 @@ impl Shared {
             return;
         }
         let eid = self.next_eid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let d = Drop { wid, x: pos.0, y: pos.1, z: pos.2, item, born: Instant::now(), thrower };
+        // в замкнутом мире предмет хранится канонически, каждому зрителю — ближайший образ
+        let d = Drop { wid, x: crate::wrap::canon(wid, pos.0), y: pos.1, z: crate::wrap::canon(wid, pos.2), item, born: Instant::now(), thrower };
         for p in self.players.lock().unwrap().values().filter(|p| p.wid == wid) {
-            for b in drop_spawn(eid, &d, p.wy, vel) {
+            for b in drop_spawn(eid, &d, p.view(d.x, d.z), vel) {
                 send(&p.tx, b);
             }
         }
@@ -404,8 +405,9 @@ impl Conn {
     /// Предметы на земле этого мира — новому зрителю (вход, переход между мирами).
     pub fn send_drops(&self) {
         let ds: Vec<(i32, Drop)> = self.sh.drops.lock().unwrap().iter().filter(|(_, d)| d.wid == self.wid).map(|(e, d)| (*e, d.clone())).collect();
+        let (mx, _, mz) = self.cur_pos();
         for (e, d) in ds {
-            for b in drop_spawn(e, &d, self.wy, (0.0, 0.0, 0.0)) {
+            for b in drop_spawn(e, &d, crate::Frame::view(self.wid, self.wy, mx, mz, d.x, d.z), (0.0, 0.0, 0.0)) {
                 self.send(b);
             }
         }
@@ -413,9 +415,23 @@ impl Conn {
 
     /// Окно по высоте сдвинулось — предметы на земле переставить (их Y у клиента считается от окна).
     pub fn reposition_drops(&self) {
-        let ds: Vec<(i32, f64, f64, f64)> = self.sh.drops.lock().unwrap().iter().filter(|(_, d)| d.wid == self.wid).map(|(e, d)| (*e, d.x, d.y, d.z)).collect();
+        let (mx, _, mz) = self.cur_pos();
+        self.drops_to((mx, mz), |_, _| true);
+    }
+
+    /// Замкнутый мир: я ушёл из old в new — переставить предметы, чей ближайший образ сменился.
+    pub fn rewrap_drops(&self, old: (f64, f64), new: (f64, f64)) {
+        let wid = self.wid;
+        self.drops_to(new, |x, z| crate::wrap::image_moved(wid, old, new, (x, z)));
+    }
+
+    /// Предметы этого мира (отобранные which по x, z) — в образ у me и окно по высоте (0x18).
+    fn drops_to(&self, me: (f64, f64), which: impl Fn(f64, f64) -> bool) {
+        let ds: Vec<(i32, f64, f64, f64)> = self.sh.drops.lock().unwrap().iter().filter(|(_, d)| d.wid == self.wid && which(d.x, d.z)).map(|(e, d)| (*e, d.x, d.y, d.z)).collect();
+        let (mx, mz) = me;
         for (e, x, y, z) in ds {
-            self.send(Buf::packet(0x18).varint(e).i32(fixed(x)).i32(fixed(y - self.wy as f64)).i32(fixed(z)).i8(0).i8(0).bool(false).take());
+            let f = crate::Frame::view(self.wid, self.wy, mx, mz, x, z);
+            self.send(Buf::packet(0x18).varint(e).i32(fixed(f.x(x))).i32(fixed(f.y(y))).i32(fixed(f.z(z))).i8(0).i8(0).bool(false).take());
         }
     }
 
@@ -483,7 +499,7 @@ impl Conn {
                     Some(mep) => ps
                         .iter()
                         .filter(|(id, p)| **id != me && p.wid == self.wid)
-                        .map(|(_, p)| (p.tx.clone(), std::iter::once(crate::spawn_player(me, mep, p.wy)).chain(equipment(me, mep)).collect()))
+                        .map(|(_, p)| (p.tx.clone(), std::iter::once(crate::spawn_player(me, mep, p.view(mep.x, mep.z))).chain(equipment(me, mep)).collect()))
                         .collect(),
                     None => vec![],
                 }

@@ -1,9 +1,85 @@
 //! Руины на планетах (docs/RUINS-V1.md §2): обломки кораблей, заброшенные базы, древние сооружения.
 //! Чистая функция от зерна планеты и ячейки сетки (ничего не хранится): `site_in_cell` решает, стоит ли в ячейке руина
-//! (один дешёвый хэш), `plan` строит список блоков, `stamp` вписывает их в куб. Только верхняя грань планеты (+Y),
-//! как и растения. Позиции сундуков — тоже чистая функция (`chest_at`): по ним сервер при первом открытии создаёт лут.
+//! (один дешёвый хэш), `plan` строит список блоков, `stamp` вписывает их в куб. В космосе — верхняя грань планеты (+Y),
+//! в мирах планет — вся плоская поверхность. Позиции сундуков — тоже чистая функция (`chest_at`): по ним сервер при первом открытии создаёт лут.
+use crate::planet_world::{self, PW};
 use crate::space::{self, Body, PType};
 use crate::world::{block, BlockState, AIR};
+
+/// Где стоят руины: на верхней грани воксельной планеты космоса (старый мир, до этапа 5) или в мире планеты
+/// (плоская поверхность, замкнутая по X и Z с периодом W; docs/PLANETS-V3.md C.5).
+#[derive(Clone, Copy)]
+pub enum Src<'a> {
+    Space(&'a Body),
+    World(&'a PW),
+}
+
+impl<'a> Src<'a> {
+    pub fn name(self) -> &'static str {
+        match self {
+            Src::Space(b) => b.name,
+            Src::World(p) => p.name,
+        }
+    }
+    pub fn ptype(self) -> Option<PType> {
+        match self {
+            Src::Space(b) => b.ptype,
+            Src::World(p) => Some(p.t),
+        }
+    }
+    fn seed(self) -> u64 {
+        match self {
+            Src::Space(b) => b.seed,
+            Src::World(p) => p.seed,
+        }
+    }
+    fn amp(self) -> i32 {
+        match self {
+            Src::Space(b) => b.amp,
+            Src::World(p) => p.amp,
+        }
+    }
+    /// Период замыкания (0 — не замкнут).
+    pub fn w(self) -> i32 {
+        match self {
+            Src::Space(_) => 0,
+            Src::World(p) => p.w,
+        }
+    }
+    /// Центр отсчёта сетки ячеек.
+    pub fn origin(self) -> (i32, i32) {
+        match self {
+            Src::Space(b) => (b.x, b.z),
+            Src::World(_) => (0, 0),
+        }
+    }
+    pub fn tier(self) -> u8 {
+        match self {
+            Src::Space(b) => tier_of(b),
+            Src::World(p) => (p.rank / 3).min(2) as u8,
+        }
+    }
+    /// (y верхнего твёрдого блока, сдвиг h) — None, если столбец мимо планеты.
+    pub fn surface(self, x: i32, z: i32) -> Option<(i32, f64)> {
+        match self {
+            Src::Space(b) => crate::space_legacy::surface_y(b, x, z),
+            Src::World(p) => Some(p.column_h(x, z)),
+        }
+    }
+    /// Ячейка сетки по номеру: в замкнутом мире номер берётся по модулю.
+    fn canon_cell(self, g: i32) -> i32 {
+        match self.w() {
+            0 => g,
+            w => g.rem_euclid(w / CELL),
+        }
+    }
+    /// Расстояние до точки (x, z) с учётом замыкания.
+    fn dist(self, ax: i32, az: i32, x: i32, z: i32) -> f64 {
+        let w = self.w();
+        let d = |a: i32, b: i32| if w == 0 { (a - b) as f64 } else { let m = (a - b).rem_euclid(w); (if m > w / 2 { m - w } else { m }) as f64 };
+        d(ax, x).hypot(d(az, z))
+    }
+}
 
 /// Сторона ячейки сетки (блоков) в касательных координатах от центра планеты.
 pub const CELL: i32 = 128;
@@ -195,25 +271,30 @@ pub fn size(kind: Kind, variant: usize) -> (i32, i32) {
 
 /// Руина в ячейке (gx, gz) верхней грани планеты (None — нет, или не годится место). Дёшево: один хэш; рельеф — только
 /// если хэш выпал.
-pub fn site_in_cell(b: &Body, gx: i32, gz: i32) -> Option<Site> {
-    let t = b.ptype?;
-    let tier = tier_of(b);
-    let h = space::h3_of(gx as i64, gz as i64, 0x5255_494E, b.seed);
+pub fn site_in_cell(b: Src, gx: i32, gz: i32) -> Option<Site> {
+    let t = b.ptype()?;
+    let tier = b.tier();
+    let (gx, gz) = (b.canon_cell(gx), b.canon_cell(gz));
+    let seed = b.seed();
+    let h = space::h3_of(gx as i64, gz as i64, 0x5255_494E, seed);
     if space::unit_of(h) >= density(tier) {
         return None;
     }
-    let h2 = space::h3_of(gx as i64, gz as i64, 0x5255_4943, b.seed);
+    let h2 = space::h3_of(gx as i64, gz as i64, 0x5255_4943, seed);
     let span = (CELL - 2 * MARGIN) as u64;
-    let ax = b.x + gx * CELL + MARGIN + ((h >> 12) % span) as i32;
-    let az = b.z + gz * CELL + MARGIN + ((h2 >> 12) % span) as i32;
-    // только верхняя грань, не у края
-    if ((ax - b.x).abs().max((az - b.z).abs()) as f64) > 0.7 * b.r as f64 {
-        return None;
-    }
-    // защита базы: рядом с (0,65,0) руин нет (планеты и так дальше 15 000)
-    let (dx, dz) = (ax as f64, az as f64);
-    if (dx * dx + (b.y as f64 - 65.0).powi(2) + dz * dz).sqrt() < space::BASE_GUARD + 200.0 {
-        return None;
+    let (ox, oz) = b.origin();
+    let ax = ox + gx * CELL + MARGIN + ((h >> 12) % span) as i32;
+    let az = oz + gz * CELL + MARGIN + ((h2 >> 12) % span) as i32;
+    if let Src::Space(b) = b {
+        // только верхняя грань, не у края
+        if ((ax - b.x).abs().max((az - b.z).abs()) as f64) > 0.7 * b.r as f64 {
+            return None;
+        }
+        // защита базы: рядом с (0,65,0) руин нет (планеты и так дальше 15 000)
+        let (dx, dz) = (ax as f64, az as f64);
+        if (dx * dx + (b.y as f64 - 65.0).powi(2) + dz * dz).sqrt() < space::BASE_GUARD + 200.0 {
+            return None;
+        }
     }
     // вид: у дальних планет больше древнего
     let k = space::unit_of(h2);
@@ -230,8 +311,8 @@ pub fn site_in_cell(b: &Body, gx: i32, gz: i32) -> Option<Site> {
     // рельеф: центр и четыре точки; ровно (перепад ≤ 3), не у воды
     let mut ys = [0i32; 5];
     for (i, (ox, oz)) in [(0, 0), (-5, -5), (5, -5), (-5, 5), (5, 5)].into_iter().enumerate() {
-        let (y, off) = space::surface_y(b, ax + ox, az + oz)?;
-        if let Some((lvl, _)) = space::fluid_level_of(t, b.amp as f64) {
+        let (y, off) = b.surface(ax + ox, az + oz)?;
+        if let Some((lvl, _)) = space::fluid_level_of(t, b.amp() as f64) {
             if off < lvl + 2.0 {
                 return None;
             }
@@ -243,12 +324,12 @@ pub fn site_in_cell(b: &Body, gx: i32, gz: i32) -> Option<Site> {
         return None;
     }
     ys.sort();
-    Some(Site { kind, variant, x: ax, z: az, ground: ys[2], yaw, tier, seed: space::h3_of(gx as i64, gz as i64, 0x5345_4544, b.seed) })
+    Some(Site { kind, variant, x: ax, z: az, ground: ys[2], yaw, tier, seed: space::h3_of(gx as i64, gz as i64, 0x5345_4544, seed) })
 }
 
 /// Блоки руины целиком.
-pub fn plan(b: &Body, s: &Site) -> Plan {
-    let t = b.ptype.unwrap_or(PType::Living);
+pub fn plan(b: Src, s: &Site) -> Plan {
+    let t = b.ptype().unwrap_or(PType::Living);
     let l = layers(s.kind, s.variant);
     let (w, d) = size(s.kind, s.variant);
     let (hw, hd) = (w / 2, d / 2);
@@ -314,14 +395,15 @@ pub fn plan(b: &Body, s: &Site) -> Plan {
 }
 
 /// Вписать руины в куб (x0,y0,z0) планеты b. Дёшево, если рядом нет якорей: только хэши ячеек.
-pub fn stamp(b: &Body, x0: i32, y0: i32, z0: i32, c: &mut [BlockState]) {
-    if b.ptype.is_none() || c.len() < 4096 {
+pub fn stamp(b: Src, x0: i32, y0: i32, z0: i32, c: &mut [BlockState]) {
+    if b.ptype().is_none() || c.len() < 4096 {
         return;
     }
     let reach = 8;
+    let (ox, oz) = b.origin();
     let g = |v: i32, o: i32| (v - o).div_euclid(CELL);
-    for gx in g(x0 - reach, b.x)..=g(x0 + 15 + reach, b.x) {
-        for gz in g(z0 - reach, b.z)..=g(z0 + 15 + reach, b.z) {
+    for gx in g(x0 - reach, ox)..=g(x0 + 15 + reach, ox) {
+        for gz in g(z0 - reach, oz)..=g(z0 + 15 + reach, oz) {
             let Some(s) = site_in_cell(b, gx, gz) else { continue };
             if y0 + 15 < s.ground - FOUND || y0 > s.ground + CLEAR_H {
                 continue;
@@ -343,7 +425,8 @@ pub fn stamp(b: &Body, x0: i32, y0: i32, z0: i32, c: &mut [BlockState]) {
     }
 }
 
-/// Планета, на чьей верхней грани лежит точка (по ящику вокруг планеты).
+/// Планета, на чьей верхней грани лежит точка (по ящику вокруг планеты). Старый космос — только тесты и перенос мира.
+#[cfg(test)]
 fn planet_at(x: i32, y: i32, z: i32) -> Option<&'static Body> {
     space::planets().find(|b| {
         let r = b.r + b.amp + 16;
@@ -351,10 +434,22 @@ fn planet_at(x: i32, y: i32, z: i32) -> Option<&'static Body> {
     })
 }
 
-/// Сундук руины на этой позиции мира космоса: (таблица лута "вид:опасность", зерно). Чистая функция.
+/// Сундук руины на этой позиции СТАРОГО мира космоса (блочные планеты до v3): (таблица лута "вид:опасность", зерно).
+#[cfg(test)]
 pub fn chest_at(x: i32, y: i32, z: i32) -> Option<(String, u64)> {
     let b = planet_at(x, y, z)?;
-    let s = site_in_cell(b, (x - b.x).div_euclid(CELL), (z - b.z).div_euclid(CELL))?;
+    chest_in(Src::Space(b), x, y, z)
+}
+
+/// Сундук руины в мире с номером wid (мир планеты — по плоской поверхности; в космосе руин нет).
+pub fn chest_at_world(wid: usize, x: i32, y: i32, z: i32) -> Option<(String, u64)> {
+    let p = planet_world::get(planet_world::planet_of(wid)?);
+    chest_in(Src::World(p), crate::wrap::canon_i(wid, x), y, crate::wrap::canon_i(wid, z))
+}
+
+fn chest_in(b: Src, x: i32, y: i32, z: i32) -> Option<(String, u64)> {
+    let (ox, oz) = b.origin();
+    let s = site_in_cell(b, (x - ox).div_euclid(CELL), (z - oz).div_euclid(CELL))?;
     if y < s.ground || y > s.ground + 4 {
         return None;
     }
@@ -363,8 +458,11 @@ pub fn chest_at(x: i32, y: i32, z: i32) -> Option<(String, u64)> {
 }
 
 /// Ближайшая руина на планете b к точке (x, z): кольцами ячеек, до `max_rings`.
-pub fn nearest(b: &Body, x: i32, z: i32, max_rings: i32) -> Option<(Site, f64)> {
-    let (cx, cz) = ((x - b.x).div_euclid(CELL), (z - b.z).div_euclid(CELL));
+pub fn nearest(b: Src, x: i32, z: i32, max_rings: i32) -> Option<(Site, f64)> {
+    let (ox, oz) = b.origin();
+    let (cx, cz) = ((x - ox).div_euclid(CELL), (z - oz).div_euclid(CELL));
+    // замкнутый мир: кольца шире половины периода повторяют уже виденные ячейки
+    let max_rings = if b.w() > 0 { max_rings.min(b.w() / CELL / 2 + 1) } else { max_rings };
     let mut best: Option<(Site, f64)> = None;
     for ring in 0..=max_rings {
         if let Some((_, d)) = &best {
@@ -378,7 +476,7 @@ pub fn nearest(b: &Body, x: i32, z: i32, max_rings: i32) -> Option<(Site, f64)> 
                     continue;
                 }
                 if let Some(s) = site_in_cell(b, gx, gz) {
-                    let d = (((s.x - x) as f64).powi(2) + ((s.z - z) as f64).powi(2)).sqrt();
+                    let d = b.dist(s.x, s.z, x, z);
                     if best.as_ref().is_none_or(|(_, bd)| d < *bd) {
                         best = Some((s, d));
                     }
@@ -389,25 +487,21 @@ pub fn nearest(b: &Body, x: i32, z: i32, max_rings: i32) -> Option<(Site, f64)> 
     best
 }
 
-pub fn planet_for(x: f64, y: f64, z: f64) -> Option<&'static Body> {
-    planet_at(x.floor() as i32, y.floor() as i32, z.floor() as i32)
-}
-
 /// --ruin-preview <папка>: по PNG вида сверху и вида спереди (проекция вдоль z) на каждый вид руины и вариант — как их строит
-/// генератор на настоящей планете (куб за кубом через space::gen). Печатает пути файлов.
+/// генератор мира планеты (куб за кубом через PW::gen). Печатает пути файлов.
 pub fn preview(dir: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     const PX: usize = 16;
     for (idx, (kind, variant)) in [(Kind::Wreck, 0), (Kind::Wreck, 1), (Kind::Base, 0), (Kind::Base, 1), (Kind::Ancient, 0), (Kind::Ancient, 1)].into_iter().enumerate() {
         // первая подходящая руина по планетам (разные типы планет), нужный вид и вариант
-        let found = space::bodies().iter().filter(|b| b.ptype.is_some()).cycle().skip(idx * 2).take(9).find_map(|b| {
+        let found = planet_world::all().iter().cycle().skip(idx * 2).take(9).find_map(|b| {
             for ring in 0..40i32 {
                 for gx in -ring..=ring {
                     for gz in -ring..=ring {
                         if gx.abs().max(gz.abs()) != ring {
                             continue;
                         }
-                        if let Some(s) = site_in_cell(b, gx, gz) {
+                        if let Some(s) = site_in_cell(Src::World(b), gx, gz) {
                             if s.kind == kind && s.variant == variant {
                                 return Some((b, s));
                             }
@@ -424,7 +518,7 @@ pub fn preview(dir: &std::path::Path) -> std::io::Result<()> {
         let (y_lo, y_hi) = (s.ground - 4, s.ground + CLEAR_H + 1);
         let mut cache = std::collections::HashMap::new();
         let mut get = |x: i32, y: i32, z: i32| -> BlockState {
-            let c = cache.entry((x >> 4, y >> 4, z >> 4)).or_insert_with(|| space::gen(x >> 4, y >> 4, z >> 4, &space::none_platform));
+            let c = cache.entry((x >> 4, y >> 4, z >> 4)).or_insert_with(|| b.gen(x >> 4, y >> 4, z >> 4));
             c.as_ref().map_or(AIR, |c| c[(((y & 15) as usize) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize])
         };
         // сверху: верхний непустой блок столбца в пределах руины
@@ -481,11 +575,11 @@ mod tests {
 
     const ALL: [(Kind, usize); 6] = [(Kind::Wreck, 0), (Kind::Wreck, 1), (Kind::Base, 0), (Kind::Base, 1), (Kind::Ancient, 0), (Kind::Ancient, 1)];
 
-    fn sites(b: &Body, rings: i32) -> Vec<Site> {
+    fn sites(b: Src, rings: i32) -> Vec<Site> {
         let mut v = Vec::new();
         for gx in -rings..=rings {
             for gz in -rings..=rings {
-                if let Some(s) = site_in_cell(b, gx + (b.x).div_euclid(CELL) - b.x.div_euclid(CELL), gz) {
+                if let Some(s) = site_in_cell(b, gx, gz) {
                     v.push(s);
                 }
             }
@@ -524,9 +618,9 @@ mod tests {
     #[test]
     fn sites_exist_everywhere_and_are_deterministic() {
         for b in space::planets() {
-            let ss = sites(b, 14);
+            let ss = sites(Src::Space(b), 14);
             assert!(!ss.is_empty(), "{}: нет руин в 29x29 ячейках", b.name);
-            assert_eq!(ss, sites(b, 14));
+            assert_eq!(ss, sites(Src::Space(b), 14));
             for s in &ss {
                 let d = ((s.x as f64).powi(2) + (b.y as f64 - 65.0).powi(2) + (s.z as f64).powi(2)).sqrt();
                 assert!(d >= space::BASE_GUARD, "{}: руина в защите базы", b.name);
@@ -534,20 +628,20 @@ mod tests {
             }
         }
         // дальние планеты реже
-        let n = |i: usize| space::planets().nth(i).map(|b| (sites(b, 25).len(), b.name)).unwrap();
+        let n = |i: usize| space::planets().nth(i).map(|b| (sites(Src::Space(b), 25).len(), b.name)).unwrap();
         let (near, far) = (n(0).0 + n(1).0 + n(2).0, n(6).0 + n(7).0 + n(8).0);
         assert!(near > far, "ближние {near}, дальние {far}");
     }
 
     #[test]
     fn chests_are_in_generated_cubes_and_known_to_loot() {
-        let none = |_: &mut Vec<BlockState>, _: i32, _: i32, _: i32| {};
         let b = space::planets().next().unwrap();
+        let b = Src::Space(b);
         let s = sites(b, 14).into_iter().next().expect("руина");
         let p = plan(b, &s);
         assert!(!p.chests.is_empty() && p.chests.len() <= 3);
         for &(x, y, z) in &p.chests {
-            let c = space::gen(x >> 4, y >> 4, z >> 4, &none).expect("куб с сундуком");
+            let c = crate::space_legacy::legacy_gen(x >> 4, y >> 4, z >> 4).expect("куб с сундуком");
             let bs = c[(((y & 15) as usize) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize];
             assert_eq!(bs >> 4, 54, "в {x},{y},{z} не сундук");
             let (t, seed) = chest_at(x, y, z).expect("сундук известен лут-системе");
@@ -558,18 +652,19 @@ mod tests {
         }
         // куб генерируется одинаково дважды
         let (x, y, z) = p.chests[0];
-        assert_eq!(space::gen(x >> 4, y >> 4, z >> 4, &none), space::gen(x >> 4, y >> 4, z >> 4, &none));
+        assert_eq!(crate::space_legacy::legacy_gen(x >> 4, y >> 4, z >> 4), crate::space_legacy::legacy_gen(x >> 4, y >> 4, z >> 4));
     }
 
     #[test]
-    fn world_serves_ruin_chests() {
+    fn space_serves_no_ruin_chests() {
         let dir = std::env::temp_dir().join(format!("mc189-ruin-test-{}", std::process::id()));
-        let w = crate::world::World::new(dir.clone(), true);
+        let w = crate::world::World::new(dir.clone(), crate::world::WorldKind::Space);
         let b = space::planets().next().unwrap();
-        let (s, _) = nearest(b, b.x, b.z, 40).unwrap();
-        let p = plan(b, &s);
+        let (s, _) = nearest(Src::Space(b), b.x, b.z, 40).unwrap();
+        let p = plan(Src::Space(b), &s);
         for &(x, y, z) in &p.chests {
-            assert_eq!(w.get(x, y, z) >> 4, 54, "мир отдаёт не сундук в {x},{y},{z}");
+            assert_eq!(w.get(x, y, z) >> 4, 0, "в космосе больше нет сундуков руин ({x},{y},{z})");
+            assert!(chest_at_world(crate::SPACE, x, y, z).is_none());
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -578,12 +673,119 @@ mod tests {
     fn nearest_finds_a_site() {
         let b = space::planets().nth(2).unwrap();
         let (x, z) = (b.x + 100, b.z - 300);
+        let b = Src::Space(b);
         let (s, d) = nearest(b, x, z, 40).expect("руина в 5000 блоков");
         assert!(d < 5200.0);
         // ближе найденной нет: перебор на малой окрестности
         for s2 in sites(b, 10) {
             let d2 = (((s2.x - x) as f64).powi(2) + ((s2.z - z) as f64).powi(2)).sqrt();
             assert!(d2 + 1e-9 >= d.min(d2), "{s:?}");
+        }
+    }
+
+    // ---------- миры планет (PLANETS-V3 C.5) ----------
+
+    /// Все руины мира планеты: каждая ячейка периода ровно один раз.
+    fn world_sites(b: Src) -> Vec<Site> {
+        let n = b.w() / CELL;
+        (0..n).flat_map(|gx| (0..n).map(move |gz| (gx, gz))).filter_map(|(gx, gz)| site_in_cell(b, gx, gz)).collect()
+    }
+
+    fn pw_all() -> impl Iterator<Item = &'static PW> {
+        planet_world::all().iter()
+    }
+
+    #[test]
+    fn world_sites_exist_wrapped_and_do_not_cross_seam() {
+        for p in pw_all() {
+            let b = Src::World(p);
+            let n = p.w / CELL;
+            let ss = world_sites(b);
+            assert!(ss.len() >= 10, "{}: руин {}", p.name, ss.len());
+            // ячейка замкнута: номер за краем даёт ту же руину
+            assert_eq!(site_in_cell(b, 3, 5), site_in_cell(b, 3 + n, 5 - n));
+            let mut seen = std::collections::HashSet::new();
+            for s in &ss {
+                let (w, d) = size(s.kind, s.variant);
+                let r = w.max(d) / 2 + 1;
+                assert!(s.x - r >= 0 && s.x + r < p.w && s.z - r >= 0 && s.z + r < p.w, "{}: руина у шва {s:?}", p.name);
+                seen.insert((s.x, s.z));
+            }
+            assert_eq!(seen.len(), ss.len(), "{}: повторы", p.name);
+            assert_eq!(ss, world_sites(b));
+        }
+        // дальние планеты реже
+        let n = |i: usize| world_sites(Src::World(planet_world::get(i))).len() as f64 / (planet_world::get(i).w as f64).powi(2);
+        assert!(n(0) + n(1) + n(2) > n(6) + n(7) + n(8));
+    }
+
+    #[test]
+    fn world_chests_are_generated_and_known_to_loot() {
+        for rank in [0usize, 2, 5, 8] {
+            let p = planet_world::get(rank);
+            let b = Src::World(p);
+            let wid = planet_world::planet_wid(rank);
+            let (s, _) = nearest(b, p.w / 2, p.w / 2, 40).expect("руина");
+            let pl = plan(b, &s);
+            assert!(!pl.chests.is_empty() && pl.chests.len() <= 3);
+            for &(x, y, z) in &pl.chests {
+                let c = p.gen(x >> 4, y >> 4, z >> 4).expect("куб с сундуком");
+                let bs = c[(((y & 15) as usize) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize];
+                assert_eq!(bs >> 4, 54, "{}: в {x},{y},{z} не сундук", p.name);
+                let (t, seed) = chest_at_world(wid, x, y, z).expect("сундук известен лут-системе");
+                assert_eq!(t, format!("{}:{}", s.kind.key(), s.tier));
+                // другой образ и сдвиг по периоду — тот же сундук
+                assert_eq!(chest_at_world(wid, x + p.w, y, z - 2 * p.w), Some((t.clone(), seed)));
+                assert!(chest_at_world(wid, x, y + 9, z).is_none());
+                // в другом мире эта позиция сундуком руины не считается (или это другой сундук с другим ключом)
+                assert!(chest_at_world(crate::EARTH, x, y, z).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn world_ruin_is_stamped_onto_flat_ground() {
+        let p = planet_world::get(0);
+        let b = Src::World(p);
+        let (s, _) = nearest(b, p.w / 2, p.w / 2, 40).unwrap();
+        // пол под руиной: твёрдый, над полом — воздух расчищен выше стен
+        let (sy, _) = b.surface(s.x, s.z).unwrap();
+        assert!((sy - s.ground).abs() <= 3);
+        let col = |x: i32, y: i32, z: i32| p.gen(x >> 4, y >> 4, z >> 4).map_or(AIR, |c| c[(((y & 15) as usize) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize]);
+        assert_ne!(col(s.x, s.ground, s.z), AIR, "пол руины");
+        assert_ne!(col(s.x + 20, s.ground - 30, s.z), AIR);
+        let pl = plan(b, &s);
+        let mut want = std::collections::HashMap::new();
+        for c in &pl.cells {
+            want.insert((c.0, c.1, c.2), c.3);
+        }
+        for (&(x, y, z), &bs) in &want {
+            assert_eq!(col(x, y, z), bs, "блок плана в {x},{y},{z}");
+        }
+    }
+
+    #[test]
+    fn planet_world_serves_ruin_chests() {
+        let dir = std::env::temp_dir().join(format!("mc189-ruin-pw-{}", std::process::id()));
+        let w = crate::world::World::new(dir.clone(), crate::world::WorldKind::Planet(3));
+        let p = planet_world::get(3);
+        let (s, _) = nearest(Src::World(p), 100, 100, 40).unwrap();
+        for &(x, y, z) in &plan(Src::World(p), &s).chests {
+            assert_eq!(w.get(x, y, z) >> 4, 54, "мир отдаёт не сундук в {x},{y},{z}");
+            assert_eq!(w.get(x - p.w, y, z + p.w) >> 4, 54, "образ");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn world_nearest_wraps_around_seam() {
+        let p = planet_world::get(1);
+        let b = Src::World(p);
+        for (x, z) in [(1, 1), (p.w - 2, p.w - 3), (p.w / 2, 0)] {
+            let (s, d) = nearest(b, x, z, 40).expect("руина");
+            // перебор всех руин мира с замкнутым расстоянием
+            let best = world_sites(b).iter().map(|s2| b.dist(s2.x, s2.z, x, z)).fold(f64::MAX, f64::min);
+            assert!((d - best).abs() < 1e-6, "({x},{z}): nearest {d} {s:?}, перебор {best}");
         }
     }
 }

@@ -234,6 +234,21 @@ async fn main() -> Result<()> {
     if std::env::args().nth(2).as_deref() == Some("--cleanup") {
         return cleanup(&addr).await;
     }
+    // только шаг 36 (вход на планету и выход кораблём)
+    if std::env::args().nth(2).as_deref() == Some("--planet-warp") {
+        planet_warp_step(&addr).await?;
+        if let Ok(dir) = std::env::var("MC189_BOT_PLAYERS") {
+            planet_safety_step(&addr, &dir).await?;
+        }
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
+    if std::env::args().nth(2).as_deref() == Some("--planet-entry") {
+        planet_entry_step(&addr, 2).await?;
+        planet_entry_step(&addr, 3).await?;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только шаг оружия (отладка модуля tacz189)
     if std::env::args().nth(2).as_deref() == Some("--guns") {
         tacz_step(&addr).await?;
@@ -252,6 +267,11 @@ async fn main() -> Result<()> {
     }
     if std::env::args().nth(2).as_deref() == Some("--offhand") {
         tokio::time::timeout(std::time::Duration::from_secs(60), offhand_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
+    if std::env::args().nth(2).as_deref() == Some("--hobuild") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), hobuild_step(&addr)).await??;
         println!("ВСЁ ОК");
         return Ok(());
     }
@@ -1282,7 +1302,7 @@ async fn main() -> Result<()> {
         if marks.iter().filter(|m| m.3 == 1).count() != 9 || !marks.iter().any(|m| m.0 == "sun") {
             bail!("MARKS: ждали солнце и 9 планет, пришло {:?}", marks.iter().map(|m| &m.0).collect::<Vec<_>>());
         }
-        if !marks.iter().any(|m| m.0 == "sun" && m.4.starts_with("Звезда системы")) || !planet0.4.starts_with("Планета: ") {
+        if !marks.iter().any(|m| m.0 == "sun" && m.4.starts_with("Звезда системы")) || !planet0.4.starts_with("Планета: ") || !planet0.4.contains("Вход — кораблём") {
             bail!("MARKS: нет описаний солнца/планеты: {:?} / {:?}", marks.iter().find(|m| m.0 == "sun").map(|m| &m.4), planet0.4);
         }
         println!("21) космос: меток {}, planet0 в ({:.0} {:.0} {:.0}) радиус {}, описание «{}»", marks.len(), planet0.1[0], planet0.1[1], planet0.1[2], planet0.2, planet0.4);
@@ -1788,8 +1808,8 @@ async fn main() -> Result<()> {
         println!("23) навыки: опыт за естественный блок, без опыта за поставленный, уровень/спешка, здоровье 22, окно — ок; уборка сделана");
     }
 
-    // 24. планеты v2 (docs/PLANETS-V2.md §6, BotT — оператор): /nav planet0 → цель «Гея»; /tp planet0 — на поверхность
-    //     верхней грани → столбцы приходят, блок под ногами — трава/земля. Мир не меняется — уборка не нужна.
+    // 24. планеты (docs/PLANETS-V2.md §6; с v3 /tp planet0 — в мир планеты, PLANETS-V3 D.4; BotT — оператор): /nav planet0 → цель «Гея»;
+    //     /tp planet0 — на поверхность Геи (мир 100) → столбцы приходят, блок под ногами — трава/земля. Мир не меняется — уборка не нужна.
     {
         drop(t); // прежнее соединение BotT (шаги 11–15) больше не нужно
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2495,17 +2515,1113 @@ async fn main() -> Result<()> {
     chest_step(&addr).await?;
 
     // 34. руины (docs/RUINS-V1.md §2; только MC189_BOT_RUINS=1 — на боевом сервере съест лут настоящего сундука руины):
-    //     /space, /ruin tp Гея, /ruin near → сундук руины; открыть → есть лут; забрать стопку; закрыть/открыть → её нет,
+    //     /planet tp Гея, /ruin tp, /ruin near → сундук руины; открыть → есть лут; забрать стопку; закрыть/открыть → её нет,
     //     остальное на месте; сломать, поставить новый на том же месте → пусто (лута второй раз нет). Уборка: блок и инвентарь.
     if std::env::var("MC189_BOT_RUINS").is_ok() {
         ruin_step(&addr).await?;
+    }
+
+    // 35а. миры планет (docs/PLANETS-V3.md C, этап 1; BotT — оператор): /planet list; /planet tp Гея → MC189|World 100,
+    //      блок под ногами — трава или земля; столбец cx с содержимым как у cx + W/16 (мир замкнут: игрок уходит на x + W);
+    //      /planet tp Нексус → MC189|World 108. Уборка: /earth.
+    planet_world_step(&addr).await?;
+
+    // 35. замыкание мира планеты (docs/PLANETS-V3.md B.4, этап 2; BotA и BotB — операторы, оба на Гее у шва x = 0 ≡ W):
+    //     A на x = W − 2, B на x = 2 — видят друг друга в 4 блоках (A видит B на W + 2, B видит A на −2);
+    //     столбцы A с cx ≥ W/16 побайтно равны столбцам B с cx − W/16, и после перехода A через шов тоже;
+    //     A ставит и ломает блок на W + 1 → B получает 0x23 на x = 1; A бросает предмет у шва, B подбирает его
+    //     с другой стороны; сундук, поставленный A на W + 1, B открывает на x = 1 — тот же (с вещами A).
+    //     Уборка: блоки, инвентари, /earth.
+    drop(a);
+    planet_seam_step(&addr).await?;
+
+    // 36. вход на планету и выход на орбиту кораблём (docs/PLANETS-V3.md E, этап 4; BotW — оператор): /space, /tp к Гее
+    //     на s ≈ 330 по оси +X, /ship give + call, посадка, полёт к модели до s ≤ 300.
+    //     Старый клиент (Hi 2): «Вход в атмосферу», MC189|World 100, WARP_JUMP на Y_IN над центром карты, нос вниз 20°,
+    //     SHOW своего корабля в мире планеты; подъём выше Y_OUT → MC189|World 1, WARP_JUMP на s ≈ 500, нос от планеты.
+    //     Клиент v3 (Hi 3): START (вход, Гея) → READY → MC189|World 100, ENV, COMMIT, столбцы, ARRIVED; подъём →
+    //     START (выход) → READY → World 1, COMMIT на s ≈ 500 → ARRIVED. Уборка: выход из корабля, /ship remove, /earth.
+    planet_entry_step(&addr, 2).await?;
+    planet_entry_step(&addr, 3).await?;
+
+    // 37. космос без блочных планет (docs/PLANETS-V3.md D.1/D.4, этап 5; BotW — оператор): варп к Гее по диагонали
+    //     модели останавливается на s = 400 (не по шару «радиус + 400»), корабль убирается.
+    //     MC189_BOT_PLAYERS=<папка players локального сервера>: страховка при входе — игрок с сохранённой позицией
+    //     там, где была блочная планета (внутри модели, на её поверхности, точка возврата из мира построек), появляется
+    //     на станции-хабе (пишет и стирает файл профиля — только локально).
+    planet_warp_step(&addr).await?;
+    if let Ok(dir) = std::env::var("MC189_BOT_PLAYERS") {
+        planet_safety_step(&addr, &dir).await?;
     }
 
     println!("ВСЁ ОК");
     Ok(())
 }
 
+/// Вход с повтором: прежнее соединение с тем же ником сервер мог ещё не убрать.
+async fn login_retry(addr: &str, name: &str) -> Result<Bot> {
+    let mut last = None;
+    for _ in 0..20 {
+        match Bot::login(addr, name).await {
+            Ok(b) => return Ok(b),
+            Err(e) => {
+                last = Some(e);
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+    }
+    Err(last.unwrap())
+}
+
+/// Шаг 35: два бота у шва мира планеты (B.4).
+async fn planet_seam_step(addr: &str) -> Result<()> {
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+    fn hash(d: &[u8]) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        d.hash(&mut h);
+        h.finish()
+    }
+    /// Что бот увидел за время чтения.
+    #[derive(Default)]
+    struct Seen {
+        /// столбцы 0x21: (cx, cz) → хэш тела после номера
+        cols: HashMap<(i32, i32), u64>,
+        /// игроки: последний X (0x0C/0x18)
+        player_x: Vec<f64>,
+        /// блоки 0x23
+        blocks: Vec<((i32, i32, i32), i32)>,
+        /// предметы 0x0E (eid, x) и подборы 0x0D (кого подобрали)
+        drops: Vec<(i32, f64)>,
+        /// перестановки сущностей 0x18 (eid, x)
+        moved: Vec<(i32, f64)>,
+        collected: Vec<i32>,
+        chats: Vec<String>,
+        /// окно 0x30 (id окна, ячейки) и последний телепорт 0x08
+        window: Option<(u8, Vec<Option<(i16, u8)>>)>,
+        tp: Option<(f64, f64, f64)>,
+    }
+    /// Читает пакеты до ms или пока done не скажет «хватит»; 0x08 подтверждает сразу (как клиент).
+    async fn pump(b: &mut Bot, s: &mut Seen, ms: u64, done: impl Fn(&Seen) -> bool) -> Result<bool> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            if done(s) {
+                return Ok(true);
+            }
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed()).min(Duration::from_millis(300));
+            let Ok(p) = tokio::time::timeout(left, b.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    s.tp = Some((x, y, z));
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x21 => {
+                    let (cx, cz) = (r.i32()?, r.i32()?);
+                    let rest = r.rest();
+                    // выгрузка (маска 0) — не столбец
+                    if rest.len() >= 3 && u16::from_be_bytes([rest[1], rest[2]]) != 0 {
+                        s.cols.insert((cx, cz), hash(rest));
+                    }
+                }
+                0x0C => {
+                    let _eid = r.varint()?;
+                    let _uuid = (r.i64()?, r.i64()?);
+                    s.player_x.push(r.i32()? as f64 / 32.0);
+                }
+                0x18 => {
+                    let eid = r.varint()?;
+                    let x = r.i32()? as f64 / 32.0;
+                    s.player_x.push(x);
+                    s.moved.push((eid, x));
+                }
+                0x23 => {
+                    let at = r.position()?;
+                    s.blocks.push((at, r.varint()?));
+                }
+                0x0E => {
+                    let eid = r.varint()?;
+                    if r.i8()? == 2 {
+                        s.drops.push((eid, r.i32()? as f64 / 32.0));
+                    }
+                }
+                0x0D => s.collected.push(r.varint()?),
+                0x02 => s.chats.push(r.string(32767)?),
+                0x30 => {
+                    let w = r.u8()?;
+                    let n = r.i16()?;
+                    let v = (0..n).map(|_| Ok(r.slot()?.map(|i| (i.0, i.1)))).collect::<Result<Vec<_>>>()?;
+                    s.window = Some((w, v));
+                }
+                _ => {}
+            }
+        }
+        Ok(done(s))
+    }
+    async fn cmd(b: &mut Bot, s: &mut Seen, text: &str) -> Result<(f64, f64, f64)> {
+        s.tp = None;
+        b.send(Buf::packet(0x01).string(text).take()).await?;
+        if !pump(b, s, 15000, |s| s.tp.is_some()).await? {
+            bail!("35) {text}: нет телепорта");
+        }
+        Ok(s.tp.unwrap())
+    }
+    fn item(id: i16, n: u8) -> Vec<u8> {
+        let mut s = Buf::default();
+        s.i16(id).u8(n).i16(0).u8(0);
+        s.0
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut a = login_retry(addr, "BotA").await?;
+    let mut b = login_retry(addr, "BotB").await?;
+    let (mut sa, mut sb) = (Seen::default(), Seen::default());
+    pump(&mut a, &mut sa, 10000, |s| s.tp.is_some()).await?;
+    pump(&mut b, &mut sb, 10000, |s| s.tp.is_some()).await?;
+    // координаты в клиенте: окно по высоте у обоих одно (одна высота) — wy = мировой Y − клиентский
+    const Y: f64 = 480.0;
+    let (mut wa, mut wb) = (0i32, 0i32);
+    let (mut w, mut zc) = (0i32, 0f64);
+    let res: Result<()> = async {
+        for (bot, s) in [(&mut a, &mut sa), (&mut b, &mut sb)] {
+            bot.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+            for i in 9..45i16 {
+                bot.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+            }
+            pump(bot, s, 300, |_| false).await?;
+        }
+        // размер Геи — из /planet list
+        a.send(Buf::packet(0x01).string("/planet list").take()).await?;
+        pump(&mut a, &mut sa, 5000, |s| s.chats.iter().any(|c| c.contains("Гея") && c.contains("размер"))).await?;
+        let line = sa.chats.iter().find(|c| c.contains("Гея") && c.contains("размер")).context("35) /planet list: нет строки Геи")?.clone();
+        w = line.split("размер ").nth(1).context("нет размера")?.split(|c: char| !c.is_ascii_digit()).next().unwrap_or("").parse()?;
+        if w < 2560 || w % 512 != 0 {
+            bail!("35) размер Геи {w}");
+        }
+        let n = w / 16;
+        let land = cmd(&mut a, &mut sa, "/planet tp Гея").await?;
+        cmd(&mut b, &mut sb, "/planet tp Гея").await?;
+        zc = land.2.floor() + 0.5;
+        // A — у шва с «восточной» стороны (x = W − 1.5), B — с «западной» (x = 2.5)
+        let xa = w as f64 - 1.5;
+        let ta = cmd(&mut a, &mut sa, &format!("/tp {xa} {Y} {zc}")).await?;
+        wa = (Y - ta.1).round() as i32;
+        sa.cols.clear();
+        pump(&mut a, &mut sa, 15000, |s| s.cols.len() >= 289).await?;
+        sb.player_x.clear();
+        let tb = cmd(&mut b, &mut sb, &format!("/tp 2.5 {Y} {zc}")).await?;
+        wb = (Y - tb.1).round() as i32;
+        if wa != wb {
+            bail!("35) окна по высоте разные: A {wa}, B {wb}");
+        }
+        sb.cols.clear();
+        pump(&mut b, &mut sb, 15000, |s| s.cols.len() >= 289).await?;
+        // видят друг друга в 4 блоках: B видит A на −1.5, A видит B на W + 2.5
+        let near = |v: &[f64], want: f64| v.iter().any(|x| (x - want).abs() < 0.1);
+        pump(&mut a, &mut sa, 3000, |s| s.player_x.iter().any(|x| (x - (w as f64 + 2.5)).abs() < 0.1)).await?;
+        pump(&mut b, &mut sb, 1000, |_| false).await?;
+        if !near(&sb.player_x, -1.5) {
+            bail!("35) B не видит A на x = −1.5 (пришло {:?})", sb.player_x);
+        }
+        if !near(&sa.player_x, w as f64 + 2.5) {
+            bail!("35) A не видит B на x = W + 2.5 = {} (пришло {:?})", w as f64 + 2.5, sa.player_x);
+        }
+        println!("35) шов W = {w}: A на {xa} видит B на {}, B на 2.5 видит A на −1.5 — 4 блока", w as f64 + 2.5);
+        // столбцы за швом: A (cx ≥ W/16) = B (cx − W/16)
+        let cmp = |sa: &Seen, sb: &Seen| -> Result<usize> {
+            let mut same = 0;
+            for (&(cx, cz), h) in sa.cols.iter().filter(|((cx, _), _)| *cx >= n) {
+                match sb.cols.get(&(cx - n, cz)) {
+                    Some(g) if g == h => same += 1,
+                    Some(_) => bail!("35) столбец A ({cx}, {cz}) не равен столбцу B ({}, {cz})", cx - n),
+                    None => {}
+                }
+            }
+            Ok(same)
+        };
+        let same = cmp(&sa, &sb)?;
+        if same < 100 {
+            bail!("35) столбцов A за швом, совпавших с B: {same} (A {}, B {})", sa.cols.len(), sb.cols.len());
+        }
+        // A идёт через шов: x = W + 3.5 (столбец W/16) — новые столбцы cx = W/16 + дальность
+        sa.cols.clear();
+        sb.player_x.clear();
+        a.send(Buf::packet(0x04).f64(w as f64 + 3.5).f64(Y - wa as f64).f64(zc).bool(true).take()).await?;
+        pump(&mut a, &mut sa, 5000, |s| s.cols.len() >= 17).await?;
+        let fresh = cmp(&sa, &sb)?;
+        if fresh < 17 || sa.cols.keys().any(|(cx, _)| *cx < n) {
+            bail!("35) после шва A получил столбцы {:?}, совпавших с B {fresh}", sa.cols.keys().collect::<Vec<_>>());
+        }
+        pump(&mut b, &mut sb, 2000, |s| s.player_x.iter().any(|x| (x - 3.5).abs() < 0.1)).await?;
+        if !near(&sb.player_x, 3.5) {
+            bail!("35) A перешёл шов, а B не видит его на x = 3.5 ({:?})", sb.player_x);
+        }
+        println!("35) столбцы за швом совпали побайтно: {same} до перехода, {fresh} новых после; B видит A на 3.5");
+        // блок: A ставит камень на W + 1 и ломает — B получает 0x23 на x = 1
+        let (bx, by, bz) = (w + 1, Y as i32 + 1, zc.floor() as i32 + 2);
+        sb.blocks.clear();
+        a.send(Buf::packet(0x08).position(bx, by - 1 - wa, bz).u8(1).bytes(&item(1, 1)).u8(8).u8(16).u8(8).take()).await?;
+        let want = (1, by - wb, bz);
+        pump(&mut b, &mut sb, 3000, |s| s.blocks.iter().any(|(p, st)| *p == want && st >> 4 == 1)).await?;
+        if !sb.blocks.iter().any(|(p, st)| *p == want && st >> 4 == 1) {
+            bail!("35) A поставил камень на W + 1, B не получил 0x23 на {want:?} ({:?})", sb.blocks);
+        }
+        a.send(Buf::packet(0x07).i8(0).position(bx, by - wa, bz).i8(1).take()).await?;
+        pump(&mut b, &mut sb, 3000, |s| s.blocks.iter().any(|(p, st)| *p == want && *st == 0)).await?;
+        if !sb.blocks.iter().any(|(p, st)| *p == want && *st == 0) {
+            bail!("35) A сломал блок на W + 1, B не получил воздух на {want:?} ({:?})", sb.blocks);
+        }
+        println!("35) A поставил и сломал блок на x = {bx} → B получил 0x23 на x = 1");
+        // бросок через шов: A на W − 0.5 бросает булыжник, B на 0.5 видит его на −0.5 и подбирает
+        a.send(Buf::packet(0x04).f64(w as f64 - 0.5).f64(Y - wa as f64).f64(zc).bool(true).take()).await?;
+        b.send(Buf::packet(0x04).f64(0.5).f64(Y - wb as f64).f64(zc).bool(true).take()).await?;
+        a.send(Buf::packet(0x10).i16(36).bytes(&item(4, 1)).take()).await?;
+        a.send(Buf::packet(0x09).i16(0).take()).await?;
+        pump(&mut a, &mut sa, 300, |_| false).await?;
+        sb.drops.clear();
+        a.send(Buf::packet(0x07).i8(4).position(0, 0, 0).i8(0).take()).await?;
+        pump(&mut b, &mut sb, 3000, |s| !s.drops.is_empty()).await?;
+        let Some(&(de, dx)) = sb.drops.first() else { bail!("35) B не увидел брошенный A предмет") };
+        if (dx + 0.5).abs() > 0.1 {
+            bail!("35) предмет у B на x = {dx}, ждали −0.5 (образ рядом с B)");
+        }
+        // B облетает мир (x = W + 10.5, предмет в 11 блоках) — сервер сам переставляет предмет в новый ближайший
+        // образ W − 0.5, а по возвращении на 0.5 — обратно в −0.5 (ревью: иначе клиент рисует его за W)
+        for (bx, want) in [(w as f64 + 10.5, w as f64 - 0.5), (0.5, -0.5)] {
+            sb.moved.clear();
+            b.send(Buf::packet(0x04).f64(bx).f64(Y - wb as f64).f64(zc).bool(true).take()).await?;
+            pump(&mut b, &mut sb, 5000, |s| s.moved.iter().any(|(e, x)| *e == de && (x - want).abs() < 0.1)).await?;
+            if !sb.moved.iter().any(|(e, x)| *e == de && (x - want).abs() < 0.1) {
+                bail!("35) B ушёл на x = {bx}, предмет {de} не переставлен в образ {want} ({:?})", sb.moved);
+            }
+            if sb.collected.contains(&de) {
+                bail!("35) предмет {de} подобран издалека (B на x = {bx})");
+            }
+        }
+        println!("35) B облетел мир до W + 10.5 и вернулся — предмет переставлен в образ W − 0.5 и обратно в −0.5");
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        b.send(Buf::packet(0x04).f64(0.5).f64(Y - wb as f64).f64(zc).bool(true).take()).await?;
+        pump(&mut b, &mut sb, 3000, |s| s.collected.contains(&de)).await?;
+        if !sb.collected.contains(&de) {
+            bail!("35) B не подобрал предмет {de} через шов");
+        }
+        println!("35) A бросил предмет на x = W − 0.5, B увидел его на −0.5 и подобрал");
+        // сундук: A ставит на W + 1 и кладёт булыжник ×5, B открывает на x = 1 — тот же сундук
+        let c = (w + 1, Y as i32 + 1, zc.floor() as i32 - 2);
+        a.send(Buf::packet(0x10).i16(36).bytes(&item(4, 5)).take()).await?;
+        a.send(Buf::packet(0x08).position(c.0, c.1 - 1 - wa, c.2).u8(1).bytes(&item(54, 1)).u8(8).u8(16).u8(8).take()).await?;
+        pump(&mut a, &mut sa, 500, |_| false).await?;
+        for (bot, s) in [(&mut a, &mut sa), (&mut b, &mut sb)] {
+            bot.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+            pump(bot, s, 400, |_| false).await?;
+        }
+        sa.window = None;
+        a.send(Buf::packet(0x08).position(c.0, c.1 - wa, c.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        pump(&mut a, &mut sa, 3000, |s| s.window.as_ref().is_some_and(|w| w.0 == 5)).await?;
+        if !sa.window.as_ref().is_some_and(|w| w.0 == 5 && w.1.len() == 63 && w.1[54] == Some((4, 5))) {
+            bail!("35) A: сундук на W + 1 не открылся или нет булыжника в хотбаре");
+        }
+        for slot in [54i16, 0] {
+            sa.window = None;
+            a.send(Buf::packet(0x0E).u8(5).i16(slot).u8(0).i16(1).u8(0).i16(-1).take()).await?;
+            pump(&mut a, &mut sa, 3000, |s| s.window.as_ref().is_some_and(|w| w.0 == 5)).await?;
+        }
+        if !sa.window.as_ref().is_some_and(|w| w.1[0] == Some((4, 5))) {
+            bail!("35) A не положил булыжник в сундук: {:?}", sa.window.as_ref().map(|w| (w.0, w.1.first().cloned(), w.1.get(54).cloned())));
+        }
+        a.send(Buf::packet(0x0D).u8(5).take()).await?;
+        sb.window = None;
+        b.send(Buf::packet(0x08).position(1, c.1 - wb, c.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        pump(&mut b, &mut sb, 3000, |s| s.window.as_ref().is_some_and(|w| w.0 == 5)).await?;
+        if !sb.window.as_ref().is_some_and(|w| w.0 == 5 && w.1.first() == Some(&Some((4, 5)))) {
+            bail!("35) B открыл сундук на x = 1 — не тот же (ячейка 0 {:?})", sb.window.as_ref().map(|w| w.1.first().cloned()));
+        }
+        // забрать (shift-клик) — сундук пуст, вещей не прибавилось
+        sb.window = None;
+        b.send(Buf::packet(0x0E).u8(5).i16(0).u8(0).i16(1).u8(1).i16(-1).take()).await?;
+        pump(&mut b, &mut sb, 3000, |s| s.window.as_ref().is_some_and(|w| w.0 == 5)).await?;
+        if !sb.window.as_ref().is_some_and(|w| w.1[0].is_none() && w.1.iter().filter(|s| s.is_some()).count() >= 1) {
+            bail!("35) B: shift-клик из сундука не сработал");
+        }
+        b.send(Buf::packet(0x0D).u8(5).take()).await?;
+        println!("35) сундук A на x = {} открыт B на x = 1 — тот же (булыжник ×5), забран", c.0);
+        // уборка блока сундука (пустой — ничего не выпадет)
+        a.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        pump(&mut a, &mut sa, 400, |_| false).await?;
+        sb.blocks.clear();
+        a.send(Buf::packet(0x07).i8(0).position(c.0, c.1 - wa, c.2).i8(1).take()).await?;
+        let cw = (1, c.1 - wb, c.2);
+        pump(&mut b, &mut sb, 3000, |s| s.blocks.iter().any(|(p, st)| *p == cw && *st == 0)).await?;
+        if !sb.blocks.iter().any(|(p, st)| *p == cw && *st == 0) {
+            bail!("35) сундук на W + 1 не убран (B не получил воздух на {cw:?})");
+        }
+        Ok(())
+    }
+    .await;
+    // уборка: блоки (если шаг упал раньше), инвентари, назад на землю
+    if w > 0 {
+        let _ = a.send(Buf::packet(0x01).string("/gm 1").take()).await;
+        let _ = pump(&mut a, &mut sa, 300, |_| false).await;
+        for (x, dz) in [(w + 1, 2), (w + 1, -2)] {
+            let _ = a.send(Buf::packet(0x07).i8(0).position(x, Y as i32 + 1 - wa, zc.floor() as i32 + dz).i8(1).take()).await;
+        }
+    }
+    for (bot, s) in [(&mut a, &mut sa), (&mut b, &mut sb)] {
+        let _ = bot.send(Buf::packet(0x01).string("/gm 1").take()).await;
+        let _ = pump(bot, s, 300, |_| false).await;
+        for i in 9..45i16 {
+            let _ = bot.send(Buf::packet(0x10).i16(i).i16(-1).take()).await;
+        }
+        let _ = bot.send(Buf::packet(0x01).string("/earth").take()).await;
+        let _ = pump(bot, s, 1500, |_| false).await;
+    }
+    println!("35) уборка сделана");
+    res
+}
+
+/// Миры планет: вход командой, блок под ногами, замыкание столбцов (шаг 35а).
+async fn planet_world_step(addr: &str) -> Result<()> {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut t = Bot::login(addr, "BotT").await?;
+    let mut st = Stats::default();
+    let pl = t.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+    t.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+    t.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(0).take()).await?;
+    wait_payload(&mut t, &mut st, "MC189|Win").await?;
+    let res: Result<()> = async {
+        // список миров: размер Геи
+        t.send(Buf::packet(0x01).string("/planet list").take()).await?;
+        let mut w_geya = 0i32;
+        let mut seen = 0;
+        while seen < 9 {
+            let c = t.wait_for(0x02, &mut st).await?;
+            let text = String::from_utf8_lossy(&c).to_string();
+            if text.contains("Нет прав") {
+                bail!("35а) /planet list: {text}");
+            }
+            if text.contains("размер") {
+                seen += 1;
+                if text.contains("Гея") {
+                    let a = text.split("размер ").nth(1).context("нет размера")?;
+                    w_geya = a.split(|c: char| !c.is_ascii_digit()).next().unwrap_or("").parse()?;
+                }
+            }
+        }
+        if w_geya < 2560 || w_geya % 512 != 0 {
+            bail!("35а) размер Геи {w_geya}");
+        }
+        println!("35а) /planet list: 9 миров, W Геи = {w_geya}");
+        // вход на Гею
+        t.send(Buf::packet(0x01).string("/planet tp Гея").take()).await?;
+        let (mut world, mut wy, mut pos) = (None::<i32>, None::<i32>, None::<(f64, f64, f64)>);
+        let mut rel = (0.0, 0.0, 0.0);
+        let mut cols: std::collections::HashMap<(i32, i32), Vec<(i32, Vec<u8>)>> = std::collections::HashMap::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let under = loop {
+            if std::time::Instant::now() > deadline {
+                bail!("35а) после /planet tp Гея нет столбца под ногами (мир {world:?}, позиция {pos:?}, столбцов {})", cols.len());
+            }
+            let p = t.recv().await?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 if wy.is_some() => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    rel = (x, y, z);
+                    pos = Some((x, y + wy.unwrap() as f64, z));
+                    t.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x3F => {
+                    let ch = r.string(64)?;
+                    let d = r.rest();
+                    if ch == "MC189|World" {
+                        world = Some(i32::from_be_bytes(d[0..4].try_into()?));
+                    } else if ch == "MC189|Win" && world.is_some() {
+                        wy = Some(i32::from_be_bytes(d[0..4].try_into()?));
+                        cols.clear();
+                    } else if (ch == "MC189|Col" || ch == "MC189|Sec") && wy.is_some() {
+                        let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+                        let w = wy.unwrap();
+                        let mut at = 9;
+                        let e = cols.entry((cx, cz)).or_default();
+                        for _ in 0..d[8] {
+                            e.push((d[at] as i32 + (w >> 4), d[at + 1..at + 8193].to_vec()));
+                            at += 8193;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some((x, y, z)) = pos {
+                let (bx, by, bz) = (x.floor() as i32, y.floor() as i32 - 1, z.floor() as i32);
+                if let Some(secs) = cols.get(&(bx >> 4, bz >> 4)) {
+                    if let Some((_, data)) = secs.iter().rev().find(|(cy, _)| *cy == by >> 4) {
+                        let i = ((((by & 15) << 8) | ((bz & 15) << 4) | (bx & 15)) * 2) as usize;
+                        break (u16::from_le_bytes([data[i], data[i + 1]]), (bx, by, bz));
+                    }
+                }
+            }
+        };
+        if world != Some(100) {
+            bail!("35а) MC189|World на Гее {world:?}, ждали 100");
+        }
+        let (state, at) = under;
+        if state >> 4 != 2 && state >> 4 != 3 {
+            bail!("35а) под ногами на Гее не трава/земля: {}:{} в {at:?}", state >> 4, state & 15);
+        }
+        println!("35а) /planet tp Гея → мир 100, блок под ногами {}:{} в {at:?}", state >> 4, state & 15);
+        // замыкание: уходим на x + W — столбцы за швом совпадают с исходными побайтно
+        let w = wy.unwrap();
+        let (bx, bz) = (at.0, at.2);
+        let base: std::collections::HashMap<i32, Vec<u8>> = cols.get(&(bx >> 4, bz >> 4)).context("нет исходного столбца")?.iter().cloned().collect();
+        if base.len() < 3 {
+            bail!("35а) в исходном столбце секций {}", base.len());
+        }
+        t.send(Buf::packet(0x06).f64(rel.0 + w_geya as f64).f64(rel.1).f64(rel.2).f32(0.0).f32(0.0).bool(true).take()).await?;
+        let want = ((bx >> 4) + w_geya / 16, bz >> 4);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let mut other: std::collections::HashMap<i32, Vec<u8>> = std::collections::HashMap::new();
+        while other.len() < base.len() && std::time::Instant::now() < deadline {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(500), t.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            if r.varint()? != 0x3F {
+                continue;
+            }
+            let ch = r.string(64)?;
+            let d = r.rest();
+            if (ch == "MC189|Col" || ch == "MC189|Sec") && (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?)) == want {
+                let mut at = 9;
+                for _ in 0..d[8] {
+                    other.insert(d[at] as i32 + (w >> 4), d[at + 1..at + 8193].to_vec());
+                    at += 8193;
+                }
+            }
+        }
+        let mut same = 0;
+        for (cy, data) in &other {
+            if let Some(b) = base.get(cy) {
+                if b != data {
+                    bail!("35а) столбец {want:?} секция {cy} не совпала с исходной (шов W = {w_geya})");
+                }
+                same += 1;
+            }
+        }
+        if same < 3 {
+            bail!("35а) за швом пришло совпавших секций {same} из {}", base.len());
+        }
+        println!("35а) столбец cx+{} совпал с исходным побайтно ({same} секций)", w_geya / 16);
+        // другая планета: номер мира 100 + ранг
+        t.send(Buf::packet(0x01).string("/planet tp Нексус").take()).await?;
+        let d = wait_payload(&mut t, &mut st, "MC189|World").await?;
+        let wd = i32::from_be_bytes(d[0..4].try_into()?);
+        if wd != 108 {
+            bail!("35а) Нексус: MC189|World {wd}, ждали 108");
+        }
+        println!("35а) /planet tp Нексус → мир 108");
+        Ok(())
+    }
+    .await;
+    // уборка: назад на землю
+    let _ = t.send(Buf::packet(0x01).string("/earth").take()).await;
+    let _ = tokio::time::timeout(Duration::from_secs(3), wait_payload(&mut t, &mut st, "MC189|World")).await;
+    res
+}
+
+/// Шаг 36: вход на Гею кораблём и выход на орбиту; ver — версия MC189|Hi (2 — старый клиент, 3 — клиент планет v3).
+async fn planet_entry_step(addr: &str, ver: i32) -> Result<()> {
+    /// Что пришло, по порядку.
+    #[derive(Debug, Clone)]
+    enum Ev {
+        World(i32),
+        /// MC189|Ship: операция и данные после неё
+        Ship(u8, Vec<u8>),
+        /// MC189|Planet: операция и данные после неё
+        Planet(u8, Vec<u8>),
+        /// столбец высокого клиента
+        Col,
+        Chat(String),
+        Tp,
+    }
+    struct S {
+        ev: Vec<Ev>,
+        wy: i32,
+    }
+    /// Читает до ms или пока done; 0x08 подтверждает сразу (как клиент).
+    async fn pump(b: &mut Bot, s: &mut S, ms: u64, done: impl Fn(&S) -> bool) -> Result<bool> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            if done(s) {
+                return Ok(true);
+            }
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed()).min(Duration::from_millis(200));
+            let Ok(p) = tokio::time::timeout(left, b.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                    s.ev.push(Ev::Tp);
+                }
+                0x02 => s.ev.push(Ev::Chat(r.string(32767)?)),
+                0x3F => {
+                    let ch = r.string(64)?;
+                    let d = r.rest();
+                    match ch.as_str() {
+                        "MC189|World" if d.len() >= 4 => s.ev.push(Ev::World(i32::from_be_bytes(d[0..4].try_into()?))),
+                        "MC189|Win" if d.len() >= 4 => s.wy = i32::from_be_bytes(d[0..4].try_into()?),
+                        "MC189|Ship" if !d.is_empty() => s.ev.push(Ev::Ship(d[0], d[1..].to_vec())),
+                        "MC189|Planet" if !d.is_empty() => s.ev.push(Ev::Planet(d[0], d[1..].to_vec())),
+                        "MC189|Col" => s.ev.push(Ev::Col),
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(done(s))
+    }
+    fn pose_q(d: &[u8]) -> Result<([f64; 3], [f32; 4])> {
+        let mut r = Reader::new(d);
+        Ok(([r.f64()?, r.f64()?, r.f64()?], [r.f32()?, r.f32()?, r.f32()?, r.f32()?]))
+    }
+    fn nose(q: [f32; 4]) -> [f64; 3] {
+        let (x, y, z, w) = (q[0] as f64, q[1] as f64, q[2] as f64, q[3] as f64);
+        [2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y)]
+    }
+    fn pose_pkt(p: [f64; 3], q: [f32; 4]) -> Vec<u8> {
+        Buf::packet(0x17).string("MC189|ShipC").u8(1).f64(p[0]).f64(p[1]).f64(p[2]).f32(q[0]).f32(q[1]).f32(q[2]).f32(q[3]).take()
+    }
+    let tag = format!("36{})", if ver >= 3 { "б" } else { "а" });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut b = login_retry(addr, "BotW").await?;
+    let mut s = S { ev: Vec::new(), wy: 0 };
+    pump(&mut b, &mut s, 15000, |s| s.ev.iter().any(|e| matches!(e, Ev::Tp))).await?;
+    b.send(Buf::packet(0x17).string("MC189|Hi").i32(ver).i32(0).take()).await?;
+    let sid: std::cell::Cell<Option<i32>> = std::cell::Cell::new(None);
+    let res: Result<()> = async {
+        // W Геи — из /planet list
+        b.send(Buf::packet(0x01).string("/planet list").take()).await?;
+        pump(&mut b, &mut s, 10000, |s| s.ev.iter().any(|e| matches!(e, Ev::Chat(c) if c.contains("Гея") && c.contains("размер")))).await?;
+        let line = s.ev.iter().find_map(|e| match e { Ev::Chat(c) if c.contains("Гея") && c.contains("размер") => Some(c.clone()), _ => None }).context("нет строки Геи")?;
+        let w: f64 = line.split("размер ").nth(1).context("нет размера")?.split(|c: char| !c.is_ascii_digit()).next().unwrap_or("").parse()?;
+        // космос: метка planet0 — центр и радиус Геи
+        s.ev.clear();
+        b.send(Buf::packet(0x01).string("/space").take()).await?;
+        let got = |s: &S| s.ev.iter().any(|e| matches!(e, Ev::Ship(11, d) if d.len() > 2));
+        if !pump(&mut b, &mut s, 15000, got).await? {
+            bail!("{tag} /space: нет MARKS");
+        }
+        let md = s.ev.iter().rev().find_map(|e| match e { Ev::Ship(11, d) => Some(d.clone()), _ => None }).unwrap();
+        // карты планет (MAP, op 5): клиенту v3 при входе в космос — малые 64² всех девяти, старому — ничего
+        /// (ранг, n) карт среди событий; данные распакованы и проверены по длине.
+        fn maps(s: &S) -> Result<Vec<(u8, usize)>> {
+            let mut v = Vec::new();
+            for e in &s.ev {
+                if let Ev::Planet(5, d) = e {
+                    if d.len() < 4 {
+                        bail!("MAP короче заголовка");
+                    }
+                    let n = u16::from_be_bytes([d[1], d[2]]) as usize;
+                    let mut raw = Vec::new();
+                    std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&d[3..]), &mut raw)?;
+                    if raw.len() != n * n * 4 {
+                        bail!("MAP ранга {}: {} байт вместо {}", d[0], raw.len(), n * n * 4);
+                    }
+                    v.push((d[0], n));
+                }
+            }
+            Ok(v)
+        }
+        if ver >= 3 {
+            pump(&mut b, &mut s, 15000, |s| s.ev.iter().filter(|e| matches!(e, Ev::Planet(5, _))).count() >= 9).await?;
+            let mut m = maps(&s)?;
+            m.sort();
+            if m != (0..9u8).map(|r| (r, 64usize)).collect::<Vec<_>>() {
+                bail!("{tag} /space: карты планет {m:?} — ждали 64² всех девяти");
+            }
+            println!("{tag} MAP: малые карты 64² всех девяти планет");
+        } else {
+            pump(&mut b, &mut s, 800, |_| false).await?;
+            if s.ev.iter().any(|e| matches!(e, Ev::Planet(..))) {
+                bail!("{tag} старому клиенту в космосе пришёл MC189|Planet");
+            }
+        }
+        let (c, r) = {
+            let mut rd = Reader::new(&md);
+            let n = rd.u16()?;
+            let mut found = None;
+            for _ in 0..n {
+                let id = rd.string(64)?;
+                let _name = rd.string(256)?;
+                let pos = [rd.f64()?, rd.f64()?, rd.f64()?];
+                let (rad, _rgb, _kind) = (rd.f32()?, rd.i32()?, rd.u8()?);
+                let _info = rd.string(4096)?;
+                if id == "planet0" {
+                    found = Some((pos, rad as f64));
+                }
+            }
+            found.context("в MARKS нет planet0")?
+        };
+        let sdist = |p: [f64; 3]| -> f64 {
+            let d = [(p[0] - c[0]).abs(), (p[1] - c[1]).abs(), (p[2] - c[2]).abs()];
+            (d[0].powi(6) + d[1].powi(6) + d[2].powi(6)).powf(1.0 / 6.0) - r
+        };
+        // к Гее по оси +X на s ≈ 330, корабль перед собой (+Z)
+        let at = [c[0] + r + 330.0, c[1], c[2]];
+        s.ev.clear();
+        b.send(Buf::packet(0x01).string(&format!("/tp {} {} {}", at[0], at[1], at[2])).take()).await?;
+        pump(&mut b, &mut s, 15000, |s| s.ev.iter().any(|e| matches!(e, Ev::Tp))).await?;
+        // ближе 5000 к модели — большая карта 256² Геи (одна, остальным планетам — нет)
+        if ver >= 3 {
+            let big = |s: &S| maps(s).map_or(false, |m| m.contains(&(0, 256)));
+            if !pump(&mut b, &mut s, 5000, big).await? {
+                bail!("{tag} у Геи (s ≈ 330) нет MAP 256²: {:?}", maps(&s)?);
+            }
+            let m = maps(&s)?;
+            if m.iter().any(|&(r, n)| r != 0 || n != 256) {
+                bail!("{tag} у Геи лишние карты: {m:?}");
+            }
+            println!("{tag} MAP: у Геи — большая карта 256²");
+        }
+        b.send(Buf::packet(0x01).string("/ship give BotW").take()).await?;
+        pump(&mut b, &mut s, 10000, |s| s.ev.iter().any(|e| matches!(e, Ev::Chat(c) if c.contains("выдан корабль")))).await?;
+        let t = s.ev.iter().find_map(|e| match e { Ev::Chat(c) if c.contains("выдан корабль") => Some(c.clone()), _ => None }).context("нет ответа /ship give")?;
+        let id: i32 = t.split("id ").nth(1).context("ответ /ship give без id")?.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse()?;
+        sid.set(Some(id));
+        s.ev.clear();
+        b.send(Buf::packet(0x01).string(&format!("/ship call {id}")).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        b.send(Buf::packet(0x17).string("MC189|ShipC").u8(2).i32(id).take()).await?;
+        if !pump(&mut b, &mut s, 10000, |s| s.ev.iter().any(|e| matches!(e, Ev::Ship(3, _)))).await? {
+            bail!("{tag} нет START корабля {id}");
+        }
+        let st = s.ev.iter().find_map(|e| match e { Ev::Ship(3, d) => Some(d.clone()), _ => None }).unwrap();
+        let (mut p, q) = pose_q(&st[4..])?;
+        println!("{tag} корабль {id} у Геи: s = {:.0} (центр {:.0} {:.0} {:.0}, r {r}), W = {w}", sdist(p), c[0], c[1], c[2]);
+        // полёт к модели: −X по 3 блока
+        s.ev.clear();
+        let entered = |s: &S| s.ev.iter().any(|e| matches!(e, Ev::World(100) | Ev::Planet(1, _)));
+        let mut n = 0;
+        while !entered(&s) {
+            if n > 60 {
+                bail!("{tag} долетели до s = {:.0}, а входа нет", sdist(p));
+            }
+            n += 1;
+            p[0] -= 3.0;
+            b.send(pose_pkt(p, q)).await?;
+            pump(&mut b, &mut s, 60, |s| s.ev.iter().any(|e| matches!(e, Ev::World(100) | Ev::Planet(1, _)))).await?;
+        }
+        println!("{tag} вход сработал на s = {:.0}", sdist(p));
+        // ---- вход ----
+        let (jp, jq, env) = if ver >= 3 {
+            let st = s.ev.iter().find_map(|e| match e { Ev::Planet(1, d) => Some(d.clone()), _ => None }).context("v3: нет START")?;
+            if st[0] != 0 || st[1] != 0 {
+                bail!("{tag} START: направление {}, ранг {} — ждали вход на Гею", st[0], st[1]);
+            }
+            if s.ev.iter().any(|e| matches!(e, Ev::World(_))) {
+                bail!("{tag} мир сменился до READY");
+            }
+            let secs = f32::from_be_bytes(st[2..6].try_into()?);
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            s.ev.clear();
+            b.send(Buf::packet(0x17).string("MC189|PlanetC").u8(1).take()).await?;
+            if !pump(&mut b, &mut s, 15000, |s| s.ev.iter().any(|e| matches!(e, Ev::Planet(3, _)))).await? {
+                bail!("{tag} после READY нет ARRIVED ({:?})", s.ev.iter().filter(|e| !matches!(e, Ev::Col)).collect::<Vec<_>>());
+            }
+            let idx = |f: &dyn Fn(&Ev) -> bool| s.ev.iter().position(|e| f(e));
+            let (iw, ie, ic, ia) = (
+                idx(&|e| matches!(e, Ev::World(100))).context("нет MC189|World 100")?,
+                idx(&|e| matches!(e, Ev::Planet(0, _))).context("нет ENV")?,
+                idx(&|e| matches!(e, Ev::Planet(2, _))).context("нет COMMIT")?,
+                idx(&|e| matches!(e, Ev::Planet(3, _))).unwrap(),
+            );
+            let cols = s.ev[ic..ia].iter().filter(|e| matches!(e, Ev::Col)).count();
+            if !(iw < ie && ie < ic && ic < ia) || cols == 0 {
+                bail!("{tag} порядок: World {iw}, ENV {ie}, COMMIT {ic}, ARRIVED {ia}, столбцов между COMMIT и ARRIVED {cols}");
+            }
+            if s.ev.iter().any(|e| matches!(e, Ev::Ship(10, _))) {
+                bail!("{tag} клиенту v3 пришёл WARP_JUMP");
+            }
+            let Ev::Planet(_, ed) = &s.ev[ie] else { unreachable!() };
+            let mut rd = Reader::new(ed);
+            let (rank, name, _t, ew, y0, amp, y_out) = (rd.u8()?, rd.string(64)?, rd.u8()?, rd.i32()?, rd.i32()?, rd.i32()?, rd.i32()?);
+            if rank != 0 || name != "Гея" || ew as f64 != w {
+                bail!("{tag} ENV: ранг {rank}, {name}, W {ew}");
+            }
+            let Ev::Planet(_, cd) = &s.ev[ic] else { unreachable!() };
+            let (cp, cq) = pose_q(cd)?;
+            println!("{tag} START (секунд до белого {secs}) → READY → World 100, ENV (Гея, W {ew}, Y0 {y0}, A {amp}, Y_OUT {y_out}), COMMIT, {cols} столбцов, ARRIVED");
+            (cp, cq, Some((y0, amp, y_out)))
+        } else {
+            if !pump(&mut b, &mut s, 15000, |s| s.ev.iter().any(|e| matches!(e, Ev::Ship(10, _)))).await? {
+                bail!("{tag} нет WARP_JUMP после MC189|World 100");
+            }
+            pump(&mut b, &mut s, 3000, |s| s.ev.iter().any(|e| matches!(e, Ev::Ship(1, d) if d.len() >= 4 && i32::from_be_bytes(d[0..4].try_into().unwrap()) == id))).await?;
+            let iw = s.ev.iter().position(|e| matches!(e, Ev::World(100))).unwrap();
+            let ij = s.ev.iter().position(|e| matches!(e, Ev::Ship(10, _))).unwrap();
+            if ij < iw {
+                bail!("{tag} WARP_JUMP пришёл раньше MC189|World 100");
+            }
+            if !s.ev.iter().any(|e| matches!(e, Ev::Chat(c) if c.contains("Вход в атмосферу") && c.contains("Гея"))) {
+                bail!("{tag} нет строки «Вход в атмосферу: Гея»");
+            }
+            if s.ev.iter().any(|e| matches!(e, Ev::Planet(..))) {
+                bail!("{tag} старому клиенту пришёл MC189|Planet");
+            }
+            let Ev::Ship(_, d) = &s.ev[ij] else { unreachable!() };
+            let (jp, jq) = pose_q(d)?;
+            println!("{tag} «Вход в атмосферу: Гея», World 100, WARP_JUMP в ({:.1} {:.1} {:.1})", jp[0], jp[1], jp[2]);
+            (jp, jq, None)
+        };
+        // место: над центром карты (подлёт по +X), высота Y_IN, нос вниз на 20°
+        let y_in_ok = match env {
+            Some((y0, amp, _)) => (jp[1] - (y0 + amp + 400) as f64).abs() < 1e-6,
+            None => (784.0..=845.0).contains(&jp[1]),
+        };
+        let nz = nose(jq);
+        if !y_in_ok || (jp[0] - w / 2.0).abs() > 40.0 || (jp[2] - w / 2.0).abs() > 40.0 || !(0.0..w).contains(&jp[0]) || (nz[1] + 20f64.to_radians().sin()).abs() > 1e-3 {
+            bail!("{tag} вход: место ({:.1} {:.1} {:.1}), нос {nz:?} — ждали ≈ (W/2, Y_IN, W/2), нос вниз на 20°", jp[0], jp[1], jp[2]);
+        }
+        // свой корабль в мире планеты (SHOW при смене мира)
+        pump(&mut b, &mut s, 3000, |s| s.ev.iter().any(|e| matches!(e, Ev::Ship(1, d) if d.len() >= 4 && i32::from_be_bytes(d[0..4].try_into().unwrap()) == id))).await?;
+        let shown = s.ev.iter().find_map(|e| match e {
+            Ev::Ship(1, d) if d.len() >= 4 && i32::from_be_bytes(d[0..4].try_into().unwrap()) == id => Some(d.clone()),
+            _ => None,
+        });
+        let Some(sd) = shown else { bail!("{tag} в мире планеты нет SHOW своего корабля") };
+        let mut rd = Reader::new(&sd[4..]);
+        let _kind = rd.string(32)?;
+        let sp = [rd.f64()?, rd.f64()?, rd.f64()?];
+        if (sp[0] - jp[0]).abs() > 1e-6 || (sp[1] - jp[1]).abs() > 1e-6 || (sp[2] - jp[2]).abs() > 1e-6 {
+            bail!("{tag} SHOW корабля в мире планеты в {sp:?}, а встали в {jp:?}");
+        }
+        println!("{tag} корабль в мире планеты: ({:.1} {:.1} {:.1}), нос вниз на 20°", jp[0], jp[1], jp[2]);
+        // ---- подъём выше Y_OUT ----
+        let mut p = jp;
+        s.ev.clear();
+        let out = |s: &S| s.ev.iter().any(|e| matches!(e, Ev::World(1) | Ev::Planet(1, _)));
+        let mut n = 0;
+        while !out(&s) {
+            if n > 150 {
+                bail!("{tag} поднялись до y = {:.0}, а выхода нет", p[1]);
+            }
+            n += 1;
+            p[1] += 4.0;
+            b.send(pose_pkt(p, jq)).await?;
+            pump(&mut b, &mut s, 60, |s| s.ev.iter().any(|e| matches!(e, Ev::World(1) | Ev::Planet(1, _)))).await?;
+        }
+        if let Some((_, _, y_out)) = env {
+            if p[1] < y_out as f64 {
+                bail!("{tag} выход на y = {:.0} ниже Y_OUT {y_out}", p[1]);
+            }
+        }
+        println!("{tag} выход сработал на y = {:.0}", p[1]);
+        let (xp, xq) = if ver >= 3 {
+            let st = s.ev.iter().find_map(|e| match e { Ev::Planet(1, d) => Some(d.clone()), _ => None }).context("v3: нет START выхода")?;
+            if st[0] != 1 || st[1] != 0 {
+                bail!("{tag} START выхода: направление {}, ранг {}", st[0], st[1]);
+            }
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            s.ev.clear();
+            b.send(Buf::packet(0x17).string("MC189|PlanetC").u8(1).take()).await?;
+            if !pump(&mut b, &mut s, 15000, |s| s.ev.iter().any(|e| matches!(e, Ev::Planet(3, _)))).await? {
+                bail!("{tag} выход: после READY нет ARRIVED");
+            }
+            let iw = s.ev.iter().position(|e| matches!(e, Ev::World(1))).context("выход: нет MC189|World 1")?;
+            let ic = s.ev.iter().position(|e| matches!(e, Ev::Planet(2, _))).context("выход: нет COMMIT")?;
+            let ia = s.ev.iter().position(|e| matches!(e, Ev::Planet(3, _))).unwrap();
+            if !(iw < ic && ic < ia) || s.ev.iter().any(|e| matches!(e, Ev::Planet(0, _))) {
+                bail!("{tag} выход: порядок World {iw}, COMMIT {ic}, ARRIVED {ia} (или лишний ENV в космосе)");
+            }
+            let Ev::Planet(_, cd) = &s.ev[ic] else { unreachable!() };
+            println!("{tag} выход: START → READY → World 1, COMMIT, ARRIVED");
+            pose_q(cd)?
+        } else {
+            if !pump(&mut b, &mut s, 15000, |s| s.ev.iter().any(|e| matches!(e, Ev::Ship(10, _)))).await? {
+                bail!("{tag} выход: нет WARP_JUMP");
+            }
+            if !s.ev.iter().any(|e| matches!(e, Ev::Chat(c) if c.contains("Выход на орбиту"))) {
+                bail!("{tag} нет строки «Выход на орбиту»");
+            }
+            let d = s.ev.iter().find_map(|e| match e { Ev::Ship(10, d) => Some(d.clone()), _ => None }).unwrap();
+            pose_q(&d)?
+        };
+        let sx = sdist(xp);
+        let d = [xp[0] - c[0], xp[1] - c[1], xp[2] - c[2]];
+        let dn = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let nz = nose(xq);
+        let cos = (nz[0] * d[0] + nz[1] * d[1] + nz[2] * d[2]) / dn;
+        if (sx - 500.0).abs() > 1.0 || cos < 0.999 || d[0] / dn < 0.99 {
+            bail!("{tag} выход: s = {sx:.1}, нос·n = {cos:.4}, направление {:?} — ждали s ≈ 500, нос от планеты над местом входа", [d[0] / dn, d[1] / dn, d[2] / dn]);
+        }
+        println!("{tag} на орбите: World 1, s = {sx:.1}, нос от планеты (cos {cos:.4}), над тем же местом (n.x {:.4})", d[0] / dn);
+        Ok(())
+    }
+    .await;
+    // уборка: выйти из корабля, убрать его, на землю
+    let _ = b.send(Buf::packet(0x17).string("MC189|ShipC").u8(3).take()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    if let Some(id) = sid.get() {
+        let _ = b.send(Buf::packet(0x01).string(&format!("/ship remove {id}")).take()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let _ = b.send(Buf::packet(0x01).string("/earth").take()).await;
+    let _ = pump(&mut b, &mut s, 3000, |s| s.ev.iter().any(|e| matches!(e, Ev::World(0)))).await;
+    res?;
+    println!("{tag} вход и выход ({}) — ок; корабль убран", if ver >= 3 { "клиент v3" } else { "старый клиент" });
+    Ok(())
+}
+
+/// Шаг 37а: варп к Гее по диагонали модели останавливается на s = 400 (D.4), а не по шару радиус + 400.
+async fn planet_warp_step(addr: &str) -> Result<()> {
+    /// Читает до ms или пока done; 0x08 подтверждает сразу; позу корабля шлёт каждые 200 мс (конец зарядки варпа сервер
+    /// проверяет на пакетах пилота). Возвращает MC189|Ship (операция, данные), пока не пришла одна из ops.
+    async fn ship_wait(b: &mut Bot, pose: Option<&[u8]>, ms: u64, ops: &[u8]) -> Result<Option<(u8, Vec<u8>)>> {
+        let t0 = tokio::time::Instant::now();
+        let mut last = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            if let Some(pp) = pose {
+                if last.elapsed() >= Duration::from_millis(200) {
+                    b.send(pp.to_vec()).await?;
+                    last = tokio::time::Instant::now();
+                }
+            }
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(100), b.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x3F => {
+                    let ch = r.string(64)?;
+                    let d = r.rest();
+                    if ch == "MC189|Ship" && !d.is_empty() && ops.contains(&d[0]) {
+                        return Ok(Some((d[0], d[1..].to_vec())));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut b = login_retry(addr, "BotW").await?;
+    let mut st = Stats::default();
+    b.wait_for(0x08, &mut st).await?;
+    let sid: std::cell::Cell<Option<i32>> = std::cell::Cell::new(None);
+    let res: Result<()> = async {
+        b.send(Buf::packet(0x01).string("/space").take()).await?;
+        // MARKS приходят и до /space (метки земли): ждём тот, где есть planet0
+        let (c, r) = 'marks: loop {
+            let (_, d) = ship_wait(&mut b, None, 15000, &[11]).await?.context("37) /space: нет MARKS с planet0")?;
+            let mut rd = Reader::new(&d);
+            let n = rd.u16()?;
+            for _ in 0..n {
+                let id = rd.string(64)?;
+                let _name = rd.string(256)?;
+                let pos = [rd.f64()?, rd.f64()?, rd.f64()?];
+                let (rad, _rgb, _kind) = (rd.f32()?, rd.i32()?, rd.u8()?);
+                let info = rd.string(4096)?;
+                if id == "planet0" {
+                    if !info.contains("Вход — кораблём") {
+                        bail!("37) описание planet0 без «Вход — кораблём»: {info}");
+                    }
+                    break 'marks (pos, rad as f64);
+                }
+            }
+        };
+        let sdist = |p: [f64; 3]| -> f64 {
+            let d = [(p[0] - c[0]).abs(), (p[1] - c[1]).abs(), (p[2] - c[2]).abs()];
+            (d[0].powi(6) + d[1].powi(6) + d[2].powi(6)).powf(1.0 / 6.0) - r
+        };
+        // по диагонали (+1,+1,+1) от Геи на расстоянии центра 1.9 r — это s ≈ 0.9·r·… снаружи модели, дальше входа
+        let k = r * 2.6 / 3f64.sqrt();
+        let at = [c[0] + k, c[1] + k, c[2] + k];
+        if sdist(at) < 600.0 {
+            bail!("37) старт слишком близко: s = {:.0}", sdist(at));
+        }
+        b.send(Buf::packet(0x01).string(&format!("/tp {} {} {}", at[0], at[1], at[2])).take()).await?;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        b.send(Buf::packet(0x01).string("/ship give BotW").take()).await?;
+        let mut id = None;
+        let t0 = tokio::time::Instant::now();
+        while id.is_none() && t0.elapsed() < Duration::from_secs(10) {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(300), b.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x02 => {
+                    let m = r.string(32767)?;
+                    if let Some(t) = m.split("id ").nth(1).filter(|_| m.contains("выдан корабль")) {
+                        id = t.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<i32>().ok();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let id = id.context("37) нет ответа /ship give")?;
+        sid.set(Some(id));
+        b.send(Buf::packet(0x01).string(&format!("/ship call {id}")).take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        b.send(Buf::packet(0x17).string("MC189|ShipC").u8(2).i32(id).take()).await?;
+        let (_, d) = ship_wait(&mut b, None, 10000, &[3]).await?.context("37) нет START корабля")?;
+        let mut rd = Reader::new(&d[4..]);
+        let p0 = [rd.f64()?, rd.f64()?, rd.f64()?];
+        let q0 = [rd.f32()?, rd.f32()?, rd.f32()?, rd.f32()?];
+        let pose = Buf::packet(0x17).string("MC189|ShipC").u8(1).f64(p0[0]).f64(p0[1]).f64(p0[2]).f32(q0[0]).f32(q0[1]).f32(q0[2]).f32(q0[3]).take();
+        b.send(Buf::packet(0x01).string("/nav planet0").take()).await?;
+        ship_wait(&mut b, Some(&pose), 5000, &[12]).await?.context("37) нет NAV planet0")?;
+        // зарядка варпа требует ~10 с без боя (как в шаге 21)
+        for _ in 0..22 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            b.send(pose.clone()).await?;
+        }
+        b.send(Buf::packet(0x17).string("MC189|ShipC").u8(4).take()).await?;
+        let (op, d) = ship_wait(&mut b, Some(&pose), 8000, &[8, 9]).await?.context("37) нет ответа на WARP")?;
+        if op != 8 {
+            bail!("37) варп отклонён: «{}»", Reader::new(&d).string(256)?);
+        }
+        let (op, d) = ship_wait(&mut b, Some(&pose), 20000, &[9, 10]).await?.context("37) нет WARP_JUMP")?;
+        if op != 10 {
+            bail!("37) варп сорван: «{}»", Reader::new(&d).string(256)?);
+        }
+        let mut rd = Reader::new(&d);
+        let jp = [rd.f64()?, rd.f64()?, rd.f64()?];
+        let s_end = sdist(jp);
+        let to_c = ((jp[0] - c[0]).powi(2) + (jp[1] - c[1]).powi(2) + (jp[2] - c[2]).powi(2)).sqrt();
+        println!("37) варп к Гее по диагонали: старт s = {:.0}, конец s = {s_end:.1} (центр на {to_c:.0}, по шару r+400 было бы {:.0})", sdist(at), r + 400.0);
+        if (s_end - 400.0).abs() > 1.5 {
+            bail!("37) варп кончился на s = {s_end:.2}, ждали 400");
+        }
+        if to_c < r + 400.0 + 100.0 {
+            bail!("37) остановка по шару, а не по модели: центр на {to_c:.0}");
+        }
+        Ok(())
+    }
+    .await;
+    let _ = b.send(Buf::packet(0x17).string("MC189|ShipC").u8(3).take()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    if let Some(id) = sid.get() {
+        let _ = b.send(Buf::packet(0x01).string(&format!("/ship remove {id}")).take()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let _ = b.send(Buf::packet(0x01).string("/earth").take()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    res?;
+    println!("37) варп до модели — ок; корабль убран");
+    Ok(())
+}
+
+/// Шаг 37б (только локально): профиль игрока там, где была блочная планета, → при входе он на станции-хабе. Три случая:
+/// внутри модели (s = −100), на старой поверхности (гора, s = +20 ≤ A + 13 — блоков там больше нет, иначе падал бы
+/// в пустоте) и в мире построек без права build с точкой возврата на старой поверхности (возврат → хаб).
+async fn planet_safety_step(addr: &str, players_dir: &str) -> Result<()> {
+    // Гея (planet0): центр (−18000, −3000, 12000), радиус 2500
+    let g = (-18_000i32, -3_000i32, 12_000i32, 2_500i32);
+    let at = |s: i32| (g.0 as f64 + 0.5, (g.1 + g.3 + s) as f64, g.2 as f64 + 0.5);
+    let prof = |wid: u32, p: (f64, f64, f64)| {
+        serde_json::json!({"name": "SafeNet", "world": wid, "x": p.0, "y": p.1, "z": p.2,
+            "yaw": 0.0, "pitch": 0.0, "gamemode": 0, "credits": 0, "health": 20.0, "inventory": {}})
+    };
+    let inside = prof(1, at(-100));
+    let hill = prof(1, at(20));
+    let mut build = prof(2, (0.5, 65.0, 0.5));
+    build["gamemode"] = 1.into();
+    build["back"] = serde_json::json!({"world": 1, "x": at(20).0, "y": at(20).1, "z": at(20).2, "yaw": 0.0, "pitch": 0.0, "gamemode": 0, "health": 20.0, "inventory": {}});
+    for (label, p) in [("внутри планеты", inside), ("на старой поверхности (s = +20)", hill), ("в мире построек, возврат на старую поверхность", build)] {
+        safety_case(addr, players_dir, &p, label).await?;
+    }
+    Ok(())
+}
+
+async fn safety_case(addr: &str, players_dir: &str, prof: &serde_json::Value, label: &str) -> Result<()> {
+    let dir = std::path::PathBuf::from(players_dir);
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("safenet.json");
+    std::fs::write(&file, serde_json::to_vec_pretty(prof)?)?;
+    let res: Result<()> = async {
+        let mut b = Bot::login(addr, "SafeNet").await?;
+        // позиция (0x08) и сообщение про хаб приходят в любом порядке
+        let (mut pos, mut msg) = (None::<(f64, f64)>, None::<String>);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while pos.is_none() || msg.is_none() {
+                let p = b.recv().await?;
+                let mut r = Reader::new(&p);
+                match r.varint()? {
+                    0x08 => {
+                        let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                        b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                        pos = Some((x, z));
+                    }
+                    0x02 => {
+                        let m = r.string(32767)?;
+                        if m.contains("блочной планеты") {
+                            msg = Some(m);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok::<(), anyhow::Error>(())
+        })
+        .await
+        .with_context(|| format!("37б) {label}: нет позиции или сообщения про хаб"))??;
+        let ((x, z), msg) = (pos.unwrap(), msg.unwrap());
+        if (x - 0.5).abs() > 3.0 || z.abs() > 3.0 {
+            bail!("37б) {label}: игрок появился в ({x:.1} _ {z:.1}), а не на хабе: {msg}");
+        }
+        println!("37б) вход {label} → станция-хаб ({x:.1} {z:.1}): {msg}");
+        Ok(())
+    }
+    .await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let _ = std::fs::remove_file(&file);
+    res
+}
+
 /// Только для изолированного тестового мира: обмен и сохранность стопки на сервере.
+async fn hobuild_step(addr: &str) -> Result<()> {
+    let mut b = Bot::login(addr, "BotA").await?;
+    let mut st = Stats::default();
+    let pos = b.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pos);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    let (tx, ty, tz) = (x.floor() as i32 + 20, y.floor() as i32, z.floor() as i32);
+    let block = |base_y: i32| Buf::packet(0x08).position(tx, base_y, tz).u8(1).i16(1).u8(1).i16(0).u8(0).u8(8).u8(8).u8(8).take();
+    async fn state_at(b: &mut Bot, st: &mut Stats, pos: (i32, i32, i32)) -> Result<i32> {
+        loop {
+            let body = b.wait_for(0x23, st).await?;
+            let mut r = Reader::new(&body);
+            if r.position()? == pos { return r.varint(); }
+        }
+    }
+    b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    b.send(Buf::packet(0x17).string("MC189|HoHello").u8(1).take()).await?;
+    b.send(Buf::packet(0x01).string("/hobuild on").take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|HoBuild").await? != [1] { bail!("HoBuild не включился"); }
+    let far = (x.floor() as i32 + 101, ty - 1, tz);
+    b.send(Buf::packet(0x08).position(far.0, far.1, far.2).u8(1).i16(1).u8(1).i16(0).u8(0).u8(8).u8(8).u8(8).take()).await?;
+    state_at(&mut b, &mut st, far).await?; // отказ и синхронизация блока за пределом 100
+    b.send(block(ty - 1)).await?;
+    if state_at(&mut b, &mut st, (tx, ty, tz)).await? >> 4 != 1 { bail!("не удалось поставить блок на расстоянии 20"); }
+    b.send(Buf::packet(0x07).i8(0).position(tx, ty, tz).i8(1).take()).await?;
+    if state_at(&mut b, &mut st, (tx, ty, tz)).await? != 0 { bail!("не удалось убрать блок на расстоянии 20"); }
+    b.send(Buf::packet(0x01).string("/hobuild off").take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|HoBuild").await? != [0] { bail!("HoBuild не выключился"); }
+    println!("HoBuild: handshake, право оператора, включение, установка и удаление за 20 блоков, выключение — ок");
+    Ok(())
+}
+
 async fn offhand_step(addr: &str) -> Result<()> {
     let mut b = Bot::login(addr, "BotA").await?;
     let mut st = Stats::default();
@@ -3270,10 +4386,11 @@ async fn ruin_step(addr: &str) -> Result<()> {
     let dig = |c: (i32, i32, i32)| Buf::packet(0x07).i8(0).position(c.0, c.1, c.2).i8(1).take();
     let mut target: Option<(i32, i32, i32)> = None;
     let res: Result<()> = async {
-        s.send(Buf::packet(0x01).string("/space").take()).await?;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // руины — в мире планеты (PLANETS-V3, этап 3): /planet tp Гея, потом /ruin tp
+        s.send(Buf::packet(0x01).string("/planet tp Гея").take()).await?;
+        tokio::time::sleep(Duration::from_millis(2500)).await;
         clear_inv(&mut s).await?;
-        s.send(Buf::packet(0x01).string("/ruin tp Гея").take()).await?;
+        s.send(Buf::packet(0x01).string("/ruin tp").take()).await?;
         // координаты в пакетах клиента — относительно окна мира (wy): окно = абсолютный y игрока (из ответа) − y из пакета 0x08
         let (mut rel_y, mut abs_y) = (None, None);
         let t0 = tokio::time::Instant::now();
@@ -3298,7 +4415,7 @@ async fn ruin_step(addr: &str) -> Result<()> {
                 _ => {}
             }
         }
-        let abs_y = abs_y.context("/ruin tp: нет ответа (нужны права ruins.admin, мир космоса)")?;
+        let abs_y = abs_y.context("/ruin tp: нет ответа (нужны права ruins.admin и planet.admin)")?;
         let wy = abs_y - rel_y.context("после /ruin tp не пришёл пакет позиции")?.floor() as i32;
         tokio::time::sleep(Duration::from_millis(1500)).await;
         s.send(Buf::packet(0x01).string("/ruin near").take()).await?;
@@ -3377,6 +4494,8 @@ async fn ruin_step(addr: &str) -> Result<()> {
     clear_inv(&mut s).await?;
     tokio::time::sleep(Duration::from_millis(800)).await;
     clear_inv(&mut s).await?;
+    s.send(Buf::packet(0x01).string("/earth").take()).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     println!("34) уборка сделана");
     res
 }

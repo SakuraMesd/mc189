@@ -23,6 +23,14 @@ final class Verify {
             return false;
         }
         int ok = 0, fail = 0;
+        HoBuild.reset();
+        boolean hoOk = HoBuild.reach(4.5f) == 4.5f && HoBuild.delay(4) == 4;
+        HoBuild.onPayload(new byte[] {1});
+        hoOk &= HoBuild.reach(4.5f) == 100f && HoBuild.delay(4) == 0;
+        HoBuild.onPayload(new byte[] {2});
+        hoOk &= HoBuild.active;
+        HoBuild.reset();
+        if (!hoOk) fail++;
         Offhand.onPayload(new byte[] {0x13, (byte)0xec, 2, 0, 7, (byte)0x80, 0, 0, 0, 0, 0, 0, 1});
         boolean offhandOk = Offhand.available && Offhand.id == 5100 && Offhand.count == 2
                 && Offhand.damage == 7 && Offhand.properties == 0x8000000000000001L;
@@ -51,6 +59,10 @@ final class Verify {
             }
         }
         z.close();
+        if (!HookTransformer.hoReach || !HookTransformer.hoDelay || !HookTransformer.hoClip || !HookTransformer.hoPush) {
+            System.out.println("VERIFY: вставки HoBuild отсутствуют");
+            fail++;
+        } else System.out.println("VERIFY: вставки HoBuild — верно");
         if (!HookTransformer.offhandDrawHook || !HookTransformer.offhandClickHook || !HookTransformer.offhandKeyHook) {
             System.out.println("VERIFY: вставки слота второй руки отсутствуют");
             fail++;
@@ -201,6 +213,7 @@ final class Verify {
         if (VerifyItems.shotOk == Boolean.FALSE) fail++;
         if (VerifyCreative.shotOk == Boolean.FALSE) fail++;
         if (VerifyGun.shotOk == Boolean.FALSE) fail++;
+        fail += VerifyPlanet.run(); // планеты v3: MC189|Planet, Hi 3, небо и модель вблизи (свой Pbuffer — после всех кадров)
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;

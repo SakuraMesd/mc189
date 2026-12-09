@@ -70,9 +70,14 @@ impl Conn {
             ps.get(&self.eid).and_then(|p| p.back.clone())
         };
         match back {
+            // точка возврата на месте старой блочной планеты (ушёл в мир построек до планет v3) — блоков там нет: в хаб
+            Some(b) if b.wid == crate::SPACE && crate::planet_transit::in_old_planet([b.x, b.y, b.z]) => {
+                self.msg("§eНа месте, где ты был, больше нет блочной планеты. Ты на станции-хабе. Планеты — по кораблю: /nav");
+                self.go_hub()
+            }
             Some(b) if b.wid != BUILD && b.wid < self.sh.worlds.len() => {
-                self.switch_world(b.wid);
-                self.teleport_world(b.x, b.y, b.z, b.yaw, b.pitch);
+                // сразу в точку возврата (столбцы один раз, не у точки появления мира)
+                self.go_world(b.wid, (b.x, b.y, b.z, b.yaw, b.pitch));
             }
             _ => self.go_hub(),
         }

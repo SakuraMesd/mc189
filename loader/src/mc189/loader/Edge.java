@@ -11,7 +11,8 @@ import java.lang.reflect.Method;
  * Плавный край мира вместо резкого обрыва чанков: после игрового тумана (EntityRenderer.setupFog)
  * ставим свой — круговой (на NVIDIA), линейный от половины дальности до самого края.
  * Квадратная граница прорисовки уходит в цвет неба целиком, по бокам экрана тоже.
- * Вода, лава, слепота (у них туман ближе) и выключенный в настройках туман не трогаются.
+ * Вода, лава, облака (у игры туман EXP), слепота (LINEAR, но близкий) и выключенный в настройках туман не трогаются —
+ * ни дальность, ни цвет.
  */
 public final class Edge {
     /** доли дальности: начало и конец растворения */
@@ -49,18 +50,35 @@ public final class Edge {
             lastR = r;
             lastFog = GL11.glIsEnabled(GL11.GL_FOG);
             if (!lastFog) return; // туман выключен в настройках — не включаем
+            // вода, лава, облака — EXP с плотностью (FOG_END игра не трогает), слепота — близкий LINEAR: свой туман и свой цвет
+            if (!owns(GL11.glGetInteger(GL11.GL_FOG_MODE), GL11.glGetFloat(GL11.GL_FOG_END), r)) return;
             if (Space.active) GL11.glFog(GL11.GL_FOG_COLOR, Space.fogColor()); // в космосе — растворение в тьму
-            if (GL11.glGetFloat(GL11.GL_FOG_END) < r * 0.4f) return; // вода, лава, слепота — свой туман
+            boolean planet = !Space.active && Planet.env != null;
+            if (planet) GL11.glFog(GL11.GL_FOG_COLOR, Planet.fogColor()); // на планете — цвет ENV × свет дня
             setMode.invoke(null, GL11.GL_LINEAR);
-            setStart.invoke(null, r * START);
             // в космосе туман тянется до двойников астероидов (Space.fogEnd): у блоков и двойников он один,
             // и загрузка настоящих блоков поверх двойника незаметна
-            setEnd.invoke(null, Space.active ? Space.fogEnd(r) : r * END);
+            // на планете с двойником поверхности — так же до него (Planet.fogEnd)
+            float start = r * START, end = Space.active ? Space.fogEnd(r) : planet ? Planet.fogEnd(r) : r * END;
+            if (planet) { // вход в атмосферу (Planet.Anim): облака — туман от 0.6 блока, расходится до обычного
+                float fe = Planet.fxFogEnd();
+                if (fe < end) {
+                    end = Math.max(0.5f, fe);
+                    start = Math.min(start, end * 0.05f);
+                }
+            }
+            setStart.invoke(null, start);
+            setEnd.invoke(null, end);
             if (radial) GL11.glFogi(0x855A, 0x855B); // NV_fog_distance: EYE_RADIAL — по расстоянию, а не по глубине
         } catch (Throwable t) {
             failed = true;
             System.err.println("[edge] туман края выключен: " + t);
         }
+    }
+
+    /** Туман игры — обычный (LINEAR до края), его можно заменить своим: не вода/лава/облака (EXP) и не слепота. */
+    static boolean owns(int mode, float end, float r) {
+        return mode == GL11.GL_LINEAR && end >= r * 0.4f; // NaN — не трогать
     }
 
     private Edge() {}

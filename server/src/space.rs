@@ -117,6 +117,58 @@ impl Body {
     }
 }
 
+/// То, от чего зависят слои, руды и растения: тип, размах рельефа, зерно, глубина пещер и (для плоского мира планеты) период W.
+/// Для тел космоса w = 0 — шум обычный; у мира планеты w > 0 — шум замкнут по X и Z с периодом w (docs/PLANETS-V3.md C.2).
+#[derive(Clone, Copy)]
+pub(crate) struct PlanetCtx {
+    pub t: PType,
+    pub amp: i32,
+    pub seed: u64,
+    pub cave_max: f64,
+    pub w: i32,
+}
+
+impl PlanetCtx {
+    /// Значение шума vnoise в точке (x,y,z) блоков при размере ячейки cell.
+    pub fn vn(&self, x: f64, y: f64, z: f64, cell: f64, seed: u64) -> f64 {
+        if self.w == 0 {
+            return vnoise(x / cell, y / cell, z / cell, seed);
+        }
+        let p = period(self.w, cell);
+        let k = p as f64 / self.w as f64;
+        vnoise_p(x * k, y / cell, z * k, seed, p, p)
+    }
+    /// То же для fbm.
+    pub fn fbm(&self, x: f64, y: f64, z: f64, cell: f64, seed: u64) -> f64 {
+        if self.w == 0 {
+            return fbm(x / cell, y / cell, z / cell, seed);
+        }
+        let p = period(self.w, cell);
+        let k = p as f64 / self.w as f64;
+        fbm_p(x * k, y / cell, z * k, seed, p, p)
+    }
+    /// Шум пещер (две «червоточины» — seed + 60 и + 61).
+    pub fn cave(&self, x: f64, y: f64, z: f64, seed: u64) -> f64 {
+        if self.w == 0 {
+            return cave_noise(x, y, z, seed);
+        }
+        let p = period(self.w, 1.0 / CAVE_SCALE);
+        let k = p as f64 / self.w as f64;
+        fbm_p(x * k, y * CAVE_SCALE * 1.4, z * k, seed, p, p) - 0.5
+    }
+}
+
+/// Целое число ячеек на период: ячейка получается дробной, шов гладкий при любом W.
+pub(crate) fn period(w: i32, cell: f64) -> i64 {
+    ((w as f64 / cell).round() as i64).max(1)
+}
+
+impl Body {
+    pub(crate) fn ctx(&self) -> PlanetCtx {
+        PlanetCtx { t: self.ptype.unwrap_or(PType::Living), amp: self.amp, seed: self.seed, cave_max: cave_max(self), w: 0 }
+    }
+}
+
 static BODIES: OnceLock<Vec<Body>> = OnceLock::new();
 
 const SUN: (i32, i32, i32, i32) = (0, 8_000, 45_000, 6_000);
@@ -225,6 +277,33 @@ fn vnoise(x: f64, y: f64, z: f64, seed: u64) -> f64 {
     let x01 = l(v(0, 0, 1), v(1, 0, 1), sx);
     let x11 = l(v(0, 1, 1), v(1, 1, 1), sx);
     l(l(x00, x10, sy), l(x01, x11, sy), sz)
+}
+
+/// vnoise, замкнутый по X и Z: узлы решётки берутся по модулю px, pz.
+pub(crate) fn vnoise_p(x: f64, y: f64, z: f64, seed: u64, px: i64, pz: i64) -> f64 {
+    let (xi, yi, zi) = (x.floor() as i64, y.floor() as i64, z.floor() as i64);
+    let (fx, fy, fz) = (x - xi as f64, y - yi as f64, z - zi as f64);
+    let s = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (sx, sy, sz) = (s(fx), s(fy), s(fz));
+    let v = |dx: i64, dy: i64, dz: i64| unit(h3((xi + dx).rem_euclid(px), yi + dy, (zi + dz).rem_euclid(pz), seed));
+    let l = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let x00 = l(v(0, 0, 0), v(1, 0, 0), sx);
+    let x10 = l(v(0, 1, 0), v(1, 1, 0), sx);
+    let x01 = l(v(0, 0, 1), v(1, 0, 1), sx);
+    let x11 = l(v(0, 1, 1), v(1, 1, 1), sx);
+    l(l(x00, x10, sy), l(x01, x11, sy), sz)
+}
+
+/// fbm, замкнутый по X и Z: на октаве o период px·2^o.
+pub(crate) fn fbm_p(x: f64, y: f64, z: f64, seed: u64, px: i64, pz: i64) -> f64 {
+    let (mut v, mut a, mut f, mut sum) = (0.0, 0.5, 1.0, 0.0);
+    for o in 0..3 {
+        v += vnoise_p(x * f, y * f, z * f, seed + o, px << o, pz << o) * a;
+        sum += a;
+        a *= 0.5;
+        f *= 2.0;
+    }
+    v / sum
 }
 
 fn fbm(x: f64, y: f64, z: f64, seed: u64) -> f64 {
@@ -379,7 +458,7 @@ fn rock_block(r: &Rock, x: i32, y: i32, z: i32) -> BlockState {
 // ---------- тела: скруглённый куб ----------
 
 /// Нормированное «расстояние» точки до центра тела: ≤ 1 — внутри.
-fn metric(b: &Body, x: f64, y: f64, z: f64) -> f64 {
+pub(crate) fn metric(b: &Body, x: f64, y: f64, z: f64) -> f64 {
     let r = b.r as f64;
     let (dx, dy, dz) = ((x - b.x as f64) / r, (y - b.y as f64) / r, (z - b.z as f64) / r);
     if P6 {
@@ -387,6 +466,28 @@ fn metric(b: &Body, x: f64, y: f64, z: f64) -> f64 {
         a * a * a + bb * bb * bb + c * c * c
     } else {
         dx * dx + dy * dy + dz * dz
+    }
+}
+
+/// Расстояние от точки до поверхности модели тела (docs/PLANETS-V3.md D.4): `s = r·(metric^(1/6) − 1)`
+/// (у шара — `r·(√metric − 1)`). На осях точно, у рёбер приблизительно; внутри — отрицательное.
+pub fn shell_dist(b: &Body, x: f64, y: f64, z: f64) -> f64 {
+    let m = metric(b, x, y, z);
+    b.r as f64 * (m.powf(if P6 { 1.0 / 6.0 } else { 0.5 }) - 1.0)
+}
+
+/// То же для центра `c` и радиуса `r` (по числам, без Body): `s = r·(‖(p − c)/r‖ − 1)`. Липшицева по p с константой 1
+/// (норма L6 не больше L2) — по ней можно шагать «сферической трассировкой» (варп: остановка на s = 400).
+pub fn shell_s(c: [f64; 3], r: f64, p: [f64; 3]) -> f64 {
+    r * (shell_norm([(p[0] - c[0]) / r, (p[1] - c[1]) / r, (p[2] - c[2]) / r]) - 1.0)
+}
+
+/// «Длина» единичного направления n в метрике модели: точка `центр + n·ρ` лежит на `s = ρ·shell_norm(n) − r`.
+pub fn shell_norm(n: [f64; 3]) -> f64 {
+    if P6 {
+        (n[0].powi(6) + n[1].powi(6) + n[2].powi(6)).powf(1.0 / 6.0)
+    } else {
+        (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
     }
 }
 
@@ -497,29 +598,29 @@ pub fn pal() -> &'static Pal {
 }
 
 const STONE: BlockState = block(1, 0);
-const GRASS: BlockState = block(2, 0);
-const DIRT: BlockState = block(3, 0);
-const SAND: BlockState = block(12, 0);
-const GRAVEL: BlockState = block(13, 0);
+pub(crate) const GRASS: BlockState = block(2, 0);
+pub(crate) const DIRT: BlockState = block(3, 0);
+pub(crate) const SAND: BlockState = block(12, 0);
+pub(crate) const GRAVEL: BlockState = block(13, 0);
 const SANDSTONE: BlockState = block(24, 0);
-const SNOW: BlockState = block(80, 0);
+pub(crate) const SNOW: BlockState = block(80, 0);
 const ICE: BlockState = block(79, 0);
 const PACKED_ICE: BlockState = block(174, 0);
-const WATER: BlockState = block(9, 0);
-const LAVA: BlockState = block(11, 0);
-const LOG: BlockState = block(17, 0);
-const LEAVES: BlockState = block(18, 4); // дуб, не опадает
-const TALL_GRASS: BlockState = block(31, 1);
-const FERN: BlockState = block(31, 2);
-const DEAD_BUSH: BlockState = block(32, 0);
-const DANDELION: BlockState = block(37, 0);
-const CACTUS: BlockState = block(81, 0);
-const GREEN_TERRACOTTA: BlockState = block(159, 13);
-const LIME_TERRACOTTA: BlockState = block(159, 5);
-const SLIME: BlockState = block(165, 0);
+pub(crate) const WATER: BlockState = block(9, 0);
+pub(crate) const LAVA: BlockState = block(11, 0);
+pub(crate) const LOG: BlockState = block(17, 0);
+pub(crate) const LEAVES: BlockState = block(18, 4); // дуб, не опадает
+pub(crate) const TALL_GRASS: BlockState = block(31, 1);
+pub(crate) const FERN: BlockState = block(31, 2);
+pub(crate) const DEAD_BUSH: BlockState = block(32, 0);
+pub(crate) const DANDELION: BlockState = block(37, 0);
+pub(crate) const CACTUS: BlockState = block(81, 0);
+pub(crate) const GREEN_TERRACOTTA: BlockState = block(159, 13);
+pub(crate) const LIME_TERRACOTTA: BlockState = block(159, 5);
+pub(crate) const SLIME: BlockState = block(165, 0);
 
 /// Камень недр типа (быстрый путь «весь куб в недрах»).
-fn stone_of(t: PType) -> BlockState {
+pub(crate) fn stone_of(t: PType) -> BlockState {
     match t {
         PType::Volcanic | PType::Ai => pal().deepslate,
         _ => STONE,
@@ -539,7 +640,7 @@ fn ores_of(t: PType) -> Vec<(f64, BlockState, bool)> {
     }
 }
 
-fn ores_table(t: PType) -> &'static [(f64, BlockState, bool)] {
+pub(crate) fn ores_table(t: PType) -> &'static [(f64, BlockState, bool)] {
     static T: OnceLock<Vec<Vec<(f64, BlockState, bool)>>> = OnceLock::new();
     let all = T.get_or_init(|| [PType::Living, PType::Desert, PType::Ice, PType::Volcanic, PType::Acid, PType::Ai].iter().map(|&t| ores_of(t)).collect());
     &all[t as usize]
@@ -548,7 +649,7 @@ fn ores_table(t: PType) -> &'static [(f64, BlockState, bool)] {
 // ---------- планеты v2: рельеф ----------
 
 /// Сдвиг поверхности (в блоках, до квантования террас ИИ) по направлению n (единичный вектор от центра).
-fn relief(b: &Body, n: [f64; 3]) -> f64 {
+pub(crate) fn relief(b: &Body, n: [f64; 3]) -> f64 {
     let t = b.ptype.unwrap_or(PType::Living);
     let a = b.amp as f64;
     let s = b.seed;
@@ -608,7 +709,7 @@ fn craters(n: [f64; 3], s: u64) -> f64 {
 }
 
 /// Уровень «моря» (сдвиг поверхности): ниже — заполнено жидкостью типа.
-fn fluid_level(t: PType, a: f64) -> Option<(f64, BlockState)> {
+pub(crate) fn fluid_level(t: PType, a: f64) -> Option<(f64, BlockState)> {
     match t {
         PType::Living => Some((-0.6 * a, WATER)),
         PType::Volcanic => Some((-0.5 * a, LAVA)),
@@ -617,46 +718,26 @@ fn fluid_level(t: PType, a: f64) -> Option<(f64, BlockState)> {
     }
 }
 
-fn unit_dir(b: &Body, x: f64, y: f64, z: f64) -> [f64; 3] {
+/// Глубины пещер: от 6 до r·0.25.
+pub(crate) fn cave_max(b: &Body) -> f64 {
+    b.r as f64 * 0.25
+}
+
+pub(crate) fn unit_dir(b: &Body, x: f64, y: f64, z: f64) -> [f64; 3] {
     let (dx, dy, dz) = (x - b.x as f64, y - b.y as f64, z - b.z as f64);
     let l = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-9);
     [dx / l, dy / l, dz / l]
 }
 
-/// Глубины пещер: от 6 до r·0.25.
-fn cave_max(b: &Body) -> f64 {
-    b.r as f64 * 0.25
-}
-
-/// Куб целиком в недрах планеты (ниже пещер, при любом рельефе) — сплошной камень с рудами.
-fn planet_deep(b: &Body, x0: i32, y0: i32, z0: i32) -> bool {
-    let mut m_max: f64 = 0.0;
-    for &dx in &[0, 16] {
-        for &dy in &[0, 16] {
-            for &dz in &[0, 16] {
-                m_max = m_max.max(metric(b, (x0 + dx) as f64, (y0 + dy) as f64, (z0 + dz) as f64));
-            }
-        }
-    }
-    let r = b.r as f64;
-    (r - b.amp as f64) - r * m_max.powf(1.0 / 6.0) >= cave_max(b) + 2.0
-}
-
-/// Наименьшая метрика по кубу (ближайшая к центру точка).
-fn min_metric(b: &Body, x0: i32, y0: i32, z0: i32) -> f64 {
-    let cl = |c: i32, lo: i32| (c as f64).clamp(lo as f64, (lo + 16) as f64);
-    metric(b, cl(b.x, x0), cl(b.y, y0), cl(b.z, z0))
-}
-
 /// Значения на решётке 3×3×3 (или N×N×N) по кубу 16×17×16 и трилинейная выборка.
-struct Grid<const N: usize> {
+pub(crate) struct Grid<const N: usize> {
     v: [[[f64; N]; N]; N],
     o: [f64; 3],
 }
 
 impl<const N: usize> Grid<N> {
     const EXT: [f64; 3] = [16.0, 17.0, 16.0];
-    fn new(o: [f64; 3], f: impl Fn(f64, f64, f64) -> f64) -> Self {
+    pub(crate) fn new(o: [f64; 3], f: impl Fn(f64, f64, f64) -> f64) -> Self {
         let mut v = [[[0.0; N]; N]; N];
         let k = (N - 1) as f64;
         for (i, vi) in v.iter_mut().enumerate() {
@@ -668,7 +749,7 @@ impl<const N: usize> Grid<N> {
         }
         Grid { v, o }
     }
-    fn at(&self, x: f64, y: f64, z: f64) -> f64 {
+    pub(crate) fn at(&self, x: f64, y: f64, z: f64) -> f64 {
         let k = (N - 1) as f64;
         let t = [(x - self.o[0]) / Self::EXT[0] * k, (y - self.o[1]) / Self::EXT[1] * k, (z - self.o[2]) / Self::EXT[2] * k];
         let i = [t[0].floor().clamp(0.0, k - 1.0), t[1].floor().clamp(0.0, k - 1.0), t[2].floor().clamp(0.0, k - 1.0)];
@@ -685,7 +766,7 @@ impl<const N: usize> Grid<N> {
 }
 
 /// Сдвиг поверхности после квантования (террасы ИИ по 4 блока).
-fn shape_h(t: PType, h: f64) -> f64 {
+pub(crate) fn shape_h(t: PType, h: f64) -> f64 {
     if t == PType::Ai {
         (h / 4.0).round() * 4.0
     } else {
@@ -694,25 +775,32 @@ fn shape_h(t: PType, h: f64) -> f64 {
 }
 
 /// Пещеры: две независимые «червоточины» (|fbm − ½| < 0.035).
-const CAVE_SCALE: f64 = 1.0 / 40.0;
-fn cave_noise(x: f64, y: f64, z: f64, seed: u64) -> f64 {
+pub(crate) const CAVE_SCALE: f64 = 1.0 / 40.0;
+pub(crate) fn cave_noise(x: f64, y: f64, z: f64, seed: u64) -> f64 {
     fbm(x * CAVE_SCALE, y * CAVE_SCALE * 1.4, z * CAVE_SCALE, seed) - 0.5
 }
 const CAVE_W: f64 = 0.035;
 
 /// Толщина слоя «под верхом» (3–5).
-fn under_thick(x: i32, y: i32, z: i32, seed: u64) -> f64 {
-    3.0 + (vnoise(x as f64 / 7.0, y as f64 / 7.0, z as f64 / 7.0, seed + 8) * 3.0).floor().min(2.0)
+fn under_thick(c: &PlanetCtx, x: i32, y: i32, z: i32) -> f64 {
+    3.0 + (c.vn(x as f64, y as f64, z as f64, 7.0, c.seed + 8) * 3.0).floor().min(2.0)
 }
 
 /// Верхний блок типа (сухой, не под жидкостью); x/y/z — для пятен, (u, v) — касательные координаты грани (сетка ИИ).
-fn top_block(b: &Body, t: PType, x: i32, y: i32, z: i32, h: f64) -> BlockState {
+#[cfg(test)]
+pub(crate) fn top_block(b: &Body, t: PType, x: i32, y: i32, z: i32, h: f64) -> BlockState {
+    debug_assert!(Some(t) == b.ptype || b.ptype.is_none());
+    top_block_c(&b.ctx(), x, y, z, h, tangent(b, x, y, z))
+}
+
+/// tan — касательные координаты (сетка ИИ): у тела — грань, у мира планеты — просто (x, z).
+pub(crate) fn top_block_c(c: &PlanetCtx, x: i32, y: i32, z: i32, h: f64, tan: (i32, i32)) -> BlockState {
     let p = pal();
-    let s = b.seed;
-    let spot = |k: f64, seed: u64| fbm(x as f64 / k, y as f64 / k, z as f64 / k, s + seed);
-    match t {
+    let s = c.seed;
+    let spot = |k: f64, seed: u64| c.fbm(x as f64, y as f64, z as f64, k, s + seed);
+    match c.t {
         PType::Living => {
-            if h < -0.6 * b.amp as f64 + 1.5 { SAND } else { GRASS }
+            if h < -0.6 * c.amp as f64 + 1.5 { SAND } else { GRASS }
         }
         PType::Desert => {
             if spot(18.0, 20) > 0.72 { GRAVEL } else { SAND }
@@ -731,7 +819,7 @@ fn top_block(b: &Body, t: PType, x: i32, y: i32, z: i32, h: f64) -> BlockState {
             if spot(30.0, 23) > 0.55 { GREEN_TERRACOTTA } else { p.crimson_nylium }
         }
         PType::Ai => {
-            let (u, v) = tangent(b, x, y, z);
+            let (u, v) = tan;
             if u.rem_euclid(32) == 0 || v.rem_euclid(32) == 0 { p.ai_conduit } else { p.ai_plating }
         }
     }
@@ -772,10 +860,12 @@ fn under_block(t: PType, top: BlockState) -> BlockState {
 }
 
 /// Камень коры по глубине.
-fn crust_block(b: &Body, t: PType, x: i32, y: i32, z: i32, d: f64) -> BlockState {
+fn crust_block(c: &PlanetCtx, x: i32, y: i32, z: i32, d: f64) -> BlockState {
+    let t = c.t;
+    let vn = |seed: u64| c.vn(x as f64, y as f64, z as f64, 9.0, seed);
     match t {
-        PType::Desert => if d < 22.0 + vnoise(x as f64 / 9.0, y as f64 / 9.0, z as f64 / 9.0, b.seed + 30) * 10.0 { SANDSTONE } else { STONE },
-        PType::Acid => if d < 35.0 + vnoise(x as f64 / 9.0, y as f64 / 9.0, z as f64 / 9.0, b.seed + 31) * 12.0 { pal().tuff } else { STONE },
+        PType::Desert => if d < 22.0 + vn(c.seed + 30) * 10.0 { SANDSTONE } else { STONE },
+        PType::Acid => if d < 35.0 + vn(c.seed + 31) * 12.0 { pal().tuff } else { STONE },
         PType::Ice => if d < 9.0 { ICE } else { STONE },
         _ => stone_of(t),
     }
@@ -787,34 +877,27 @@ fn stoneish(t: PType, bs: BlockState) -> bool {
 }
 
 /// Точный блок рельефа в точке без пещер/руд/растений: (глубина d, сдвиг h). d ≥ 0 — твёрдое.
-fn surface_at(b: &Body, x: f64, y: f64, z: f64) -> (f64, f64) {
+pub(crate) fn surface_at(b: &Body, x: f64, y: f64, z: f64) -> (f64, f64) {
     let t = b.ptype.unwrap_or(PType::Living);
     let h = shape_h(t, relief(b, unit_dir(b, x, y, z)));
     let r = b.r as f64;
     ((r + h) - r * metric(b, x, y, z).powf(1.0 / 6.0), h)
 }
 
-/// Блок планеты в точке (точно, без жил руд и растений) — для разреза в превью.
-pub fn point_block(b: &Body, x: i32, y: i32, z: i32) -> BlockState {
-    let t = b.ptype.unwrap_or(PType::Living);
-    let (fx, fy, fz) = (x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
-    let m = metric(b, fx, fy, fz);
-    let r = b.r as f64;
-    if (r - b.amp as f64) - r * m.powf(1.0 / 6.0) > cave_max(b) + 2.0 {
-        return stone_of(t);
-    }
-    let (d, h) = surface_at(b, fx, fy, fz);
-    classify(b, t, x, y, z, d, h, || (cave_noise(fx, fy, fz, b.seed + 60), cave_noise(fx, fy, fz, b.seed + 61))).0
+/// Блок по глубине d и сдвигу h; второе — «сухой верх» (на нём растут растения).
+pub(crate) fn classify(b: &Body, t: PType, x: i32, y: i32, z: i32, d: f64, h: f64, cave: impl FnOnce() -> (f64, f64)) -> (BlockState, bool) {
+    debug_assert!(Some(t) == b.ptype);
+    classify_c(&b.ctx(), x, y, z, d, h, tangent(b, x, y, z), cave)
 }
 
-/// Блок по глубине d и сдвигу h; второе — «сухой верх» (на нём растут растения).
-fn classify(b: &Body, t: PType, x: i32, y: i32, z: i32, d: f64, h: f64, cave: impl FnOnce() -> (f64, f64)) -> (BlockState, bool) {
-    let a = b.amp as f64;
+/// Блок по глубине d и сдвигу h (общий для тел космоса и миров планет).
+pub(crate) fn classify_c(c: &PlanetCtx, x: i32, y: i32, z: i32, d: f64, h: f64, tan: (i32, i32), cave: impl FnOnce() -> (f64, f64)) -> (BlockState, bool) {
+    let (t, a) = (c.t, c.amp as f64);
     if d < 0.0 {
         if let Some((lvl, fl)) = fluid_level(t, a) {
             if d - h + lvl >= 0.0 {
                 // кислота: лаймовая терракота вперемешку со слизью
-                if t == PType::Acid && unit(h3(x as i64, y as i64, z as i64, b.seed + 50)) < 0.18 {
+                if t == PType::Acid && unit(h3(x as i64, y as i64, z as i64, c.seed + 50)) < 0.18 {
                     return (SLIME, false);
                 }
                 return (fl, false);
@@ -822,7 +905,7 @@ fn classify(b: &Body, t: PType, x: i32, y: i32, z: i32, d: f64, h: f64, cave: im
         }
         return (AIR, false);
     }
-    if d >= 6.0 && d <= cave_max(b) {
+    if d >= 6.0 && d <= c.cave_max {
         let (c1, c2) = cave();
         if c1.abs() < CAVE_W && c2.abs() < CAVE_W {
             return (if t == PType::Volcanic && d > 40.0 { LAVA } else { AIR }, false);
@@ -833,118 +916,47 @@ fn classify(b: &Body, t: PType, x: i32, y: i32, z: i32, d: f64, h: f64, cave: im
         if wet {
             return (bed_block(t), false);
         }
-        return (top_block(b, t, x, y, z, h), true);
+        return (top_block_c(c, x, y, z, h, tan), true);
     }
-    if d < 1.0 + under_thick(x, y, z, b.seed) {
+    if d < 1.0 + under_thick(c, x, y, z) {
         let top = if wet { bed_block(t) } else if t == PType::Living && h < -0.6 * a + 1.5 { SAND } else { GRASS };
         return (if wet { bed_block(t) } else { under_block(t, top) }, false);
     }
-    (crust_block(b, t, x, y, z, d), false)
-}
-
-enum PCube {
-    /// весь куб в недрах: камень и руды
-    Deep(Vec<BlockState>),
-    /// куб 16×16×16 (индекс как у gen) — может быть пустым
-    Part(Vec<BlockState>),
-}
-
-/// Куб планеты. None — куб мимо планеты.
-fn planet_cube(b: &Body, x0: i32, y0: i32, z0: i32) -> Option<PCube> {
-    let t = b.ptype?;
-    let r = b.r as f64;
-    let a = b.amp as f64;
-    // мимо: даже с наибольшим рельефом и деревьями/шипами (до 12 над поверхностью) не достаёт
-    if min_metric(b, x0, y0 - 1, z0) > ((r + a + 12.0) / r).powi(6) {
-        return None;
-    }
-    if planet_deep(b, x0, y0, z0) {
-        let mut c = vec![stone_of(t); 4096];
-        veins(b, t, x0, y0, z0, &mut c);
-        return Some(PCube::Deep(c));
-    }
-    // глубины по кубу (для пещер): самая мелкая и самая глубокая точка
-    let mm = min_metric(b, x0, y0 - 1, z0);
-    let d_hi = (r + a) - r * mm.powf(1.0 / 6.0);
-    let mut m_max: f64 = 0.0;
-    for &dx in &[0, 16] {
-        for &dy in &[-1, 16] {
-            for &dz in &[0, 16] {
-                m_max = m_max.max(metric(b, (x0 + dx) as f64, (y0 + dy) as f64, (z0 + dz) as f64));
-            }
-        }
-    }
-    let d_lo = (r - a) - r * m_max.powf(1.0 / 6.0);
-    let o = [x0 as f64, (y0 - 1) as f64, z0 as f64];
-    let hg: Grid<3> = Grid::new(o, |x, y, z| relief(b, unit_dir(b, x, y, z)));
-    let caves = d_hi >= 6.0 && d_lo <= cave_max(b);
-    let cg = caves.then(|| {
-        (
-            Grid::<5>::new(o, |x, y, z| cave_noise(x, y, z, b.seed + 60)),
-            Grid::<5>::new(o, |x, y, z| cave_noise(x, y, z, b.seed + 61)),
-        )
-    });
-    // 17 слоёв: y0−1 (для растений на нижнем слое) … y0+15
-    let mut arr = vec![AIR; 17 * 256];
-    let mut dry = vec![false; 17 * 256];
-    let mut any = false;
-    for ly in 0..17 {
-        let y = y0 - 1 + ly as i32;
-        for lz in 0..16 {
-            let z = z0 + lz as i32;
-            for lx in 0..16 {
-                let x = x0 + lx as i32;
-                let (fx, fy, fz) = (x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
-                let m = metric(b, fx, fy, fz);
-                let s6 = m.powf(1.0 / 6.0);
-                // быстро: выше любого рельефа и любой жидкости
-                if r * s6 > r + a + 0.5 {
-                    continue;
-                }
-                let h = shape_h(t, hg.at(fx, fy, fz));
-                let d = (r + h) - r * s6;
-                let (bs, top) = classify(b, t, x, y, z, d, h, || {
-                    let (g1, g2) = cg.as_ref().unwrap();
-                    (g1.at(fx, fy, fz), g2.at(fx, fy, fz))
-                });
-                let i = ly << 8 | lz << 4 | lx;
-                arr[i] = bs;
-                dry[i] = top;
-                any |= bs != AIR;
-            }
-        }
-    }
-    let mut c = arr.split_off(256); // слои y0..y0+15 (в arr остался слой y0−1)
-    if any {
-        veins(b, t, x0, y0, z0, &mut c);
-        decorate(b, t, x0, y0, z0, &mut c, &dry, &hg);
-    }
-    // руины (только если рядом якорь ячейки сетки — иначе один хэш на ячейку)
-    crate::space_ruins::stamp(b, x0, y0, z0, &mut c);
-    Some(PCube::Part(c))
+    (crust_block(c, x, y, z, d), false)
 }
 
 /// Жилы руд (3–8 блоков) по ячейкам 4³; заменяют только камень типа.
-fn veins(b: &Body, t: PType, x0: i32, y0: i32, z0: i32, c: &mut [BlockState]) {
+pub(crate) fn veins(b: &Body, t: PType, x0: i32, y0: i32, z0: i32, c: &mut [BlockState]) {
+    let r = b.r as f64;
+    // глубина центра жилы без рельефа
+    let d0_of = |cx: i32, cy: i32, cz: i32| r - r * metric(b, cx as f64 + 0.5, cy as f64 + 0.5, cz as f64 + 0.5).powf(1.0 / 6.0);
+    debug_assert!(Some(t) == b.ptype);
+    veins_c(&b.ctx(), x0, y0, z0, c, &d0_of);
+}
+
+/// Жилы руд для куба (x0,y0,z0). d0_of — глубина центра жилы; в мире планеты (w > 0) решётка замкнута по X и Z.
+pub(crate) fn veins_c(pc: &PlanetCtx, x0: i32, y0: i32, z0: i32, c: &mut [BlockState], d0_of: &dyn Fn(i32, i32, i32) -> f64) {
+    let t = pc.t;
+    let seed = pc.seed;
+    let wrap = (pc.w / 4) as i64;
     let ores = ores_table(t);
     const CELL: i32 = 4;
     // 1000 блоков · 5.5 (средняя жила) / 64 (блоков в ячейке)
     const SCALE: f64 = 1000.0 * 5.5 / 64.0;
-    let r = b.r as f64;
     let lo = |v: i32| (v - 8).div_euclid(CELL);
     let hi = |v: i32| (v + 23).div_euclid(CELL);
     for gx in lo(x0)..=hi(x0) {
         for gy in lo(y0)..=hi(y0) {
             for gz in lo(z0)..=hi(z0) {
-                let hh = h3(gx as i64, gy as i64, gz as i64, b.seed + 70);
+                let (hx, hz) = if wrap > 0 { ((gx as i64).rem_euclid(wrap), (gz as i64).rem_euclid(wrap)) } else { (gx as i64, gz as i64) };
+                let hh = h3(hx, gy as i64, hz, seed + 70);
                 let mut u = unit(hh) * SCALE;
                 if u >= 60.0 {
                     continue; // ни в одну руду не попадёт (сумма весов ≤ 50 с запасом на глубину)
                 }
-                let h = |k: u64| unit(h3(gx as i64, gy as i64, gz as i64, b.seed + 71 + k));
+                let h = |k: u64| unit(h3(hx, gy as i64, hz, seed + 71 + k));
                 let (cx, cy, cz) = (gx * CELL + (h(1) * 4.0) as i32, gy * CELL + (h(2) * 4.0) as i32, gz * CELL + (h(3) * 4.0) as i32);
-                // глубина центра жилы без рельефа
-                let d0 = r - r * metric(b, cx as f64 + 0.5, cy as f64 + 0.5, cz as f64 + 0.5).powf(1.0 / 6.0);
+                let d0 = d0_of(cx, cy, cz);
                 let deep = 0.5 + (d0 / 200.0).clamp(0.0, 1.0);
                 let mut pick = None;
                 for &(w, ore, rare) in ores {
@@ -961,7 +973,7 @@ fn veins(b: &Body, t: PType, x0: i32, y0: i32, z0: i32, c: &mut [BlockState]) {
                 let Some(ore) = pick else { continue };
                 let n = 3 + (h(4) * 6.0) as i32; // 3..8
                 let (mut x, mut y, mut z) = (cx, cy, cz);
-                let mut step = h3(gx as i64, gy as i64, gz as i64, b.seed + 79);
+                let mut step = h3(hx, gy as i64, hz, seed + 79);
                 for _ in 0..n {
                     if (x0..x0 + 16).contains(&x) && (y0..y0 + 16).contains(&y) && (z0..z0 + 16).contains(&z) {
                         let i = (((y - y0) as usize) << 8) | (((z - z0) as usize) << 4) | (x - x0) as usize;
@@ -984,18 +996,30 @@ fn veins(b: &Body, t: PType, x0: i32, y0: i32, z0: i32, c: &mut [BlockState]) {
 }
 
 /// Растения, деревья, кактусы, ледяные шипы — только на верхней грани (+Y) и в пределах куба.
-fn decorate(b: &Body, t: PType, x0: i32, y0: i32, z0: i32, c: &mut [BlockState], dry: &[bool], hg: &Grid<3>) {
+pub(crate) fn decorate(b: &Body, t: PType, x0: i32, y0: i32, z0: i32, c: &mut [BlockState], dry: &[bool], hg: &Grid<3>) {
+    debug_assert!(Some(t) == b.ptype);
+    // только верхняя грань (+Y)
+    let upper = |x: i32, y: i32, z: i32| {
+        let (dx, dz) = ((x - b.x).abs() as f64, (z - b.z).abs() as f64);
+        let dy = (y - b.y) as f64;
+        !(dy <= 0.0 || dx.max(dz) > 0.85 * dy)
+    };
+    decorate_c(&b.ctx(), x0, y0, z0, c, dry, &|x, y, z| hg.at(x, y, z), &upper);
+}
+
+/// Растения, деревья, кактусы, шипы: upper(x,y,z) — «здесь можно расти» (верхняя грань тела; в мире планеты всегда да),
+/// hfun — сдвиг поверхности в точке (для шипов льда).
+pub(crate) fn decorate_c(pc: &PlanetCtx, x0: i32, y0: i32, z0: i32, c: &mut [BlockState], dry: &[bool], hfun: &dyn Fn(f64, f64, f64) -> f64, upper: &dyn Fn(i32, i32, i32) -> bool) {
     let p = pal();
-    let a = b.amp as f64;
+    let t = pc.t;
+    let a = pc.amp as f64;
     let ci = |x: i32, y: i32, z: i32| (((y - y0) as usize) << 8) | (((z - z0) as usize) << 4) | (x - x0) as usize;
     for lz in 0..16i32 {
         for lx in 0..16i32 {
             let (x, z) = (x0 + lx, z0 + lz);
-            let (dx, dz) = ((x - b.x).abs() as f64, (z - b.z).abs() as f64);
             for ly in 0..16i32 {
                 let y = y0 + ly;
-                let dy = (y - b.y) as f64;
-                if dy <= 0.0 || dx.max(dz) > 0.85 * dy {
+                if !upper(x, y, z) {
                     break; // не верхняя грань
                 }
                 let i = ci(x, y, z);
@@ -1007,8 +1031,8 @@ fn decorate(b: &Body, t: PType, x0: i32, y0: i32, z0: i32, c: &mut [BlockState],
                 if !dry[(ly as usize) << 8 | (lz as usize) << 4 | lx as usize] {
                     continue;
                 }
-                let u = unit(h3(x as i64, y as i64, z as i64, b.seed + 90));
-                let pick = |k: u64| h3(x as i64, y as i64, z as i64, b.seed + 91 + k);
+                let u = unit(h3(x as i64, y as i64, z as i64, pc.seed + 90));
+                let pick = |k: u64| h3(x as i64, y as i64, z as i64, pc.seed + 91 + k);
                 match t {
                     PType::Living => {
                         if u < 0.006 {
@@ -1049,7 +1073,7 @@ fn decorate(b: &Body, t: PType, x0: i32, y0: i32, z0: i32, c: &mut [BlockState],
                     }
                     PType::Ice => {
                         // шипы синего льда на пиках
-                        let h = hg.at(x as f64 + 0.5, y as f64, z as f64 + 0.5);
+                        let h = hfun(x as f64 + 0.5, y as f64, z as f64 + 0.5);
                         if h > 0.6 * a && u < 0.006 {
                             let hgt = 3 + (pick(0) % 6) as i32;
                             for k in 0..hgt.min(y0 + 16 - y) {
@@ -1111,7 +1135,7 @@ pub fn gen(cx: i32, cy: i32, cz: i32, platform: &dyn Fn(&mut Vec<BlockState>, i3
     }
     let mut c: Vec<BlockState> = Vec::new();
     let idx = |x: i32, y: i32, z: i32| ((((y - y0) as usize) << 8) | (((z - z0) as usize) << 4) | (x - x0) as usize);
-    let mut put = |c: &mut Vec<BlockState>, x: i32, y: i32, z: i32, b: BlockState| {
+    let put = |c: &mut Vec<BlockState>, x: i32, y: i32, z: i32, b: BlockState| {
         if c.is_empty() {
             c.resize(4096, AIR);
         }
@@ -1133,29 +1157,13 @@ pub fn gen(cx: i32, cy: i32, cz: i32, platform: &dyn Fn(&mut Vec<BlockState>, i3
     }
     // тела
     for b in bodies() {
-        let (bx, by, bz) = (b.x, b.y, b.z);
-        let r = if b.ptype.is_some() { b.r + b.amp + 13 } else { b.r };
-        if x0 + 15 < bx - r || x0 > bx + r || y0 + 15 < by - r || y0 > by + r || z0 + 15 < bz - r || z0 > bz + r {
+        // блочных планет в космосе нет (с v3 — модели в небе и отдельные миры, planet_world.rs); тут только солнце
+        if b.ptype.is_some() {
             continue;
         }
-        if b.ptype.is_some() {
-            match planet_cube(b, x0, y0, z0) {
-                None => {}
-                Some(PCube::Deep(v)) => return Some(v),
-                Some(PCube::Part(v)) => {
-                    if v.iter().any(|&s| s != AIR) {
-                        if c.is_empty() {
-                            c = v;
-                        } else {
-                            for (i, s) in v.into_iter().enumerate() {
-                                if s != AIR {
-                                    c[i] = s;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+        let (bx, by, bz) = (b.x, b.y, b.z);
+        let r = b.r;
+        if x0 + 15 < bx - r || x0 > bx + r || y0 + 15 < by - r || y0 > by + r || z0 + 15 < bz - r || z0 > bz + r {
             continue;
         }
         // куб целиком в ядре — быстро
@@ -1227,7 +1235,7 @@ fn far_corner_depth(b: &Body, x0: i32, y0: i32, z0: i32) -> Option<f64> {
 /// Куб целиком сплошной (недра тела) — для «закрытых» секций.
 pub fn full(cx: i32, cy: i32, cz: i32) -> bool {
     let (x0, y0, z0) = (cx * 16, cy * 16, cz * 16);
-    bodies().iter().any(|b| if b.ptype.is_some() { planet_deep(b, x0, y0, z0) } else { far_corner_depth(b, x0, y0, z0).is_some() })
+    bodies().iter().any(|b| b.ptype.is_none() && far_corner_depth(b, x0, y0, z0).is_some())
 }
 
 /// Стена карты: ломать нельзя.
@@ -1237,87 +1245,9 @@ pub fn is_wall(x: i32, y: i32, z: i32) -> bool {
 
 // ---------- поверхность: высота столбца, место посадки ----------
 
-/// Верх рельефа на верхней грани (+Y) в столбце (x, z): (y твёрдого верха, сдвиг h); None — столбец мимо планеты.
-/// Точный рельеф (без решётки), бисекция — генератор может отличаться на блок.
-pub fn surface_y(b: &Body, x: i32, z: i32) -> Option<(i32, f64)> {
-    let d = |y: i32| surface_at(b, x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
-    let (mut lo, mut hi) = (b.y, b.y + b.r + b.amp + 2);
-    if d(lo).0 < 0.0 {
-        return None;
-    }
-    while hi - lo > 1 {
-        let mid = (lo + hi) / 2;
-        if d(mid).0 >= 0.0 {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    Some((lo, d(lo).1))
-}
-
 pub fn none_platform(_: &mut Vec<BlockState>, _: i32, _: i32, _: i32) {}
 
-/// Самый верхний непустой блок столбца по генератору (в пределах y_lo..=y_hi): (y, блок).
-pub fn column_top(x: i32, z: i32, y_lo: i32, y_hi: i32, cache: &mut std::collections::HashMap<(i32, i32, i32), Option<Vec<BlockState>>>) -> Option<(i32, BlockState)> {
-    let mut y = y_hi;
-    while y >= y_lo {
-        let key = (x >> 4, y >> 4, z >> 4);
-        let c = cache.entry(key).or_insert_with(|| gen(key.0, key.1, key.2, &none_platform));
-        if let Some(c) = c {
-            let bs = c[(((y & 15) as usize) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize];
-            if bs != AIR {
-                return Some((y, bs));
-            }
-            y -= 1;
-        } else {
-            y = (y & !15) - 1; // пустой куб — сразу ниже
-        }
-    }
-    None
-}
-
-/// Место посадки на верхней грани планеты: ближайший к центру грани сухой столбец без растений; (x, y ног, z).
-pub fn landing(b: &Body) -> (f64, f64, f64) {
-    let t = b.ptype.unwrap_or(PType::Living);
-    let mut cache = std::collections::HashMap::new();
-    let ok_top = |bs: BlockState| bs == top_block(b, t, 0, 0, 0, 0.0) || bs == GRASS || bs == DIRT || bs == SAND || bs == SNOW || bs == pal().ai_plating;
-    for ring in 0..60 {
-        for k in 0..(ring * 8).max(1) {
-            let ang = k as f64 / (ring * 8).max(1) as f64 * std::f64::consts::TAU;
-            let (x, z) = (b.x + (ring as f64 * 12.0 * ang.cos()) as i32, b.z + (ring as f64 * 12.0 * ang.sin()) as i32);
-            let Some((sy, h)) = surface_y(b, x, z) else { continue };
-            if fluid_level(t, b.amp as f64).is_some_and(|(lvl, _)| h < lvl + 2.0) {
-                continue;
-            }
-            if let Some((y, bs)) = column_top(x, z, sy - 8, sy + 16, &mut cache) {
-                if ok_top(bs) {
-                    return (x as f64 + 0.5, (y + 1) as f64, z as f64 + 0.5);
-                }
-            }
-        }
-    }
-    (b.x as f64 + 0.5, (b.y + b.r + b.amp + 2) as f64, b.z as f64 + 0.5)
-}
-
 // ---------- сводка и превью ----------
-
-/// Средняя скорость генерации куба на поверхности планеты (мс): кубы у места посадки 9×9 столбцов × 6 по высоте.
-pub fn surface_speed(b: &Body) -> (f64, usize) {
-    let (lx, ly, lz) = landing(b);
-    let (cx, cy, cz) = ((lx as i32) >> 4, (ly as i32) >> 4, (lz as i32) >> 4);
-    let t = std::time::Instant::now();
-    let mut n = 0;
-    for dx in -4..=4 {
-        for dz in -4..=4 {
-            for dy in -3..3 {
-                std::hint::black_box(gen(cx + dx, cy + dy, cz + dz, &none_platform));
-                n += 1;
-            }
-        }
-    }
-    (t.elapsed().as_secs_f64() * 1000.0 / n as f64, n)
-}
 
 /// Сводка для проверки: тела, расстояния, доля полей, скорость генерации.
 pub fn info() {
@@ -1375,13 +1305,6 @@ pub fn info() {
         }
     }
     println!("поле у куба {:?}: {} кубов за {:?}, с камнем {}, заполнено блоков {:.2}%", at, cubes, t.elapsed(), rock_cubes, solid as f64 * 100.0 / (cubes as f64 * 4096.0));
-    let mut all = 0.0;
-    for b in &ps {
-        let (ms, n) = surface_speed(b);
-        all += ms;
-        println!("поверхность {:8}: {n} кубов, в среднем {ms:.3} мс на куб", b.name);
-    }
-    println!("поверхность планет: в среднем {:.3} мс на куб (норма ≤ 2 мс)", all / ps.len().max(1) as f64);
 }
 
 /// Цвет блока для превью.
@@ -1504,158 +1427,6 @@ pub fn write_png(path: &std::path::Path, w: usize, h: usize, px: &[u32]) -> std:
     std::fs::write(path, out)
 }
 
-const BG: u32 = 0x0A0A14;
-
-/// Вид сверху на всю верхнюю грань (точный рельеф, верхний блок, тень по высоте и склону).
-fn preview_top(b: &Body) -> Vec<u32> {
-    let t = b.ptype.unwrap_or(PType::Living);
-    let a = b.amp as f64;
-    let big = (b.r + b.amp) as f64;
-    let n = 512;
-    let mut hs = vec![f64::NAN; n * n];
-    let mut col = vec![BG; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            let x = b.x + ((i as f64 + 0.5) / n as f64 * 2.0 * big - big) as i32;
-            let z = b.z + ((j as f64 + 0.5) / n as f64 * 2.0 * big - big) as i32;
-            let Some((y, h)) = surface_y(b, x, z) else { continue };
-            hs[j * n + i] = y as f64;
-            col[j * n + i] = match fluid_level(t, a) {
-                Some((lvl, fl)) if h < lvl => shade(block_rgb(fl), 0.75 + 0.25 * (h - lvl + a) / a),
-                _ => block_rgb(top_block(b, t, x, y, z, h)),
-            };
-        }
-    }
-    let px = 2.0 * big / n as f64; // блоков на пиксель
-    for j in 1..n {
-        for i in 1..n {
-            let (h0, h1) = (hs[j * n + i], hs[(j - 1) * n + i - 1]);
-            if h0.is_nan() || h1.is_nan() {
-                continue;
-            }
-            let slope = ((h0 - h1) / px).clamp(-1.5, 1.5);
-            let k = (0.78 + 0.22 * (h0 - b.y as f64 - b.r as f64 + a) / (2.0 * a).max(1.0)) * (1.0 + 0.35 * slope);
-            col[j * n + i] = shade(col[j * n + i], k);
-        }
-    }
-    col
-}
-
-/// Вид сверху 128×128 блоков у места посадки по генератору (растения, деревья), 4 пикселя на блок.
-fn preview_surface(b: &Body) -> Vec<u32> {
-    let (lx, ly, lz) = landing(b);
-    let (x0, z0) = (lx as i32 - 64, lz as i32 - 64);
-    let mut cache = std::collections::HashMap::new();
-    let mut col = vec![BG; 512 * 512];
-    let mut hs = vec![0i32; 128 * 128];
-    let mut cs = vec![BG; 128 * 128];
-    for j in 0..128 {
-        for i in 0..128 {
-            if let Some((y, bs)) = column_top(x0 + i as i32, z0 + j as i32, ly as i32 - 2 * b.amp - 24, ly as i32 + 2 * b.amp + 24, &mut cache) {
-                hs[j * 128 + i] = y;
-                cs[j * 128 + i] = block_rgb(bs);
-            }
-        }
-    }
-    for j in 0..128 {
-        for i in 0..128 {
-            let h0 = hs[j * 128 + i];
-            let h1 = if i > 0 && j > 0 { hs[(j - 1) * 128 + i - 1] } else { h0 };
-            let k = 1.0 + 0.12 * ((h0 - h1) as f64).clamp(-3.0, 3.0) + 0.006 * (h0 as f64 - ly);
-            let c = shade(cs[j * 128 + i], k);
-            for dy in 0..4 {
-                for dx in 0..4 {
-                    col[(j * 4 + dy) * 512 + i * 4 + dx] = c;
-                }
-            }
-        }
-    }
-    col
-}
-
-/// Разрез через центр (плоскость z = центр) — вся планета, точный блок без жил и растений.
-fn preview_cut(b: &Body) -> Vec<u32> {
-    let big = (b.r + b.amp + 8) as f64;
-    let n = 512;
-    let mut col = vec![BG; n * n];
-    for j in 0..n {
-        for i in 0..n {
-            let x = b.x + ((i as f64 + 0.5) / n as f64 * 2.0 * big - big) as i32;
-            let y = b.y + (big - (j as f64 + 0.5) / n as f64 * 2.0 * big) as i32;
-            let bs = point_block(b, x, y, b.z);
-            if bs != AIR {
-                col[j * n + i] = block_rgb(bs);
-            }
-        }
-    }
-    col
-}
-
-/// Разрез 512×512 блоков у верхней грани по генератору (слои, пещеры, жилы руд, растения), блок = пиксель.
-fn preview_cut_zoom(b: &Body) -> Vec<u32> {
-    let (lx, _, lz) = landing(b);
-    let x0 = lx as i32 - 256;
-    let ytop = b.y + b.r + b.amp + 10;
-    let z = lz as i32;
-    let mut col = vec![BG; 512 * 512];
-    let mut cy = (ytop - 511) >> 4;
-    while cy <= ytop >> 4 {
-        for cx in (x0 >> 4)..=((x0 + 511) >> 4) {
-            if let Some(c) = gen(cx, cy, z >> 4, &none_platform) {
-                for ly in 0..16 {
-                    for lxx in 0..16 {
-                        let (x, y) = (cx * 16 + lxx, cy * 16 + ly);
-                        if x < x0 || x >= x0 + 512 || y > ytop || y <= ytop - 512 {
-                            continue;
-                        }
-                        let bs = c[((ly as usize) << 8) | (((z & 15) as usize) << 4) | lxx as usize];
-                        if bs != AIR {
-                            col[((ytop - y) as usize) * 512 + (x - x0) as usize] = block_rgb(bs);
-                        }
-                    }
-                }
-            }
-        }
-        cy += 1;
-    }
-    col
-}
-
-/// --planet-preview <папка>: на каждую планету <NN>_<имя>_top.png и _cut.png (512×512) и лист <NN>_<имя>.png (1024×1024:
-/// вид сверху на грань | 128×128 у места посадки / разрез через центр | разрез 512×512 у поверхности).
-pub fn preview(dir: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let ps: Vec<(usize, &Body)> = planets().enumerate().collect();
-    let res: Vec<std::io::Result<String>> = std::thread::scope(|s| {
-        let hs: Vec<_> = ps
-            .iter()
-            .map(|&(i, b)| {
-                s.spawn(move || {
-                    let t0 = std::time::Instant::now();
-                    let (top, surf, cut, cz) = (preview_top(b), preview_surface(b), preview_cut(b), preview_cut_zoom(b));
-                    let name = format!("{i:02}_{}", translit(b.name));
-                    write_png(&dir.join(format!("{name}_top.png")), 512, 512, &top)?;
-                    write_png(&dir.join(format!("{name}_cut.png")), 512, 512, &cut)?;
-                    let mut sheet = vec![0u32; 1024 * 1024];
-                    for (q, img) in [&top, &surf, &cut, &cz].into_iter().enumerate() {
-                        let (ox, oy) = ((q % 2) * 512, (q / 2) * 512);
-                        for y in 0..512 {
-                            sheet[(oy + y) * 1024 + ox..(oy + y) * 1024 + ox + 512].copy_from_slice(&img[y * 512..y * 512 + 512]);
-                        }
-                    }
-                    write_png(&dir.join(format!("{name}.png")), 1024, 1024, &sheet)?;
-                    Ok(format!("{name}: {} r={} — {:?}", b.ptype.unwrap().title(), b.r, t0.elapsed()))
-                })
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    for r in res {
-        println!("{}", r?);
-    }
-    Ok(())
-}
-
 pub fn translit_of(s: &str) -> String {
     translit(s)
 }
@@ -1713,78 +1484,6 @@ mod tests {
         }
     }
 
-    /// Кубы у места посадки: верхние блоки, пещеры, руды своего типа и чужих нет.
-    #[test]
-    fn layers_caves_ores() {
-        let all_ores: Vec<BlockState> = [PType::Living, PType::Desert, PType::Ice, PType::Volcanic, PType::Acid, PType::Ai]
-            .iter()
-            .flat_map(|&t| ores_table(t).iter().map(|o| o.1))
-            .collect();
-        for b in planets() {
-            let t = b.ptype.unwrap();
-            let (lx, ly, lz) = landing(b);
-            let mut cache = std::collections::HashMap::new();
-            // верх: 64 столбца рядом с местом посадки
-            let mut tops = std::collections::HashMap::<BlockState, usize>::new();
-            for k in 0..64 {
-                let (x, z) = (lx as i32 + (k % 8) * 5 - 20, lz as i32 + (k / 8) * 5 - 20);
-                if let Some((_, bs)) = column_top(x, z, ly as i32 - 120, ly as i32 + 120, &mut cache) {
-                    *tops.entry(bs).or_default() += 1;
-                }
-            }
-            let want: &[BlockState] = match t {
-                PType::Living => &[GRASS, SAND, WATER, TALL_GRASS, FERN, LEAVES, LOG, DANDELION],
-                PType::Desert => &[SAND, GRAVEL, CACTUS, DEAD_BUSH],
-                PType::Ice => &[SNOW, pal().blue_ice],
-                PType::Volcanic => &[pal().basalt, pal().blackstone, pal().magma, LAVA],
-                PType::Acid => &[pal().crimson_nylium, GREEN_TERRACOTTA, LIME_TERRACOTTA, SLIME, pal().toxic_mushroom, pal().crimson_fungus],
-                PType::Ai => &[pal().ai_plating, pal().ai_conduit],
-            };
-            let good: usize = tops.iter().filter(|(k, _)| want.contains(k) || (**k >> 4 == 38)).map(|e| e.1).sum();
-            assert!(good >= 56, "{}: верх не тот: {tops:?}", b.name);
-            // разрез у поверхности: 6×6 столбцов кубов × 20 по глубине
-            let (mut cave, mut own, mut foreign) = (0usize, std::collections::HashSet::new(), 0usize);
-            let (cx, cy, cz) = ((lx as i32) >> 4, (ly as i32) >> 4, (lz as i32) >> 4);
-            for dx in 0..6 {
-                for dz in 0..6 {
-                    for dy in 1..20 {
-                        let Some(c) = gen(cx + dx, cy - dy, cz + dz, &none_platform) else { continue };
-                        for (i, &s) in c.iter().enumerate() {
-                            let (x, y, z) = ((cx + dx) * 16 + (i & 15) as i32, (cy - dy) * 16 + (i >> 8) as i32, (cz + dz) * 16 + ((i >> 4) & 15) as i32);
-                            if s == AIR || s == LAVA {
-                                if surface_at(b, x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5).0 > 8.0 {
-                                    cave += 1;
-                                }
-                            } else if ores_table(t).iter().any(|o| o.1 == s) {
-                                own.insert(s);
-                            } else if all_ores.contains(&s) && s != pal().obsidian_shale {
-                                foreign += 1;
-                            }
-                        }
-                    }
-                }
-            }
-            let common = ores_table(t).iter().filter(|o| o.0 >= 6.0).count();
-            assert!(cave > 50, "{}: пещер нет ({cave})", b.name);
-            assert!(own.len() >= common, "{}: руд своего типа {} из {common}", b.name, own.len());
-            assert_eq!(foreign, 0, "{}: чужие руды", b.name);
-        }
-    }
-
-    /// Недра: full() ⇒ куб из непрозрачных блоков.
-    #[test]
-    fn deep_is_full() {
-        for b in planets() {
-            let (cx, cy, cz) = (b.x >> 4, (b.y + b.r - b.r / 2) >> 4, b.z >> 4);
-            assert!(full(cx, cy, cz), "{}", b.name);
-            let c = gen(cx, cy, cz, &none_platform).unwrap();
-            assert!(c.iter().all(|&s| crate::world::opaque(s >> 4)), "{}: в недрах не сплошное", b.name);
-            // у поверхности — не «закрытый»
-            let (_, ly, _) = landing(b);
-            assert!(!full(b.x >> 4, (ly as i32) >> 4, b.z >> 4));
-        }
-    }
-
     /// Дальние астероиды: никель и лишняя платина встречаются, прежние руды на своих местах; у базы — как было.
     #[test]
     fn far_asteroids_nickel() {
@@ -1807,20 +1506,5 @@ mod tests {
         assert!(nickel > 300, "никеля мало: {nickel}");
         assert!(same, "у дальних астероидов сдвинулись прежние руды");
         assert_eq!(near_new, 0);
-    }
-
-    /// Скорость: куб на поверхности ≤ 2 мс в среднем (сборка release).
-    #[test]
-    fn surface_speed_ok() {
-        if cfg!(debug_assertions) {
-            return;
-        }
-        let mut all = 0.0;
-        for b in planets() {
-            all += surface_speed(b).0;
-        }
-        let avg = all / 9.0;
-        println!("поверхность: {avg:.3} мс на куб");
-        assert!(avg <= 2.0, "медленно: {avg:.3} мс");
     }
 }

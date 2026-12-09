@@ -209,11 +209,8 @@ fn idx(x: i32, y: i32, z: i32) -> usize {
     (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize
 }
 
-/// Генератор куба. None — куб пустой (воздух). col — кэш столбца зоны замеров.
-fn gen_cube(space: bool, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
-    if space {
-        return crate::space::gen(cx, cy, cz, &space_platform);
-    }
+/// Генератор куба Земли. None — куб пустой (воздух). col — кэш столбца зоны замеров.
+fn earth_cube(cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
     let y0 = cy * 16;
     if y0 > MAX_Y || y0 + 15 < MIN_Y {
         return None;
@@ -272,39 +269,89 @@ pub fn opaque(id: u16) -> bool {
 pub struct World {
     cubes: HashMap<(i32, i32, i32), Cube>, // только изменённые
     dirty: HashSet<(i32, i32, i32)>,
-    /// мир космоса: пустота вместо земли
-    pub space: bool,
-    /// мир построек: плоский пол (build_cube)
-    pub build: bool,
+    /// вид мира: от него зависят генератор и правила (docs/PLANETS-V3.md A.1)
+    pub kind: WorldKind,
+    /// период по X и Z у замкнутого мира планеты (кратен 512); ключи кубов и блоков берутся по модулю
+    pub wrap: Option<i32>,
     dir: PathBuf,
 }
+
+/// Вид мира. Космос — пустота вместо земли; мир построек — плоский пол (build_cube).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WorldKind {
+    Earth,
+    Space,
+    Build,
+    /// мир планеты по рангу (planet_world.rs): плоский, замкнутый по X и Z
+    Planet(u8),
+}
+
+/// Папки миров по номерам (wid): Земля, космос, мир построек, девять миров планет (world_planet0…8).
+/// Один список для миров и всех хранилищ при них.
+pub fn world_dirs(dir: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = vec![dir.into(), format!("{dir}_space").into(), format!("{dir}_build").into()];
+    v.extend((0..crate::planet_world::PLANET_COUNT).map(|r| PathBuf::from(format!("{dir}_planet{r}"))));
+    v
+}
+
+/// Вид мира по номеру (порядок — как в world_dirs).
+pub const WORLD_KINDS: [WorldKind; 12] = [
+    WorldKind::Earth,
+    WorldKind::Space,
+    WorldKind::Build,
+    WorldKind::Planet(0),
+    WorldKind::Planet(1),
+    WorldKind::Planet(2),
+    WorldKind::Planet(3),
+    WorldKind::Planet(4),
+    WorldKind::Planet(5),
+    WorldKind::Planet(6),
+    WorldKind::Planet(7),
+    WorldKind::Planet(8),
+];
 
 impl World {
     /// Куб менялся игроками (не как у генератора).
     pub fn is_modified(&self, cx: i32, cy: i32, cz: i32) -> bool {
-        self.cubes.contains_key(&(cx, cy, cz))
+        self.cubes.contains_key(&self.ck(cx, cy, cz))
     }
 
-    pub fn new(dir: PathBuf, space: bool) -> Self {
+    /// Ключ куба: у замкнутого мира планеты номера по X и Z берутся по модулю W/16.
+    fn ck(&self, cx: i32, cy: i32, cz: i32) -> (i32, i32, i32) {
+        match self.wrap {
+            Some(w) => (cx.rem_euclid(w >> 4), cy, cz.rem_euclid(w >> 4)),
+            None => (cx, cy, cz),
+        }
+    }
+
+    /// Блок нельзя ломать и ставить: стена космоса, слой бедрока на планете (docs/PLANETS-V3.md A.3).
+    pub fn protected(&self, x: i32, y: i32, z: i32) -> bool {
+        match self.kind {
+            WorldKind::Space => crate::space::is_wall(x, y, z),
+            WorldKind::Planet(_) => y <= 0,
+            _ => false,
+        }
+    }
+
+    pub fn new(dir: PathBuf, kind: WorldKind) -> Self {
         std::fs::create_dir_all(&dir).ok();
-        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), dir, space, build: false };
+        let wrap = match kind {
+            WorldKind::Planet(r) => Some(crate::planet_world::get(r as usize).w),
+            _ => None,
+        };
+        let mut w = Self { cubes: HashMap::new(), dirty: HashSet::new(), dir, kind, wrap };
         w.load_all();
-        w
-    }
-
-    /// Мир построек (плоский пол, только операторы).
-    pub fn new_build(dir: PathBuf) -> Self {
-        let mut w = Self::new(dir, false);
-        w.build = true;
         w
     }
 
     /// Куб генератора этого мира.
     fn gen(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
-        if self.build {
-            return build_cube(cy);
+        match self.kind {
+            WorldKind::Build => build_cube(cy),
+            WorldKind::Space => crate::space::gen(cx, cy, cz, &space_platform),
+            WorldKind::Earth => earth_cube(cx, cy, cz, col),
+            WorldKind::Planet(r) => crate::planet_world::get(r as usize).gen(cx, cy, cz),
         }
-        gen_cube(self.space, cx, cy, cz, col)
     }
 
     /// Читает изменённые кубы c.X.Y.Z.bin; старые столбцы c.X.Z.bin (до кубов) режет на кубы 0..15.
@@ -352,9 +399,14 @@ impl World {
         if y0 > MAX_Y || y0 + 15 < MIN_Y {
             return false; // вне мира — воздух
         }
-        match self.cubes.get(&(cx, cy, cz)) {
+        match self.cubes.get(&self.ck(cx, cy, cz)) {
             Some(c) => c.iter().all(|&b| opaque(b >> 4)),
-            None => if self.build { false } else if self.space { crate::space::full(cx, cy, cz) } else { y0 + 15 < 0 }, // недра планет / камень земли
+            None => match self.kind {
+                WorldKind::Planet(r) => crate::planet_world::get(r as usize).full(cy),
+                WorldKind::Build => false,
+                WorldKind::Space => crate::space::full(cx, cy, cz), // недра планет
+                WorldKind::Earth => y0 + 15 < 0,                    // камень земли
+            },
         }
     }
 
@@ -375,6 +427,7 @@ impl World {
     }
 
     fn cube_or_gen(&self, cx: i32, cy: i32, cz: i32, col: &mut Option<Chunk>) -> Option<Cube> {
+        let (cx, cy, cz) = self.ck(cx, cy, cz);
         match self.cubes.get(&(cx, cy, cz)) {
             Some(c) => Some(c.clone()),
             None => self.gen(cx, cy, cz, col),
@@ -417,18 +470,43 @@ impl World {
         if !(MIN_Y..=MAX_Y).contains(&y) {
             return AIR;
         }
-        let k = (x >> 4, y >> 4, z >> 4);
+        let k = self.ck(x >> 4, y >> 4, z >> 4);
         match self.cubes.get(&k) {
             Some(c) => c[idx(x, y, z)],
             None => self.gen(k.0, k.1, k.2, &mut None).map_or(AIR, |c| c[idx(x, y, z)]),
         }
     }
 
+    /// Первая высота ног y ≥ y0 (не выше y0 + up), где в столбце (x, z) два блока воздуха подряд — с учётом
+    /// построенного и выкопанного игроками. Нет такой — y0. Каждый куб берётся (или генерируется) один раз.
+    pub fn free_above(&self, x: i32, y0: i32, z: i32, up: i32) -> i32 {
+        let mut cube: Option<(i32, Option<Cube>)> = None;
+        let mut at = |y: i32| -> BlockState {
+            if !(MIN_Y..=MAX_Y).contains(&y) {
+                return AIR;
+            }
+            let cy = y >> 4;
+            if cube.as_ref().map_or(true, |c| c.0 != cy) {
+                cube = Some((cy, self.cube_or_gen(x >> 4, cy, z >> 4, &mut None)));
+            }
+            cube.as_ref().and_then(|c| c.1.as_ref()).map_or(AIR, |c| c[idx(x, y, z)])
+        };
+        let mut below = at(y0);
+        for y in y0..=y0.saturating_add(up.max(0)) {
+            let above = at(y.saturating_add(1));
+            if below == AIR && above == AIR {
+                return y;
+            }
+            below = above;
+        }
+        y0
+    }
+
     pub fn set(&mut self, x: i32, y: i32, z: i32, b: BlockState) -> bool {
         if !(MIN_Y..=MAX_Y).contains(&y) {
             return false;
         }
-        let k = (x >> 4, y >> 4, z >> 4);
+        let k = self.ck(x >> 4, y >> 4, z >> 4);
         if !self.cubes.contains_key(&k) {
             let c = self.gen(k.0, k.1, k.2, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
             self.cubes.insert(k, c);

@@ -15,6 +15,10 @@ use std::time::Duration;
 pub const WIN: u8 = 3;
 /// мир, x, y, z
 pub type Key = (usize, i32, i32, i32);
+/// Ключ с каноническими x и z: печь мира планеты в двух образах — одна (как у сундуков, chest::norm).
+pub fn norm(k: Key) -> Key {
+    crate::wrap::canon_key(k)
+}
 
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Furnace {
@@ -139,7 +143,7 @@ impl Furnaces {
                     cook: e["cook"].as_f64().unwrap_or(0.0) as f32,
                     cook_id: e["cook_id"].as_i64().unwrap_or(0) as i16,
                 };
-                s.map.insert((wid, x, y, z), f);
+                s.map.insert(norm((wid, x, y, z)), f);
             }
         }
         s
@@ -169,6 +173,7 @@ impl Furnaces {
 
     /// Открыть (создать пустую, если нет) и записать зрителя.
     pub fn open(&mut self, key: Key, eid: i32) {
+        let key = norm(key);
         self.map.entry(key).or_default();
         self.viewers.insert(eid, key);
     }
@@ -179,6 +184,7 @@ impl Furnaces {
 
     /// Печь сломана: всё содержимое наружу, зрители (их eid) — закрыть окно.
     pub fn take_all(&mut self, key: Key) -> (Vec<Item>, Vec<i32>) {
+        let key = norm(key);
         let items = self.map.remove(&key).map(|f| f.items()).unwrap_or_default();
         let viewers: Vec<i32> = self.viewers.iter().filter(|(_, k)| **k == key).map(|(e, _)| *e).collect();
         for e in &viewers {
@@ -434,7 +440,7 @@ pub fn window_items(f: &Furnace, inv: &Inv) -> Vec<u8> {
 impl crate::Conn {
     pub fn open_furnace(&mut self, x: i32, y: i32, z: i32) {
         self.close_table(true); // закрывает и прежнюю печь
-        let key = (self.wid, x, y, z);
+        let key = norm((self.wid, x, y, z));
         self.sh.furn.lock().unwrap().open(key, self.eid);
         self.send(Buf::packet(0x2D).u8(WIN).string("minecraft:furnace").string("{\"text\":\"Печь\"}").u8(3).take());
         self.furnace = Some(key);

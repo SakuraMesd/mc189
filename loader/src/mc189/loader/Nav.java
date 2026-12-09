@@ -220,9 +220,18 @@ final class Nav {
         return null;
     }
 
-    /** Где автопилот останавливается: солнце/планета — радиус + 300, станция/корабль/точка — 60. */
+    /** Где автопилот останавливается: солнце — радиус + 300, станция/корабль/точка — 60. */
     static double stopDist(Mark m) {
         return m.kind <= 1 ? m.radius + 300 : 60;
+    }
+
+    /**
+     * То же от места корабля: у планеты (в космосе) — s = 450 от поверхности модели в направлении корабля (вход
+     * срабатывает на s = 300, docs/PLANETS-V3.md D.4), а не «радиус + 300» по шару.
+     */
+    static double stopDist(Mark m, Pilot p) {
+        if (m.kind == 1 && m.radius >= 1 && Space.active) return Planet.stopDist(m.x, m.y, m.z, m.radius, p.x, p.y, p.z);
+        return stopDist(m);
     }
 
     /** Автопилот на тик: клавиши пилота его выключают, иначе подменяет ввод. Возвращает сообщение для HUD или null. */
@@ -237,8 +246,9 @@ final class Nav {
             p.auto = false;
             return "Автопилот: цели нет";
         }
-        if (p.steer(in, m.x, m.y, m.z, stopDist(m))) {
+        if (p.steer(in, m.x, m.y, m.z, stopDist(m, p))) {
             p.auto = false;
+            if (m.kind == 1 && Space.active) return "Автопилот: " + m.name + ". " + Planet.HINT;
             return "Автопилот: прибыли — " + m.name;
         }
         return null;
@@ -321,7 +331,7 @@ final class Nav {
 
     /** Из Ships.render (конец renderEntities): матрицы камеры мира и её позиция — для меток в HUD. */
     static void capture(float pt) {
-        if (!Space.active || marks.isEmpty()) {
+        if (!navWorld() || marks.isEmpty()) {
             haveCam = false;
             return;
         }
@@ -408,9 +418,23 @@ final class Nav {
         }
     }
 
+    /** Метки видны: в космосе и в мире планеты (планеты v3). */
+    static boolean navWorld() {
+        return Space.active || Planet.env != null;
+    }
+
+    /** Разность «метка − камера» по X/Z: в замкнутом мире планеты — до ближайшего образа метки. */
+    static double relX(Mark m) {
+        return Planet.wrapD(m.x - camX);
+    }
+
+    static double relZ(Mark m) {
+        return Planet.wrapD(m.z - camZ);
+    }
+
     /** Расстояние от камеры до метки (до поверхности: минус радиус). */
     static double distTo(Mark m) {
-        double dx = m.x - camX, dy = m.y - camY, dz = m.z - camZ;
+        double dx = relX(m), dy = m.y - camY, dz = relZ(m);
         return Math.max(0, Math.sqrt(dx * dx + dy * dy + dz * dz) - m.radius);
     }
 
@@ -534,7 +558,7 @@ final class Nav {
         try {
             Ships.ensure();
             Object world = Ships.ready ? Tall.fMcWorld.get(Ships.mc()) : null;
-            if (world != null) v = clear(camX, camY + Ships.EYE, camZ, m.x, m.y, m.z, LOS_MAX, new WorldOpaque(world));
+            if (world != null) v = clear(camX, camY + Ships.EYE, camZ, camX + relX(m), m.y, camZ + relZ(m), LOS_MAX, new WorldOpaque(world));
         } catch (Throwable t) {
             v = true;
         }
@@ -544,7 +568,7 @@ final class Nav {
 
     /** Угол (°) между взглядом камеры и направлением на метку — по матрице вида кадра. */
     static double viewAngle(Mark m) {
-        double rx = m.x - camX, ry = m.y - camY, rz = m.z - camZ;
+        double rx = relX(m), ry = m.y - camY, rz = relZ(m);
         float[] mv = MV;
         double ex = mv[0] * rx + mv[4] * ry + mv[8] * rz + mv[12];
         double ey = mv[1] * rx + mv[5] * ry + mv[9] * rz + mv[13];
@@ -708,7 +732,7 @@ final class Nav {
             else closeMenu();
             return true;
         }
-        if (!Space.active) return false;
+        if (!navWorld()) return false;
         Mark h = hoverFresh();
         if (h == null) return false;
         if (Ships.pilot == null && pickBlocked()) return false; // пешком перед блоком/существом ПКМ — игре
@@ -759,7 +783,7 @@ final class Nav {
             if (swallowL && !Ships.down(gs, fKAtt)) swallowL = false;
             Mark m = menu;
             if (m == null) return;
-            if (Ships.fScreen.get(mc) != null || !Space.active) {
+            if (Ships.fScreen.get(mc) != null || !navWorld()) {
                 closeMenu();
                 return;
             }
@@ -780,7 +804,7 @@ final class Nav {
     static void drawMarks(Object fr, int w, int h, int sc) throws Exception {
         drawnNs = System.nanoTime();
         List<Mark> ms = marks;
-        if (!haveCam || !Space.active || ms.isEmpty()) {
+        if (!haveCam || !navWorld() || ms.isEmpty()) {
             hovered = null;
             return;
         }
@@ -798,7 +822,7 @@ final class Nav {
         double hovD = Double.MAX_VALUE;
         for (Mark m : ms) {
             if (m.id.equals(own)) continue; // свой корабль, в котором сидим
-            double rx = m.x - camX, ry = m.y - camY, rz = m.z - camZ;
+            double rx = relX(m), ry = m.y - camY, rz = relZ(m);
             if (rx * rx + ry * ry + rz * rz < 64) continue;
             boolean isSel = m.id.equals(sel) || mn != null && m.id.equals(mn.id);
             // пешком у своего корабля: ПКМ по нему — посадка, а не меню (метка близкого корабля не наводится)

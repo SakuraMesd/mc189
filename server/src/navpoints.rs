@@ -41,13 +41,16 @@ fn danger(rank: usize) -> &'static str {
     }
 }
 
+/// Дописка к описанию точки планеты (планеты v3: блочной поверхности в космосе нет).
+const ENTRY_NOTE: &str = "Вход — кораблём.";
+
 /// Точка планеты v2 (docs/PLANETS-V2.md §4): planet<ранг>, название, тип, ресурсы.
 fn planet_point(rank: usize, b: &crate::space::Body) -> NavPoint {
     let t = b.ptype.expect("планета");
     NavPoint {
         id: format!("planet{rank}"), title: b.name.into(), world: SPACE, pos: [b.x as f64, b.y as f64, b.z as f64], radius: b.r as f64,
         rgb: b.rgb_a, kind: 1,
-        info: format!("Планета: {}. Радиус {} км. Ресурсы: {}. Опасность: {}.", t.title(), b.r, t.resources(), danger(rank)),
+        info: format!("Планета: {}. Радиус {} км. Ресурсы: {}. Опасность: {}. {ENTRY_NOTE}", t.title(), b.r, t.resources(), danger(rank)),
     }
 }
 
@@ -105,6 +108,25 @@ pub fn migrate_planets_v2(list: &mut Vec<NavPoint>) -> bool {
     list.splice(at..at, add);
     println!("точки навигации: планеты v2 — убрано старых {removed}, добавлено {added}");
     true
+}
+
+/// Планеты v3 (один раз): в описание точек planetN (место — на теле planetN, описание «Планета: …») дописать «Вход — кораблём.».
+/// Повторно не срабатывает (уже дописано). Описания, которые админ переписал не с «Планета:», не трогаются. true — изменено.
+pub fn migrate_planets_v3(list: &mut [NavPoint]) -> bool {
+    let mut changed = false;
+    for (rank, b) in crate::space::planets().enumerate() {
+        let id = format!("planet{rank}");
+        let Some(p) = list.iter_mut().find(|p| p.id.eq_ignore_ascii_case(&id)) else { continue };
+        let here = p.world == SPACE && (p.pos[0] - b.x as f64).abs() < 1.0 && (p.pos[1] - b.y as f64).abs() < 1.0 && (p.pos[2] - b.z as f64).abs() < 1.0;
+        if here && p.info.starts_with("Планета:") && !p.info.contains(ENTRY_NOTE) {
+            p.info = format!("{} {ENTRY_NOTE}", p.info.trim_end());
+            changed = true;
+        }
+    }
+    if changed {
+        println!("точки навигации: планеты v3 — в описание точек планет дописано «{ENTRY_NOTE}»");
+    }
+    changed
 }
 
 /// id точки: латиница, цифры, _ — до 32 символов; ship<N> занято метками кораблей.
@@ -188,6 +210,7 @@ impl NavPoints {
             Ok(mut list) => {
                 println!("точки навигации: {} ({})", list.len(), path.display());
                 let migrated = migrate_planets_v2(&mut list);
+                let migrated = migrate_planets_v3(&mut list) || migrated;
                 let p = NavPoints { path: Some(path), list };
                 if migrated {
                     p.save();
@@ -298,6 +321,23 @@ mod tests {
         assert!(v.iter().any(|p| p.id == "planet3" && p.title == "Колония"));
         assert_eq!(v.iter().filter(|p| p.id == "planet3").count(), 1);
         assert_eq!(v.iter().filter(|p| p.kind == 1).count(), 9); // 8 новых + переименованная
+    }
+
+    #[test]
+    fn migrate_v3_adds_entry_note_once() {
+        let mut v = legacy_list();
+        migrate_planets_v2(&mut v);
+        // v2-точки уже с «Вход — кораблём.» (новые из planet_point): убираем, как было до v3
+        for p in v.iter_mut().filter(|p| p.kind == 1) {
+            p.info = p.info.replace(" Вход — кораблём.", "");
+        }
+        v[2].info = "Моё описание".into(); // переписанное админом — не трогаем
+        assert!(migrate_planets_v3(&mut v));
+        assert!(v[1].info.ends_with("Вход — кораблём.") && v[1].info.starts_with("Планета:"));
+        assert_eq!(v[2].info, "Моё описание");
+        let again = v.clone();
+        assert!(!migrate_planets_v3(&mut v));
+        assert_eq!(v, again);
     }
 
     #[test]
