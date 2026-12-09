@@ -695,6 +695,7 @@ public final class Ships {
     public static void render(float pt) {
         Nav.capture(pt); // матрицы камеры — для меток навигации в HUD
         BuilderSelection.render(pt);
+        Zone.render(pt); // луч-маяк над живыми ядрами башен ИИ
         if (renderFailed || (ships.isEmpty() && pilot == null)) return;
         ensure();
         if (failed) return;
@@ -876,6 +877,7 @@ public final class Ships {
                 Nav.drawMenu(fr, w, h, sc);
                 Nav.drawMsg(fr, w, h, sc);
                 Planet.hud(fr, w, h, sc); // мир планеты: координаты и высота; белый экран перехода
+                Zone.hud(fr, w, h, sc);   // заражённая зона башни ИИ
             } finally {
                 end2d();
             }
@@ -988,6 +990,7 @@ public final class Ships {
             Nav.drawPilot(p, fr, w, h, sc);    // скорость, корпус, щит, варп, цель, автопилот; зарядка, вспышка
             Nav.drawMenu(fr, w, h, sc);        // меню действий по точке
             Planet.hud(fr, w, h, sc);          // мир планеты: координаты и высота; белый экран перехода
+            Zone.hud(fr, w, h, sc);            // заражённая зона башни ИИ
         } finally {
             end2d();
             restoreGs(prevTex);

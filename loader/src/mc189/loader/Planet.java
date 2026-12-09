@@ -919,7 +919,7 @@ final class Planet {
 
     /** Цвет тумана края на планете (Edge.fog): цвет ENV × свет дня. */
     static FloatBuffer fogColor() {
-        Env e = env;
+        Env e = tinted(env);
         float k = bright(lastDay);
         FOG.clear();
         if (e == null) FOG.put(0.7f).put(0.8f).put(1f).put(1f);
@@ -938,7 +938,26 @@ final class Planet {
     static final float DOUBLE_FADE = 1600f;
 
     static float fogEnd(float edge) {
-        return hasDouble() ? Math.max(edge * Edge.END, DOUBLE_FADE) : edge * Edge.END;
+        float end = hasDouble() ? Math.max(edge * Edge.END, DOUBLE_FADE) : edge * Edge.END;
+        return Zone.fogEnd(end, Zone.kNow()); // заражённая зона: ближе к 80 блокам (после DOUBLE_FADE)
+    }
+
+    /** Окружение с цветами, смешанными с цветом заражённой зоны (Zone, 0.7·k); k = 0 — то же самое окружение. */
+    static Env tinted(Env e) {
+        float k = Zone.kNow();
+        if (e == null || !(k > 0)) return e;
+        Env t = new Env();
+        t.rank = e.rank;
+        t.type = e.type;
+        t.w = e.w;
+        t.y0 = e.y0;
+        t.a = e.a;
+        t.yOut = e.yOut;
+        t.name = e.name;
+        t.zenith = Zone.tint(e.zenith, k);
+        t.horizon = Zone.tint(e.horizon, k);
+        t.fog = Zone.tint(e.fog, k);
+        return t;
     }
 
     /** Облака: только у живых планет. */
@@ -961,6 +980,7 @@ final class Planet {
      * (проверка без окна рисует его в Pbuffer).
      */
     static void drawSky(Env e, double camX, double camY, double camZ, float ang, float edge) {
+        e = tinted(e); // заражённая зона: купол, туман двойника и фон — в цвет заражения
         int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         int unit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);

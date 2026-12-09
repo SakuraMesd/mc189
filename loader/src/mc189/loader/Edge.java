@@ -54,6 +54,7 @@ public final class Edge {
             if (!owns(GL11.glGetInteger(GL11.GL_FOG_MODE), GL11.glGetFloat(GL11.GL_FOG_END), r)) return;
             if (Space.active) GL11.glFog(GL11.GL_FOG_COLOR, Space.fogColor()); // в космосе — растворение в тьму
             boolean planet = !Space.active && Planet.env != null;
+            if (planet) Zone.k(); // сила заражённой зоны (сглаживание — раз в кадр): цвет и конец тумана (Planet.tinted/fogEnd)
             if (planet) GL11.glFog(GL11.GL_FOG_COLOR, Planet.fogColor()); // на планете — цвет ENV × свет дня
             setMode.invoke(null, GL11.GL_LINEAR);
             // в космосе туман тянется до двойников астероидов (Space.fogEnd): у блоков и двойников он один,

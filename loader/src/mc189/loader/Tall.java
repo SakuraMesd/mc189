@@ -197,6 +197,7 @@ public final class Tall {
                 sendBytes(handler, "MC189|HoHello", new byte[] {1});
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 Planet.reset();
+                Zone.reset();
                 session = new java.lang.ref.WeakReference<Object>(handler); // наш сервер: соединение (checkSession)
                 BuilderSelection.clear();
                 byte[] skin = Skins.mine();
@@ -243,6 +244,9 @@ public final class Tall {
                 Space.active = i32(d, 0) == 1;
                 if (!Space.active) Space.clearRocks();
                 Planet.onWorld(i32(d, 0));
+                Zone.onWorld(i32(d, 0));
+            } else if (ch.equals("MC189|Zone")) {
+                Zone.onPayload(d); // заражённые зоны башен ИИ (docs/TOWERS-DRILL-5G.md §6)
             } else if (ch.equals("MC189|Unl")) {
                 queue.add(new Pending(Pending.UNL, d, 0, epoch));
             }
