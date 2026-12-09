@@ -218,7 +218,8 @@ impl crate::Conn {
                 if self.gamemode != 1 && self.gamemode != 3 {
                     self.set_gamemode(1);
                 }
-                self.teleport_world(tx as f64 + 0.5, ty as f64, s.z as f64 + 0.5, 90.0, 0.0);
+                let (x, z) = self.near_me(tx as f64 + 0.5, s.z as f64 + 0.5); // замкнутый мир: ближайший образ
+                self.teleport_world(x, ty as f64, z, 90.0, 0.0);
                 self.msg(&format!("§aТелепорт к руине: {} ({}), центр x {} z {}, ты на y {ty}", s.kind.title(), b.name, s.x, s.z));
             }
             _ => self.msg("§7/ruin near [планета] — ближайшая руина, /ruin tp [планета] — телепорт к ней"),

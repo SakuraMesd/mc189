@@ -265,10 +265,13 @@ impl Placed {
     }
 
     pub fn is_placed(&self, wid: usize, x: i32, y: i32, z: i32) -> bool {
+        // замкнутый мир планеты: позиции канонические (docs/PLANETS-V3.md B.2)
+        let (x, z) = (crate::wrap::canon_i(wid, x), crate::wrap::canon_i(wid, z));
         self.worlds.get(wid).is_some_and(|w| w.1.contains(&(x, y, z)))
     }
 
     pub fn mark(&mut self, wid: usize, x: i32, y: i32, z: i32) {
+        let (x, z) = (crate::wrap::canon_i(wid, x), crate::wrap::canon_i(wid, z));
         if let Some(w) = self.worlds.get_mut(wid) {
             if w.1.insert((x, y, z)) {
                 w.2 = true;
@@ -278,6 +281,7 @@ impl Placed {
 
     /// Забыть позицию (блок сломан). true — была.
     pub fn forget(&mut self, wid: usize, x: i32, y: i32, z: i32) -> bool {
+        let (x, z) = (crate::wrap::canon_i(wid, x), crate::wrap::canon_i(wid, z));
         let Some(w) = self.worlds.get_mut(wid) else { return false };
         let was = w.1.remove(&(x, y, z));
         w.2 |= was;
@@ -586,7 +590,8 @@ pub fn spawn_ticker(sh: Arc<Shared>) {
                         if p.skills.visited.contains(&pt.id) {
                             continue;
                         }
-                        let d = ((p.x - pt.pos[0]).powi(2) + (p.y - pt.pos[1]).powi(2) + (p.z - pt.pos[2]).powi(2)).sqrt();
+                        let (dx, dz) = (crate::wrap::delta(p.wid, p.x, pt.pos[0]), crate::wrap::delta(p.wid, p.z, pt.pos[2]));
+                        let d = (dx.powi(2) + (p.y - pt.pos[1]).powi(2) + dz.powi(2)).sqrt();
                         if d < visit_radius(pt.kind, pt.radius) {
                             p.skills.visited.push(pt.id.clone());
                             visits.push((*eid, pt.id.clone(), pt.title.clone()));

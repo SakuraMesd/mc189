@@ -447,15 +447,17 @@ extern "C" fn h_play_sound(_c: *mut c_void, w: u32, x: f64, y: f64, z: f64, name
     let pitch = (pitch.clamp(0.5, 2.0) * 63.0).round() as u8;
     let ps = sh().players.lock().unwrap();
     for pl in ps.values().filter(|pl| pl.wid == w as usize) {
-        let (dx, dy, dz) = (pl.x - x, pl.y - y, pl.z - z);
+        // замкнутый мир планеты: расстояние кратчайшее, звук — в ближайшем образе (docs/PLANETS-V3.md B.2)
+        let f = pl.view(x, z);
+        let (dx, dy, dz) = (pl.x - f.x(x), pl.y - y, pl.z - f.z(z));
         if dx * dx + dy * dy + dz * dz > range * range {
             continue;
         }
         let pk = crate::proto::Buf::packet(0x29)
             .string(name)
-            .i32((x * 8.0) as i32)
-            .i32(((y - pl.wy as f64) * 8.0) as i32)
-            .i32((z * 8.0) as i32)
+            .i32((f.x(x) * 8.0) as i32)
+            .i32((f.y(y) * 8.0) as i32)
+            .i32((f.z(z) * 8.0) as i32)
             .f32(volume.max(0.0))
             .u8(pitch)
             .take();
@@ -486,11 +488,12 @@ extern "C" fn h_play_sound_to(_c: *mut c_void, p: i32, x: f64, y: f64, z: f64, n
     let pitch = (pitch.clamp(0.5, 2.0) * 63.0).round() as u8;
     let ps = sh().players.lock().unwrap();
     let Some(pl) = ps.get(&p) else { return false };
+    let f = pl.view(x, z);
     let pk = crate::proto::Buf::packet(0x29)
         .string(name)
-        .i32((x * 8.0) as i32)
-        .i32(((y - pl.wy as f64) * 8.0) as i32)
-        .i32((z * 8.0) as i32)
+        .i32((f.x(x) * 8.0) as i32)
+        .i32((f.y(y) * 8.0) as i32)
+        .i32((f.z(z) * 8.0) as i32)
         .f32(volume.max(0.0))
         .u8(pitch)
         .take();
@@ -560,7 +563,9 @@ pub fn raycast(sh: &Shared, w: usize, o: [f64; 3], d: [f64; 3], max: f64, except
                 continue;
             }
             let h = if p.sneaking { 1.5 } else { 1.8 };
-            if let Some(t) = ray_box(o, d, [p.x - 0.3, p.y, p.z - 0.3], [p.x + 0.3, p.y + h, p.z + 0.3]) {
+            // замкнутый мир планеты: игрок — в образе, ближайшем к началу луча (луч через шов)
+            let (px, pz) = (crate::wrap::near(w, o[0], p.x), crate::wrap::near(w, o[2], p.z));
+            if let Some(t) = ray_box(o, d, [px - 0.3, p.y, pz - 0.3], [px + 0.3, p.y + h, pz + 0.3]) {
                 if t <= best {
                     best = t;
                     let hy = o[1] + d[1] * t;

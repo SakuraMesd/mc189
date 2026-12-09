@@ -91,7 +91,9 @@ impl Drop {
     pub fn pickable(&self, eid: i32, wid: usize, x: f64, y: f64, z: f64) -> bool {
         let age = self.born.elapsed().as_millis();
         let wait = if self.thrower == Some(eid) { 1500 } else { 400 };
-        wid == self.wid && age >= wait && (self.x - x).abs() <= 1.4 && (self.z - z).abs() <= 1.4 && self.y >= y - 0.6 && self.y <= y + 2.3
+                // замкнутый мир планеты: предмет хранится канонически, игрок — где угодно (кратчайшая разность)
+        let (dx, dz) = (crate::wrap::delta(wid, self.x, x), crate::wrap::delta(wid, self.z, z));
+        wid == self.wid && age >= wait && dx.abs() <= 1.4 && dz.abs() <= 1.4 && self.y >= y - 0.6 && self.y <= y + 2.3
     }
 }
 

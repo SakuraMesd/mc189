@@ -26,9 +26,15 @@ pub fn expand_loot(table: &str, seed: u64) -> Option<Vec<Item>> {
 }
 /// Достаёт ли игрок до блока (глаза → центр блока), для окон сундука/печи/верстака.
 pub const REACH: f64 = 8.0;
-pub fn in_reach(p: (f64, f64, f64), x: i32, y: i32, z: i32) -> bool {
-    let (dx, dy, dz) = (x as f64 + 0.5 - p.0, y as f64 + 0.5 - (p.1 + 1.62), z as f64 + 0.5 - p.2);
+/// Мир wid: в замкнутом мире планеты разность по X и Z — кратчайшая (блок может быть другим образом).
+pub fn in_reach(wid: usize, p: (f64, f64, f64), x: i32, y: i32, z: i32) -> bool {
+    let (dx, dy, dz) = (crate::wrap::delta(wid, x as f64 + 0.5, p.0), y as f64 + 0.5 - (p.1 + 1.62), crate::wrap::delta(wid, z as f64 + 0.5, p.2));
     dx * dx + dy * dy + dz * dz <= REACH * REACH
+}
+/// Ключ с каноническими x и z (docs/PLANETS-V3.md B.2): один блок мира планеты в двух образах — один сундук,
+/// иначе вещи размножились бы. Все pub-методы с ключом нормализуют его сами.
+pub fn norm(k: Key) -> Key {
+    crate::wrap::canon_key(k)
 }
 /// Формат chests.json
 const VERSION: u64 = 1;
@@ -147,7 +153,7 @@ impl Chests {
         for e in v["looted"].as_array().into_iter().flatten() {
             let g = |i: usize| e.get(i).and_then(|n| n.as_i64()).map(|n| n as i32);
             if let (Some(x), Some(y), Some(z)) = (g(0), g(1), g(2)) {
-                s.looted.insert((wid, x, y, z));
+                s.looted.insert(norm((wid, x, y, z)));
             }
         }
         for e in v["chests"].as_array().into_iter().flatten() {
@@ -167,7 +173,7 @@ impl Chests {
                 c.pending = Some((t.to_string(), seed));
             }
             if !c.is_empty() {
-                s.map.insert((wid, x, y, z), c);
+                s.map.insert(norm((wid, x, y, z)), c);
             }
         }
     }
@@ -206,6 +212,7 @@ impl Chests {
 
     /// Создать сундук с отложенным лутом (для генератора руин). false — там уже есть сундук с чем-то (не затираем).
     pub fn set_pending(&mut self, key: Key, table: &str, seed: u64) -> bool {
+        let key = norm(key);
         if self.map.get(&key).is_some_and(|c| !c.is_empty()) {
             return false;
         }
@@ -217,6 +224,7 @@ impl Chests {
     /// Сундук руины, которого ещё нет в записях и лут которого не брали: создать запись с отложенным лутом
     /// (позиция — чистая функция генератора) и запомнить навсегда. Дальше это обычный общий сундук.
     pub fn ensure_ruin(&mut self, key: Key, find: &dyn Fn(Key) -> Option<(String, u64)>) {
+        let key = norm(key);
         if self.map.contains_key(&key) || self.looted.contains(&key) {
             return;
         }
@@ -234,6 +242,7 @@ impl Chests {
 
     /// То же, но поиск руины передан (считают до замка). Второе — раскрыт ли лут руины (надо сразу сохранить).
     pub fn open_with(&mut self, key: Key, eid: i32, ex: Expander, find: &dyn Fn(Key) -> Found) -> (Vec<Item>, bool) {
+        let key = norm(key);
         self.ensure_ruin(key, find);
         let c = self.map.entry(key).or_default();
         let (over, fresh) = if c.pending.is_some() {
@@ -252,6 +261,7 @@ impl Chests {
     }
 
     pub fn viewers_of(&self, key: Key) -> Vec<i32> {
+        let key = norm(key);
         self.viewers.iter().filter(|(_, k)| **k == key).map(|(e, _)| *e).collect()
     }
 
@@ -261,6 +271,7 @@ impl Chests {
     }
 
     pub fn take_all_with(&mut self, key: Key, ex: Expander, find: &dyn Fn(Key) -> Found) -> (Vec<Item>, Vec<i32>) {
+        let key = norm(key);
         self.ensure_ruin(key, find);
         let mut failed = false;
         let items = self
@@ -292,6 +303,7 @@ impl Chests {
     }
 
     pub fn forget_with(&mut self, key: Key, find: &dyn Fn(Key) -> Found) -> Vec<Item> {
+        let key = norm(key);
         // на месте сундука руины ставят новый: лута в нём не будет
         if !self.looted.contains(&key) && find(key).is_some() {
             self.looted.insert(key);
@@ -304,6 +316,7 @@ impl Chests {
 
 /// Поиск руины для сундука считаем ДО замка (генератор тяжёлый): нужен только если записи ещё нет.
 pub fn prefetch(m: &Mutex<Chests>, key: Key) -> Found {
+    let key = norm(key);
     let need = {
         let cs = m.lock().unwrap();
         !cs.map.contains_key(&key) && !cs.looted.contains(&key)
@@ -356,6 +369,7 @@ pub fn close_viewers(sh: &Shared, viewers: &[i32]) {
 
 /// Блок сундука исчез (сломан игроком, правкой мира, кораблём): содержимое — на землю, окна — закрыть.
 pub fn removed(sh: &Shared, key: Key) {
+    let key = norm(key);
     let pre = prefetch(&sh.chests, key);
     let (items, viewers) = sh.chests.lock().unwrap().take_all_with(key, &expand_loot, &|_| pre.clone());
     let (wid, x, y, z) = key;
@@ -565,10 +579,10 @@ pub struct View {
 impl crate::Conn {
     pub fn open_chest(&mut self, x: i32, y: i32, z: i32) {
         self.close_table(true); // закрывает и прежнее окно
-        if !in_reach(self.cur_pos(), x, y, z) {
+        if !in_reach(self.wid, self.cur_pos(), x, y, z) {
             return;
         }
-        let key = (self.wid, x, y, z);
+        let key = norm((self.wid, x, y, z));
         let pre = prefetch(&self.sh.chests, key);
         let (over, fresh) = self.sh.chests.lock().unwrap().open_with(key, self.eid, &expand_loot, &|_| pre.clone());
         if fresh {
@@ -593,7 +607,7 @@ impl crate::Conn {
 
     pub fn chest_click(&mut self, slot: i16, button: u8, action: i16, mode: u8) {
         let Some((key, mut drag)) = self.chest.as_mut().map(|v| (v.key, v.drag.take())) else { return };
-        if key.0 != self.wid || !in_reach(self.cur_pos(), key.1, key.2, key.3) {
+        if key.0 != self.wid || !in_reach(self.wid, self.cur_pos(), key.1, key.2, key.3) {
             // отошёл/телепортировался с открытым окном
             self.send(Buf::packet(0x32).u8(WIN).i16(action).bool(false).take());
             self.close_chest(true);
@@ -937,9 +951,38 @@ mod tests {
 
     #[test]
     fn reach_check() {
-        assert!(in_reach((0.0, 64.0, 0.0), 3, 64, 3));
-        assert!(!in_reach((0.0, 64.0, 0.0), 30, 64, 0));
-        assert!(!in_reach((0.0, 64.0, 0.0), 0, 100, 0));
+        assert!(in_reach(0, (0.0, 64.0, 0.0), 3, 64, 3));
+        assert!(!in_reach(0, (0.0, 64.0, 0.0), 30, 64, 0));
+        assert!(!in_reach(0, (0.0, 64.0, 0.0), 0, 100, 0));
+        // мир планеты: блок у шва досягаем и в другом образе
+        let wid = crate::planet_world::planet_wid(0);
+        let w = crate::planet_world::get(0).w;
+        assert!(in_reach(wid, (w as f64 + 1.0, 400.0, 5.0), 1, 400, 5));
+        assert!(in_reach(wid, (-1.0, 400.0, 5.0), w - 2, 400, 5));
+        assert!(!in_reach(0, (w as f64 + 1.0, 400.0, 5.0), 1, 400, 5));
+    }
+
+    #[test]
+    fn wrapped_world_one_chest_for_all_images() {
+        // B.4: сундук мира планеты, открытый по x и по x + W, — одна запись (нет размножения вещей)
+        let wid = crate::planet_world::planet_wid(1);
+        let w = crate::planet_world::get(1).w;
+        let mut cs = Chests::new(vec![]);
+        cs.open_with((wid, w + 1, 400, -3), 7, &stub, &|_| None);
+        cs.map.get_mut(&(wid, 1, 400, w - 3)).unwrap().slots[0] = Some((4, 10, 0, 0));
+        cs.open_with((wid, 1, 400, w - 3), 8, &stub, &|_| None);
+        cs.open_with((wid, 1 - 2 * w, 400, 2 * w - 3), 9, &stub, &|_| None);
+        assert_eq!(cs.map.len(), 1);
+        assert_eq!(cs.viewers_of((wid, w + 1, 400, -3)).len(), 3);
+        let (items, viewers) = cs.take_all_with((wid, 1 + w, 400, w - 3), &stub, &|_| None);
+        assert_eq!(items, vec![(4, 10, 0, 0)]);
+        assert_eq!(viewers.len(), 3);
+        assert!(cs.map.is_empty());
+        // в незамкнутом мире — разные места, разные сундуки
+        let mut flat = Chests::new(vec![]);
+        flat.open_with((1, 1, 70, 1), 1, &stub, &|_| None);
+        flat.open_with((1, 1 + w, 70, 1), 2, &stub, &|_| None);
+        assert_eq!(flat.map.len(), 2);
     }
 
     #[test]

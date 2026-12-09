@@ -37,6 +37,7 @@ mod space_rocks_guard;
 mod survival;
 mod ui;
 mod world;
+mod wrap;
 
 use anyhow::{bail, Context, Result};
 use proto::*;
@@ -303,7 +304,8 @@ fn player_list_remove(uuid: &[u8; 16]) -> Vec<u8> {
 
 /// Кадр зрителя: как мировые координаты переводятся в координаты его клиента (docs/PLANETS-V3.md B.2).
 /// wy — низ окна высоты (клиентский Y = мировой − wy); dx, dz — сдвиг к ближайшему образу в замкнутом мире
-/// (клиентский X = мировой + dx). Пока замкнутых миров нет, dx = dz = 0 везде.
+/// (клиентский X = мировой + dx). В незамкнутых мирах dx = dz = 0. Кадр строится на пару «зритель — точка»
+/// (`Player::view`, `Frame::view`), а не на одного зрителя: у каждой точки свой ближайший образ.
 /// Построители пакетов берут Frame, а не голый wy: новое место рассылки нельзя написать без сдвига образа.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Frame {
@@ -317,6 +319,18 @@ impl Frame {
     pub fn flat(wy: i32) -> Self {
         Self { wy, dx: 0, dz: 0 }
     }
+    /// Кадр зрителя (мир wid, окно wy, позиция vx, vz) для точки (px, pz): сдвиг к её ближайшему образу.
+    pub fn view(wid: usize, wy: i32, vx: f64, vz: f64, px: f64, pz: f64) -> Self {
+        Self { wy, dx: wrap::shift_i(wid, vx, px), dz: wrap::shift_i(wid, vz, pz) }
+    }
+    /// Блок (x, y, z) в координатах клиента зрителя: (x + dx, y − wy, z + dz).
+    pub fn block(&self, x: i32, y: i32, z: i32) -> (i32, i32, i32) {
+        (x.saturating_add(self.dx), y - self.wy, z.saturating_add(self.dz))
+    }
+    /// Номер столбца (чанка) в координатах клиента зрителя.
+    pub fn chunk(&self, cx: i32, cz: i32) -> (i32, i32) {
+        (cx.saturating_add(self.dx >> 4), cz.saturating_add(self.dz >> 4))
+    }
     pub fn x(&self, x: f64) -> f64 {
         if self.dx == 0 { x } else { x + self.dx as f64 }
     }
@@ -329,9 +343,13 @@ impl Frame {
 }
 
 impl Player {
-    /// Кадр этого игрока как зрителя.
-    pub fn frame(&self) -> Frame {
-        Frame::flat(self.wy)
+    /// Кадр этого игрока как зрителя точки (x, z) его мира: окно по высоте и сдвиг к ближайшему образу.
+    pub fn view(&self, x: f64, z: f64) -> Frame {
+        Frame::view(self.wid, self.wy, self.x, self.z, x, z)
+    }
+    /// Кадр этого игрока для блока (x, z) — по центру блока.
+    pub fn view_block(&self, x: i32, z: i32) -> Frame {
+        self.view(x as f64 + 0.5, z as f64 + 0.5)
     }
 }
 
@@ -639,9 +657,10 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
         }
         old
     };
+    // у каждого зрителя — свой образ блока (замкнутый мир планеты; в остальных мирах сдвига нет)
     sh.broadcast_with(None, |v| {
-        let cy = y - v.wy;
-        (v.wid == wid && !v.tall && (0..v.ch).contains(&cy)).then(|| block_change(x, cy, z, b))
+        let (bx, cy, bz) = v.view_block(x, z).block(x, y, z);
+        (v.wid == wid && !v.tall && (0..v.ch).contains(&cy)).then(|| block_change(bx, cy, bz, b))
     });
     // высокому клиенту — секция целиком и соседние сплошные (их могли не слать как закрытые)
     let groups = {
@@ -649,7 +668,14 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
         changed_cubes(&w, x >> 4, y >> 4, z >> 4)
     };
     for ((cx, cz), cubes) in groups {
-        sh.broadcast_with(None, |v| if v.tall && v.wid == wid { cubes_msg(cx, cz, v.wy >> 4, v.ch >> 4, &cubes) } else { None });
+        sh.broadcast_with(None, |v| {
+            if v.tall && v.wid == wid {
+                let (ccx, ccz) = v.view_block(x, z).chunk(cx, cz);
+                cubes_msg(ccx, ccz, v.wy >> 4, v.ch >> 4, &cubes)
+            } else {
+                None
+            }
+        });
     }
     if old >> 4 == chest::BLOCK && b >> 4 != chest::BLOCK {
         chest::removed(sh, (wid, x, y, z));
@@ -658,8 +684,8 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
         // частицы и звук разрушения для остальных
         let data = ((old >> 4) as i32) | (((old & 15) as i32) << 12);
         sh.broadcast_with(except, |v| {
-            let cy = y - v.wy;
-            (v.wid == wid && (0..v.ch).contains(&cy)).then(|| Buf::packet(0x28).i32(2001).position(x, cy, z).i32(data).bool(false).take())
+            let (bx, cy, bz) = v.view_block(x, z).block(x, y, z);
+            (v.wid == wid && (0..v.ch).contains(&cy)).then(|| Buf::packet(0x28).i32(2001).position(bx, cy, bz).i32(data).bool(false).take())
         });
     }
     Some(old)
@@ -718,6 +744,8 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
                 }
             }
         }
+        // замкнутый мир: один куб в двух образах (выделение у шва) — один раз, по каноническому номеру
+        let all: HashSet<(i32, i32, i32)> = all.into_iter().map(|(cx, cy, cz)| (wrap::canon_i(wid, cx * 16) >> 4, cy, wrap::canon_i(wid, cz * 16) >> 4)).collect();
         for (cx, cy, cz) in all {
             let c = w.cube(cx, cy, cz, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
             cols.entry((cx, cz)).or_default().push((cy, c));
@@ -733,6 +761,8 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
         .collect();
     for (tx, tall, wy, ch, pcx, pcz, vd) in viewers {
         for (&(cx, cz), cubes) in &cols {
+            // столбец — в образе зрителя (в незамкнутом мире тот же номер)
+            let (cx, cz) = (wrap::near_chunk(wid, pcx, cx), wrap::near_chunk(wid, pcz, cz));
             if (cx - pcx).abs() > vd || (cz - pcz).abs() > vd {
                 continue;
             }
@@ -946,9 +976,20 @@ struct Conn {
 }
 
 impl Conn {
-    /// Кадр этого соединения как зрителя (см. Frame).
-    fn frame(&self) -> Frame {
-        Frame::flat(self.wy)
+    /// Кадр этого соединения как зрителя точки (x, z) (см. Frame). Берёт мою позицию под замком игроков —
+    /// не звать, держа этот замок (там — `Player::view`).
+    fn view(&self, x: f64, z: f64) -> Frame {
+        let (mx, _, mz) = self.cur_pos();
+        Frame::view(self.wid, self.wy, mx, mz, x, z)
+    }
+
+    /// Ближайший ко мне образ точки (x, z) моего мира (команды телепорта, цели).
+    fn near_me(&self, x: f64, z: f64) -> (f64, f64) {
+        if wrap::period(self.wid).is_none() {
+            return (x, z);
+        }
+        let (mx, _, mz) = self.cur_pos();
+        (wrap::near(self.wid, mx, x), wrap::near(self.wid, mz, z))
     }
 
     fn send(&self, body: Vec<u8>) {
@@ -1129,12 +1170,12 @@ impl Conn {
                     self.send(s.clone());
                 }
                 if p.wid == me.wid {
-                    self.send(spawn_player(*id, p, self.frame()));
+                    self.send(spawn_player(*id, p, me.view(p.x, p.z)));
                     for b in survival::equipment(*id, p) {
                         self.send(b);
                     }
                     self.send(survival::offhand_equipment(*id, p.inv.offhand));
-                    send(&p.tx, spawn_player(self.eid, &me, p.frame()));
+                    send(&p.tx, spawn_player(self.eid, &me, p.view(me.x, me.z)));
                     for b in survival::equipment(self.eid, &me) {
                         send(&p.tx, b);
                     }
@@ -1341,7 +1382,7 @@ impl Conn {
             let p = &ps[&me];
             for (id, v) in ps.iter() {
                 if *id != me && v.wid == p.wid {
-                    send(&v.tx, teleport(me, p, v.frame()));
+                    send(&v.tx, teleport(me, p, v.view(p.x, p.z)));
                 }
             }
         }
@@ -1413,7 +1454,8 @@ impl Conn {
         let me = self.eid;
         let others: Vec<Vec<u8>> = {
             let ps = self.sh.players.lock().unwrap();
-            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, self.frame())).collect()
+            let Some(mep) = ps.get(&me) else { return };
+            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, mep.view(p.x, p.z))).collect()
         };
         for b in others {
             self.send(b);
@@ -1443,7 +1485,8 @@ impl Conn {
         let me = self.eid;
         let others: Vec<Vec<u8>> = {
             let ps = self.sh.players.lock().unwrap();
-            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, self.frame())).collect()
+            let Some(mep) = ps.get(&me) else { return };
+            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, mep.view(p.x, p.z))).collect()
         };
         for b in others {
             self.send(b);
@@ -1465,7 +1508,8 @@ impl Conn {
         let me = self.eid;
         let others: Vec<Vec<u8>> = {
             let ps = self.sh.players.lock().unwrap();
-            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, self.frame())).collect()
+            let Some(mep) = ps.get(&me) else { return };
+            ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, mep.view(p.x, p.z))).collect()
         };
         for b in others {
             self.send(b);
@@ -1532,6 +1576,10 @@ impl Conn {
         self.wy = nw;
         if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
             p.wy = nw;
+            // позиция — сразу: образы других игроков и предметов ниже считаются от нового места
+            if x.is_finite() && y.is_finite() && z.is_finite() {
+                (p.x, p.y, p.z) = (x, y, z);
+            }
         }
         let cy = y - nw as f64;
         if self.seamless {
@@ -1551,7 +1599,10 @@ impl Conn {
             let me = self.eid;
             let others: Vec<Vec<u8>> = {
                 let ps = self.sh.players.lock().unwrap();
-                ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, self.frame())).collect()
+                match ps.get(&me) {
+                    Some(mep) => ps.iter().filter(|(id, p)| **id != me && p.wid == self.wid).map(|(id, p)| teleport(*id, p, mep.view(p.x, p.z))).collect(),
+                    None => Vec::new(),
+                }
             };
             for b in others {
                 self.send(b);
@@ -1714,12 +1765,12 @@ impl Conn {
                 self.send(parts_meta(me, mep.parts)); // новая сущность игрока у клиента — части скина заново
                 for (id, p) in ps.iter() {
                     if *id != me && p.wid == nw {
-                        self.send(spawn_player(*id, p, self.frame()));
+                        self.send(spawn_player(*id, p, mep.view(p.x, p.z)));
                         for b in survival::equipment(*id, p) {
                             self.send(b);
                         }
                         self.send(survival::offhand_equipment(*id, p.inv.offhand));
-                        send(&p.tx, spawn_player(me, mep, p.frame()));
+                        send(&p.tx, spawn_player(me, mep, p.view(mep.x, mep.z)));
                         for b in survival::equipment(me, mep) {
                             send(&p.tx, b);
                         }
@@ -1749,7 +1800,7 @@ impl Conn {
             return Ok(());
         }
         // окна блоков (верстак, ремонт, сундук, печь) — только в досягаемости; далёкий блок не читаем (не генерируем мир по чужим координатам)
-        let near = chest::in_reach(self.cur_pos(), x, y, z);
+        let near = chest::in_reach(self.wid, self.cur_pos(), x, y, z);
         // правый клик по калитке или люку открывает/закрывает (с Shift — как обычно, ставим блок рядом)
         let (sneak, yaw0) = self.sh.players.lock().unwrap().get(&self.eid).map_or((false, 0.0), |p| (p.sneaking, p.yaw));
         let hit = if near { self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) } else { 0 };
@@ -1965,17 +2016,21 @@ impl Conn {
     }
 
     fn resync_block(&self, x: i32, y: i32, z: i32) {
+        // блок — в моём ближайшем образе (позиции от клиента уже в нём; от хранилищ могут быть каноническими)
+        let f = self.view(x as f64 + 0.5, z as f64 + 0.5);
         if self.tall {
             let cube = self.sh.worlds[self.wid].lock().unwrap().cube(x >> 4, y >> 4, z >> 4, &mut None);
             let cubes = vec![(y >> 4, cube.unwrap_or_else(|| vec![AIR; 4096]))];
-            if let Some(m) = cubes_msg(x >> 4, z >> 4, self.wy >> 4, self.ch >> 4, &cubes) {
+            let (cx, cz) = f.chunk(x >> 4, z >> 4);
+            if let Some(m) = cubes_msg(cx, cz, self.wy >> 4, self.ch >> 4, &cubes) {
                 self.send(m);
             }
             return;
         }
         let b = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
-        if (0..256).contains(&(y - self.wy)) {
-            self.send(block_change(x, y - self.wy, z, b));
+        let (bx, cy, bz) = f.block(x, y, z);
+        if (0..256).contains(&cy) {
+            self.send(block_change(bx, cy, bz, b));
         }
     }
 
@@ -2147,6 +2202,7 @@ impl Conn {
                         None => (p.pos[0], p.pos[1], p.pos[2]),
                     };
                     self.msg(&format!("§aТелепорт: {} ({x:.0} {y:.0} {z:.0})", p.title));
+                    let (x, z) = self.near_me(x, z); // замкнутый мир: к ближайшему образу точки
                     return self.teleport_world(x, y, z, 0.0, 0.0);
                 }
                 let pos = self
@@ -2162,7 +2218,8 @@ impl Conn {
                         if p.3 != self.wid {
                             self.switch_world(p.3);
                         }
-                        self.teleport_world(p.0, p.1, p.2, 0.0, 0.0)
+                        let (x, z) = self.near_me(p.0, p.2); // замкнутый мир: к ближайшему образу игрока
+                        self.teleport_world(x, p.1, z, 0.0, 0.0)
                     }
                     None => self.msg("§cНет такого игрока"),
                 }
