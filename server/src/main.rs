@@ -22,6 +22,7 @@ mod edit;
 mod modules;
 mod navpoints;
 mod perms;
+mod planet_transit;
 mod planet_world;
 mod proto;
 mod shipmods;
@@ -910,6 +911,10 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         edit: edit::Session::default(),
         name: name.clone(),
         ship: None,
+        transit: None,
+        planet_cd: None,
+        planet_client: false,
+        planet_wall_at: None,
     };
     let res = conn.play(&mut rd, name.clone(), uuid).await;
     conn.close_table(false);
@@ -980,6 +985,14 @@ struct Conn {
     name: String,
     /// id корабля, которым я управляю (ships.rs)
     ship: Option<i32>,
+    /// идёт вход на планету или выход на орбиту (клиент v3 ждёт READY; planet_transit.rs)
+    transit: Option<planet_transit::Transit>,
+    /// вход и выход снова возможны с этого момента
+    planet_cd: Option<std::time::Instant>,
+    /// клиент знает MC189|Planet (MC189|Hi версии 3)
+    planet_client: bool,
+    /// когда последний раз писали «вход закрыт» (мягкая стена)
+    planet_wall_at: Option<std::time::Instant>,
 }
 
 impl Conn {
@@ -1660,6 +1673,7 @@ impl Conn {
         if space_sky(self.wid) {
             self.send(bodies_msg());
         }
+        self.send_env(self.wid);
         println!("клиент высокого мира: eid {}, дальность {}, по вертикали {}", self.eid, self.vd, self.vvd());
         self.teleport_world_ex(x, y, z, yaw, pitch, true);
     }
@@ -1727,6 +1741,19 @@ impl Conn {
     /// (x, y, z, yaw, pitch) мира nw; игроки, корабли, метки и предметы нового мира. Корабль не трогает и прав
     /// не проверяет — это дело обёрток (switch_world; вход на планету кораблём).
     fn world_change(&mut self, nw: usize, at: (f64, f64, f64, f32, f32)) {
+        self.world_change_ex(nw, at, Vec::new())
+    }
+
+    /// Клиенту v3 в мире планеты — MC189|Planet ENV (docs/PLANETS-V3.md E.4).
+    fn send_env(&self, wid: usize) {
+        if let Some(r) = planet_world::planet_of(wid).filter(|_| self.planet_client) {
+            self.send(planet_transit::env_msg(r));
+        }
+    }
+
+    /// То же, и сообщения pre — после MC189|World (и ENV) и перед телепортом: COMMIT или WARP_JUMP при входе на
+    /// планету кораблём (ships.rs planet_switch).
+    fn world_change_ex(&mut self, nw: usize, at: (f64, f64, f64, f32, f32), pre: Vec<Vec<u8>>) {
         let old_wid = self.wid;
         let me = self.eid;
         let old: Vec<i32> = {
@@ -1773,9 +1800,13 @@ impl Conn {
             if space_sky(nw) {
                 self.send(bodies_msg());
             }
+            self.send_env(nw);
         }
         let t = self.sh.ticks.load(Ordering::Relaxed);
         self.send(Buf::packet(0x03).i64(t).i64(if space_sky(nw) { -6000 } else { t % 24000 }).take());
+        for m in pre {
+            self.send(m);
+        }
         self.teleport_world_ex(at.0, at.1, at.2, at.3, at.4, true);
         // игроки нового мира ↔ я
         {
@@ -2529,6 +2560,8 @@ impl Conn {
                         let ver = if r.remaining() >= 4 { r.i32()? } else { 1 };
                         self.vrd = if r.remaining() >= 4 { r.i32()?.clamp(0, 32) } else { 0 };
                         self.seamless = true;
+                        // версия 3 — клиент планет v3: MC189|Planet (ENV, START/READY/COMMIT/ARRIVED)
+                        self.planet_client = ver >= 3;
                         if ver >= 2 {
                             self.enter_tall();
                         } else {
@@ -2538,6 +2571,7 @@ impl Conn {
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
                     "MC189|ShipC" => self.on_ship_packet(r.rest())?,
+                    "MC189|PlanetC" => self.on_planet_packet(r.rest()),
                     "MC189|UiC" => self.on_ui_packet(r.rest())?,
                     "MC189|ItemsHave" => self.on_items_have(r.rest()),
                     "MC189|OffHand" => {

@@ -469,6 +469,22 @@ fn metric(b: &Body, x: f64, y: f64, z: f64) -> f64 {
     }
 }
 
+/// Расстояние от точки до поверхности модели тела (docs/PLANETS-V3.md D.4): `s = r·(metric^(1/6) − 1)`
+/// (у шара — `r·(√metric − 1)`). На осях точно, у рёбер приблизительно; внутри — отрицательное.
+pub fn shell_dist(b: &Body, x: f64, y: f64, z: f64) -> f64 {
+    let m = metric(b, x, y, z);
+    b.r as f64 * (m.powf(if P6 { 1.0 / 6.0 } else { 0.5 }) - 1.0)
+}
+
+/// «Длина» единичного направления n в метрике модели: точка `центр + n·ρ` лежит на `s = ρ·shell_norm(n) − r`.
+pub fn shell_norm(n: [f64; 3]) -> f64 {
+    if P6 {
+        (n[0].powi(6) + n[1].powi(6) + n[2].powi(6)).powf(1.0 / 6.0)
+    } else {
+        (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+    }
+}
+
 /// Глубина под поверхностью (в блоках), если внутри.
 fn depth(b: &Body, x: f64, y: f64, z: f64) -> Option<f64> {
     let m = metric(b, x, y, z);
