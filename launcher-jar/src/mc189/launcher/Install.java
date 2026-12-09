@@ -338,6 +338,11 @@ public final class Install {
     static final String MODERN = "26.3",
             MODERN_URL = "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar",
             MODERN_SHA1 = "e877b6a07acd633fb3bb475002175cec036e7b87";
+    static final String OFFHAND_SHA1 = "ba2df812c2d12e0219c489c4cd9a5e1f0760f5bd";
+    static final String[][] OFFHAND_ASSETS = {
+        {"assets/minecraft/textures/gui/sprites/hud/hotbar_offhand_left.png", "assets/minecraft/textures/gui/mc189_offhand_hud.png"},
+        {"assets/minecraft/textures/gui/sprites/container/slot/shield.png", "assets/minecraft/textures/gui/mc189_offhand_slot.png"}
+    };
 
     /** Карта «текстура 1.8.9 = текстура 26.3» (launcher/assets/retexture.txt, кладётся в jar сборкой). */
     static String retexture() throws IOException {
@@ -360,7 +365,14 @@ public final class Install {
     static File installModern(Progress p, Paths paths) throws IOException {
         File dir = new File(new File(paths.root, "modern"), MODERN), mark = new File(dir, ".done");
         String map = retexture(), want = MODERN_SHA1 + "+" + retextureHash(map);
-        if (mark.isFile() && want.equals(new String(read(mark), "UTF-8"))) return dir;
+        if (mark.isFile() && want.equals(new String(read(mark), "UTF-8"))) {
+            try { // значки второй руки — не повод не запустить игру
+                installOffhandAssets(p, paths, dir);
+            } catch (IOException e) {
+                p.log("Значки второй руки не установлены (" + e.getMessage() + ") — игра запустится без них");
+            }
+            return dir;
+        }
         File jar = new File(new File(paths.root, "modern"), MODERN + "-client.jar");
         List<Job> one = new ArrayList<Job>();
         one.add(new Job(MODERN_URL, jar, MODERN_SHA1, -1));
@@ -401,7 +413,35 @@ public final class Install {
         write(mark, want.getBytes("UTF-8"));
         jar.delete();
         p.log("Блоки " + MODERN + ": " + n + " текстур, " + r + " заменяют старые");
+        try { // значки второй руки — не повод не запустить игру
+                installOffhandAssets(p, paths, dir);
+            } catch (IOException e) {
+                p.log("Значки второй руки не установлены (" + e.getMessage() + ") — игра запустится без них");
+            }
         return dir;
+    }
+
+    static void installOffhandAssets(Progress p, Paths paths, File dir) throws IOException {
+        File mark = new File(dir, ".offhand-1.21.11");
+        boolean installed = mark.isFile() && OFFHAND_SHA1.equals(new String(read(mark), "UTF-8"));
+        for (String[] asset : OFFHAND_ASSETS) installed &= new File(dir, asset[1]).isFile();
+        if (installed) return;
+        File jar = new File(new File(paths.root, "modern"), "1.21.11-client.jar");
+        List<Job> one = new ArrayList<Job>();
+        one.add(new Job("https://piston-data.mojang.com/v1/objects/" + OFFHAND_SHA1 + "/client.jar", jar, OFFHAND_SHA1, -1));
+        downloadAll(p, "Ресурсы 1.21.11", one);
+        ZipFile z = new ZipFile(jar);
+        try {
+            for (String[] asset : OFFHAND_ASSETS) {
+                ZipEntry entry = z.getEntry(asset[0]);
+                if (entry == null) throw new IOException("Нет ресурса 1.21.11: " + asset[0]);
+                InputStream in = z.getInputStream(entry);
+                try { write(new File(dir, asset[1]), readAll(in)); }
+                finally { in.close(); }
+            }
+        } finally { z.close(); }
+        write(mark, OFFHAND_SHA1.getBytes("UTF-8"));
+        jar.delete();
     }
 
     static Installed install(Progress p, Paths paths, int javaMajor) throws IOException {

@@ -9,9 +9,11 @@ mod accounts;
 mod bbmesh;
 mod blocks;
 mod build;
+mod builder;
 mod craft;
 mod drops;
 mod furnace;
+mod chest;
 mod repair;
 mod inventory;
 mod items;
@@ -25,6 +27,8 @@ mod shipmods;
 mod ships;
 mod skills;
 mod space;
+mod space_ruins;
+mod ruins;
 #[cfg(test)]
 mod space_guard;
 mod survival;
@@ -139,6 +143,8 @@ struct Shared {
     placed: Mutex<skills::Placed>,
     /// печи (furnace.rs): содержимое и ход плавки по координатам
     furn: Mutex<furnace::Furnaces>,
+    /// сундуки (chest.rs): содержимое по координатам
+    chests: Mutex<chest::Chests>,
 }
 
 fn framed(body: &[u8]) -> Arc<Vec<u8>> {
@@ -366,6 +372,12 @@ async fn main() -> Result<()> {
         space::preview(std::path::Path::new(&dir))?;
         return Ok(());
     }
+    // превью руин без игры (docs/RUINS-V1.md §2): --ruin-preview <папка>
+    if let Some(i) = std::env::args().position(|a| a == "--ruin-preview") {
+        let dir = std::env::args().nth(i + 1).unwrap_or_else(|| "ruin-preview".into());
+        space_ruins::preview(std::path::Path::new(&dir))?;
+        return Ok(());
+    }
     // пакет MC189|Items в файл (zlib, ровно как уходит клиенту) — для проверки загрузчика:
     // --items-bundle <файл>, затем MC189_ITEMS_BUNDLE=<файл> MC189-Launcher.jar --prepare-only --verify --no-optifine
     if let Some(i) = std::env::args().position(|a| a == "--items-bundle") {
@@ -408,8 +420,11 @@ async fn main() -> Result<()> {
         drops: Mutex::new(HashMap::new()),
         placed: Mutex::new(skills::Placed::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
         furn: Mutex::new(furnace::Furnaces::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
+        chests: Mutex::new(chest::Chests::load(vec![dir.clone().into(), format!("{dir}_space").into(), format!("{dir}_build").into()])),
     });
     furnace::spawn_ticker(sh.clone());
+    ruins::preload();
+    chest::spawn_ticker(sh.clone());
     ships::spawn_ticker(sh.clone());
     ui::spawn_ticker(sh.clone()); // окна интерфейса: обновление открытого ангара раз в секунду
     skills::spawn_ticker(sh.clone()); // навыки: строки опыта, посещение точек навигации
@@ -436,6 +451,8 @@ async fn main() -> Result<()> {
                 n += 1;
                 sh.expire_drops();
                 if n % 30 == 0 {
+                    // сундуки раньше профилей: при сбое между ними предмет скорее пропадёт, чем размножится
+                    chest::save_shared(&sh.chests, false);
                     sh.save_profiles();
                     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
                     skills::Placed::save_shared(&sh.placed);
@@ -452,6 +469,17 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             let _ = tokio::signal::ctrl_c().await;
             stop(&sh);
+        });
+    }
+    #[cfg(unix)]
+    {
+        // SIGTERM (systemd/деплой) — тоже штатная остановка с сохранением
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            if let Ok(mut s) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                s.recv().await;
+                stop(&sh);
+            }
         });
     }
     // консоль (панель шлёт сюда команды, кнопка «Стоп» — stop)
@@ -484,6 +512,7 @@ async fn main() -> Result<()> {
 
 /// Сохранить миры, выключить модули, выйти.
 fn stop(sh: &Shared) -> ! {
+    chest::save_shared(&sh.chests, true);
     sh.save_profiles();
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
     sh.ships.lock().unwrap().save_all();
@@ -573,6 +602,9 @@ fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, e
     };
     for ((cx, cz), cubes) in groups {
         sh.broadcast_with(None, |v| if v.tall && v.wid == wid { cubes_msg(cx, cz, v.wy >> 4, v.ch >> 4, &cubes) } else { None });
+    }
+    if old >> 4 == chest::BLOCK && b >> 4 != chest::BLOCK {
+        chest::removed(sh, (wid, x, y, z));
     }
     if b == AIR && old != AIR {
         // частицы и звук разрушения для остальных
@@ -767,6 +799,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         inv: inventory::Inv::default(),
         table: None,
         furnace: None,
+        chest: None,
         repair: None,
         craft_x: 0,
         health: survival::MAX_HEALTH,
@@ -783,6 +816,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         rocks_stale: std::cell::Cell::new(false),
         client_wy: 0,
         seamless: false,
+        offhand_client: false,
         tall: false,
         wid: EARTH,
         ch: 256,
@@ -814,6 +848,8 @@ struct Conn {
     table: Option<craft::Table>,
     /// открытая печь (furnace.rs)
     furnace: Option<furnace::Key>,
+    /// открытый сундук (chest.rs)
+    chest: Option<chest::View>,
     /// открытая станция ремонта (repair.rs)
     repair: Option<repair::Repair>,
     craft_x: u64,
@@ -840,6 +876,7 @@ struct Conn {
     client_wy: i32,
     /// клиент со встроенным бесшовным сдвигом (ответил на MC189|Hello)
     seamless: bool,
+    offhand_client: bool,
     /// клиент высокого мира (Hi версии 2): окно TALL_H, кольцо отрисовки
     tall: bool,
     /// мир: 0 — земля, 1 — космос
@@ -1031,10 +1068,12 @@ impl Conn {
                     for b in survival::equipment(*id, p) {
                         self.send(b);
                     }
+                    self.send(survival::offhand_equipment(*id, p.inv.offhand));
                     send(&p.tx, spawn_player(self.eid, &me, p.wy));
                     for b in survival::equipment(self.eid, &me) {
                         send(&p.tx, b);
                     }
+                    send(&p.tx, survival::offhand_equipment(self.eid, me.inv.offhand));
                 }
             }
             ps.insert(self.eid, me);
@@ -1536,7 +1575,9 @@ impl Conn {
         self.center = (i32::MAX, 0);
         self.sent_lo = 0;
         self.sent_hi = -1;
+        self.close_chest(true);
         self.wid = nw;
+        self.edit_world_changed();
         self.rocks_at = None;
         // мир и (для мира построек) инвентарь/режим — одним замком: автосохранение не увидит смесь
         let sh = self.sh.clone();
@@ -1570,10 +1611,12 @@ impl Conn {
                         for b in survival::equipment(*id, p) {
                             self.send(b);
                         }
+                        self.send(survival::offhand_equipment(*id, p.inv.offhand));
                         send(&p.tx, spawn_player(me, mep, p.wy));
                         for b in survival::equipment(me, mep) {
                             send(&p.tx, b);
                         }
+                        send(&p.tx, survival::offhand_equipment(me, mep.inv.offhand));
                     }
                 }
             }
@@ -1597,19 +1640,25 @@ impl Conn {
     /// Установка блока / правый клик (0x08). item — что в руке (в выживании — по серверу).
     fn on_place(&mut self, r: &mut Reader, x: i32, y: i32, z: i32, face: u8, item: Option<inventory::Item>) -> Result<()> {
         if item.is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
-            self.wand_click(false, x, y, z);
+            if face <= 5 && !self.edit_brush_click(x, y, z) { self.wand_click(false, x, y, z); }
             self.resync_block(x, y, z);
             return Ok(());
         }
+        // окна блоков (верстак, ремонт, сундук, печь) — только в досягаемости; далёкий блок не читаем (не генерируем мир по чужим координатам)
+        let near = chest::in_reach(self.cur_pos(), x, y, z);
         // правый клик по калитке или люку открывает/закрывает (с Shift — как обычно, ставим блок рядом)
         let (sneak, yaw0) = self.sh.players.lock().unwrap().get(&self.eid).map_or((false, 0.0), |p| (p.sneaking, p.yaw));
-        let hit = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
+        let hit = if near { self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) } else { 0 };
         if !sneak && hit >> 4 == 58 && self.gamemode < 3 && !self.dead {
             self.open_table();
             return Ok(());
         }
         if !sneak && hit >> 4 == repair::BLOCK && self.gamemode < 3 && !self.dead {
             self.open_repair();
+            return Ok(());
+        }
+        if !sneak && hit >> 4 == chest::BLOCK && self.gamemode < 3 && !self.dead {
+            self.open_chest(x, y, z);
             return Ok(());
         }
         if !sneak && matches!(hit >> 4, 61 | 62) && self.gamemode < 3 && !self.dead {
@@ -1733,9 +1782,30 @@ impl Conn {
             let (id, _, dmg, _) = item.unwrap();
             let meta = match own {
                 Some(d) => blocks::place_meta(d.kind, face, hy, yaw),
+                None if id as u16 == chest::BLOCK => chest::facing_meta(yaw),
                 None => (dmg & 15) as u16,
             };
+            if id as u16 == chest::BLOCK {
+                // только одинарные сундуки: клиент 1.8.9 нарисовал бы двойной, которого сервер не знает
+                let near = {
+                    let w = self.sh.worlds[self.wid].lock().unwrap();
+                    chest::has_neighbour(|a, b, c| w.get(a, b, c), tx, ty, tz)
+                };
+                if near {
+                    self.msg("§cСундуки рядом ставить нельзя: двойных сундуков нет");
+                    self.resync_block(tx, ty, tz);
+                    self.resync_block(x, y, z);
+                    return Ok(());
+                }
+            }
             self.place_counted(tx, ty, tz, block(id as u16, meta));
+            if id as u16 == chest::BLOCK {
+                // старая запись на этом месте (блок убрали мимо хука) — содержимое наружу, лут не раскрываем
+                let k = (self.wid, tx, ty, tz);
+                let pre = chest::prefetch(&self.sh.chests, k);
+                let old = self.sh.chests.lock().unwrap().forget_with(k, &|_| pre.clone());
+                self.spawn_block_drops(tx, ty, tz, old);
+            }
         } else {
             self.resync_block(tx, ty, tz);
             self.resync_block(x, y, z);
@@ -1849,6 +1919,7 @@ impl Conn {
             "op" | "deop" | "ops" => Some("op"),
             "group" | "perm" => Some("group"),
             "item" | "items" => items::item_perm(&args[1..]),
+            "ruin" | "ruins" => ruins::ruin_perm(&args[1..]),
             _ => None,
         };
         if let Some(p) = need {
@@ -1864,7 +1935,9 @@ impl Conn {
             "nav" => self.nav_command(&args[1..]),
             "hangar" => self.ui_open("hangar"),
             "skills" => self.skills_command(&args[1..]),
+            "builder" => self.builder_open(),
             "item" | "items" => self.item_command(&args[1..]),
+            "ruin" | "ruins" => self.ruin_command(&args[1..]),
             "point" => self.point_command(&args[1..]),
             "op" | "deop" => match args.get(1) {
                 Some(n) => {
@@ -1887,7 +1960,7 @@ impl Conn {
             }
             "help" => {
                 let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list", "/nav", "/skills [top <навык>]", "/item list|info"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);
@@ -2155,10 +2228,22 @@ impl Conn {
                 if face == 255 {
                     return Ok(());
                 }
+                // Пока основная рука пуста, размещаем блок из дополнительной.
+                // Интерактивные блоки по-прежнему обрабатываются первыми внутри on_place.
+                let use_offhand = self.offhand_client && item.is_none() && self.gamemode < 2
+                    && self.inv.offhand.is_some_and(|i| (1..256).contains(&i.0) || blocks::get(i.0 as u16).is_some());
+                let item = if use_offhand { self.inv.offhand } else { item };
                 let placed_before = self.placed.get();
                 let res = self.on_place(r, x, y, z, face, item);
                 if self.survival() && self.placed.get() > placed_before && item.is_some_and(|i| (1..256).contains(&i.0) || blocks::get(i.0 as u16).is_some()) {
-                    self.consume_held();
+                    if use_offhand {
+                        if let Some((id, n, damage, x)) = self.inv.offhand {
+                            self.inv.offhand = if n > 1 { Some((id, n - 1, damage, x)) } else { None };
+                            self.inv_changed();
+                        }
+                    } else {
+                        self.consume_held();
+                    }
                 }
                 return res;
             }
@@ -2250,6 +2335,40 @@ impl Conn {
                     "MC189|ShipC" => self.on_ship_packet(r.rest())?,
                     "MC189|UiC" => self.on_ui_packet(r.rest())?,
                     "MC189|ItemsHave" => self.on_items_have(r.rest()),
+                    "MC189|OffHand" => {
+                        // 0 — запрос состояния, 1 — обмен с активной ячейкой.
+                        // Никакие данные о предметах от клиента не принимаются.
+                        let data = r.rest();
+                        if data == [1] && self.offhand_client && !self.dead && self.gamemode != 3
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
+                        {
+                            self.inv.swap_offhand(self.held);
+                            self.inv_changed();
+                        } else if data.len() == 3 && data[0] == 2 && data[1] <= 1 && data[2] <= 1
+                            && self.offhand_client && !self.dead && self.survival()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
+                        {
+                            self.inv.click_offhand(data[1], data[2] == 1);
+                            self.inv_changed();
+                        } else if data.len() == 2 && data[0] == 3 && data[1] <= 8
+                            && self.offhand_client && !self.dead && self.survival()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
+                        {
+                            self.inv.offhand_hotbar(data[1]);
+                            self.inv_changed();
+                        } else if data.len() == 2 && data[0] == 4 && data[1] <= 1
+                            && self.offhand_client && !self.dead && self.survival()
+                            && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
+                        {
+                            if let Some(item) = self.inv.offhand_drop(data[1] == 1) {
+                                self.throw_items(vec![item]);
+                            }
+                            self.inv_changed();
+                        } else if data == [0] {
+                            self.offhand_client = true;
+                            self.offhand_sync();
+                        }
+                    }
                     "MC189|Ack" => {
                         let w = r.i32()?;
                         if self.pending_y.is_none() {

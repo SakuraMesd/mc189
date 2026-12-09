@@ -138,7 +138,10 @@ pub fn console(args: &[&str]) {
             let old: Vec<Loaded> = {
                 let mut ms = MODS.write().unwrap();
                 let all = std::mem::take(&mut *ms);
-                let (out, keep): (Vec<_>, Vec<_>) = all.into_iter().partition(|m| target.as_ref().map_or(true, |t| &m.id == t));
+                // цель — id модуля или имя его файла (libcredits.so): выкладка знает файлы, а не id
+                let (out, keep): (Vec<_>, Vec<_>) = all.into_iter().partition(|m| {
+                    target.as_ref().map_or(true, |t| &m.id == t || m.file.file_name().and_then(|f| f.to_str()) == Some(t.as_str()))
+                });
                 *ms = keep;
                 out
             };

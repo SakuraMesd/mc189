@@ -240,6 +240,21 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    if std::env::args().nth(2).as_deref() == Some("--builder") {
+        builder_step(&addr).await?;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
+    if std::env::args().nth(2).as_deref() == Some("--credits") {
+        credits_step(&addr).await?;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
+    if std::env::args().nth(2).as_deref() == Some("--offhand") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), offhand_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
 
     // 1. список серверов
     let mut s = Bot::connect(&addr, 1).await?;
@@ -2463,7 +2478,245 @@ async fn main() -> Result<()> {
         building_step(&addr).await?;
     }
 
+    if std::env::var("MC189_BOT_CREDITS").is_ok() {
+        credits_step(&addr).await?;
+    }
+
+    if std::env::var("MC189_BOT_INFOWINDOWS").is_ok() {
+        infowindows_step(&addr).await?;
+    }
+
+    if std::env::var("MC189_BOT_BUILDER").is_ok() {
+        builder_step(&addr).await?;
+    }
+
+    // 33. сундуки (docs/RUINS-V1.md §1): поставить, положить, закрыть/открыть (на месте), забрать, shift-клик,
+    //     второй сундук рядом отказан, слом → окно больше не открывается. Уборка: блоки и инвентарь.
+    chest_step(&addr).await?;
+
+    // 34. руины (docs/RUINS-V1.md §2; только MC189_BOT_RUINS=1 — на боевом сервере съест лут настоящего сундука руины):
+    //     /space, /ruin tp Гея, /ruin near → сундук руины; открыть → есть лут; забрать стопку; закрыть/открыть → её нет,
+    //     остальное на месте; сломать, поставить новый на том же месте → пусто (лута второй раз нет). Уборка: блок и инвентарь.
+    if std::env::var("MC189_BOT_RUINS").is_ok() {
+        ruin_step(&addr).await?;
+    }
+
     println!("ВСЁ ОК");
+    Ok(())
+}
+
+/// Только для изолированного тестового мира: обмен и сохранность стопки на сервере.
+async fn offhand_step(addr: &str) -> Result<()> {
+    let mut b = Bot::login(addr, "BotA").await?;
+    let mut st = Stats::default();
+    b.wait_for(0x08, &mut st).await?;
+    b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    b.send(Buf::packet(0x10).i16(36).i16(1).u8(5).i16(2).u8(0).take()).await?;
+    b.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(0).take()).await?;
+    let state = wait_payload(&mut b, &mut st, "MC189|OffHand").await?;
+    if state != [255, 255] { bail!("ожидалась пустая вторая рука: {state:?}"); }
+    let mut observer = Bot::login(addr, "BotB").await?;
+    let mut observer_stats = Stats::default();
+    observer.wait_for(0x08, &mut observer_stats).await?;
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(1).take()).await?;
+    let state = wait_payload(&mut b, &mut st, "MC189|OffHand").await?;
+    let mut r = Reader::new(&state);
+    if (r.i16()?, r.u8()?, r.i16()?, r.i64()?) != (1, 5, 2, 0) { bail!("предмет повреждён при обмене: {state:?}"); }
+    let seen = wait_payload(&mut observer, &mut observer_stats, "MC189|OffP").await?;
+    let mut r = Reader::new(&seen);
+    let _eid = r.i32()?;
+    if (r.i16()?, r.u8()?, r.i16()?, r.i64()?) != (1, 5, 2, 0) { bail!("другому игроку передан неверный предмет: {seen:?}"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(2).u8(1).u8(0).take()).await?;
+    let half = wait_payload(&mut b, &mut st, "MC189|OffHand").await?;
+    if half.get(2) != Some(&2) { bail!("правая кнопка не разделила стопку: {half:?}"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(2).u8(0).u8(0).take()).await?;
+    let merged = wait_payload(&mut b, &mut st, "MC189|OffHand").await?;
+    if merged.get(2) != Some(&5) { bail!("курсор не вернул предметы: {merged:?}"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(3).u8(1).take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|OffHand").await? != [255, 255] { bail!("обмен с хотбаром не освободил руку"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(3).u8(1).take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|OffHand").await?.get(2) != Some(&5) { bail!("обратный обмен с хотбаром"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(4).u8(0).take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|OffHand").await?.get(2) != Some(&4) { bail!("выброс одного предмета"); }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(1).take()).await?;
+    if wait_payload(&mut b, &mut st, "MC189|OffHand").await? != [255, 255] { bail!("рука не опустела после обратного обмена"); }
+    b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    b.send(Buf::packet(0x10).i16(36).i16(-1).take()).await?;
+    println!("дополнительная рука: запрос и двусторонний обмен — ок");
+    Ok(())
+}
+
+/// Шаг модуля credits: отдельные счета ботов и обязательная уборка, даже при ошибке проверки.
+async fn credits_step(addr: &str) -> Result<()> {
+    async fn chat(b: &mut Bot, st: &mut Stats, needle: &str) -> Result<String> {
+        loop {
+            let data = b.wait_for(0x02, st).await?;
+            let text = String::from_utf8_lossy(&data).to_string();
+            if text.to_lowercase().contains(&needle.to_lowercase()) { return Ok(text); }
+        }
+    }
+    async fn cmd(b: &mut Bot, text: &str) -> Result<()> { b.send(Buf::packet(0x01).string(text).take()).await }
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut t = Bot::login(addr, "BotT").await?;
+    let (mut ss, mut ts) = (Stats::default(), Stats::default());
+    t.wait_for(0x08, &mut ts).await.context("32) BotT не вошёл в мир")?;
+    let result: Result<()> = async {
+        cmd(&mut s, "/credits reset BotS").await?; chat(&mut s, &mut ss, "счёт BotS удалён").await?;
+        cmd(&mut s, "/credits reset BotT").await?; chat(&mut s, &mut ss, "счёт BotT удалён").await?;
+        cmd(&mut s, "/credits set BotS 100").await?; chat(&mut s, &mut ss, "Установлено 100").await?;
+        cmd(&mut s, "/balance").await?;
+        let balance = chat(&mut s, &mut ss, "Кредиты:").await?;
+        if !balance.contains("100") { bail!("32) баланс ожидался 100: {balance}"); }
+        println!("32) кредиты: счёт BotS = 100");
+        cmd(&mut s, "/pay BotT 30").await?;
+        let sent = chat(&mut s, &mut ss, "Переведено").await?;
+        if !sent.contains("30") || !sent.contains("70") { bail!("32) неверный перевод: {sent}"); }
+        let received = chat(&mut t, &mut ts, "Получено").await?;
+        if !received.contains("30") || !received.contains("BotS") { bail!("32) неверное зачисление: {received}"); }
+        println!("32) BotS → BotT: 30, остаток 70, получатель уведомлён");
+        cmd(&mut s, "/pay BotT 1000").await?; chat(&mut s, &mut ss, "не хватает").await?;
+        cmd(&mut s, "/balance").await?;
+        let balance = chat(&mut s, &mut ss, "Кредиты:").await?;
+        if !balance.contains("70") { bail!("32) после отказа баланс не 70: {balance}"); }
+        cmd(&mut s, "/pay BotS 5").await?; chat(&mut s, &mut ss, "самому себе").await?;
+        println!("32) недостаток средств и перевод себе отклонены");
+        Ok(())
+    }.await;
+    let cleanup: Result<()> = async {
+        cmd(&mut s, "/credits reset BotS").await?; chat(&mut s, &mut ss, "счёт BotS удалён").await?;
+        cmd(&mut s, "/credits reset BotT").await?; chat(&mut s, &mut ss, "счёт BotT удалён").await?;
+        Ok(())
+    }.await;
+    match (result, cleanup) {
+        (Err(e), Err(c)) => bail!("32) ошибка проверки: {e:#}; уборка счетов также не удалась: {c:#}"),
+        (Ok(()), Err(c)) => return Err(c.context("32) не удалась уборка счетов BotS/BotT")),
+        (Err(e), Ok(())) => return Err(e),
+        (Ok(()), Ok(())) => {}
+    }
+    println!("32) кредиты — ок; счета BotS и BotT удалены");
+    Ok(())
+}
+
+async fn builder_step(addr: &str) -> Result<()> {
+    fn uic(op: u8, parts: &[&str]) -> Vec<u8> {
+        let mut b = Buf::packet(0x17);
+        b.string("MC189|UiC").u8(op);
+        for part in parts { b.string(part); }
+        b.take()
+    }
+    async fn show(bot: &mut Bot, stats: &mut Stats) -> Result<serde_json::Value> {
+        let data = wait_payload(bot, stats, "MC189|Ui").await?;
+        let mut r = Reader::new(&data);
+        if r.u8()? != 1 { bail!("builder: ожидался SHOW"); }
+        Ok(serde_json::from_str(&r.string(30000)?)?)
+    }
+    async fn count_stone(bot: &mut Bot, stats: &mut Stats, expected: &str) -> Result<()> {
+        bot.send(Buf::packet(0x01).string("//count stone").take()).await?;
+        loop {
+            let msg = bot.wait_for(0x02, stats).await?;
+            let text = String::from_utf8_lossy(&msg);
+            if text.contains("stone:") {
+                if !text.contains(expected) { bail!("builder: неверное число блоков: {text}"); }
+                wait_payload(bot, stats, "MC189|EditSel").await?;
+                return Ok(());
+            }
+        }
+    }
+    let mut bot = Bot::login(addr, "BotS").await?;
+    let mut stats = Stats::default();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bot.send(Buf::packet(0x01).string("/builder").take()).await?;
+    let first = show(&mut bot, &mut stats).await?;
+    if first["id"] != "builder" { bail!("builder: неверное окно"); }
+    let initial = wait_payload(&mut bot, &mut stats, "MC189|EditSel").await?;
+    if initial != [0, 0] { bail!("builder: новое выделение не пустое"); }
+    let mut point = (0, 0, 0);
+    for (key, flags) in [("pos1", (1, 0)), ("pos2", (1, 1))] {
+        bot.send(uic(3, &["builder", "apply", key])).await?;
+        let data = wait_payload(&mut bot, &mut stats, "MC189|EditSel").await?;
+        let mut r = Reader::new(&data);
+        if r.u8()? != flags.0 { bail!("builder: первая точка отсутствует"); }
+        point = (r.i32()?, r.i32()?, r.i32()?);
+        if r.u8()? != flags.1 { bail!("builder: неверная вторая точка"); }
+        let result = show(&mut bot, &mut stats).await?;
+        if result["selected"] != key { bail!("builder: неверная выбранная команда"); }
+    }
+    bot.send(uic(3, &["builder", "apply", "stone"])).await?;
+    let v = show(&mut bot, &mut stats).await?;
+    if v["buttons"][0]["label"] != "Подтвердить" { bail!("builder: нет подтверждения заполнения"); }
+    bot.send(uic(3, &["builder", "apply", "stone"])).await?;
+    let v = show(&mut bot, &mut stats).await?;
+    if v["selected"] != "stone" { bail!("builder: заполнение не выполнено"); }
+    count_stone(&mut bot, &mut stats, "stone: 1").await?;
+    bot.send(uic(3, &["builder", "apply", "undo"])).await?;
+    let v = show(&mut bot, &mut stats).await?;
+    if v["selected"] != "undo" { bail!("builder: отмена не подтверждена"); }
+    count_stone(&mut bot, &mut stats, "stone: 0").await?;
+    bot.send(uic(3, &["builder", "apply", "clear"])).await?;
+    let data = wait_payload(&mut bot, &mut stats, "MC189|EditSel").await?;
+    if data != [0, 0] { bail!("builder: выделение не очищено"); }
+    show(&mut bot, &mut stats).await?;
+    bot.send(uic(3, &["builder", "apply", "brush_stone"])).await?;
+    let brush = show(&mut bot, &mut stats).await?;
+    if !brush["detail"]["rows"][3][1].as_str().unwrap_or("").contains("stone") { bail!("builder: кисть не включена"); }
+    println!("33) кисть включена, проверяем мазок");
+    bot.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    let mut axe = Buf::default();
+    axe.i16(271).u8(1).i16(0).u8(0);
+    let client_base = ((point.1 - 128) >> 4) << 4;
+    bot.send(Buf::packet(0x08).position(point.0, point.1 - 1 - client_base, point.2).u8(1).bytes(&axe.0).u8(8).u8(8).u8(8).take()).await?;
+    loop {
+        let chat = tokio::time::timeout(Duration::from_secs(8), bot.wait_for(0x02, &mut stats)).await.context("builder: нет ответа кисти")??;
+        let text = String::from_utf8_lossy(&chat);
+        if text.contains("Кисть:") && !text.contains("изменено блоков") { bail!("builder: ошибка мазка: {text}"); }
+        if text.contains("Кисть: изменено блоков") {
+            if text.contains("блоков 0") { bail!("builder: кисть не изменила блоки"); }
+            break;
+        }
+    }
+    bot.send(uic(3, &["builder", "apply", "undo"])).await?;
+    show(&mut bot, &mut stats).await?;
+    bot.send(uic(3, &["builder", "apply", "brush_off"])).await?;
+    show(&mut bot, &mut stats).await?;
+    bot.send(Buf::packet(0x01).string("//sphere stone 1").take()).await?;
+    loop {
+        let chat = tokio::time::timeout(Duration::from_secs(8), bot.wait_for(0x02, &mut stats)).await.context("builder: нет ответа шара")??;
+        let text = String::from_utf8_lossy(&chat);
+        if text.contains("Шар: изменено блоков") {
+            if text.contains("блоков 0") { bail!("builder: шар не изменил блоки"); }
+            break;
+        }
+    }
+    bot.send(uic(3, &["builder", "apply", "undo"])).await?;
+    show(&mut bot, &mut stats).await?;
+    bot.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    let mut guest = Bot::login(addr, "BotN").await?;
+    let mut gs = Stats::default();
+    guest.send(Buf::packet(0x01).string("/builder").take()).await?;
+    loop {
+        let chat = guest.wait_for(0x02, &mut gs).await?;
+        if String::from_utf8_lossy(&chat).contains("Нет прав") { break; }
+    }
+    println!("33) строитель: панель, точки, заполнение, кисть, шар, отмена и очистка — ок");
+    Ok(())
+}
+
+async fn infowindows_step(addr: &str) -> Result<()> {
+    let mut bot = Bot::login(addr, "BotS").await?;
+    let mut stats = Stats::default();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    bot.send(Buf::packet(0x01).string("/info welcome").take()).await?;
+    let payload = wait_payload(&mut bot, &mut stats, "MC189|Ui").await?;
+    let mut reader = Reader::new(&payload);
+    if reader.u8()? != 1 { bail!("/info: ожидался UI SHOW"); }
+    let json = reader.string(30000)?;
+    let value: serde_json::Value = serde_json::from_str(&json)?;
+    if value["id"] != "info_welcome" || value["detail"]["text"].as_str().unwrap_or("").is_empty() {
+        bail!("/info: неверное содержимое окна");
+    }
+    println!("32) /info welcome: информационное окно SHOW получено");
     Ok(())
 }
 
@@ -2779,6 +3032,29 @@ async fn tacz_step(addr: &str) -> Result<()> {
     s.send(gun(5)).await?;
     until_fx(&mut s, 1200, |_, _| Ok(false)).await?;
     println!("30) HELLO: строки над хотбаром нет");
+    // Перезагрузка модуля не должна «забывать» HELLO (иначе у игрока пропадают анимации и звуки оружия до перезахода).
+    // MC189_BOT_GUN_RELOAD=<секунд>: бот ждёт столько, пока снаружи в консоль сервера дают «module reload», и стреляет снова.
+    if let Some(wait) = std::env::var("MC189_BOT_GUN_RELOAD").ok().and_then(|v| v.parse::<u64>().ok()) {
+        println!("30) жду перезагрузку модуля {wait} с…");
+        until_fx(&mut s, wait * 1000, |_, _| Ok(false)).await?;
+        s.send(gun(1)).await?;
+        s.send(gun(0)).await?;
+        let (mut shot, mut snd) = (false, false);
+        until_fx(&mut s, 4000, |id, d| {
+            if id == 0x29 && Reader::new(d).string(256)? == "tacz189:ak47.shoot" {
+                snd = true;
+            }
+            if fx_of(id, d).is_some_and(|f| f[0] == 1) {
+                shot = true;
+            }
+            Ok(shot && snd)
+        })
+        .await?;
+        if !shot || !snd {
+            bail!("после перезагрузки модуля: SHOT {shot}, звук tacz189 {snd} — модуль забыл HELLO");
+        }
+        println!("30) после перезагрузки модуля: SHOT и звук tacz189:ak47.shoot на месте");
+    }
     // уборка
     s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -2788,4 +3064,319 @@ async fn tacz_step(addr: &str) -> Result<()> {
     tokio::time::sleep(Duration::from_millis(300)).await;
     println!("30) оружие: выдача, выстрел, урон, перезарядка, автоогонь — ок; уборка сделана");
     Ok(())
+}
+
+/// Шаг 33: сундук (блок 54, окно 5, 63 ячейки).
+async fn chest_step(addr: &str) -> Result<()> {
+    type Sl = Option<(i16, u8)>;
+    async fn read_win(s: &mut Bot, wid: u8) -> Result<(Vec<Sl>, Sl)> {
+        let t0 = tokio::time::Instant::now();
+        let (mut w, mut cur): (Option<Vec<Sl>>, Option<Sl>) = (None, None);
+        while t0.elapsed() < Duration::from_secs(3) && !(w.is_some() && cur.is_some()) {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(500), s.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x30 => {
+                    if r.u8()? == wid {
+                        let n = r.i16()?;
+                        w = Some((0..n).map(|_| Ok(r.slot()?.map(|i| (i.0, i.1)))).collect::<Result<Vec<_>>>()?);
+                        cur = None;
+                    }
+                }
+                0x2F => {
+                    if r.i8()? == -1 && r.i16()? == -1 && w.is_some() {
+                        cur = Some(r.slot()?.map(|i| (i.0, i.1)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok((w.context("окно не пришло")?, cur.context("курсор не пришёл")?))
+    }
+    async fn click(s: &mut Bot, wid: u8, slot: i16, mode: u8) -> Result<(Vec<Sl>, Sl)> {
+        s.send(Buf::packet(0x0E).u8(wid).i16(slot).u8(0).i16(1).u8(mode).i16(-1).take()).await?;
+        read_win(s, wid).await
+    }
+    /// За ms: пришёл ли пакет окна (0x2D) / чат с текстом.
+    async fn seen(s: &mut Bot, ms: u64, id: i32, text: &str) -> Result<bool> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed());
+            let Ok(p) = tokio::time::timeout(left, s.recv()).await else { break };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            if r.varint()? == id && (text.is_empty() || String::from_utf8_lossy(&p).contains(text)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut ss = Stats::default();
+    let pl = s.wait_for(0x08, &mut ss).await?;
+    let mut r = Reader::new(&pl);
+    let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+    s.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+    let gy = y0 as i32 - 1;
+    let c1 = (x0.floor() as i32 + 3, gy + 1, z0.floor() as i32 + 3);
+    let c2 = (c1.0 + 1, c1.1, c1.2);
+    let mut chest = Buf::default();
+    chest.i16(54).u8(1).i16(0).u8(0);
+    let place = |c: (i32, i32, i32)| Buf::packet(0x08).position(c.0, c.1 - 1, c.2).u8(1).bytes(&chest.0).u8(8).u8(16).u8(8).take();
+    let open = |c: (i32, i32, i32)| Buf::packet(0x08).position(c.0, c.1, c.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take();
+    let dig = |c: (i32, i32, i32)| Buf::packet(0x07).i8(0).position(c.0, c.1, c.2).i8(1).take();
+    let res: Result<()> = async {
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for i in 9..45i16 {
+            s.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+        }
+        let mut cobble = Buf::default();
+        cobble.i16(4).u8(5).i16(0).u8(0);
+        s.send(Buf::packet(0x10).i16(9).bytes(&cobble.0).take()).await?;
+        s.send(place(c1)).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(place(c2)).await?;
+        if !seen(&mut s, 2000, 0x02, "рядом").await? {
+            bail!("сундук: второй сундук вплотную не отклонён (нет сообщения)");
+        }
+        println!("33) сундуки: второй рядом отказан с сообщением");
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(open(c1)).await?;
+        let (w, _) = read_win(&mut s, 5).await.context("ПКМ по блоку 54 — окно сундука не открылось")?;
+        if w.len() != 63 || w[27] != Some((4, 5)) {
+            bail!("окно сундука: {} ячеек, ячейка 27 {:?} (ждали 63 и булыжник ×5)", w.len(), w[27]);
+        }
+        click(&mut s, 5, 27, 0).await?;
+        let (w, cur) = click(&mut s, 5, 0, 0).await?;
+        if w[0] != Some((4, 5)) || w[27].is_some() || cur.is_some() {
+            bail!("сундук: после укладки ячейка 0 {:?}, 27 {:?}, курсор {:?}", w[0], w[27], cur);
+        }
+        // shift-клик: из сундука в игрока (хотбар) и обратно
+        let (w, _) = click(&mut s, 5, 0, 1).await?;
+        if w[0].is_some() || w[54] != Some((4, 5)) {
+            bail!("shift из сундука: ячейка 0 {:?}, хотбар {:?}", w[0], w[54]);
+        }
+        let (w, _) = click(&mut s, 5, 54, 1).await?;
+        if w[0] != Some((4, 5)) || w[54].is_some() {
+            bail!("shift в сундук: ячейка 0 {:?}, хотбар {:?}", w[0], w[54]);
+        }
+        s.send(Buf::packet(0x0D).u8(5).take()).await?;
+        read_win(&mut s, 0).await?;
+        s.send(open(c1)).await?;
+        let (w, _) = read_win(&mut s, 5).await.context("повторное открытие сундука")?;
+        if w[0] != Some((4, 5)) {
+            bail!("сундук после закрытия и открытия: ячейка 0 {:?} (ждали булыжник ×5)", w[0]);
+        }
+        click(&mut s, 5, 0, 0).await?;
+        let (w, cur) = click(&mut s, 5, 27, 0).await?;
+        if w[0].is_some() || w[27] != Some((4, 5)) || cur.is_some() {
+            bail!("сундук: после забора ячейка 0 {:?}, 27 {:?}, курсор {:?}", w[0], w[27], cur);
+        }
+        s.send(Buf::packet(0x0D).u8(5).take()).await?;
+        println!("33) сундук: положить, закрыть, открыть (на месте), shift туда-обратно, забрать — ок");
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(dig(c1)).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(open(c1)).await?;
+        if seen(&mut s, 1200, 0x2D, "").await? {
+            bail!("сундук сломан, а окно открылось");
+        }
+        println!("33) сундук сломан — окно больше не открывается");
+        Ok(())
+    }
+    .await;
+    // уборка: блоки и инвентарь
+    s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.send(dig(c1)).await?;
+    s.send(dig(c2)).await?;
+    for i in 9..45i16 {
+        s.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    println!("33) уборка сделана");
+    res
+}
+
+async fn ruin_step(addr: &str) -> Result<()> {
+    type Sl = Option<(i16, u8)>;
+    async fn read_win(s: &mut Bot, wid: u8) -> Result<(Vec<Sl>, Sl)> {
+        let t0 = tokio::time::Instant::now();
+        let (mut w, mut cur): (Option<Vec<Sl>>, Option<Sl>) = (None, None);
+        while t0.elapsed() < Duration::from_secs(5) && !(w.is_some() && cur.is_some()) {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(500), s.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x30 => {
+                    if r.u8()? == wid {
+                        let n = r.i16()?;
+                        w = Some((0..n).map(|_| Ok(r.slot()?.map(|i| (i.0, i.1)))).collect::<Result<Vec<_>>>()?);
+                        cur = None;
+                    }
+                }
+                0x2F => {
+                    if r.i8()? == -1 && r.i16()? == -1 && w.is_some() {
+                        cur = Some(r.slot()?.map(|i| (i.0, i.1)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok((w.context("окно не пришло")?, cur.context("курсор не пришёл")?))
+    }
+    async fn click(s: &mut Bot, slot: i16) -> Result<(Vec<Sl>, Sl)> {
+        s.send(Buf::packet(0x0E).u8(5).i16(slot).u8(0).i16(1).u8(0).i16(-1).take()).await?;
+        read_win(s, 5).await
+    }
+    /// Текст первого чат-пакета с подстрокой (или пакета окна 0x2D при needle пустом) за ms.
+    async fn chat(s: &mut Bot, ms: u64, needle: &str) -> Result<Option<String>> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed());
+            let Ok(p) = tokio::time::timeout(left, s.recv()).await else { break };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            let id = r.varint()?;
+            let text = String::from_utf8_lossy(&p).to_string();
+            if (needle.is_empty() && id == 0x2D) || (!needle.is_empty() && id == 0x02 && text.contains(needle)) {
+                return Ok(Some(text));
+            }
+        }
+        Ok(None)
+    }
+    async fn clear_inv(s: &mut Bot) -> Result<()> {
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        for i in 9..45i16 {
+            s.send(Buf::packet(0x10).i16(i).i16(-1).take()).await?;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        Ok(())
+    }
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut ss = Stats::default();
+    s.wait_for(0x08, &mut ss).await?;
+    let mut chest = Buf::default();
+    chest.i16(54).u8(1).i16(0).u8(0);
+    let place = |c: (i32, i32, i32)| Buf::packet(0x08).position(c.0, c.1 - 1, c.2).u8(1).bytes(&chest.0).u8(8).u8(16).u8(8).take();
+    let open = |c: (i32, i32, i32)| Buf::packet(0x08).position(c.0, c.1, c.2).u8(1).i16(-1).u8(8).u8(8).u8(8).take();
+    let dig = |c: (i32, i32, i32)| Buf::packet(0x07).i8(0).position(c.0, c.1, c.2).i8(1).take();
+    let mut target: Option<(i32, i32, i32)> = None;
+    let res: Result<()> = async {
+        s.send(Buf::packet(0x01).string("/space").take()).await?;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        clear_inv(&mut s).await?;
+        s.send(Buf::packet(0x01).string("/ruin tp Гея").take()).await?;
+        // координаты в пакетах клиента — относительно окна мира (wy): окно = абсолютный y игрока (из ответа) − y из пакета 0x08
+        let (mut rel_y, mut abs_y) = (None, None);
+        let t0 = tokio::time::Instant::now();
+        while abs_y.is_none() && t0.elapsed() < Duration::from_secs(8) {
+            let Ok(p) = tokio::time::timeout(Duration::from_millis(500), s.recv()).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x08 => {
+                    // телепорт: подтвердить позицию (иначе сервер не верит нашим координатам окна)
+                    let (px, py, pz) = (r.f64()?, r.f64()?, r.f64()?);
+                    s.send(Buf::packet(0x06).f64(px).f64(py).f64(pz).f32(0.0).f32(0.0).bool(true).take()).await?;
+                    rel_y = Some(py);
+                }
+                0x02 => {
+                    let text = String::from_utf8_lossy(&p).to_string();
+                    if text.contains("Телепорт к руине") {
+                        let t = text.split("ты на y ").nth(1).context("в ответе /ruin tp нет y")?;
+                        abs_y = t.split(|c: char| !(c.is_ascii_digit() || c == '-')).next().and_then(|v| v.parse::<i32>().ok());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let abs_y = abs_y.context("/ruin tp: нет ответа (нужны права ruins.admin, мир космоса)")?;
+        let wy = abs_y - rel_y.context("после /ruin tp не пришёл пакет позиции")?.floor() as i32;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        s.send(Buf::packet(0x01).string("/ruin near").take()).await?;
+        let text = chat(&mut s, 5000, "Руина:").await?.context("/ruin near: нет ответа")?;
+        let after = text.split("сундук ").nth(1).context("в ответе /ruin near нет сундука")?;
+        let n: Vec<i32> = after.split(|c: char| !(c.is_ascii_digit() || c == '-')).filter(|t| !t.is_empty()).take(3).filter_map(|t| t.parse().ok()).collect();
+        if n.len() != 3 {
+            bail!("не разобрал координаты сундука руины: {after}");
+        }
+        let c = (n[0], n[1] - wy, n[2]);
+        target = Some(c);
+        println!("34) руина найдена командой /ruin tp + near, сундук {c:?}");
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // издалека (дальше досягаемости) окно не открывается, лут не раскрывается
+        s.send(open((c.0 + 60, c.1, c.2))).await?;
+        if chat(&mut s, 800, "").await?.is_some() {
+            bail!("сундук открылся с расстояния 60 блоков");
+        }
+        println!("34) клик издалека не открывает окно");
+        // подойти к сундуку (после /ruin tp стоим у края руины, дальше досягаемости)
+        s.send(Buf::packet(0x06).f64(c.0 as f64 + 0.5).f64(c.1 as f64 + 1.0).f64(c.2 as f64 + 2.5).f32(0.0).f32(0.0).bool(false).take()).await?;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        s.send(open(c)).await?;
+        let (w, _) = read_win(&mut s, 5).await.context("сундук руины не открылся")?;
+        let before: Vec<Sl> = w[..27].to_vec();
+        let stacks = before.iter().flatten().count();
+        if w.len() != 63 || stacks < 2 {
+            bail!("лут руины: ячеек {}, стопок {stacks} (ждали 63 и не меньше 2)", w.len());
+        }
+        let k = before.iter().position(|s| s.is_some()).unwrap() as i16;
+        click(&mut s, k).await?;
+        let (w, cur) = click(&mut s, 27).await?;
+        if w[k as usize].is_some() || w[27] != before[k as usize] || cur.is_some() {
+            bail!("лут руины: после взятия ячейка {k} {:?}, рюкзак {:?}, курсор {:?}", w[k as usize], w[27], cur);
+        }
+        println!("34) в сундуке руины {stacks} стопок лута, одна взята");
+        s.send(Buf::packet(0x0D).u8(5).take()).await?;
+        read_win(&mut s, 0).await?;
+        s.send(open(c)).await?;
+        let (w, _) = read_win(&mut s, 5).await.context("повторное открытие сундука руины")?;
+        for i in 0..27 {
+            let want = if i == k as usize { None } else { before[i] };
+            if w[i] != want {
+                bail!("сундук руины при повторном открытии: ячейка {i} {:?}, ждали {:?} (лут не должен пополняться)", w[i], want);
+            }
+        }
+        s.send(Buf::packet(0x0D).u8(5).take()).await?;
+        read_win(&mut s, 0).await?;
+        println!("34) повторное открытие: взятой стопки нет, остальное на месте");
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(dig(c)).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        s.send(place(c)).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(open(c)).await?;
+        let (w, _) = read_win(&mut s, 5).await.context("новый сундук на месте руины не открылся")?;
+        if w[..27].iter().any(|s| s.is_some()) {
+            bail!("новый сундук на месте сундука руины не пуст: {:?}", &w[..27]);
+        }
+        s.send(Buf::packet(0x0D).u8(5).take()).await?;
+        println!("34) сломали и поставили сундук на том же месте — пусто, лута второй раз нет");
+        Ok(())
+    }
+    .await;
+    // уборка: новый сундук и инвентарь (предметы, выпавшие при поломке, бот подбирает — чистим дважды)
+    if let Some(c) = target {
+        s.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.send(dig(c)).await?;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+    }
+    clear_inv(&mut s).await?;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    clear_inv(&mut s).await?;
+    println!("34) уборка сделана");
+    res
 }

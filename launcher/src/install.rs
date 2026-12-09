@@ -30,6 +30,11 @@ const MODERN: (&str, &str, &str) = (
     "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar",
     "e877b6a07acd633fb3bb475002175cec036e7b87",
 );
+const OFFHAND_SHA1: &str = "ba2df812c2d12e0219c489c4cd9a5e1f0760f5bd";
+const OFFHAND_ASSETS: [(&str, &str); 2] = [
+    ("assets/minecraft/textures/gui/sprites/hud/hotbar_offhand_left.png", "assets/minecraft/textures/gui/mc189_offhand_hud.png"),
+    ("assets/minecraft/textures/gui/sprites/container/slot/shield.png", "assets/minecraft/textures/gui/mc189_offhand_slot.png"),
+];
 
 /// Что видит окно лаунчера.
 #[derive(Default)]
@@ -302,6 +307,10 @@ fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
     let mark = dir.join(".done");
     let want = format!("{sha1}+{}", retexture_hash());
     if std::fs::read_to_string(&mark).ok().as_deref() == Some(want.as_str()) {
+        // значки второй руки — не повод не запустить игру: без них слот рисуется без подложки
+    if let Err(e) = install_offhand_assets(p, paths, &dir) {
+        log(p, format!("Значки второй руки не установлены ({e}) — игра запустится без них"));
+    }
         return Ok(dir);
     }
     let jar = paths.root.join("modern").join(format!("{ver}-client.jar"));
@@ -345,7 +354,33 @@ fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
     std::fs::write(&mark, want).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&jar);
     p.lock().unwrap().log.push(format!("Блоки {ver}: {n} текстур, {r} заменяют старые"));
+    // значки второй руки — не повод не запустить игру: без них слот рисуется без подложки
+    if let Err(e) = install_offhand_assets(p, paths, &dir) {
+        log(p, format!("Значки второй руки не установлены ({e}) — игра запустится без них"));
+    }
     Ok(dir)
+}
+
+fn install_offhand_assets(p: &Shared, paths: &Paths, dir: &Path) -> Res<()> {
+    let mark = dir.join(".offhand-1.21.11");
+    if std::fs::read_to_string(&mark).ok().as_deref() == Some(OFFHAND_SHA1)
+        && OFFHAND_ASSETS.iter().all(|(_, target)| dir.join(target).is_file()) { return Ok(()); }
+    let jar = paths.root.join("modern").join("1.21.11-client.jar");
+    let url = format!("https://piston-data.mojang.com/v1/objects/{OFFHAND_SHA1}/client.jar");
+    download_all(p, "Ресурсы 1.21.11", vec![Job { url, path: jar.clone(), sha1: Some(OFFHAND_SHA1.into()), size: None }])?;
+    let mut z = zip::ZipArchive::new(std::fs::File::open(&jar).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    for (source, target) in OFFHAND_ASSETS {
+        let mut entry = z.by_name(source).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        let out = dir.join(target);
+        std::fs::create_dir_all(out.parent().ok_or("неверный путь ресурса")?).map_err(|e| e.to_string())?;
+        std::fs::write(out, bytes).map_err(|e| e.to_string())?;
+    }
+    drop(z);
+    std::fs::write(mark, OFFHAND_SHA1).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(jar);
+    Ok(())
 }
 
 pub fn install(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {

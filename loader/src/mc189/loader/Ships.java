@@ -146,6 +146,7 @@ public final class Ships {
     static final Map<Integer, Ship> ships = new HashMap<Integer, Ship>();
     /** Мы за штурвалом (null — нет). */
     static volatile Pilot pilot;
+    public static boolean isPiloting() { return pilot != null; }
     static volatile int shown;
 
     static void reset() {
@@ -675,6 +676,7 @@ public final class Ships {
     /** Вшито в конец RenderGlobal.renderEntities(viewer, camera, partial): камера — матрица вида, мир — от ног наблюдателя. */
     public static void render(float pt) {
         Nav.capture(pt); // матрицы камеры — для меток навигации в HUD
+        BuilderSelection.render(pt);
         if (renderFailed || (ships.isEmpty() && pilot == null)) return;
         ensure();
         if (failed) return;

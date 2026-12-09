@@ -58,6 +58,16 @@ pub fn equipment(eid: i32, p: &Player) -> Vec<Vec<u8>> {
         .collect()
 }
 
+pub fn offhand_equipment(eid: i32, it: Option<Item>) -> Vec<u8> {
+    let mut b = Buf::packet(0x3F);
+    b.string("MC189|OffP").i32(eid);
+    match it {
+        Some((id, count, damage, x)) => { b.i16(id).u8(count).i16(damage).i64(x as i64); }
+        None => { b.i16(-1); }
+    }
+    b.take()
+}
+
 fn fixed(v: f64) -> i32 {
     (v * 32.0).floor() as i32
 }
@@ -134,6 +144,18 @@ fn rnd() -> f64 {
 }
 
 impl Conn {
+    /// Состояние дополнительной руки не входит в окно протокола 47.
+    pub fn offhand_sync(&self) {
+        if !self.offhand_client { return; }
+        let mut b = Buf::packet(0x3F);
+        b.string("MC189|OffHand");
+        match self.inv.offhand {
+            Some((id, count, damage, x)) => { b.i16(id).u8(count).i16(damage).i64(x as i64); }
+            None => { b.i16(-1); }
+        }
+        self.send(b.take());
+    }
+
     pub fn survival(&self) -> bool {
         self.gamemode == 0 || self.gamemode == 2
     }
@@ -144,6 +166,7 @@ impl Conn {
         self.send(window_items(&self.inv));
         self.send(set_slot(-1, -1, self.inv.cursor));
         self.mirror_inv(true);
+        self.offhand_sync();
         if self.table.is_some() {
             self.table_sync();
         }
@@ -152,6 +175,9 @@ impl Conn {
         }
         if self.repair.is_some() {
             self.repair_sync();
+        }
+        if self.chest.is_some() {
+            self.chest_sync();
         }
     }
 
@@ -175,6 +201,7 @@ impl Conn {
             for b in pk {
                 self.sh.broadcast_world(self.wid, b, Some(me));
             }
+            self.sh.broadcast_world(self.wid, offhand_equipment(me, self.inv.offhand), Some(me));
         }
     }
 
@@ -230,6 +257,9 @@ impl Conn {
         if self.furnace.is_some() && window == crate::furnace::WIN {
             return self.furnace_click(slot, button, action, mode);
         }
+        if self.chest.is_some() && window == crate::chest::WIN {
+            return self.chest_click(slot, button, action, mode);
+        }
         if self.repair.is_some() && window == crate::repair::WIN {
             return self.repair_click(slot, button, action, mode);
         }
@@ -260,6 +290,9 @@ impl Conn {
         }
         if self.furnace.is_some() && window == crate::furnace::WIN {
             return self.close_furnace(false);
+        }
+        if self.chest.is_some() && window == crate::chest::WIN {
+            return self.close_chest(false);
         }
         if self.repair.is_some() && window == crate::repair::WIN {
             return self.close_repair(false);
