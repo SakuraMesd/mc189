@@ -227,7 +227,42 @@ impl crate::Conn {
                 self.teleport_world(x, ty as f64, z, 90.0, 0.0);
                 self.msg(&format!("§aТелепорт к руине: {} ({}), центр x {} z {}, ты на y {ty}", s.kind.title(), b.name(), s.x, s.z));
             }
-            _ => self.msg("§7/ruin near [планета] — ближайшая руина, /ruin tp [планета] — телепорт к ней"),
+            Some("reset") => {
+                // вернуть сундуки ближайшей руины: блок сундука из генератора, лут заново (одноразовость — с этого момента)
+                let plan = gen::plan(b, &s);
+                let wid = self.wid;
+                let (mut placed, mut keys) = (0, 0);
+                for &(cx, cy, cz) in &plan.chests {
+                    let want = p.gen(cx >> 4, cy >> 4, cz >> 4).map(|c| c[((((cy & 15) << 8) | ((cz & 15) << 4) | (cx & 15)) as usize)]);
+                    let Some(want) = want.filter(|&st| st >> 4 == 54) else { continue };
+                    let key = crate::chest::norm((wid, cx, cy, cz));
+                    let (viewers, items) = {
+                        let mut ch = self.sh.chests.lock().unwrap();
+                        let viewers = ch.viewers_of(key);
+                        // вещи, положенные игроками, не теряются: выпадут рядом
+                        let items = ch.map.remove(&key).map(|c| c.items()).unwrap_or_default();
+                        ch.looted.remove(&key);
+                        ch.dirty = true;
+                        (viewers, items)
+                    };
+                    {
+                        let mut ch = self.sh.chests.lock().unwrap();
+                        for &eid in &viewers {
+                            ch.close(eid);
+                        }
+                    }
+                    crate::chest::close_viewers(&self.sh, &viewers);
+                    for it in items {
+                        self.sh.spawn_drop(wid, (cx as f64 + 0.5, cy as f64 + 1.2, cz as f64 + 0.5), (0.0, 0.1, 0.0), it, None);
+                    }
+                    keys += 1;
+                    if crate::apply_block(&self.sh, wid, cx, cy, cz, want, None).is_some() {
+                        placed += 1;
+                    }
+                }
+                self.msg(&format!("§aРуина {} ({}): сундуков {keys}, поставлено заново {placed}; лут будет новым", s.kind.title(), b.name()));
+            }
+            _ => self.msg("§7/ruin near [планета] — ближайшая руина, /ruin tp [планета] — телепорт к ней, /ruin reset — вернуть её сундуки с новым лутом"),
         }
     }
 }

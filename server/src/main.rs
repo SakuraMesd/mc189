@@ -2361,7 +2361,7 @@ impl Conn {
             }
             "help" => {
                 let mut cmds = vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"];
-                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
+                for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3>"), ("tp", "/tp <ник>, /y <высота>, /bench"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp|reset"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     if self.can(p) {
                         cmds.push(c);

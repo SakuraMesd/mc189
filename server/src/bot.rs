@@ -16,11 +16,50 @@ mod inventory;
 use anyhow::{bail, Context, Result};
 use proto::*;
 use std::time::Duration;
-use tokio::io::{AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
+/// Чтение пакетов, которое можно прервать (timeout/select) в любой момент: недочитанные байты остаются в `buf`,
+/// а не теряются, как у read_exact (по настоящей сети пакет приходит частями — иначе поток сдвигается).
+struct PktReader {
+    half: tokio::net::tcp::OwnedReadHalf,
+    buf: Vec<u8>,
+}
+
+impl PktReader {
+    /// Целый кадр из начала буфера: (длина заголовка + тела) или None, если ещё не весь.
+    fn frame_len(&self) -> Result<Option<usize>> {
+        let mut v: u32 = 0;
+        for i in 0..5 {
+            let Some(&b) = self.buf.get(i) else { return Ok(None) };
+            v |= ((b & 0x7F) as u32) << (7 * i);
+            if b & 0x80 == 0 {
+                if !(1..=2 * 1024 * 1024).contains(&v) {
+                    bail!("плохая длина пакета {v}");
+                }
+                let total = i + 1 + v as usize;
+                return Ok((self.buf.len() >= total).then_some(total));
+            }
+        }
+        bail!("varint слишком длинный")
+    }
+
+    async fn packet(&mut self, compressed: bool) -> Result<Vec<u8>> {
+        loop {
+            if let Some(total) = self.frame_len()? {
+                let frame: Vec<u8> = self.buf.drain(..total).collect();
+                return read_packet(&mut &frame[..], compressed).await;
+            }
+            // read_buf отменяется без потери данных: либо байты уже в buf, либо не прочитаны вовсе
+            if self.half.read_buf(&mut self.buf).await? == 0 {
+                bail!("соединение закрыто");
+            }
+        }
+    }
+}
+
 struct Bot {
-    rd: BufReader<tokio::net::tcp::OwnedReadHalf>,
+    rd: PktReader,
     wr: tokio::net::tcp::OwnedWriteHalf,
     comp: Option<usize>,
 }
@@ -41,7 +80,7 @@ impl Bot {
     async fn connect(addr: &str, next: i32) -> Result<Bot> {
         let s = TcpStream::connect(addr).await?;
         let (rd, wr) = s.into_split();
-        let mut b = Bot { rd: BufReader::new(rd), wr, comp: None };
+        let mut b = Bot { rd: PktReader { half: rd, buf: Vec::with_capacity(1 << 16) }, wr, comp: None };
         let (host, port) = addr.rsplit_once(':').unwrap();
         b.send(Buf::packet(0).varint(PROTOCOL).string(host).u16(port.parse()?).varint(next).take()).await?;
         Ok(b)
@@ -51,7 +90,7 @@ impl Bot {
         Ok(())
     }
     async fn recv(&mut self) -> Result<Vec<u8>> {
-        Ok(tokio::time::timeout(Duration::from_secs(10), read_packet(&mut self.rd, self.comp.is_some())).await??)
+        Ok(tokio::time::timeout(Duration::from_secs(10), self.rd.packet(self.comp.is_some())).await??)
     }
     /// Вход + пароль (ответ на MC189|Hello). Пакеты до приветствия (Join Game, бренд) пропускаются.
     async fn login(addr: &str, name: &str) -> Result<Bot> {
@@ -267,6 +306,12 @@ async fn main() -> Result<()> {
     }
     if std::env::args().nth(2).as_deref() == Some("--offhand") {
         tokio::time::timeout(std::time::Duration::from_secs(60), offhand_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
+    // только шаг 34 (руины в мирах планет)
+    if std::env::args().nth(2).as_deref() == Some("--ruins") {
+        tokio::time::timeout(std::time::Duration::from_secs(180), ruin_step(&addr)).await??;
         println!("ВСЁ ОК");
         return Ok(());
     }
@@ -1225,9 +1270,9 @@ async fn main() -> Result<()> {
             }
         }
         /// То же прямо с половины чтения (пока другая половина шлёт позы).
-        async fn ship_ops_rd(rd: &mut BufReader<tokio::net::tcp::OwnedReadHalf>, comp: bool, ops: &[u8]) -> Result<(u8, Vec<u8>)> {
+        async fn ship_ops_rd(rd: &mut PktReader, comp: bool, ops: &[u8]) -> Result<(u8, Vec<u8>)> {
             loop {
-                let p = tokio::time::timeout(Duration::from_secs(15), read_packet(rd, comp)).await??;
+                let p = tokio::time::timeout(Duration::from_secs(15), rd.packet(comp)).await??;
                 let mut r = Reader::new(&p);
                 if r.varint()? != 0x3F || r.string(64)? != "MC189|Ship" {
                     continue;
@@ -4352,6 +4397,14 @@ async fn ruin_step(addr: &str) -> Result<()> {
                         cur = Some(r.slot()?.map(|i| (i.0, i.1)));
                     }
                 }
+                0x02 => {
+                    if std::env::var("MC189_BOT_DEBUG").is_ok() {
+                        println!("  [чат] {}", r.string(32767)?);
+                    }
+                }
+                0x08 if std::env::var("MC189_BOT_DEBUG").is_ok() => {
+                    println!("  [позиция сервера] {:.1} {:.1} {:.1}", r.f64()?, r.f64()?, r.f64()?);
+                }
                 _ => {}
             }
         }
@@ -4414,6 +4467,9 @@ async fn ruin_step(addr: &str) -> Result<()> {
                     let (px, py, pz) = (r.f64()?, r.f64()?, r.f64()?);
                     s.send(Buf::packet(0x06).f64(px).f64(py).f64(pz).f32(0.0).f32(0.0).bool(true).take()).await?;
                     rel_y = Some(py);
+                    if std::env::var("MC189_BOT_DEBUG").is_ok() {
+                        println!("  [после /ruin tp] {px:.1} {py:.1} {pz:.1}");
+                    }
                 }
                 0x02 => {
                     let text = String::from_utf8_lossy(&p).to_string();
@@ -4500,6 +4556,25 @@ async fn ruin_step(addr: &str) -> Result<()> {
         tokio::time::sleep(Duration::from_millis(300)).await;
         s.send(dig(c)).await?;
         tokio::time::sleep(Duration::from_millis(1200)).await;
+        // руина снова как новая (на боевом сервере это настоящая руина игроков): /ruin reset — сундук и лут заново
+        s.send(Buf::packet(0x01).string("/ruin reset").take()).await?;
+        let r1 = chat(&mut s, 5000, "Руина ").await?.context("34) /ruin reset: нет ответа")?;
+        if res.is_ok() {
+            // проверка reset: сундук открывается с лутом; потом ещё reset, чтобы лут не был раскрыт ботом
+            s.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            s.send(open(c)).await?;
+            let (w, _) = read_win(&mut s, 5).await.context("34) после /ruin reset сундук не открылся")?;
+            let n = w[..27].iter().flatten().count();
+            s.send(Buf::packet(0x0D).u8(5).take()).await?;
+            read_win(&mut s, 0).await?;
+            if n < 2 {
+                bail!("34) после /ruin reset в сундуке {n} стопок (ждали лут): {r1}");
+            }
+            s.send(Buf::packet(0x01).string("/ruin reset").take()).await?;
+            chat(&mut s, 5000, "Руина ").await?.context("34) второй /ruin reset: нет ответа")?;
+            println!("34) /ruin reset: сундук на месте, лут новый ({n} стопок); руина возвращена как была");
+        }
     }
     clear_inv(&mut s).await?;
     tokio::time::sleep(Duration::from_millis(800)).await;
