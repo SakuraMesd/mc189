@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["server", "launcher", "module-api", "modules/*", "tools/cadance-sign"]
+members = ["server", "launcher", "module-api", "modules/*", "tools/cadance-sign", "proxy"]
 
 [profile.release]
 opt-level = 3

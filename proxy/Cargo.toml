@@ -1,0 +1,11 @@
+[package]
+name = "mc189-proxy"
+version = "0.1.0"
+edition = "2021"
+description = "Прокси MC189 (как Velocity): один адрес для игроков, переход между серверами режимов (docs/BRIDGE.md)"
+
+[dependencies]
+tokio = { version = "=1.43.0", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"

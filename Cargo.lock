@@ -1646,6 +1646,16 @@ name = "mc189-module-api"
 version = "0.1.0"
 
 [[package]]
+name = "mc189-proxy"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "mc189-server"
 version = "0.1.0"
 dependencies = [

@@ -108,6 +108,19 @@ final class Verify {
             System.out.println("VERIFY: анимация НПС по клику — ОШИБКА " + t);
             fail++;
         }
+        // переход между режимами (docs/BRIDGE.md): разбор MC189|Transfer и класс переподключения (классы игры сходятся)
+        try {
+            boolean good = "cham".equals(Transfer.parse("{\"server\":\"cham\"}".getBytes("UTF-8")))
+                    && Transfer.parse("{\"server\":\"../x\"}".getBytes("UTF-8")) == null
+                    && Transfer.parse("мусор".getBytes("UTF-8")) == null;
+            Class<?> k = Class.forName("Mc189Transfer", true, Items.cl());
+            good &= k.getMethod("reconnect", String.class, int.class) != null && k.getMethod("address", Object.class) != null;
+            System.out.println("VERIFY: переход между режимами (Transfer) — " + (good ? "верно" : "ОШИБКА"));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: переход между режимами — ОШИБКА " + t);
+            fail++;
+        }
         // таблички 26.3: вставка в handleUpdateSign и разбор пакета 0x33 (мира нет — текст просто запоминается)
         try {
             ClassLoader cl = net.minecraft.launchwrapper.Launch.classLoader;

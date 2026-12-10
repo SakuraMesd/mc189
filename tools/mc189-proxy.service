@@ -1,0 +1,17 @@
+# Прокси MC189 (как Velocity, docs/BRIDGE.md). Ставится tools/deploy-remote.sh (MC189_TARGET=proxy).
+[Unit]
+Description=mc189-proxy: вход игроков и переход между серверами режимов
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/mc189-proxy
+ExecStart=/opt/mc189-proxy/mc189-proxy /opt/mc189-proxy/proxy.json
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

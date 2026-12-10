@@ -235,6 +235,8 @@ public final class Tall {
                 HoloEditor.onPayload(d);
             } else if (ch.equals("MC189|NpcEd")) {
                 NpcEditor.onPayload(d); // редактор НПС (docs/LOBBY.md §5)
+            } else if (ch.equals("MC189|Transfer")) {
+                Transfer.onPayload(handler, d); // переход в другой режим через прокси (docs/BRIDGE.md)
             } else if (ch.equals("MC189|Modes")) {
                 ModeSelect.onPayload(d); // меню выбора режима (docs/MODES-MENU.md)
             } else if (ch.equals("MC189|Model")) {
@@ -532,6 +534,7 @@ public final class Tall {
     /** Вызывается каждый кадр (Perf.beforeSwap). */
     static void pump() {
         Join.tick();
+        Transfer.pump();
         if (queue.isEmpty() && ready && (!lightQueue.isEmpty() || SkyLight.enabled)) {
             try {
                 Object w = fMcWorld.get(fMcInst.get(null));

@@ -346,6 +346,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // переход между серверами через прокси (docs/BRIDGE.md): адрес — прокси
+    if std::env::args().nth(2).as_deref() == Some("--bridge") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), bridge_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // задержка ответа сервера (диагностика лагов): mc189-bot <адрес> --rtt [N]
     if std::env::args().nth(2).as_deref() == Some("--rtt") {
         let n = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(20);
@@ -6889,5 +6895,91 @@ async fn rtt_step(addr: &str, n: usize) -> Result<()> {
         println!("ресурс: получено {} КБ за {:.1} с ({:.0} КБ/с)", got / 1024, t_all.elapsed().as_secs_f64(), got as f64 / 1024.0 / t_all.elapsed().as_secs_f64());
     }
     println!("ответ на /list: мин {} мс, медиана {} мс, макс {} мс (из {n}); самая долгая пауза во входящем потоке {} мс", times[0], times[times.len() / 2], times[times.len() - 1], gap_max);
+    Ok(())
+}
+
+/// Переход между серверами через прокси (docs/BRIDGE.md): адрес — прокси, за ним серверы «sao» (главный) и «cham»
+/// с MC189_SERVER_ID. Вход → главный; /server cham → MC189|Transfer → MC189|Go + переподключение → «cham»;
+/// /hub → обратно; без MC189|Go — снова главный.
+async fn bridge_step(addr: &str) -> Result<()> {
+    async fn enter(addr: &str) -> Result<Bot> {
+        let mut b = Bot::login(addr, "BotA").await?;
+        let mut st = Stats::default();
+        let pl = b.wait_for(0x08, &mut st).await?;
+        let mut r = Reader::new(&pl);
+        let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+        b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+        Ok(b)
+    }
+    /// ждать пакет: чат с текстом или MC189|Transfer; вернуть текст / JSON
+    async fn until(b: &mut Bot, secs: u64, f: impl Fn(&str, &str) -> bool) -> Result<String> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        while tokio::time::Instant::now() < end {
+            let p = match tokio::time::timeout(Duration::from_millis(300), b.rd.packet(b.comp.is_some())).await {
+                Ok(p) => p?,
+                Err(_) => continue,
+            };
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x02 => {
+                    let s = r.string(32767)?;
+                    if f("chat", &s) {
+                        return Ok(s);
+                    }
+                }
+                0x3F => {
+                    let ch = r.string(20)?;
+                    let s = String::from_utf8_lossy(r.rest()).to_string();
+                    if f(&ch, &s) {
+                        return Ok(s);
+                    }
+                }
+                _ => {}
+            }
+        }
+        bail!("B) за {secs} с не дождались")
+    }
+    async fn on(b: &mut Bot, id: &str) -> Result<bool> {
+        b.send(Buf::packet(0x01).string(&format!("/server {id}")).take()).await?;
+        let s = until(b, 5, |ch, s| (ch == "chat" && s.contains("Ты уже здесь")) || ch == "MC189|Transfer").await?;
+        Ok(s.contains("Ты уже здесь"))
+    }
+    async fn hop(mut b: Bot, addr: &str, cmd: &str, want: &str) -> Result<Bot> {
+        b.send(Buf::packet(0x01).string(cmd).take()).await?;
+        let j = until(&mut b, 5, |ch, _| ch == "MC189|Transfer").await?;
+        let v: serde_json::Value = serde_json::from_str(&j)?;
+        if v["server"] != want {
+            bail!("B) {cmd}: переход не туда: {j}");
+        }
+        b.send(Buf::packet(0x17).string("MC189|Go").bytes(want.as_bytes()).take()).await?;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        drop(b); // как клиент: отключиться, потом зайти заново
+        enter(addr).await
+    }
+    let mut a = enter(addr).await?;
+    if !on(&mut a, "sao").await? {
+        bail!("B) вход через прокси — не на главном сервере");
+    }
+    println!("B) вход через прокси → главный (sao)");
+    let mut a = hop(a, addr, "/server cham", "cham").await?;
+    if !on(&mut a, "cham").await? {
+        bail!("B) после /server cham — не на cham");
+    }
+    println!("B) /server cham → MC189|Transfer, MC189|Go, переподключение → cham");
+    let mut a = hop(a, addr, "/hub", "sao").await?;
+    if !on(&mut a, "sao").await? {
+        bail!("B) после /hub — не на главном");
+    }
+    println!("B) /hub на cham → обратно на главный");
+    drop(a);
+    let mut a = enter(addr).await?;
+    if !on(&mut a, "sao").await? {
+        bail!("B) обычный вход без перехода — не на главном");
+    }
+    println!("B) обычный вход без заказа перехода → главный");
     Ok(())
 }

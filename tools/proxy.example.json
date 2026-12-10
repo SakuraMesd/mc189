@@ -1,0 +1,13 @@
+{
+  "listen": [
+    { "addr": "0.0.0.0:25591", "default": "hub" },
+    { "addr": "0.0.0.0:25592", "default": "cham" }
+  ],
+  "servers": {
+    "sao": "127.0.0.1:25691",
+    "cham": "127.0.0.1:25692"
+  },
+  "hub": "sao",
+  "proxy_protocol": true,
+  "max_per_ip": 8
+}

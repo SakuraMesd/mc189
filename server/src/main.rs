@@ -18,6 +18,7 @@ mod drops;
 mod furnace;
 mod chest;
 mod signs;
+mod bridge;
 mod repair;
 mod inventory;
 mod items;
@@ -780,9 +781,11 @@ async fn main() -> Result<()> {
     }
 
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (mut stream, peer) = listener.accept().await?;
         let sh = sh.clone();
         tokio::spawn(async move {
+            // за прокси (docs/BRIDGE.md) — настоящий адрес игрока из строки PROXY
+            let peer = bridge::real_peer(&mut stream, peer).await;
             if let Err(e) = handle(stream, sh).await {
                 let msg = e.to_string();
                 if !msg.contains("early eof") {
@@ -2226,6 +2229,13 @@ impl Conn {
     }
 
     /// На станцию-хаб (другой мир — переходом).
+    /// Перейти на сервер режима id через прокси: клиент переподключится сам (docs/BRIDGE.md).
+    fn transfer(&mut self, id: &str) {
+        println!("{}: переход → {id}", self.name);
+        self.msg(&format!("§7Переход: §f{id}§7… Если ничего не происходит — перезапусти лаунчер Cadance (он обновится)"));
+        self.send(bridge::transfer_packet(id));
+    }
+
     fn go_hub(&mut self) {
         let (w, x, y, z, yaw) = hub();
         if w != self.wid && w < self.sh.worlds.len() {
@@ -2825,7 +2835,7 @@ impl Conn {
             }
             "help" => {
                 let sao = mode::sao();
-                let mut cmds = if sao { vec!["/spawn", "/modes", "/list", "/skills [top <навык>]", "/item list|info"] } else { vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"] };
+                let mut cmds = if sao { vec!["/spawn", "/hub", "/server <режим>", "/modes", "/list", "/skills [top <навык>]", "/item list|info"] } else { vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"] };
                 for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3> [ник]"), ("tp", "/tp <ник>|<кого> <к кому>, /tphere <ник>, /y <высота>, /bench"), ("time", "/day, /night, /time set|add"), ("weather", "/weather clear|rain"), ("heal", "/heal [ник]"), ("kill", "/kill [ник]"), ("clear", "/clear [ник] — очистить инвентарь"), ("kick", "/kick <ник> [причина]"), ("ban", "/ban <ник> [причина], /unban, /banlist"), ("say", "/say <текст>"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp|reset"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     // sao: без команд космоса (/space, /earth, /build, /bench, корабли, руины, башни, планеты)
@@ -2880,6 +2890,26 @@ impl Conn {
                 _ => self.msg("§c/gm <0|1|2|3>"),
             },
             "spawn" => self.go_hub(),
+            // переход между режимами через прокси (docs/BRIDGE.md)
+            "hub" | "lobby" | "l" => {
+                if bridge::is_hub() {
+                    self.ship_drop();
+                    self.go_hub();
+                } else {
+                    self.transfer(&bridge::hub_id());
+                }
+            }
+            "server" => match args.get(1).map(|s| s.to_lowercase()) {
+                Some(id) if bridge::valid_id(&id) && !bridge::known(&id) => self.msg(&format!("§cНет режима «{id}»")),
+                Some(id) if bridge::valid_id(&id) => {
+                    if bridge::server_id().as_deref() == Some(id.as_str()) || (id == "hub" && bridge::is_hub()) {
+                        self.msg("§7Ты уже здесь");
+                    } else {
+                        self.transfer(&id);
+                    }
+                }
+                _ => self.msg("§c/server <режим> §7(например /server cham), /hub — главный сервер"),
+            },
             "modes" | "menu" if args.get(1) == Some(&"reload") => match modes::reload() {
                 Ok(n) => self.msg(&format!("§aМеню режимов перечитано: режимов {n}")),
                 Err(e) => self.msg(&format!("§cmodes.json не принят: {e} (осталось прежнее меню)")),

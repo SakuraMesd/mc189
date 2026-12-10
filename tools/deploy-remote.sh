@@ -11,13 +11,43 @@ case "$TARGET" in
   space) UUID=f1d52094-1b8b-4da0-8d1d-121ee3572eac; PORT=25590 ;;   # сервер MC189 в панели (id 13), космос
   sao)   UUID=173411ac-e251-448b-903e-8b4b843a9b98; PORT=25591 ;;                 # «SAO: Bullet Ascension» (id 14)
   cham)  UUID=a078c817-62e2-4618-af8a-126fcdfc812a; PORT=25592 ;;                 # мини-режим «Хамелеон» (id 17, docs/CHAMELEON-MODE.md)
-  *) echo "!! неизвестная цель $TARGET (можно: space, sao, cham)"; exit 1 ;;
+  proxy) UUID=-; PORT=25591 ;;                                                    # mc189-proxy на хосте RU (docs/BRIDGE.md)
+  *) echo "!! неизвестная цель $TARGET (можно: space, sao, cham, proxy)"; exit 1 ;;
 esac
+SRC=/opt/mc189/build                                  # рабочая копия для сборки
+REPO=/srv/git/mc189.git
+if [ "$TARGET" = proxy ]; then
+  # прокси (как Velocity): сборка, установка в /opt/mc189-proxy, перезапуск службы mc189-proxy (systemd)
+  exec 9>/tmp/mc189-deploy.lock
+  flock -w 600 9 || { echo "другая выкладка идёт больше 10 минут"; exit 1; }
+  [ -d "$SRC/.git" ] || git clone -q "$REPO" "$SRC"
+  git -C "$SRC" fetch -q origin '+refs/heads/*:refs/remotes/origin/*'
+  git -C "$SRC" checkout -q -f "$REV"
+  echo "== сборка прокси $(git -C "$SRC" log -1 --format='%h %s' "$REV")"
+  cd "$SRC" && ~/.cargo/bin/cargo build --release -q -p mc189-proxy
+  mkdir -p /opt/mc189-proxy
+  [ -f /opt/mc189-proxy/proxy.json ] || { echo "!! нет /opt/mc189-proxy/proxy.json (docs/BRIDGE.md)"; exit 1; }
+  install -m 755 target/release/mc189-proxy /opt/mc189-proxy/mc189-proxy.new && mv -f /opt/mc189-proxy/mc189-proxy.new /opt/mc189-proxy/mc189-proxy
+  install -m 644 tools/mc189-proxy.service /etc/systemd/system/mc189-proxy.service
+  # адреса из настроек: заняты чужим процессом — не запускать (прокси бы падал и перезапускался по кругу)
+  PORTS=$(grep -o '"addr"[^,}]*' /opt/mc189-proxy/proxy.json | grep -o '[0-9]*"' | tr -d '"')
+  for p in $PORTS; do
+    if ss -ltnpH "sport = :$p" | grep -v mc189-proxy | grep -q .; then echo "!! порт $p занят не прокси: $(ss -ltnpH "sport = :$p" | head -1)"; exit 1; fi
+  done
+  systemctl daemon-reload && systemctl enable -q mc189-proxy && systemctl restart mc189-proxy
+  sleep 3
+  systemctl is-active -q mc189-proxy || { echo "!! прокси не работает — journalctl -u mc189-proxy"; exit 1; }
+  for p in $PORTS; do
+    ss -ltnpH "sport = :$p" | grep -q mc189-proxy || { echo "!! прокси не слушает $p — journalctl -u mc189-proxy"; exit 1; }
+  done
+  echo "== прокси слушает: $(echo $PORTS)"; exit 0
+fi
 [ -n "$UUID" ] && [ -n "$PORT" ] || { echo "!! у цели $TARGET не задан uuid/порт сервера в tools/deploy-remote.sh"; exit 1; }
 VOL=/var/lib/pterodactyl/volumes/$UUID
 [ -d "$VOL" ] || { echo "!! нет тома $VOL (цель $TARGET)"; exit 1; }
-SRC=/opt/mc189/build                                  # рабочая копия для сборки
-REPO=/srv/git/mc189.git
+# порт — тот, что панель дала контейнеру (SERVER_PORT): за прокси серверы режимов на внутренних портах (docs/BRIDGE.md)
+P2=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$UUID" 2>/dev/null | sed -n 's/^SERVER_PORT=//p' | head -1 || true)
+[ -n "$P2" ] && PORT=$P2
 exec 9>/tmp/mc189-deploy.lock
 flock -w 600 9 || { echo "другая выкладка идёт больше 10 минут"; exit 1; }
 

@@ -206,7 +206,8 @@ mod tests {
         assert!(c.modes.len() >= 2);
         assert!(c.modes.iter().all(|m| ICONS.contains(&m.icon.as_str())));
         assert_eq!(c.modes[0].online, Online::Server);
-        assert_eq!(action(&c, "sao", "Bob", |_| true).unwrap(), Some((false, "spawn".into())));
+        assert_eq!(action(&c, "sao", "Bob", |_| true).unwrap(), Some((false, "hub".into())));
+        assert_eq!(action(&c, "cham", "Bob", |_| true).unwrap(), Some((false, "server cham".into())));
         assert_eq!(action(&c, "bedwars", "Bob", |_| true).unwrap(), None); // закрыт
         assert!(action(&c, "nope", "Bob", |_| true).is_err());
     }
