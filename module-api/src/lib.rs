@@ -29,7 +29,12 @@ use std::ffi::c_void;
 /// строка над хотбаром; события use_item и plugin_message.
 /// 3 — добавлены (в конец Host): send_plugin (пакет 0x3F игроку), play_sound_to (звук одному игроку),
 /// client_y_base (сдвиг высокого мира у клиента).
-pub const ABI: u32 = 3;
+/// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
+/// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
+/// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
+pub const ABI: u32 = 4;
+/// Самая старая версия модулей, которую сервер ещё грузит.
+pub const ABI_MIN: u32 = 3;
 
 /// Миры планет (docs/PLANETS-V3.md): планета ранга r (0 — Гея … 8 — Нексус) — мир PLANET_BASE + r; всего PLANET_COUNT.
 /// Миры планет плоские и замкнуты по X и Z (период 2560…5120, кратен 512): координаты можно давать любые, сервер замкнёт.
@@ -182,6 +187,17 @@ pub struct Host {
     pub play_sound_to: extern "C" fn(*mut c_void, i32, f64, f64, f64, Str, f32, f32) -> bool,
     /// мировой Y, который у клиента игрока стоит на y = 0 (высокий мир: клиентский y = мировой − это); false — нет игрока
     pub client_y_base: extern "C" fn(*mut c_void, i32, *mut i32) -> bool,
+    // ---------- ABI 4 ----------
+    /// создать (handle 0) или заменить сущность описанием JSON (docs/LOBBY.md §2); вернёт handle, 0 — ошибка (в журнал)
+    pub entity_set: extern "C" fn(*mut c_void, u32, Str) -> u32,
+    /// убрать сущность этого модуля
+    pub entity_remove: extern "C" fn(*mut c_void, u32) -> bool,
+    /// открыть игроку меню-сундук (JSON, docs/LOBBY.md §3); то же id уже открыто — только обновить ячейки
+    pub menu_open: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    /// закрыть меню этого модуля у игрока
+    pub menu_close: extern "C" fn(*mut c_void, i32) -> bool,
+    /// выполнить команду (без «/») от имени игрока или консоли (player −1): ядро и модули, как будто введена
+    pub run_command: extern "C" fn(*mut c_void, i32, Str) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -206,6 +222,23 @@ pub struct ModuleVTable {
     pub use_item: extern "C" fn(*mut c_void, i32, u32, i32, Item) -> bool,
     /// пакет 0x17 со своим каналом (не из ядра): игрок, канал, данные; true — обработан
     pub plugin_message: extern "C" fn(*mut c_void, i32, Str, *const u8, usize) -> bool,
+    // ---------- ABI 4 (у модулей ABI 3 этих полей нет — сервер их не читает) ----------
+    /// клик по сущности модуля: игрок, handle, действие (click::*); true — обработан
+    pub entity_click: extern "C" fn(*mut c_void, i32, u32, u32) -> bool,
+    /// клик в меню модуля: игрок, id меню, ячейка (0.. — меню, ≥ размера — инвентарь игрока, −999 — мимо), кнопка, режим
+    pub menu_click: extern "C" fn(*mut c_void, i32, Str, i32, u32, u32),
+    /// меню закрыто (игроком, меню другого модуля или выходом; не когда модуль сам открыл другое своё): игрок, id меню
+    pub menu_closed: extern "C" fn(*mut c_void, i32, Str),
+    /// раз в тик (50 мс), из потока сервера
+    pub tick: extern "C" fn(*mut c_void),
+}
+
+/// Действие клика по сущности (entity_click, ABI 4).
+pub mod click {
+    /// ПКМ
+    pub const RIGHT: u32 = 0;
+    /// ЛКМ (удар)
+    pub const LEFT: u32 = 1;
 }
 
 /// Имя экспорта модуля.
@@ -337,6 +370,32 @@ impl Server {
         let mut y = 0i32;
         (self.h().client_y_base)(self.h().ctx, p, &mut y).then_some(y)
     }
+
+    // ---------- ABI 4 ----------
+
+    /// Создать сущность (голограмма, НПС, витрина) по описанию JSON (docs/LOBBY.md §2). None — ошибка описания.
+    pub fn entity_create(&self, spec: &str) -> Option<u32> {
+        let h = (self.h().entity_set)(self.h().ctx, 0, Str::new(spec));
+        (h != 0).then_some(h)
+    }
+    /// Заменить описание сущности (игроки увидят сразу). false — нет такой или ошибка описания.
+    pub fn entity_update(&self, handle: u32, spec: &str) -> bool {
+        handle != 0 && (self.h().entity_set)(self.h().ctx, handle, Str::new(spec)) == handle
+    }
+    pub fn entity_remove(&self, handle: u32) -> bool {
+        (self.h().entity_remove)(self.h().ctx, handle)
+    }
+    /// Открыть игроку меню-сундук (JSON, docs/LOBBY.md §3). Меню с тем же id уже открыто — обновятся только ячейки.
+    pub fn menu_open(&self, p: Player, spec: &str) -> bool {
+        (self.h().menu_open)(self.h().ctx, p, Str::new(spec))
+    }
+    pub fn menu_close(&self, p: Player) -> bool {
+        (self.h().menu_close)(self.h().ctx, p)
+    }
+    /// Команда (без «/») от имени игрока p, или консоли при None.
+    pub fn run_command(&self, p: Option<Player>, line: &str) -> bool {
+        (self.h().run_command)(self.h().ctx, p.unwrap_or(-1), Str::new(line))
+    }
 }
 
 /// Модуль. Все методы необязательны.
@@ -370,6 +429,18 @@ pub trait Module: Send + Sync + 'static {
     fn plugin_message(&self, s: &Server, player: Player, channel: &str, data: &[u8]) -> bool {
         false
     }
+    /// ABI 4: клик по своей сущности (action — click::RIGHT / LEFT); true — обработан.
+    fn entity_click(&self, s: &Server, player: Player, handle: u32, action: u32) -> bool {
+        false
+    }
+    /// ABI 4: клик в своём меню. slot: 0.. — ячейка меню, ≥ размера меню — инвентарь игрока, −999 — мимо окна.
+    /// Предметы из меню забрать нельзя: ядро всегда отменяет клик и возвращает ячейки.
+    fn menu_click(&self, s: &Server, player: Player, menu: &str, slot: i32, button: u32, mode: u32) {}
+    /// ABI 4: своё меню закрыто игроком, меню другого модуля или выходом игрока. Когда модуль сам открывает
+    /// другое своё меню (или зовёт menu_close), события нет.
+    fn menu_closed(&self, s: &Server, player: Player, menu: &str) {}
+    /// ABI 4: раз в 50 мс. Свои потоки в модуле не заводить — модуль могут выгрузить, а поток останется.
+    fn tick(&self, s: &Server) {}
 }
 
 #[doc(hidden)]
@@ -430,6 +501,18 @@ pub mod glue {
             m.plugin_message(s, p, ch.as_str(), data)
         })
     }
+    pub extern "C" fn entity_click<M: Module>(st: *mut c_void, p: i32, h: u32, a: u32) -> bool {
+        with::<M, bool>(st, false, |m, s| m.entity_click(s, p, h, a))
+    }
+    pub extern "C" fn menu_click<M: Module>(st: *mut c_void, p: i32, id: Str, slot: i32, b: u32, mode: u32) {
+        with::<M, ()>(st, (), |m, s| unsafe { m.menu_click(s, p, id.as_str(), slot, b, mode) })
+    }
+    pub extern "C" fn menu_closed<M: Module>(st: *mut c_void, p: i32, id: Str) {
+        with::<M, ()>(st, (), |m, s| unsafe { m.menu_closed(s, p, id.as_str()) })
+    }
+    pub extern "C" fn tick<M: Module>(st: *mut c_void) {
+        with::<M, ()>(st, (), |m, s| m.tick(s))
+    }
     pub fn vtable<M: Module>(m: M, id: &'static str, version: &'static str) -> ModuleVTable {
         let st = Box::into_raw(Box::new(Holder { m, server: std::sync::OnceLock::new() })) as *mut c_void;
         ModuleVTable {
@@ -448,6 +531,10 @@ pub mod glue {
             block_place: block_place::<M>,
             use_item: use_item::<M>,
             plugin_message: plugin_message::<M>,
+            entity_click: entity_click::<M>,
+            menu_click: menu_click::<M>,
+            menu_closed: menu_closed::<M>,
+            tick: tick::<M>,
         }
     }
 }

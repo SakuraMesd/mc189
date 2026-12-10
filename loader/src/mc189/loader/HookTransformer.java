@@ -54,13 +54,14 @@ public class HookTransformer implements IClassTransformer {
         boolean font = "avn".equals(transformedName);
         boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
         boolean container = "ayl".equals(transformedName);
+        boolean npc = "bln".equals(transformedName); // RenderPlayer: модель Blockbench у НПС (docs/LOBBY.md §7)
         boolean hoClass = "bda".equals(transformedName) || "pk".equals(transformedName) || "bew".equals(transformedName) || mc;
         boolean gunCls = GUN_CLASSES.contains(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -84,6 +85,7 @@ public class HookTransformer implements IClassTransformer {
             if (container) changed |= patchOffhandInventory(cn);
             if (gunCls) changed |= patchGuns(cn); // после кораблей: свои вставки — в самое начало методов
             if (hoClass) changed |= patchHoBuild(cn);
+            if (npc) changed |= patchNpc(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -167,6 +169,31 @@ public class HookTransformer implements IClassTransformer {
             System.err.println("[loader] Bootstrap.checkAddress не изменён: " + t);
         }
         return bytes;
+    }
+
+    /** «if (Mc189Npc.render(игрок, x, y, z, yaw, pt)) return;» в начало RenderPlayer.doRender (bln) */
+    public static volatile boolean injectedNpc;
+    static boolean patchNpc(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lbet;DDDFF)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            LabelNode go = new LabelNode();
+            InsnList l = new InsnList();
+            l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            l.add(new VarInsnNode(Opcodes.DLOAD, 2));
+            l.add(new VarInsnNode(Opcodes.DLOAD, 4));
+            l.add(new VarInsnNode(Opcodes.DLOAD, 6));
+            l.add(new VarInsnNode(Opcodes.FLOAD, 8));
+            l.add(new VarInsnNode(Opcodes.FLOAD, 9));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Npc", "render", "(Lbet;DDDFF)Z", false));
+            l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            l.add(new InsnNode(Opcodes.RETURN));
+            l.add(go);
+            l.add(new FrameNode(Opcodes.F_NEW, 7, new Object[] {cn.name, "bet", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.FLOAT, Opcodes.FLOAT}, 0, new Object[0]));
+            m.instructions.insert(l);
+            injectedNpc = true;
+            return true;
+        }
+        return false;
     }
 
     static volatile boolean offhandDrawHook, offhandClickHook, offhandKeyHook;

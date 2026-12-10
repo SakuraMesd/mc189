@@ -19,6 +19,7 @@ mod chest;
 mod repair;
 mod inventory;
 mod items;
+mod lobby;
 mod mining;
 mod mode;
 mod edit;
@@ -28,6 +29,7 @@ mod perms;
 mod planet_transit;
 mod planet_world;
 mod proto;
+mod rig;
 mod shipmods;
 mod ships;
 mod skills;
@@ -683,6 +685,7 @@ async fn main() -> Result<()> {
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
     println!("mc189-server: слушаю {addr}, мир в {dir}");
     modules::init(sh.clone());
+    lobby::start(sh.clone()); // сущности лобби и tick модулей (ABI 4)
     // эту строку ждёт панель, чтобы показать «запущен»
     println!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
 
@@ -841,6 +844,8 @@ fn console(sh: &Arc<Shared>, line: &str) {
         "module" | "modules" => modules::console(&args[1..]),
         c => match admin::on_player(sh, c, &args[1..], "Сервер") {
             Some(t) => println!("{}", strip_colors(&t)),
+            // команды модулей от консоли (отправитель modules::CONSOLE: ник CONSOLE, все права)
+            None if modules::command(modules::CONSOLE, c, &args[1..].join(" ")) => {}
             None => println!("неизвестная команда {c}. help — список"),
         },
     }
@@ -1740,6 +1745,7 @@ impl Conn {
             st.nav.remove(&self.eid);
         }
         ui::gone(self.eid);
+        lobby::forget(self.eid); // вне замков: модулю уходит menu_closed
         let gone = self.sh.players.lock().unwrap().remove(&self.eid);
         if let Some(p) = gone.as_ref().filter(|p| !is_test_bot(&p.name)) {
             accounts::save_profile(&p.name, &profile_of(p));
@@ -3033,6 +3039,14 @@ impl Conn {
                     self.mirror_inv(true);
                 }
             }
+            0x02 => {
+                // клик по сущности: лобби (голограммы, НПС, витрины модулей) — модулю; прочее ядро не обрабатывает
+                let target = r.varint()?;
+                let kind = r.varint()?;
+                if self.gamemode != 3 {
+                    lobby::click(self.eid, target, kind);
+                }
+            }
             0x0D => {
                 let w = r.u8()?;
                 self.on_close(w);
@@ -3113,6 +3127,16 @@ impl Conn {
                         }
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
+                    // модель НПС (lobby.rs, docs/LOBBY.md §7): 1 GET sha → оснастка
+                    "MC189|ModelC" => {
+                        let d = r.rest();
+                        let mut q = proto::Reader::new(d);
+                        if q.u8().ok() == Some(1) {
+                            if let Some(pkt) = q.string(64).ok().and_then(|sha| lobby::model_get(self.eid, &sha)) {
+                                self.send(pkt);
+                            }
+                        }
+                    }
                     "MC189|HoReset" => {}, // внутреннее событие ядра, не запрос клиента
                     // sao: кораблей и планет нет — молча игнорируем
                     "MC189|ShipC" | "MC189|PlanetC" if mode::sao() => {}

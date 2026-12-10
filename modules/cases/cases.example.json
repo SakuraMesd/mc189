@@ -1,0 +1,28 @@
+{
+  "cases": [
+    {
+      "id": "common",
+      "title": "&aОбычный кейс",
+      "icon": { "id": 54 },
+      "description": ["&7Кредиты и ресурсы"],
+      "rewards": [
+        { "name": "&f50 кредитов", "icon": { "id": 371 }, "weight": 50, "console": ["credits give {player} 50"] },
+        { "name": "&f150 кредитов", "icon": { "id": 266 }, "weight": 30, "console": ["credits give {player} 150"] },
+        { "name": "&bАлмазы ×3", "icon": { "id": 264, "count": 3 }, "weight": 15, "items": [{ "id": 264, "count": 3 }] },
+        { "name": "&6&l1000 кредитов", "icon": { "id": 41 }, "weight": 5, "console": ["credits give {player} 1000"], "announce": true }
+      ]
+    },
+    {
+      "id": "epic",
+      "title": "&5Эпический кейс",
+      "icon": { "id": 130 },
+      "description": ["&7Редкие награды"],
+      "rewards": [
+        { "name": "&f500 кредитов", "icon": { "id": 266 }, "weight": 45, "console": ["credits give {player} 500"] },
+        { "name": "&bАлмазный меч", "icon": { "id": 276 }, "weight": 30, "items": [{ "id": 276 }] },
+        { "name": "&dЗачарованное яблоко", "icon": { "id": 322, "damage": 1 }, "weight": 20, "items": [{ "id": 322, "damage": 1 }] },
+        { "name": "&6&l5000 кредитов", "icon": { "id": 57 }, "weight": 5, "console": ["credits give {player} 5000"], "announce": true }
+      ]
+    }
+  ]
+}
