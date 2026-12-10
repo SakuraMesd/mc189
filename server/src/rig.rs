@@ -66,8 +66,17 @@ fn quad_order(p: &[[f64; 3]; 4]) -> [usize; 4] {
     [0, 1, 2, 3]
 }
 
+/// Файл старше формата 5.0: кадры анимации записаны по-старому (поворот X и Y, сдвиг X — с обратным знаком);
+/// Blockbench 5 при открытии их переворачивает (js/formats/bbmodel.js), файлы 5.0+ хранят значения как показывает.
+fn old_keyframes(m: &Value) -> bool {
+    let v = m["meta"]["format_version"].as_str().or(m["meta"]["format"].as_str()).unwrap_or("0");
+    let mut it = v.split('.').map(|p| p.trim().parse::<u32>().unwrap_or(0));
+    (it.next().unwrap_or(0), it.next().unwrap_or(0)) < (5, 0)
+}
+
 pub fn convert(src: &[u8]) -> Result<Value, String> {
     let m: Value = serde_json::from_slice(src).map_err(|e| format!("не JSON: {e}"))?;
+    let flip = old_keyframes(&m);
     let tw = m["resolution"]["width"].as_f64().filter(|v| *v > 0.0).unwrap_or(16.0);
     let th = m["resolution"]["height"].as_f64().filter(|v| *v > 0.0).unwrap_or(16.0);
     // текстуры: PNG внутри .bbmodel; свой размер UV у каждой (формат 5.0) или общий resolution
@@ -263,11 +272,11 @@ pub fn convert(src: &[u8]) -> Result<Value, String> {
                         let d = &k["data_points"][0];
                         let mut v = [num(&d["x"]), num(&d["y"]), num(&d["z"])];
                         match ci {
-                            0 => {
+                            0 if flip => {
                                 v[0] = -v[0];
                                 v[1] = -v[1];
                             }
-                            1 => v[0] = -v[0],
+                            1 if flip => v[0] = -v[0],
                             _ => {}
                         }
                         let it = match k["interpolation"].as_str().unwrap_or("linear") {
@@ -319,9 +328,21 @@ mod tests {
         assert_eq!(a["loop"], 1);
         let pts = &a["ch"][0][2];
         assert_eq!(pts[0][0], 0.0, "кадры по времени");
-        assert_eq!(pts[1][1], -5.0, "поворот X кадра — со знаком минус, как в Blockbench");
+        // формат 5.0: кадры как в Blockbench (js/formats/bbmodel.js: переворот только у файлов < 5.0)
+        assert_eq!(pts[1][1], 5.0, "поворот X кадра — как в файле");
+        assert_eq!(pts[1][2], 2.0, "поворот Y кадра — как в файле");
         assert_eq!(pts[1][3], 1.0, "поворот Z — как есть");
         assert_eq!(pts[1][4], 1, "catmullrom");
+        // старый файл (4.10): X и Y поворота с обратным знаком, Z как есть
+        let old = convert(CUBE.replace("\"format_version\":\"5.0\"", "\"format_version\":\"4.10\"").as_bytes()).unwrap();
+        let op = &old["anims"][0]["ch"][0][2];
+        assert_eq!((op[1][1].as_f64(), op[1][2].as_f64(), op[1][3].as_f64()), (Some(-5.0), Some(-2.0), Some(1.0)));
+    }
+
+    #[test]
+    fn version_compare() {
+        let v = |s: &str| old_keyframes(&json!({"meta": {"format_version": s}}));
+        assert!(v("4.10") && v("4.5") && v("3.6") && !v("5.0") && !v("5.1") && !v("10.0"));
     }
 
     /// Образцы с этого ПК (если есть): конвертируются, в выводе — сводка. Записывает JSON для проверки отрисовки.
