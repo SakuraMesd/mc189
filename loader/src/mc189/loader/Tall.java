@@ -541,9 +541,13 @@ public final class Tall {
                 for (int s = 0; s < n; s++, at += 8193) {
                     int i = (p.d[at] & 0xFF) + shift;
                     if (i < 0 || i >= st.length) continue;
+                    byte[] d = p.d;
+                    // секция уже есть (смена блока: сервер шлёт куб целиком) — только отличия, обычным путём игры
+                    // (World.setBlockState, как ванильный 0x23): свет и сборка отрисовки не сбрасываются, совпавшее
+                    // с предсказанием клиента (поставил/сломал сам) не трогается вовсе — без мигания блоков и теней
+                    if (p.type == Pending.SEC && st[i] != null && applyDiff(world, (char[]) mSecData.invoke(st[i]), d, at + 1, cx, i, cz)) continue;
                     Object sec = kSec.newInstance(i << 4, true);
                     char[] data = (char[]) mSecData.invoke(sec);
-                    byte[] d = p.d;
                     for (int j = 0, a = at + 1; j < 4096; j++, a += 2) data[j] = (char) ((d[a] & 0xFF) | (d[a + 1] & 0xFF) << 8);
                     // свет неба — полный; в режиме sao считается ниже по всему столбцу (SkyLight)
                     if (!sky) Arrays.fill((byte[]) fNibData.get(fSecSky.get(sec)), (byte) 0xFF);
@@ -561,7 +565,9 @@ public final class Tall {
                     hi = st.length - 1;
                 }
                 mHeight.invoke(ch);
-                if (sky) SkyLight.column(prov, blank, ch, cx, cz); // после Col и после Sec — весь столбец
+                // после Col и после секций, заменённых целиком, — весь столбец; правки по отличиям свет считает сама игра,
+                // а пересчёт столбца стёр бы её рассеянный свет под навесами (тени мигали и чернели при каждом блоке)
+                if (sky && hi >= lo) SkyLight.column(prov, blank, ch, cx, cz);
                 if (hi >= lo) mRgMark.invoke(rg, cx << 4, lo << 4, cz << 4, (cx << 4) + 15, (hi << 4) + 15, (cz << 4) + 15);
                 // диапазон высот с блоками — для отсечения пустого в обходе видимости
                 int blo = Integer.MAX_VALUE, bhi = Integer.MIN_VALUE;
@@ -581,6 +587,41 @@ public final class Tall {
             System.err.println("[tall] ошибка разбора столбцов: " + t);
             t.printStackTrace();
         }
+    }
+
+    /** Отличий больше — секцию целиком (редактор, вставка схемы): по одному блоку дольше. */
+    static final int DIFF_MAX = 384;
+    static Method mSetState, mStateById;
+
+    /**
+     * Применить пришедший куб к существующей секции по отличиям. false — отличий слишком много (заменить целиком).
+     * Пересчитывает свет сама игра (как при 0x23), поэтому пересчёт столбца SkyLight тут не нужен.
+     */
+    static boolean applyDiff(Object world, char[] old, byte[] d, int a, int cx, int sy, int cz) throws Exception {
+        int n = 0;
+        int[] diff = new int[DIFF_MAX];
+        for (int j = 0; j < 4096; j++, a += 2) {
+            char v = (char) ((d[a] & 0xFF) | (d[a + 1] & 0xFF) << 8);
+            if (v != old[j]) {
+                if (n == DIFF_MAX) return false;
+                diff[n++] = j << 16 | v;
+            }
+        }
+        if (n == 0) return true;
+        if (mSetState == null) {
+            ClassLoader cl = Launch.classLoader;
+            Class<?> cState = Class.forName("alz", false, cl);
+            mSetState = Class.forName("adm", false, cl).getMethod("a", Class.forName("cj", false, cl), cState, int.class);
+            mStateById = Class.forName("afh", false, cl).getMethod("d", int.class);
+        }
+        for (int k = 0; k < n; k++) {
+            int j = diff[k] >>> 16, v = diff[k] & 0xFFFF;
+            Object state = mStateById.invoke(null, v);
+            if (state == null) continue;
+            Object pos = kPos.newInstance((cx << 4) + (j & 15), (sy << 4) + (j >> 8), (cz << 4) + ((j >> 4) & 15));
+            mSetState.invoke(world, pos, state, 3);
+        }
+        return true;
     }
 
     // ---------- свет от светящихся блоков ----------
