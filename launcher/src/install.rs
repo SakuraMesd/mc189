@@ -515,6 +515,69 @@ pub struct Installed {
 
 /// Карта «текстура 1.8.9 = текстура 26.3» (loader/tools/make_retexture_map.py): старые ванильные блоки получают новые текстуры.
 const RETEXTURE: &str = include_str!("../assets/retexture.txt");
+/// Загрузчик и списки этого запуска: из обновления с хоста (update.rs) или вшитые.
+static FRESH: std::sync::Mutex<Option<Fresh>> = std::sync::Mutex::new(None);
+
+#[derive(Clone)]
+struct Fresh {
+    loader: Option<std::sync::Arc<Vec<u8>>>,
+    retexture: Option<String>,
+    modern_sounds: Option<String>,
+}
+
+fn retexture() -> String {
+    FRESH.lock().unwrap().as_ref().and_then(|f| f.retexture.clone()).unwrap_or_else(|| RETEXTURE.to_string())
+}
+
+fn modern_sounds() -> String {
+    FRESH.lock().unwrap().as_ref().and_then(|f| f.modern_sounds.clone()).unwrap_or_else(|| MODERN_SOUNDS.to_string())
+}
+
+/// Обновления с нашего хоста (docs/CLIENT-UPDATES.md): подписанный список → свежие загрузчик и списки. Любая
+/// ошибка — в журнал, играем на вшитом.
+fn check_updates(p: &Shared, paths: &Paths) {
+    status(p, "Обновления клиента");
+    let mut fresh = Fresh { loader: None, retexture: None, modern_sounds: None };
+    let m = match crate::update::fetch(&paths.root) {
+        Ok(m) => Ok(m),
+        Err(e) => match crate::update::cached(&paths.root) {
+            Some(m) => {
+                log(p, format!("Обновления клиента: {e} — беру последний принятый выпуск {}", m.seq));
+                Ok(m)
+            }
+            None => Err(e),
+        },
+    };
+    match m {
+        Ok(m) => {
+            let mut got = Vec::new();
+            match crate::update::file(&paths.root, &m, "loader") {
+                Ok(Some(b)) => {
+                    got.push("загрузчик");
+                    fresh.loader = Some(std::sync::Arc::new(b));
+                }
+                Ok(None) => {}
+                Err(e) => log(p, format!("Обновление загрузчика: {e} — беру вшитый")),
+            }
+            for (name, slot) in [("retexture", &mut fresh.retexture), ("modern_sounds", &mut fresh.modern_sounds)] {
+                match crate::update::file(&paths.root, &m, name) {
+                    Ok(Some(b)) => match String::from_utf8(b) {
+                        Ok(t) => {
+                            got.push(name);
+                            *slot = Some(t);
+                        }
+                        Err(_) => log(p, format!("Обновление {name}: не текст — беру вшитый")),
+                    },
+                    Ok(None) => {}
+                    Err(e) => log(p, format!("Обновление {name}: {e} — беру вшитый")),
+                }
+            }
+            log(p, format!("Обновления клиента: выпуск {}{}", m.seq, if got.is_empty() { String::new() } else { format!(" ({})", got.join(", ")) }));
+        }
+        Err(e) => log(p, format!("Обновления клиента: {e} — играю на вшитом")),
+    }
+    *FRESH.lock().unwrap() = Some(fresh);
+}
 /// Звуки блоков свежей версии (loader/tools/make_modern_sounds.py): «sha1 размер путь» — качаем с серверов Mojang.
 const MODERN_SOUNDS: &str = include_str!("../assets/modern_sounds.txt");
 
@@ -529,13 +592,14 @@ fn fnv(s: &str) -> String {
 /// Звуки блоков 26.3 в dir/assets/mc189s/sounds (пак Mc189ModernPack загрузчика). Отметка .sounds — хэш списка.
 fn install_modern_sounds(p: &Shared, dir: &Path) -> Res<()> {
     let mark = dir.join(".sounds");
-    let want = fnv(MODERN_SOUNDS);
+    let list = modern_sounds();
+    let want = fnv(&list);
     if std::fs::read_to_string(&mark).ok().as_deref() == Some(want.as_str()) {
         return Ok(());
     }
     let base = dir.join("assets/mc189s/sounds");
     let mut jobs = Vec::new();
-    for line in MODERN_SOUNDS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for line in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let mut it = line.splitn(3, ' ');
         let (Some(h), Some(size), Some(path)) = (it.next(), it.next(), it.next()) else { continue };
         if h.len() != 40 || path.contains("..") || path.contains('\\') || path.starts_with('/') {
@@ -559,7 +623,7 @@ fn install_modern_sounds(p: &Shared, dir: &Path) -> Res<()> {
 /// FNV-1a от карты: попадает в .done, чтобы при смене карты уже установленные текстуры распаковались заново.
 fn retexture_hash() -> String {
     let mut h: u32 = 0x811c9dc5;
-    for b in RETEXTURE.bytes() {
+    for b in retexture().bytes() {
         h = (h ^ b as u32).wrapping_mul(0x01000193);
     }
     format!("{h:08x}")
@@ -604,7 +668,8 @@ fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
     let (blocks, new) = (dir.join("assets/minecraft/textures/blocks"), dir.join("assets/minecraft/textures/block"));
     std::fs::create_dir_all(&blocks).map_err(|e| e.to_string())?;
     let mut r = 0;
-    for line in RETEXTURE.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    let map = retexture();
+    for line in map.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let Some((old, newn)) = line.split_once('=') else { continue };
         if old.contains(['/', '\\']) || newn.contains(['/', '\\']) || old.contains("..") || newn.contains("..") {
             continue;
@@ -672,6 +737,7 @@ pub fn install(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
 }
 
 fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
+    check_updates(p, paths);
     let java = install_java(p, paths, java_major)?;
 
     status(p, "Minecraft 1.8.9: описание версии");
@@ -796,9 +862,11 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
 
     // загрузчик модов: пишем вшитую копию, если она изменилась
     let lj = paths.loader_jar();
-    if std::fs::read(&lj).ok().as_deref() != Some(LOADER_JAR) {
+    let fresh = FRESH.lock().unwrap().as_ref().and_then(|f| f.loader.clone());
+    let want: &[u8] = fresh.as_deref().map(Vec::as_slice).unwrap_or(LOADER_JAR);
+    if std::fs::read(&lj).ok().as_deref() != Some(want) {
         std::fs::create_dir_all(lj.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&lj, LOADER_JAR).map_err(|e| e.to_string())?;
+        std::fs::write(&lj, want).map_err(|e| e.to_string())?;
     }
 
     let optifine = find_optifine(p, paths, &java, &client_jar);

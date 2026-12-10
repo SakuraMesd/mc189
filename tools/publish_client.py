@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Публикация обновления клиента на хост (docs/CLIENT-UPDATES.md): игроки получат его при следующем «Играть»,
+не перекачивая лаунчер.
+
+    python tools/publish_client.py                  — собрать загрузчик, подписать, залить на хост
+    python tools/publish_client.py --app <CadanceApp.exe>  — то же + новый Cadance (лаунчер обновит сам себя)
+    python tools/publish_client.py --dry <папка>    — только собрать папку обновления (проверка на своём HTTP)
+    python tools/publish_client.py --no-build …     — не пересобирать загрузчик (взять launcher/assets/mc189-loader.jar)
+
+Ключ подписи: ~/.mc189-sign.key (или MC189_SIGN_KEY). Подписывает tools/cadance-sign (cargo build -p cadance-sign).
+Публикуется закоммиченное: незакоммиченные правки загрузчика/лаунчера — отказ (как tools/deploy.sh).
+На хосте: honoka-ru:/opt/cadance/upd → https://node.hoka.ink:8444/cadance/upd/ (manifest.json, manifest.sig, files/<sha256>).
+Серверам SAO/космоса пишется client_build.txt — номер выпуска загрузчика: игрокам со старым клиентом сервер скажет
+«перезапусти лаунчер».
+"""
+import hashlib
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HOST = "honoka-ru"
+REMOTE = "/opt/cadance/upd"
+URL = "https://node.hoka.ink:8444/cadance/upd/"
+# серверы, которым сообщаем номер выпуска (tools/deploy-remote.sh: uuid томов Pterodactyl)
+VOLUMES = {"sao": "173411ac-e251-448b-903e-8b4b843a9b98", "space": "f1d52094-1b8b-4da0-8d1d-121ee3572eac"}
+
+
+def run(cmd, **kw):
+    print("$", " ".join(cmd) if isinstance(cmd, list) else cmd)
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def signer():
+    exe = os.path.join(ROOT, "target", "release", "cadance-sign" + (".exe" if os.name == "nt" else ""))
+    if not os.path.isfile(exe):
+        run(["cargo", "build", "--release", "-q", "-p", "cadance-sign"], cwd=ROOT)
+    return exe
+
+
+def current_seq():
+    try:
+        with urllib.request.urlopen(URL + "manifest.json", timeout=10) as r:
+            return int(json.loads(r.read())["seq"])
+    except Exception as e:
+        print("на хосте списка нет или не прочитать (" + str(e) + ") — начинаю с 1")
+        return 0
+
+
+def build_loader():
+    if os.name == "nt":
+        run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "build-loader.ps1"], cwd=ROOT)
+    else:
+        run(["bash", "build-loader.sh"], cwd=ROOT)
+
+
+def loader_build(jar):
+    with zipfile.ZipFile(jar) as z:
+        try:
+            return z.read("mc189_build.txt").decode().strip()
+        except KeyError:
+            return ""
+
+
+def main():
+    a = sys.argv[1:]
+    dry = a[a.index("--dry") + 1] if "--dry" in a else None
+    app = a[a.index("--app") + 1] if "--app" in a else None
+    if not dry:
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "loader", "launcher", "launcher-jar"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        if dirty:
+            sys.exit("Есть незакоммиченные правки клиента — закоммить, потом публикуй:\n" + dirty)
+    if "--no-build" not in a:
+        build_loader()
+    key = os.environ.get("MC189_SIGN_KEY", os.path.expanduser("~/.mc189-sign.key"))
+    if not os.path.isfile(key):
+        sys.exit("нет ключа подписи " + key + " (скопировать с ПК или с honoka-ru:/root/keys/mc189-sign.key)")
+
+    seq = current_seq() + 1
+    jar = os.path.join(ROOT, "launcher", "assets", "mc189-loader.jar")
+    parts = {
+        "loader": jar,
+        "retexture": os.path.join(ROOT, "launcher", "assets", "retexture.txt"),
+        "modern_sounds": os.path.join(ROOT, "launcher", "assets", "modern_sounds.txt"),
+    }
+    if app:
+        parts["app_win"] = app
+    out = dry or tempfile.mkdtemp(prefix="cadance-upd-")
+    os.makedirs(os.path.join(out, "files"), exist_ok=True)
+    files = {}
+    for name, path in parts.items():
+        b = open(path, "rb").read()
+        h = sha(b)
+        open(os.path.join(out, "files", h), "wb").write(b)
+        files[name] = {"sha256": h, "size": len(b)}
+    build = loader_build(jar)
+    man = {"v": 1, "seq": seq, "time": int(time.time()), "loader_build": build, "files": files}
+    if app:
+        man["app"] = {"build": seq}
+    data = json.dumps(man, ensure_ascii=False, indent=1).encode("utf-8")
+    open(os.path.join(out, "manifest.json"), "wb").write(data)
+    sig = subprocess.run([signer(), "sign", key, os.path.join(out, "manifest.json")], capture_output=True, text=True, check=True).stdout.strip()
+    open(os.path.join(out, "manifest.sig"), "w").write(sig)
+    print("выпуск %d: %s; загрузчик %s" % (seq, ", ".join("%s %d КБ" % (k, v["size"] // 1024) for k, v in files.items()), build or "?"))
+    if dry:
+        print("папка:", out)
+        return
+
+    # заливка: сначала файлы (по хэшу — неизменяемые), потом список с подписью (переименование)
+    run(["ssh", HOST, "mkdir -p %s/files" % REMOTE])
+    run(["scp", "-q"] + [os.path.join(out, "files", f["sha256"]) for f in files.values()] + ["%s:%s/files/" % (HOST, REMOTE)])
+    run(["scp", "-q", os.path.join(out, "manifest.json"), "%s:%s/manifest.json.new" % (HOST, REMOTE)])
+    run(["scp", "-q", os.path.join(out, "manifest.sig"), "%s:%s/manifest.sig.new" % (HOST, REMOTE)])
+    remote = "cd %s && mv manifest.sig.new manifest.sig && mv manifest.json.new manifest.json && chmod -R a+rX ." % REMOTE
+    # номер выпуска загрузчика — серверам (предупреждение «обнови клиент»)
+    for vol in VOLUMES.values():
+        remote += " && (d=/var/lib/pterodactyl/volumes/%s; [ -d $d ] && printf %%s '%s' > $d/client_build.txt && chown pterodactyl:pterodactyl $d/client_build.txt || true)" % (vol, build)
+    run(["ssh", HOST, remote])
+    shutil.rmtree(out, ignore_errors=True)
+    # проверка: что отдаёт хост
+    with urllib.request.urlopen(URL + "manifest.json", timeout=10) as r:
+        got = json.loads(r.read())
+    print("на хосте выпуск", got["seq"], "— готово" if got["seq"] == seq else "— НЕ ТОТ (кэш?)")
+
+
+if __name__ == "__main__":
+    main()
