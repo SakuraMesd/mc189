@@ -15,11 +15,11 @@ public final class Mc189Offhand {
         bfl.E();
         try {
             bbj model = (bbj) renderer.b();
-            if (model.r) { bfl.b(0, 0.625f, 0); bfl.b(-20, -1, 0, 0); bfl.a(0.5f, 0.5f, 0.5f); }
+            if (model.r) { bfl.b(0f, 0.625f, 0f); bfl.b(-20f, -1f, 0f, 0f); bfl.a(0.5f, 0.5f, 0.5f); }
             model.i.c(0.0625f);
             bfl.b(0.0625f, 0.4375f, 0.0625f);
-            if (entity.av()) bfl.b(0, 0.203125f, 0);
-            bfl.a(-1, 1, 1);
+            if (entity.av()) bfl.b(0f, 0.203125f, 0f);
+            bfl.a(-1f, 1f, 1f);
             GL11.glFrontFace(GL11.GL_CW);
             mc.ah().a(entity, new zx(type, item[1], item[2]), bgr.b.class.getEnumConstants()[1]);
         } catch (Throwable t) {
@@ -38,7 +38,7 @@ public final class Mc189Offhand {
         avp.a(x, y, x + 16, y + 16, 0xff8b8b8b);
         if (Offhand.id <= 0) {
             ave.A().P().a(new jy("minecraft", "textures/gui/mc189_offhand_slot.png"));
-            bfl.c(1, 1, 1, 1);
+            bfl.c(1f, 1f, 1f, 1f);
             avp.a(x, y, 0, 0, 16, 16, 16, 16);
         }
         if (Offhand.id > 0) {
@@ -94,10 +94,11 @@ public final class Mc189Offhand {
         zw item = zw.b(Offhand.id);
         if (item == null) return;
         avr screen = new avr(mc);
-        int x = screen.a() / 2 - 113, y = screen.b() - 21;
+        // как 1.21: спрайт hotbar_offhand_left 29×24 у (cx-120, h-23), предмет у (cx-117, h-19)
+        int x = screen.a() / 2 - 117, y = screen.b() - 19;
         mc.P().a(new jy("minecraft", "textures/gui/mc189_offhand_hud.png"));
-        bfl.c(1, 1, 1, 1);
-        avp.a(x - 5, y - 2, 0, 0, 29, 24, 29, 24);
+        bfl.c(1f, 1f, 1f, 1f);
+        avp.a(x - 3, y - 4, 0, 0, 29, 24, 29, 24);
         zx stack = new zx(item, Offhand.count, Offhand.damage);
         avc.c(); // GUI-освещение, как у ванильного хотбара
         mc.ag().a(stack, x, y);
@@ -124,11 +125,11 @@ public final class Mc189Offhand {
             avc.b(); // enableStandardItemLighting в повороте камеры, как rotateArroundXAndY
             bfl.F();
             GL11.glEnable(GL12.GL_RESCALE_NORMAL);
-            bfl.c(1, 1, 1, 1);
-            bfl.a(-1, 1, 1);                 // зеркало: правая рука -> левая
+            bfl.c(1f, 1f, 1f, 1f);
+            bfl.a(-1f, 1f, 1f);                 // зеркало: правая рука -> левая
             GL11.glFrontFace(GL11.GL_CW);
             bfl.b(0.56f, -0.52f, -0.72f);    // transformFirstPersonItem(0, 0)
-            bfl.b(45, 0, 1, 0);
+            bfl.b(45f, 0f, 1f, 0f); // только float: bfl.b(int×4) — это glViewport!
             bfl.a(0.4f, 0.4f, 0.4f);
             renderer.a(p, new zx(item, Offhand.count, Offhand.damage), bgr.b.class.getEnumConstants()[2]);
         } catch (Throwable t) {
