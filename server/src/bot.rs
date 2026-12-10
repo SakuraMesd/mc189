@@ -346,6 +346,17 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // задержка ответа сервера (диагностика лагов): mc189-bot <адрес> --rtt [N]
+    if std::env::args().nth(2).as_deref() == Some("--rtt") {
+        let n = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(20);
+        return rtt_step(&addr, n).await;
+    }
+    // только мини-режим «Хамелеон» (модуль chameleon; docs/CHAMELEON-MODE.md) — тестовый сервер, меняет мир
+    if std::env::args().nth(2).as_deref() == Some("--chameleon") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), chameleon_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только редактор НПС (модуль npc, MC189|NpcEd; docs/LOBBY.md)
     if std::env::args().nth(2).as_deref() == Some("--npced") {
         tokio::time::timeout(std::time::Duration::from_secs(60), npced_step(&addr)).await??;
@@ -6685,5 +6696,198 @@ async fn admin_step(addr: &str) -> Result<()> {
     let _ = until(&mut a, 0x03, |d| (1000..1200).contains(&tod(d)), "уборка: день").await;
     res?;
     println!("A) команды администратора — ок");
+    Ok(())
+}
+
+/// Мини-режим «Хамелеон» (модуль chameleon, docs/CHAMELEON-MODE.md): три бота играют раунд — арена /cham build,
+/// роли, подготовка, охота, охотник ловит сетью одного прячущегося, остальные доживают → «Прячущиеся победили».
+/// Только на тестовом сервере: /cham build меняет мир, /cham on|off — режим.
+async fn chameleon_step(addr: &str) -> Result<()> {
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct View {
+        chat: Vec<String>,
+        pos: (f64, f64, f64),
+    }
+    struct Hand {
+        name: &'static str,
+        tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+        v: Arc<Mutex<View>>,
+    }
+    async fn spawn(addr: &str, name: &'static str) -> Result<Hand> {
+        let b = Bot::login(addr, name).await?;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let v = Arc::new(Mutex::new(View::default()));
+        let vv = v.clone();
+        let Bot { mut rd, mut wr, comp } = b;
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    p = rd.packet(comp.is_some()) => {
+                        let Ok(p) = p else { break };
+                        let mut r = Reader::new(&p);
+                        let Ok(id) = r.varint() else { continue };
+                        match id {
+                            0x00 => {
+                                if let Ok(k) = r.varint() {
+                                    let _ = wr.write_all(&frame(&Buf::packet(0x00).varint(k).take(), comp)).await;
+                                }
+                            }
+                            0x02 => {
+                                if let Ok(s) = r.string(32767) {
+                                    vv.lock().unwrap().chat.push(s);
+                                }
+                            }
+                            0x08 => {
+                                let (Ok(x), Ok(y), Ok(z)) = (r.f64(), r.f64(), r.f64()) else { continue };
+                                vv.lock().unwrap().pos = (x, y, z);
+                                let _ = wr.write_all(&frame(&Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take(), comp)).await;
+                            }
+                            _ => {}
+                        }
+                    }
+                    o = rx.recv() => {
+                        let Some(o) = o else { break };
+                        if wr.write_all(&frame(&o, comp)).await.is_err() { break }
+                    }
+                }
+            }
+        });
+        Ok(Hand { name, tx, v })
+    }
+    impl Hand {
+        fn cmd(&self, t: &str) {
+            let _ = self.tx.send(Buf::packet(0x01).string(t).take());
+        }
+        fn saw(&self, s: &str) -> bool {
+            self.v.lock().unwrap().chat.iter().any(|c| c.contains(s))
+        }
+        fn pos(&self) -> (f64, f64, f64) {
+            self.v.lock().unwrap().pos
+        }
+        async fn wait(&self, s: &str, secs: u64) -> Result<()> {
+            let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+            while tokio::time::Instant::now() < end {
+                if self.saw(s) {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            bail!("C) {}: за {secs} с нет «{s}»", self.name)
+        }
+    }
+    let a = spawn(addr, "BotA").await?;
+    let b = spawn(addr, "BotB").await?;
+    let c = spawn(addr, "BotC").await?;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // настройка: включить, короткие фазы, арена под BotA
+    for t in ["/cham on", "/cham set min 3", "/cham set wait 2", "/cham set prep 3", "/cham set hunt 12", "/cham set end 2", "/cham build", "/cham setlobby", "/cham stop"] {
+        a.cmd(t);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    a.wait("Арена 48×48 построена", 5).await?;
+    println!("C) /cham on, /cham build: арена 48×48, точки запомнены");
+    let res: Result<()> = async {
+        for h in [&a, &b, &c] {
+            h.wait("Раунд начался", 10).await?;
+        }
+        let bots = [&a, &b, &c];
+        let hunters: Vec<&&Hand> = bots.iter().filter(|h| h.saw("Ты — охотник")).collect();
+        let hiders: Vec<&&Hand> = bots.iter().filter(|h| h.saw("Ты прячешься")).collect();
+        if hunters.len() != 1 || hiders.len() != 2 {
+            bail!("C) роли: охотников {}, прячущихся {} (ждали 1 и 2)", hunters.len(), hiders.len());
+        }
+        let hunter = hunters[0];
+        println!("C) раунд начался: охотник {}, прячутся {} и {}", hunter.name, hiders[0].name, hiders[1].name);
+        hunter.wait("Охота началась", 8).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // охотник подходит к первому прячущемуся на 2 блока, смотрит на него и бросает сеть
+        let (tx, ty, tz) = hiders[0].pos();
+        let (hx, hy, hz) = (tx + 2.0, ty, tz);
+        let (dx, dy, dz) = (tx - hx, ty + 1.0 - (hy + 1.62), tz - hz);
+        let yaw = (-dx).atan2(dz).to_degrees() as f32;
+        let pitch = (-(dy.atan2((dx * dx + dz * dz).sqrt()))).to_degrees() as f32;
+        for k in 1..=4 {
+            // шагами: сервер не любит прыжков на десятки блоков за пакет
+            let (cx, cy, cz) = hunter.pos();
+            let f = k as f64 / 4.0;
+            let _ = hunter.tx.send(Buf::packet(0x06).f64(cx + (hx - cx) * f).f64(cy + (hy - cy) * f).f64(cz + (hz - cz) * f).f32(yaw).f32(pitch).bool(true).take());
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        let _ = hunter.tx.send(Buf::packet(0x06).f64(hx).f64(hy).f64(hz).f32(yaw).f32(pitch).bool(true).take());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let mut slot = Buf::default();
+        slot.i16(369).u8(1).i16(0).u8(0);
+        let _ = hunter.tx.send(Buf::packet(0x08).position(-1, -1, -1).u8(255).bytes(&slot.0).u8(0).u8(0).u8(0).take());
+        a.wait(&format!("{} §fпойман", hiders[0].name), 4).await?;
+        println!("C) охотник поймал {} сетью (ПКМ вплотную)", hiders[0].name);
+        a.wait("Прячущиеся победили", 16).await?;
+        if !a.saw(&format!("Дожили: §a{}", hiders[1].name)) {
+            bail!("C) в итоге нет выжившего {}", hiders[1].name);
+        }
+        println!("C) время вышло → «Прячущиеся победили», дожил {}", hiders[1].name);
+        Ok(())
+    }
+    .await;
+    a.cmd("/cham off");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    res
+}
+
+/// Задержка ответа сервера: N раз «/list» → время до ответа в чате, плюс паузы во входящем потоке (замирания).
+async fn rtt_step(addr: &str, n: usize) -> Result<()> {
+    let mut a = Bot::login(addr, "BotA").await?;
+    let mut st = Stats::default();
+    let pl = a.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut times = Vec::new();
+    let mut gap_max = 0u128;
+    // MC189_BOT_ASSET=<sha>: одновременно качать ресурс, как клиент (следующий кусок — по получении прошлого)
+    let asset = std::env::var("MC189_BOT_ASSET").ok();
+    let mut got = 0u64;
+    let t_all = std::time::Instant::now();
+    if let Some(sha) = &asset {
+        a.send(Buf::packet(0x17).string("MC189|AssetC").u8(1).string(sha).i32(0).take()).await?;
+    }
+    for _ in 0..n {
+        let t0 = std::time::Instant::now();
+        a.send(Buf::packet(0x01).string("/list").take()).await?;
+        let mut last = std::time::Instant::now();
+        loop {
+            let p = a.recv().await?;
+            gap_max = gap_max.max(last.elapsed().as_millis());
+            last = std::time::Instant::now();
+            let mut r = Reader::new(&p);
+            let id = r.varint()?;
+            if id == 0x00 {
+                let k = r.varint()?;
+                a.send(Buf::packet(0x00).varint(k).take()).await?;
+            }
+            if id == 0x3F && asset.is_some() && r.string(20).ok().as_deref() == Some("MC189|Asset") && r.u8()? == 2 {
+                let sha = r.string(64)?;
+                let off = r.i32()? as u32;
+                let total = r.i32()? as u32;
+                let len = r.rest().len() as u32;
+                got += len as u64;
+                if off + len < total {
+                    a.send(Buf::packet(0x17).string("MC189|AssetC").u8(1).string(&sha).i32((off + len) as i32).take()).await?;
+                }
+                continue;
+            }
+            if id == 0x02 && r.string(32767).is_ok_and(|s| s.contains("Онлайн")) {
+                break;
+            }
+        }
+        times.push(t0.elapsed().as_millis());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    times.sort();
+    if asset.is_some() {
+        println!("ресурс: получено {} КБ за {:.1} с ({:.0} КБ/с)", got / 1024, t_all.elapsed().as_secs_f64(), got as f64 / 1024.0 / t_all.elapsed().as_secs_f64());
+    }
+    println!("ответ на /list: мин {} мс, медиана {} мс, макс {} мс (из {n}); самая долгая пауза во входящем потоке {} мс", times[0], times[times.len() / 2], times[times.len() - 1], gap_max);
     Ok(())
 }

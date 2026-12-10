@@ -507,6 +507,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chameleon"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "clipboard-win"
 version = "5.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

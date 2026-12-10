@@ -21,6 +21,8 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
   2.152.87.39:25591, startup `MC189_MODE=sao ./mc189-server` (docs/SAO-MODE.md). Выкладка/консоль: `MC189_TARGET=sao tools/deploy.sh`,
   `MC189_TARGET=sao tools/console.sh …`, бот `MC189_BOT_MODE=sao mc189-bot 2.152.87.39:25591` и `--sao`. Космос (id 13, 25590) — РЕЗЕРВ, остановлен;
   его код не удалять (выключается режимом), высокие чанки нужны обоим.
+- Мини-режим «Хамелеон» (docs/CHAMELEON-MODE.md): панель id 17, uuid a078c817-62e2-4618-af8a-126fcdfc812a, 2.152.87.39:25592,
+  копия SAO (`MC189_MODE=sao`), режим включает модуль chameleon (module/chameleon/config.json). Цель `MC189_TARGET=cham`.
 - Выкладка ТОЛЬКО через `tools/deploy.sh` (ядро+модули, перезапуск) или `tools/deploy.sh modules` (модули без перезапуска).
   Выкладывается закоммиченное и запушенное; две выкладки сразу не столкнутся (flock на сервере).
 - Выкладка только из main и только если в коммите есть весь main с RU — скрипт это проверяет сам (иначе с сервера

@@ -10,7 +10,8 @@ REV=${1:?коммит}; MODE=${2:-all}; TARGET=${3:-space}
 case "$TARGET" in
   space) UUID=f1d52094-1b8b-4da0-8d1d-121ee3572eac; PORT=25590 ;;   # сервер MC189 в панели (id 13), космос
   sao)   UUID=173411ac-e251-448b-903e-8b4b843a9b98; PORT=25591 ;;                 # «SAO: Bullet Ascension» (id 14)
-  *) echo "!! неизвестная цель $TARGET (можно: space, sao)"; exit 1 ;;
+  cham)  UUID=a078c817-62e2-4618-af8a-126fcdfc812a; PORT=25592 ;;                 # мини-режим «Хамелеон» (id 17, docs/CHAMELEON-MODE.md)
+  *) echo "!! неизвестная цель $TARGET (можно: space, sao, cham)"; exit 1 ;;
 esac
 [ -n "$UUID" ] && [ -n "$PORT" ] || { echo "!! у цели $TARGET не задан uuid/порт сервера в tools/deploy-remote.sh"; exit 1; }
 VOL=/var/lib/pterodactyl/volumes/$UUID

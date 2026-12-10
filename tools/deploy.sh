@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 MODE=${1:-all}
 TARGET=${MC189_TARGET:-space}
-case "$TARGET" in space|sao) ;; *) echo "Неизвестная цель MC189_TARGET=$TARGET (можно: space, sao)"; exit 1 ;; esac
+case "$TARGET" in space|sao|cham) ;; *) echo "Неизвестная цель MC189_TARGET=$TARGET (можно: space, sao, cham)"; exit 1 ;; esac
 if [ -n "$(git status --porcelain -- server module-api modules Cargo.toml Cargo.lock tools)" ]; then
   echo "Есть незакоммиченные правки сервера/модулей — закоммить, потом выкладывай:"; git status --short -- server module-api modules tools; exit 1
 fi
