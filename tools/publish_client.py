@@ -34,7 +34,7 @@ HOST = "honoka-ru"
 REMOTE = "/opt/cadance/upd"
 URL = "https://node.hoka.ink:8444/cadance/upd/"
 # серверы, которым сообщаем номер выпуска (tools/deploy-remote.sh: uuid томов Pterodactyl)
-VOLUMES = {"sao": "173411ac-e251-448b-903e-8b4b843a9b98", "space": "f1d52094-1b8b-4da0-8d1d-121ee3572eac"}
+VOLUMES = {"sao": "173411ac-e251-448b-903e-8b4b843a9b98", "space": "f1d52094-1b8b-4da0-8d1d-121ee3572eac", "cham": "a078c817-62e2-4618-af8a-126fcdfc812a"}
 
 
 def run(cmd, **kw):
