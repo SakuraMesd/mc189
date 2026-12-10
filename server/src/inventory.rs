@@ -25,8 +25,26 @@ pub fn max_stack(id: i16) -> u8 {
         2256..=2267 => 1,
         5100..=5199 => 1, // свои инструменты
         5000..=5999 => CUSTOM_STACK.get().and_then(|f| f(id)).unwrap_or(64).clamp(1, 64),
+        6000..=6999 => modern_stack(id),
         _ => 64,
     }
+}
+
+/// Предметы свежей версии (loader/res/mc189_items.txt, make_modern_items.py): «id;имя;название;стопка;вкладка;в руке».
+fn modern_stack(id: i16) -> u8 {
+    static T: std::sync::OnceLock<std::collections::HashMap<i16, u8>> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        include_str!("../../loader/res/mc189_items.txt")
+            .lines()
+            .filter_map(|l| {
+                let p: Vec<&str> = l.split(';').collect();
+                Some((p.first()?.parse().ok()?, p.get(3)?.parse::<u8>().ok()?.clamp(1, 64)))
+            })
+            .collect()
+    })
+    .get(&id)
+    .copied()
+    .unwrap_or(64)
 }
 
 /// Снаряжение (инструменты, оружие, броня) — при смерти остаётся у игрока; остальное — добыча, выпадает.

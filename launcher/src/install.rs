@@ -565,12 +565,12 @@ fn retexture_hash() -> String {
     format!("{h:08x}")
 }
 
-/// Текстуры блоков новой версии: один раз скачать её client.jar, достать textures/block/*, jar удалить.
+/// Текстуры блоков новой версии: один раз скачать её client.jar, достать textures/block/* и textures/item/*, jar удалить.
 fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
     let (ver, url, sha1) = MODERN;
     let dir = paths.root.join("modern").join(ver);
     let mark = dir.join(".done");
-    let want = format!("{sha1}+{}", retexture_hash());
+    let want = format!("{sha1}+{}+items1", retexture_hash());
     if std::fs::read_to_string(&mark).ok().as_deref() == Some(want.as_str()) {
         // значки второй руки — не повод не запустить игру: без них слот рисуется без подложки
     if let Err(e) = install_offhand_assets(p, paths, &dir) {
@@ -590,7 +590,7 @@ fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
     for i in 0..z.len() {
         let mut e = z.by_index(i).map_err(|e| e.to_string())?;
         let name = e.name().to_string();
-        if !name.starts_with("assets/minecraft/textures/block/") || !(name.ends_with(".png") || name.ends_with(".mcmeta")) || name.contains("..") {
+        if !(name.starts_with("assets/minecraft/textures/block/") || name.starts_with("assets/minecraft/textures/item/")) ||!(name.ends_with(".png") || name.ends_with(".mcmeta")) || name.contains("..") {
             continue;
         }
         let out = dir.join(&name);
