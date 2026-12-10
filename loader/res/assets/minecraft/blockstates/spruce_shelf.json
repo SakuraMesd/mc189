@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/spruce_shelf_down"
+  },
+  "facing=up": {
+   "model": "m/spruce_shelf_up"
+  },
+  "facing=north": {
+   "model": "m/spruce_shelf_north"
+  },
+  "facing=south": {
+   "model": "m/spruce_shelf_south"
+  },
+  "facing=west": {
+   "model": "m/spruce_shelf_west"
+  },
+  "facing=east": {
+   "model": "m/spruce_shelf_east"
+  }
+ }
+}

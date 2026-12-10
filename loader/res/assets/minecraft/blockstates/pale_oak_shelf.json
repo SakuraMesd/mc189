@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/pale_oak_shelf_down"
+  },
+  "facing=up": {
+   "model": "m/pale_oak_shelf_up"
+  },
+  "facing=north": {
+   "model": "m/pale_oak_shelf_north"
+  },
+  "facing=south": {
+   "model": "m/pale_oak_shelf_south"
+  },
+  "facing=west": {
+   "model": "m/pale_oak_shelf_west"
+  },
+  "facing=east": {
+   "model": "m/pale_oak_shelf_east"
+  }
+ }
+}

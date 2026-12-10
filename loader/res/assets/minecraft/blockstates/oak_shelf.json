@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/oak_shelf_down"
+  },
+  "facing=up": {
+   "model": "m/oak_shelf_up"
+  },
+  "facing=north": {
+   "model": "m/oak_shelf_north"
+  },
+  "facing=south": {
+   "model": "m/oak_shelf_south"
+  },
+  "facing=west": {
+   "model": "m/oak_shelf_west"
+  },
+  "facing=east": {
+   "model": "m/oak_shelf_east"
+  }
+ }
+}

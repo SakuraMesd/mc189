@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/cherry_shelf_down"
+  },
+  "facing=up": {
+   "model": "m/cherry_shelf_up"
+  },
+  "facing=north": {
+   "model": "m/cherry_shelf_north"
+  },
+  "facing=south": {
+   "model": "m/cherry_shelf_south"
+  },
+  "facing=west": {
+   "model": "m/cherry_shelf_west"
+  },
+  "facing=east": {
+   "model": "m/cherry_shelf_east"
+  }
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/pink_petals_down"
+  },
+  "facing=up": {
+   "model": "m/pink_petals_up"
+  },
+  "facing=north": {
+   "model": "m/pink_petals_north"
+  },
+  "facing=south": {
+   "model": "m/pink_petals_south"
+  },
+  "facing=west": {
+   "model": "m/pink_petals_west"
+  },
+  "facing=east": {
+   "model": "m/pink_petals_east"
+  }
+ }
+}

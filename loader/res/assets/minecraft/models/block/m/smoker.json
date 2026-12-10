@@ -1,0 +1,9 @@
+{
+ "parent": "block/m/orientable_with_bottom",
+ "textures": {
+  "bottom": "block/smoker_bottom",
+  "front": "block/smoker_front",
+  "side": "block/smoker_side",
+  "top": "block/smoker_top"
+ }
+}

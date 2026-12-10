@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/calibrated_sculk_sensor_inactive"
+  },
+  "facing=up": {
+   "model": "m/calibrated_sculk_sensor_inactive"
+  },
+  "facing=north": {
+   "model": "m/calibrated_sculk_sensor_inactive"
+  },
+  "facing=south": {
+   "model": "m/calibrated_sculk_sensor_inactive",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/calibrated_sculk_sensor_inactive",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/calibrated_sculk_sensor_inactive",
+   "y": 90
+  }
+ }
+}

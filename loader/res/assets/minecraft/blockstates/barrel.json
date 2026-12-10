@@ -1,0 +1,30 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/barrel",
+   "x": 180
+  },
+  "facing=east": {
+   "model": "m/barrel",
+   "x": 90,
+   "y": 90
+  },
+  "facing=north": {
+   "model": "m/barrel",
+   "x": 90
+  },
+  "facing=south": {
+   "model": "m/barrel",
+   "x": 90,
+   "y": 180
+  },
+  "facing=up": {
+   "model": "m/barrel"
+  },
+  "facing=west": {
+   "model": "m/barrel",
+   "x": 90,
+   "y": 270
+  }
+ }
+}

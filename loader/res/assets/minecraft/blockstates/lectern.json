@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/lectern"
+  },
+  "facing=up": {
+   "model": "m/lectern"
+  },
+  "facing=north": {
+   "model": "m/lectern"
+  },
+  "facing=south": {
+   "model": "m/lectern",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/lectern",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/lectern",
+   "y": 90
+  }
+ }
+}

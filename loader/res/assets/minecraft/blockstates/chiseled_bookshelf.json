@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/chiseled_bookshelf_down"
+  },
+  "facing=up": {
+   "model": "m/chiseled_bookshelf_up"
+  },
+  "facing=north": {
+   "model": "m/chiseled_bookshelf_north"
+  },
+  "facing=south": {
+   "model": "m/chiseled_bookshelf_south"
+  },
+  "facing=west": {
+   "model": "m/chiseled_bookshelf_west"
+  },
+  "facing=east": {
+   "model": "m/chiseled_bookshelf_east"
+  }
+ }
+}

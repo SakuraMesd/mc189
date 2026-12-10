@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/blast_furnace"
+  },
+  "facing=up": {
+   "model": "m/blast_furnace"
+  },
+  "facing=north": {
+   "model": "m/blast_furnace"
+  },
+  "facing=south": {
+   "model": "m/blast_furnace",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/blast_furnace",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/blast_furnace",
+   "y": 90
+  }
+ }
+}
