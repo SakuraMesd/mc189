@@ -224,6 +224,14 @@ public final class Tall {
                 Guns.hello(handler); // оружие TACZ: клиент с поддержкой (docs/TACZ-CLIENT.md)
                 Offhand.reset(handler);
                 NpcModels.reset(); // модели НПС: привязки прошлого подключения (docs/LOBBY.md §7)
+                Holo.reset(); // голограммы-панели прошлого подключения (docs/HOLO.md)
+                Assets.reset();
+            } else if (ch.equals("MC189|Holo")) {
+                Holo.onPayload(d);
+            } else if (ch.equals("MC189|Asset")) {
+                Assets.onPayload(d);
+            } else if (ch.equals("MC189|HoloEd")) {
+                HoloEditor.onPayload(d);
             } else if (ch.equals("MC189|Model")) {
                 NpcModels.onPayload(handler, d);
             } else if (ch.equals("MC189|HoBuild")) {
@@ -276,6 +284,7 @@ public final class Tall {
                 Planet.onWorld(i32(d, 0));
                 Zone.onWorld(i32(d, 0));
                 SkyLight.onWorld(d); // второе поле (необязательное): флаги, бит 0 — настоящий свет неба (режим sao)
+                Holo.reset(); // голограммы прошлого мира; сервер покажет нужные заново
                 Drill.beams.clear(); // лучи прошлого мира; горящие в космосе сервер пришлёт заново (BEAM при входе)
             } else if (ch.equals("MC189|Zone")) {
                 Zone.onPayload(d); // заражённые зоны башен ИИ (docs/TOWERS-DRILL-5G.md §6)

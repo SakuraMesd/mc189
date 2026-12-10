@@ -443,7 +443,33 @@ final class VerifyUi {
             frame(W, H, nv, (nv.lx + 40) * nv.sc, (nv.ly + 3 + hub * (ListWindow.RH + ListWindow.RG) + 8) * nv.sc, 5);
             boolean selOk = "planet0".equals(nv.selKey) && nv.listOver();
             int[] b = save(W, H, "ui-navigator-test.png");
-            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk;
+            // редактор голограмм (docs/HOLO.md §5): вкладки «Текст», «Стиль», «Аним», «Медиа» — картинками
+            HoloEditor ed = HoloEditor.INSTANCE;
+            ed.ids.clear();
+            ed.ids.add("lobby");
+            ed.fonts.clear();
+            ed.fonts.add("Mono.ttf");
+            ed.images.clear();
+            ed.images.add("logo.png");
+            ed.videos.clear();
+            ed.videos.add("intro.mjv");
+            ed.sel = "lobby";
+            ed.style = new com.google.gson.JsonParser().parse("{\"lines\":[\"<gradient:#ff4fd8:#2ee6ff><b>SAO: Bullet Ascension</b></gradient>\",\"&#FFD54FЛобби &7| онлайн {online}\",\"<rainbow>радуга</rainbow> <wave>волна</wave>\"],"
+                    + "\"size\":1.4,\"opacity\":0.9,\"billboard\":\"fixed\",\"yaw\":30,\"bg\":{\"alpha\":0.4,\"border\":0.05},\"anim\":[{\"type\":\"bob\",\"speed\":1,\"amount\":1}],\"video\":{\"src\":\"intro.mjv\",\"width\":3}}").getAsJsonObject();
+            String[] tabs = {"text", "style", "anim", "media"};
+            int[] tabIx = {0, 1, 3, 4};
+            int edPx = 0;
+            for (int k = 0; k < tabs.length; k++) {
+                ed.tab = tabIx[k];
+                frame(W, H, ed, W - 200, 300, 7);
+                edPx += save(W, H, "ui-holoedit-" + tabs[k] + ".png")[1];
+            }
+            ed.changedAt = 0;
+            ed.sel = null;
+            ed.style = null;
+            Holo.preview.clear();
+            System.out.println("VERIFY: редактор голограмм нарисован → game/ui-holoedit-{text,style,anim,media}.png (подложки " + edPx + ")");
+            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000;
             System.out.println("VERIFY: ui окна нарисованы → game/ui-hangar-test.png (синих " + a[0] + ", подложки " + a[1] + "), game/ui-navigator-test.png (синих "
                     + b[0] + ", подложки " + b[1] + ", выбрана «" + nv.selKey + "», прокрутка " + nv.listOver() + ")" + (ok ? " — верно" : " — НЕВЕРНО"));
             return ok;

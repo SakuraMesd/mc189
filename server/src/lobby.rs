@@ -39,6 +39,9 @@ enum Kind {
     Npc { uuid: [u8; 16], name: String, skin: Option<Vec<u8>>, look: bool, hand: Option<Item>, model: Option<ModelRef> },
     /// невидимая стойка с предметом на голове (кликабельна), вращается
     Show { item: Item, spin: f32 },
+    /// голограмма-панель (docs/HOLO.md): рисует загрузчик — текст с HEX/градиентами, шрифты, фон, картинки, видео,
+    /// анимации; json — описание стиля для клиента с картой ресурсов имя → SHA-256
+    Panel { json: String },
 }
 
 /// Модель Blockbench у НПС: хэш оснастки (rig.rs), масштаб, анимация.
@@ -114,6 +117,7 @@ impl Ent {
             Kind::Holo => self.y,
             Kind::Npc { .. } => self.y + 2.05 + LINE * self.lines.len() as f64,
             Kind::Show { .. } => self.y + 2.1 + LINE * self.lines.len() as f64,
+            Kind::Panel { .. } => self.y,
         };
         top - LINE * i as f64 - 0.5
     }
@@ -121,6 +125,8 @@ impl Ent {
 
 /// Что видит игрок: версия сущности, её eid (сущность могли уже убрать), когда спрятать НПС из Tab, куда смотрит.
 struct Seen {
+    /// панель: id для MC189|Holo HIDE
+    panel: Option<i32>,
     ver: u64,
     eids: Vec<i32>,
     team: Option<String>,
@@ -247,6 +253,58 @@ fn skin_png(body: &[u8]) -> Option<(Vec<u8>, bool)> {
     (n > 0).then(|| (png.to_vec(), slim))
 }
 
+/// Ресурсы, на которые ссылается панель: font, bg.image, video.src, теги <img:имя> и <font:имя> в строках.
+fn panel_json(owner: &str, v: &Value) -> Result<String, String> {
+    let mut p = v.get("panel").cloned().filter(Value::is_object).ok_or("у панели нет объекта panel")?;
+    let mut refs: Vec<(&str, String)> = Vec::new();
+    if let Some(f) = p.get("font").and_then(Value::as_str).filter(|f| !f.is_empty() && *f != "default") {
+        refs.push(("fonts", f.to_string()));
+    }
+    if let Some(i) = p.pointer("/bg/image").and_then(Value::as_str).filter(|i| !i.is_empty()) {
+        refs.push(("images", i.to_string()));
+    }
+    if let Some(i) = p.pointer("/video/src").and_then(Value::as_str).filter(|i| !i.is_empty()) {
+        refs.push(("videos", i.to_string()));
+    }
+    let mut texts: Vec<String> = Vec::new();
+    for l in p.get("lines").and_then(Value::as_array).into_iter().flatten() {
+        texts.push(l.as_str().unwrap_or("").to_string());
+    }
+    for pg in p.get("pages").and_then(Value::as_array).into_iter().flatten() {
+        for l in pg.as_array().into_iter().flatten() {
+            texts.push(l.as_str().unwrap_or("").to_string());
+        }
+    }
+    for t in &texts {
+        for (tag, kind) in [("<img:", "images"), ("<font:", "fonts")] {
+            let mut rest = t.as_str();
+            while let Some(i) = rest.find(tag) {
+                rest = &rest[i + tag.len()..];
+                let end = rest.find('>').unwrap_or(rest.len());
+                let name = rest[..end].split(':').next().unwrap_or("").trim().to_string();
+                if !name.is_empty() {
+                    refs.push((kind, name));
+                }
+            }
+        }
+    }
+    let mut map = serde_json::Map::new();
+    for (kind, name) in refs {
+        match crate::assets::resolve(owner, kind, &name) {
+            Ok(sha) => {
+                map.insert(format!("{kind}/{name}"), Value::String(sha));
+            }
+            Err(e) => println!("[{owner}] панель: {e}"),
+        }
+    }
+    p["assets"] = Value::Object(map);
+    let s = p.to_string();
+    if s.len() > 30000 {
+        return Err(format!("описание панели {} байт — больше 30000", s.len()));
+    }
+    Ok(s)
+}
+
 fn parse(sh: &Shared, owner: &str, handle: u32, spec: &str) -> Result<Ent, String> {
     let v: Value = serde_json::from_str(spec).map_err(|e| format!("JSON: {e}"))?;
     let world = v.get("world").and_then(Value::as_u64).unwrap_or(0) as usize;
@@ -290,7 +348,8 @@ fn parse(sh: &Shared, owner: &str, handle: u32, spec: &str) -> Result<Ent, Strin
             let spin = f(&v, "spin").unwrap_or(3.0).clamp(-45.0, 45.0) as f32;
             Kind::Show { item, spin }
         }
-        t => return Err(format!("неизвестный type «{t}» (hologram, npc, display)")),
+        "panel" => Kind::Panel { json: panel_json(owner, &v)? },
+        t => return Err(format!("неизвестный type «{t}» (hologram, npc, display, panel)")),
     };
     Ok(Ent { owner: owner.to_string(), world, x, y, z, yaw, pitch, lines, kind, eids: Vec::new(), ver: 0, spec: spec.to_string() })
 }
@@ -438,6 +497,10 @@ fn spawn(e: &Ent, f: Frame) -> (Vec<Vec<u8>>, Option<String>, Option<[u8; 16]>) 
             out.push(stand(e.eids[0], f, e.x, e.y, e.z, e.yaw, None, false));
             out.push(equip(e.eids[0], 4, *item));
         }
+        // панель: загрузчик рисует сам по мировым координатам (сдвиг окна высоты и образ мира — у клиента)
+        Kind::Panel { json } => {
+            out.push(Buf::packet(0x3F).string("MC189|Holo").u8(1).i32(e.eids[0]).f64(f.x(e.x)).f64(e.y).f64(f.z(e.z)).string(json).take());
+        }
     }
     for (i, l) in e.lines.iter().enumerate() {
         let eid = e.eids[e.body() + i];
@@ -447,6 +510,9 @@ fn spawn(e: &Ent, f: Frame) -> (Vec<Vec<u8>>, Option<String>, Option<[u8; 16]>) 
 }
 
 fn unspawn(seen: &Seen) -> Vec<Vec<u8>> {
+    if let Some(id) = seen.panel {
+        return vec![Buf::packet(0x3F).string("MC189|Holo").u8(2).i32(id).take()];
+    }
     let mut out = vec![destroy(&seen.eids)];
     if let Some(t) = &seen.team {
         out.push(Buf::packet(0x3E).string(t).u8(1).take());
@@ -459,6 +525,9 @@ fn unspawn(seen: &Seen) -> Vec<Vec<u8>> {
 
 fn reposition(e: &Ent, f: Frame) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
+    if matches!(e.kind, Kind::Panel { .. }) {
+        return out; // мировые координаты — клиент сам переводит в своё окно
+    }
     if e.body() == 1 {
         out.push(tp(e.eids[0], f, e.x, e.y, e.z, e.yaw, e.pitch));
     }
@@ -535,7 +604,7 @@ pub fn tick(sh: &Shared, n: u64) {
                         if near {
                             let (pk, team, tab) = spawn(e, fr);
                             out.extend(pk.into_iter().map(|b| (eye.tx.clone(), b)));
-                            v.seen.insert(*h, Seen { ver: e.ver, eids: e.eids.clone(), team, tab: tab.map(|u| (now + TAB_HIDE, u)), look: None });
+                            v.seen.insert(*h, Seen { panel: matches!(e.kind, Kind::Panel { .. }).then_some(e.eids[0]), ver: e.ver, eids: e.eids.clone(), team, tab: tab.map(|u| (now + TAB_HIDE, u)), look: None });
                         }
                     }
                     Some(seen) => {
@@ -574,7 +643,7 @@ pub fn tick(sh: &Shared, n: u64) {
                     None if near => {
                         let (pk, team, tab) = spawn(e, fr);
                         out.extend(pk.into_iter().map(|b| (eye.tx.clone(), b)));
-                        v.seen.insert(*h, Seen { ver: e.ver, eids: e.eids.clone(), team, tab: tab.map(|u| (now + TAB_HIDE, u)), look: None });
+                        v.seen.insert(*h, Seen { panel: matches!(e.kind, Kind::Panel { .. }).then_some(e.eids[0]), ver: e.ver, eids: e.eids.clone(), team, tab: tab.map(|u| (now + TAB_HIDE, u)), look: None });
                     }
                     None => {}
                 }
