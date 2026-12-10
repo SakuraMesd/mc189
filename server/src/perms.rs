@@ -38,6 +38,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("planet.admin", "/planet list|tp <имя> — миры планет (замкнутые плоские миры, wid 3…11)"),
     ("blocks.give", "/blocks give <материал|all> [кол-во] — строительные блоки (модуль building)"),
     ("credits.admin", "/credits give|take|set|reset и /balance <ник> — управление кредитами"),
+    ("modes.admin", "/modes reload — перечитать modes.json (меню выбора режима)"),
 ];
 
 pub struct Perms {
