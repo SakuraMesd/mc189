@@ -543,7 +543,28 @@ final class VerifyUi {
             boolean npcEdOk = nePx > 20000 && capOk;
             System.out.println("VERIFY: редактор НПС нарисован → game/ui-npcedit-{caption,look,model,actions,nocaption}.png (подложки " + nePx
                     + ", убрать/вернуть подпись " + capOk + ")" + (npcEdOk ? " — верно" : " — НЕВЕРНО"));
-            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk && npcEdOk;
+            // окно раскраски «Хамелеона»: модель и развёртка с пятнами краски
+            Paint pa = Paint.INSTANCE;
+            pa.canvas = Paint.base().clone();
+            pa.color = 0xFF2E7D32;
+            pa.tool = "fill";
+            pa.apply(12, 12);
+            pa.apply(24, 26);
+            pa.color = 0xFFC62828;
+            pa.apply(46, 26);
+            pa.color = 0xFF1565C0;
+            pa.apply(4, 26);
+            pa.pending.clear();
+            pa.texDirty = true;
+            Paint.allowed = true;
+            Paint.until = System.currentTimeMillis() + 42000;
+            frame(W, H, pa, W / 4, H / 2, 7);
+            int paPx = save(W, H, "ui-paint.png")[1];
+            Paint.allowed = false;
+            pa.canvas = null;
+            boolean paintOk = paPx > 10000;
+            System.out.println("VERIFY: окно раскраски нарисовано → game/ui-paint.png (подложки " + paPx + ")" + (paintOk ? " — верно" : " — НЕВЕРНО"));
+            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk && npcEdOk && paintOk;
             System.out.println("VERIFY: ui окна нарисованы → game/ui-hangar-test.png (синих " + a[0] + ", подложки " + a[1] + "), game/ui-navigator-test.png (синих "
                     + b[0] + ", подложки " + b[1] + ", выбрана «" + nv.selKey + "», прокрутка " + nv.listOver() + ")" + (ok ? " — верно" : " — НЕВЕРНО"));
             return ok;

@@ -196,11 +196,12 @@ final class Screens {
 
     // ---------- клавиши M / H (из тика игрока, когда нет открытого экрана) ----------
 
-    static boolean mWas = true, hWas = true, kWas = true;
+    static boolean mWas = true, hWas = true, kWas = true, pWas = true;
 
     static void tick() {
         try {
             boolean m = Keyboard.isKeyDown(Keyboard.KEY_M), hk = Keyboard.isKeyDown(Keyboard.KEY_H), kk = Keyboard.isKeyDown(Keyboard.KEY_K);
+            boolean pk = Keyboard.isKeyDown(Keyboard.KEY_P);
             boolean f3 = Keyboard.isKeyDown(Keyboard.KEY_F3); // F3+H — подсказки игры
             Ships.ensure();
             boolean free = Ships.ready && Ships.fScreen.get(Ships.mc()) == null;
@@ -208,7 +209,9 @@ final class Screens {
                 if (m && !mWas && Space.active) open(new Navigator());
                 else if (hk && !hWas) send(C_OPEN, "hangar");
                 else if (kk && !kWas) send(C_OPEN, "skills"); // навыки (docs/SKILLS.md §7)
+                else if (pk && !pWas) Paint.openByKey(); // раскраска «Хамелеона» (docs/CHAMELEON-MODE.md §2)
             }
+            pWas = pk;
             mWas = m;
             hWas = hk;
             kWas = kk;

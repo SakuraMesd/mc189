@@ -6724,6 +6724,9 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         skins: Vec<(String, usize)>,
         /// команда скрытых ников mc189hide: (режим 3 — скрыт / 4 — снова виден, ник)
         tags: Vec<(u8, String)>,
+        /// MC189|Paint (JSON) и MC189|Scale (ник, рост)
+        paint: Vec<String>,
+        scales: Vec<(String, f32)>,
     }
     struct Hand {
         name: &'static str,
@@ -6754,13 +6757,20 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                                     vv.lock().unwrap().chat.push(s);
                                 }
                             }
-                            0x3F => {
-                                if r.string(20).ok().as_deref() == Some("MC189|Skin") {
+                            0x3F => match r.string(20).ok().as_deref() {
+                                Some("MC189|Skin") => {
                                     if let (Ok(n), Ok(_), Ok(len)) = (r.string(32), r.u8(), r.u16()) {
                                         vv.lock().unwrap().skins.push((n, len as usize));
                                     }
                                 }
-                            }
+                                Some("MC189|Paint") => vv.lock().unwrap().paint.push(String::from_utf8_lossy(r.rest()).to_string()),
+                                Some("MC189|Scale") => {
+                                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(r.rest()) {
+                                        vv.lock().unwrap().scales.push((v["name"].as_str().unwrap_or("").to_string(), v["scale"].as_f64().unwrap_or(0.0) as f32));
+                                    }
+                                }
+                                _ => {}
+                            },
                             0x3E => {
                                 if r.string(16).ok().as_deref() == Some("mc189hide") {
                                     if let Ok(m @ (3 | 4)) = r.u8() {
@@ -6851,12 +6861,49 @@ async fn chameleon_step(addr: &str) -> Result<()> {
             }
         }
         println!("C) прячущиеся белые и без ников (у охотника — MC189|Skin и команда mc189hide)");
+        // этап 2: маленькие (MC189|Scale у охотника), окно раскраски у прячущегося, краска доходит до охотника
+        {
+            let v = hunter.v.lock().unwrap();
+            for h in [hiders[0], hiders[1]] {
+                if !v.scales.iter().any(|(n, s)| n == h.name && *s < 0.5) {
+                    bail!("C) охотник не получил рост {}: {:?}", h.name, v.scales);
+                }
+            }
+        }
+        if !hiders[0].v.lock().unwrap().paint.iter().any(|j| j.contains("open")) {
+            bail!("C) прячущемуся не открылась раскраска");
+        }
+        let before = hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count();
+        // лицо (12,12) и грудь (24,26) — красным
+        let mut d = vec![1u8, 0, 2];
+        for i in [12u16 * 64 + 12, 26 * 64 + 24] {
+            d.extend_from_slice(&i.to_be_bytes());
+            d.extend_from_slice(&[200, 30, 30]);
+        }
+        let _ = hiders[0].tx.send(Buf::packet(0x17).string("MC189|PaintC").bytes(&d).take());
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let after = hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count();
+        if after <= before {
+            bail!("C) раскраска {} не дошла до охотника ({before} → {after})", hiders[0].name);
+        }
+        println!("C) прячущиеся маленькие (MC189|Scale), раскраска открылась, краска дошла до охотника");
         hunter.wait("Охота началась", 8).await?;
+        // в охоту красить нельзя: окно закрыто, правки не принимаются
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if !hiders[0].v.lock().unwrap().paint.iter().any(|j| j.contains("close")) {
+            bail!("C) в охоту раскраска не закрылась");
+        }
+        let before = hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count();
+        let _ = hiders[0].tx.send(Buf::packet(0x17).string("MC189|PaintC").bytes(&[1, 0, 1, 3, 12, 0, 255, 0]).take());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count() != before {
+            bail!("C) в охоту раскраска принята");
+        }
         tokio::time::sleep(Duration::from_millis(500)).await;
         // охотник подходит к первому прячущемуся на 2 блока, смотрит на него и бросает сеть
         let (tx, ty, tz) = hiders[0].pos();
         let (hx, hy, hz) = (tx + 2.0, ty, tz);
-        let (dx, dy, dz) = (tx - hx, ty + 1.0 - (hy + 1.62), tz - hz);
+        let (dx, dy, dz) = (tx - hx, ty + 0.25 - (hy + 1.62), tz - hz); // прячущийся маленький — целимся в него
         let yaw = (-dx).atan2(dz).to_degrees() as f32;
         let pitch = (-(dy.atan2((dx * dx + dz * dz).sqrt()))).to_degrees() as f32;
         for k in 1..=4 {
@@ -6894,7 +6941,13 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                 bail!("C) после раунда {} не вернули скин и ник", hiders[1].name);
             }
         }
-        println!("C) после раунда — у всех свои скины и ники");
+        {
+            let v = hunter.v.lock().unwrap();
+            if !v.scales.iter().any(|(n, s)| n == hiders[1].name && (*s - 1.0).abs() < 1e-3) {
+                bail!("C) после раунда {} не вернули рост", hiders[1].name);
+            }
+        }
+        println!("C) после раунда — у всех свои скины, ники и рост");
         Ok(())
     }
     .await;

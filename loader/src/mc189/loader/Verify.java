@@ -108,6 +108,47 @@ final class Verify {
             System.out.println("VERIFY: анимация НПС по клику — ОШИБКА " + t);
             fail++;
         }
+        // маленькие игроки «Хамелеона»: вставки в RenderPlayer.preRenderCallback и EntityPlayer.getEyeHeight
+        try {
+            Class.forName("bln", false, Items.cl()); // загрузить (вставки), без запуска статики игры
+            Class.forName("wn", false, Items.cl());
+            Class.forName("bew", false, Items.cl());
+            Scale.onPayload("{\"name\":\"Hider\",\"scale\":0.28}".getBytes("UTF-8"));
+            boolean good = Scale.hookRender && Scale.hookEye && Scale.hookPush && Math.abs(Scale.byName.get("hider") - 0.28f) < 1e-6;
+            Scale.onPayload("{\"name\":\"Hider\",\"scale\":1}".getBytes("UTF-8"));
+            good &= Scale.byName.isEmpty();
+            System.out.println("VERIFY: маленькие игроки (вставки модели и глаз) — " + (good ? "верно" : "ОШИБКА render=" + Scale.hookRender + " eye=" + Scale.hookEye + " push=" + Scale.hookPush));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: маленькие игроки — ОШИБКА " + t);
+            fail++;
+        }
+        // раскраска «Хамелеона» (docs/CHAMELEON-MODE.md §2): луч в модель попадает в нужный пиксель развёртки,
+        // кисть не вылезает за грань, второй слой не красится
+        try {
+            int S = 64;
+            boolean good = Paint.pick(0, 12, 0, 0) == 12 * S + 12      // лицо, середина
+                    && Paint.pick(0, 12, 180, 0) == 12 * S + 28           // затылок (зеркально)
+                    && Paint.pick(0, 2, 0, 0) == 26 * S + 24              // грудь
+                    && Paint.pick(-6, 2, 0, 0) == 26 * S + 46             // правая рука (у смотрящего слева)
+                    && Paint.pick(0, 40, 0, 0) == -1                      // над головой — мимо
+                    && Paint.pick(0, 0, 0, 90) >= 0 && Paint.pick(0, 0, 0, 90) / S < 8; // сверху — верх головы
+            Paint p = new Paint();
+            p.canvas = Paint.base().clone();
+            p.color = 0xFFFF0000;
+            p.brush = 3;
+            p.apply(8, 8); // угол лица: кисть 3 только по лицу
+            good &= p.canvas[8 * S + 8] == 0xFFFF0000 && p.canvas[7 * S + 8] != 0xFFFF0000 && p.canvas[9 * S + 7] != 0xFFFF0000;
+            good &= !Paint.paintable(2 * S + 60) && p.pending.size() == 9; // кисть «3» — 5×5, в углу лица остаётся 3×3
+            p.tool = "fill";
+            p.apply(20, 25); // грудь целиком
+            good &= p.canvas[20 * S + 20] == 0xFFFF0000 && p.canvas[31 * S + 27] == 0xFFFF0000 && p.canvas[19 * S + 20] != 0xFFFF0000;
+            System.out.println("VERIFY: раскраска (луч в модель, кисть, грань) — " + (good ? "верно" : "ОШИБКА"));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: раскраска — ОШИБКА " + t);
+            fail++;
+        }
         // переход между режимами (docs/BRIDGE.md): разбор MC189|Transfer и класс переподключения (классы игры сходятся)
         try {
             boolean good = "cham".equals(Transfer.parse("{\"server\":\"cham\"}".getBytes("UTF-8")))

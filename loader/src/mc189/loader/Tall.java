@@ -227,6 +227,8 @@ public final class Tall {
                 Holo.reset(); // голограммы-панели прошлого подключения (docs/HOLO.md)
                 SignHooks.reset(); // тексты табличек 26.3
                 Assets.reset();
+                Scale.reset(); // рост игроков прошлого сервера
+                Paint.reset();
             } else if (ch.equals("MC189|Holo")) {
                 Holo.onPayload(d);
             } else if (ch.equals("MC189|Asset")) {
@@ -235,6 +237,10 @@ public final class Tall {
                 HoloEditor.onPayload(d);
             } else if (ch.equals("MC189|NpcEd")) {
                 NpcEditor.onPayload(d); // редактор НПС (docs/LOBBY.md §5)
+            } else if (ch.equals("MC189|Scale")) {
+                Scale.onPayload(d); // рост игроков («Хамелеон»)
+            } else if (ch.equals("MC189|Paint")) {
+                Paint.onPayload(handler, d); // окно раскраски («Хамелеон», docs/CHAMELEON-MODE.md §2)
             } else if (ch.equals("MC189|Transfer")) {
                 Transfer.onPayload(handler, d); // переход в другой режим через прокси (docs/BRIDGE.md)
             } else if (ch.equals("MC189|Modes")) {
@@ -535,6 +541,7 @@ public final class Tall {
     static void pump() {
         Join.tick();
         Transfer.pump();
+        Scale.pump();
         if (queue.isEmpty() && ready && (!lightQueue.isEmpty() || SkyLight.enabled)) {
             try {
                 Object w = fMcWorld.get(fMcInst.get(null));

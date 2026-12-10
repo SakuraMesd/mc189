@@ -55,13 +55,14 @@ public class HookTransformer implements IClassTransformer {
         boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
         boolean container = "ayl".equals(transformedName);
         boolean npc = "bln".equals(transformedName); // RenderPlayer: модель Blockbench у НПС (docs/LOBBY.md §7)
+        boolean eyeCls = "wn".equals(transformedName); // EntityPlayer: высота глаз маленького игрока (Scale)
         boolean hoClass = "bda".equals(transformedName) || "pk".equals(transformedName) || "bew".equals(transformedName) || mc;
         boolean gunCls = GUN_CLASSES.contains(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc && !eyeCls) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -87,6 +88,8 @@ public class HookTransformer implements IClassTransformer {
             if (gunCls) changed |= patchGuns(cn); // после кораблей: свои вставки — в самое начало методов
             if (hoClass) changed |= patchHoBuild(cn);
             if (npc) changed |= patchNpc(cn);
+            if (npc) changed |= patchScaleRender(cn);
+            if (eyeCls) changed |= patchEye(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -127,6 +130,18 @@ public class HookTransformer implements IClassTransformer {
                     }
                 }
             } else if (cn.name.equals("bew") && m.name.equals("j") && m.desc.equals("(DDD)Z")) {
+                // маленький игрок («Хамелеон»): игра не выталкивает его из щелей ниже своего роста
+                LabelNode go = new LabelNode();
+                InsnList pre = new InsnList();
+                pre.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "noPush", "(Ljava/lang/Object;)Z", false));
+                pre.add(new JumpInsnNode(Opcodes.IFEQ, go));
+                pre.add(new InsnNode(Opcodes.ICONST_0));
+                pre.add(new InsnNode(Opcodes.IRETURN));
+                pre.add(go);
+                pre.add(new FrameNode(Opcodes.F_NEW, 4, new Object[] {"bew", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE}, 0, new Object[0]));
+                m.instructions.insert(pre);
+                Scale.hookPush = true;
                 for (AbstractInsnNode n : m.instructions.toArray()) {
                     if (!(n instanceof FieldInsnNode)) continue;
                     FieldInsnNode f = (FieldInsnNode)n;
@@ -211,6 +226,12 @@ public class HookTransformer implements IClassTransformer {
             l.add(new VarInsnNode(Opcodes.FLOAD, 8));
             l.add(new VarInsnNode(Opcodes.FLOAD, 9));
             l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Npc", "render", "(Lbet;DDDFF)Z", false));
+            // тень маленького игрока — тоже маленькая (Scale.shadow ставит размер тени перед отрисовкой)
+            InsnList sh = new InsnList();
+            sh.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            sh.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            sh.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "shadow", "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
+            l.insert(sh);
             l.add(new JumpInsnNode(Opcodes.IFEQ, go));
             l.add(new InsnNode(Opcodes.RETURN));
             l.add(go);
@@ -218,6 +239,37 @@ public class HookTransformer implements IClassTransformer {
             m.instructions.insert(l);
             injectedNpc = true;
             return true;
+        }
+        return false;
+    }
+
+    /** «Scale.pre(игрок)» в начало RenderPlayer.preRenderCallback (bln.a(bet,F)): маленькие игроки («Хамелеон»). */
+    static boolean patchScaleRender(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lbet;F)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            InsnList l = new InsnList();
+            l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "pre", "(Ljava/lang/Object;)V", false));
+            m.instructions.insert(l);
+            Scale.hookRender = true;
+            return true;
+        }
+        return false;
+    }
+
+    /** EntityPlayer.getEyeHeight (wn.aS()F): перед каждым freturn — Scale.eye(значение, this). */
+    static boolean patchEye(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("aS") || !m.desc.equals("()F")) continue;
+            for (AbstractInsnNode n : m.instructions.toArray()) {
+                if (n.getOpcode() != Opcodes.FRETURN) continue;
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "eye", "(FLjava/lang/Object;)F", false));
+                m.instructions.insertBefore(n, l);
+                Scale.hookEye = true;
+            }
+            return Scale.hookEye;
         }
         return false;
     }
