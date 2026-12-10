@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
+mod village;
+
 const DIR: &str = "module/chameleon";
 const FILE: &str = "module/chameleon/config.json";
 const ADMIN: &str = "chameleon.admin";
@@ -449,7 +451,25 @@ struct St {
     cfg: Cfg,
     game: Game,
     ticks: u64,
+    /// идёт постройка деревни (/cham village): ставится по частям в тиках
+    build: Option<Build>,
 }
+
+/// Постройка по плану: мир, начало плана в мире (x, y земли, z), где остановились.
+struct Build {
+    plan: village::Plan,
+    world: u32,
+    ox: i32,
+    oy: i32,
+    oz: i32,
+    cursor: usize,
+    changed: usize,
+    by: i32,
+}
+
+/// за тик: проверить не больше стольких клеток и поставить не больше стольких блоков
+const BUILD_CHECKS: usize = 40_000;
+const BUILD_SETS: usize = 2_500;
 
 struct Chameleon {
     st: Mutex<St>,
@@ -458,7 +478,7 @@ struct Chameleon {
 impl Default for Chameleon {
     fn default() -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
-        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), game: Game::new(seed), ticks: 0 }) }
+        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), game: Game::new(seed), ticks: 0, build: None }) }
     }
 }
 
@@ -642,6 +662,22 @@ impl Module for Chameleon {
 
     fn tick(&self, s: &Server) {
         let mut st = self.st.lock().unwrap();
+        if st.build.is_some() {
+            let done = Self::build_step(s, &mut st);
+            if let Some(msg) = done {
+                let by = st.build.take().map_or(-1, |b| b.by);
+                let saved = save(&st.cfg).err();
+                drop(st);
+                s.log(&msg);
+                if by >= 0 {
+                    s.send_message(by, &msg);
+                }
+                if let Some(e) = saved {
+                    s.log(&format!("настройки не сохранились: {e}"));
+                }
+                return;
+            }
+        }
         if !st.cfg.enabled {
             return;
         }
@@ -707,7 +743,7 @@ impl Module for Chameleon {
         }
         let a: Vec<&str> = args.split_whitespace().collect();
         let mut st = self.st.lock().unwrap();
-        let admin = s.has_perm(p, ADMIN);
+        let admin = p < 0 || s.has_perm(p, ADMIN); // p < 0 — консоль
         let sub = a.first().copied().unwrap_or("");
         if sub.is_empty() || !admin {
             let msg = if !st.cfg.enabled { "§7«Хамелеон» на этом сервере выключен".to_string() } else { st.game.status() };
@@ -800,6 +836,26 @@ impl Module for Chameleon {
                 changed = true;
                 "§aТочки прячущихся очищены".into()
             }
+            "village" => {
+                // /cham village [x z] — деревня 200×200 с центром в точке (по умолчанию — где стоишь); из консоли — с x z
+                let at = match (a.get(1).and_then(|v| v.parse::<i32>().ok()), a.get(2).and_then(|v| v.parse::<i32>().ok())) {
+                    (Some(x), Some(z)) => Some((pos.map_or(0, |q| q.world), x, z)),
+                    _ => pos.map(|q| (q.world, q.x.floor() as i32, q.z.floor() as i32)),
+                };
+                match at {
+                    _ if st.build.is_some() => "§cДеревня уже строится".into(),
+                    None => "§c/cham village <x> <z>".into(),
+                    Some((w, cx, cz)) => {
+                        // земля: верхний непустой блок в центре (плоский мир)
+                        let ground = (-64..=120).rev().find(|&y| s.get_block(w, cx, y, cz) != 0).unwrap_or(3);
+                        let seed = a.get(3).and_then(|v| v.parse::<u64>().ok()).unwrap_or(20261210);
+                        let plan = village::generate(seed);
+                        let (ox, oz) = (cx - village::W / 2, cz - village::D / 2);
+                        st.build = Some(Build { plan, world: w, ox, oy: ground, oz, cursor: 0, changed: 0, by: p });
+                        format!("§aСтрою деревню 200×200 вокруг {cx} {cz} (земля y={ground}), по частям — займёт около минуты. Сообщу, когда готово.")
+                    }
+                }
+            }
             "build" => match pos {
                 None => "§cНе знаю, где ты".into(),
                 Some(q) => {
@@ -854,6 +910,9 @@ impl Module for Chameleon {
         };
         let saved = if changed { save(&st.cfg).err() } else { None };
         drop(st);
+        if p < 0 {
+            s.log(&reply);
+        }
         s.send_message(p, &reply);
         if let Some(e) = saved {
             s.send_message(p, &format!("§cНе сохранилось: {e}"));
@@ -864,6 +923,44 @@ impl Module for Chameleon {
 }
 
 impl Chameleon {
+    /// Часть постройки деревни за тик; Some(итог) — готово (точки уже в настройках).
+    fn build_step(s: &Server, st: &mut St) -> Option<String> {
+        let b = st.build.as_mut()?;
+        let (mut checks, mut sets) = (0, 0);
+        while b.cursor < b.plan.cells.len() && checks < BUILD_CHECKS && sets < BUILD_SETS {
+            let c = b.plan.cells[b.cursor];
+            if c != village::KEEP {
+                let (x, y, z) = village::Plan::pos(b.cursor);
+                let (wx, wy, wz) = (b.ox + x, b.oy + y, b.oz + z);
+                checks += 1;
+                if s.get_block(b.world, wx, wy, wz) != c as u32 {
+                    s.set_block(b.world, wx, wy, wz, c as u32);
+                    sets += 1;
+                    b.changed += 1;
+                }
+            }
+            b.cursor += 1;
+        }
+        if b.cursor < b.plan.cells.len() {
+            if st.ticks % 100 == 0 {
+                let pct = b.cursor * 100 / b.plan.cells.len();
+                s.log(&format!("деревня: {pct}% (блоков поставлено {})", b.changed));
+            }
+            st.ticks += 1;
+            return None;
+        }
+        // готово: точки режима — в мировые координаты (стоять над блоком, в середине клетки)
+        let w = |p: [i32; 3]| [(b.ox + p[0]) as f64 + 0.5, (b.oy + p[1]) as f64, (b.oz + p[2]) as f64 + 0.5];
+        st.cfg.center = Some(w(b.plan.center));
+        st.cfg.hunters_room = Some(w(b.plan.hunters));
+        st.cfg.lobby = Some(w(b.plan.lobby));
+        st.cfg.spawns = b.plan.spawns.iter().map(|p| w(*p)).collect();
+        Some(format!(
+            "§aДеревня 200×200 готова (блоков поставлено {}): угол {} {} {}. Лобби, центр, 24 точки прячущихся и комната охотников запомнены.",
+            b.changed, b.ox, b.oy, b.oz
+        ))
+    }
+
     /// Арену не ломают и не застраивают: можно только администратору в творческом режиме.
     fn locked(&self, s: &Server, p: Player) -> bool {
         if !self.st.lock().unwrap().cfg.enabled {
