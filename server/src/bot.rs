@@ -6181,6 +6181,53 @@ async fn sounds_step(addr: &str) -> Result<()> {
         bail!("S) бочка не открылась окном (заголовок «{title}»)");
     }
     println!("S) бочка открывается окном: {title}");
+    // табличка 26.3: поставить сверху → редактор (0x36) → строки (0x12, с подложенной командой) → текст всем (0x33)
+    let sign = blocks_id("oak_sign");
+    let mut ss = Buf::default();
+    ss.i16(sign as i16).u8(1).i16(0).u8(0);
+    a.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.send(Buf::packet(0x10).i16(36).bytes(&ss.0).take()).await?;
+    a.send(Buf::packet(0x08).position(bx, gy, bz).u8(1).bytes(&ss.0).u8(8).u8(16).u8(8).take()).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(6);
+    let (mut editor, mut text) = (false, Vec::<String>::new());
+    while tokio::time::Instant::now() < end && text.is_empty() {
+        let p = match tokio::time::timeout(Duration::from_millis(300), a.rd.packet(a.comp.is_some())).await {
+            Ok(p) => p?,
+            Err(_) => continue,
+        };
+        let mut r = Reader::new(&p);
+        match r.varint()? {
+            0x36 => {
+                let pos = r.position()?;
+                if pos == (bx, gy + 1, bz) && !editor {
+                    editor = true;
+                    let bad = r#"{"text":"Привет","clickEvent":{"action":"run_command","value":"/op BotA"}}"#;
+                    a.send(Buf::packet(0x12).position(bx, gy + 1, bz).string(bad).string("\"\"").string(r#"{"text":"Cadance"}"#).string("\"4\"").take()).await?;
+                }
+            }
+            0x33 => {
+                if r.position()? == (bx, gy + 1, bz) {
+                    for _ in 0..4 {
+                        text.push(r.string(1024)?);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    a.send(Buf::packet(0x07).u8(0).position(bx, gy + 1, bz).u8(1).take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    if !editor {
+        bail!("S) табличка: редактор не открылся");
+    }
+    let want = [r#"{"text":"Привет"}"#, r#"{"text":""}"#, r#"{"text":"Cadance"}"#, r#"{"text":"4"}"#];
+    if text != want {
+        bail!("S) табличка: текст {text:?} вместо {want:?}");
+    }
+    println!("S) табличка: редактор открылся, текст разослан без команды: {}", text.join(" | "));
     Ok(())
 }
 

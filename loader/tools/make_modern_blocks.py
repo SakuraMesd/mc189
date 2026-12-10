@@ -199,12 +199,30 @@ def fetch(url, sha1=None):
     return open(path, "rb").read()
 
 
+# Блоки, которые в 26.3 рисует сущность (модели нет): свои модели из loader/tools/hand/<имя>.json + свой blockstate.
+# Медный сундук — закрытый одинарный, по сторонам (dirh), текстура сущности entity/chest/* (лаунчер её распаковывает).
+HAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hand")
+HAND = {}
+for _i, _st in enumerate(("", "exposed_", "weathered_", "oxidized_")):
+    _m = json.load(open(os.path.join(HAND_DIR, _st + "copper_chest.json"), encoding="utf-8"))
+    _m["textures"]["particle"] = "block/%scopper" % _st if _st else "block/copper_block"
+    for _n in (_st + "copper_chest", "waxed_" + _st + "copper_chest"):
+        HAND["assets/minecraft/models/block/%s.json" % _n] = _m
+        HAND["assets/minecraft/models/item/%s.json" % _n] = {"parent": "block/" + _n}
+        HAND["assets/minecraft/blockstates/%s.json" % _n] = {"variants": {
+            "facing=north": {"model": "block/" + _n}, "facing=south": {"model": "block/" + _n, "y": 180},
+            "facing=west": {"model": "block/" + _n, "y": 270}, "facing=east": {"model": "block/" + _n, "y": 90}}}
+        STATIC[_n] = ("dirh", {})
+
+
 class Jar:
     def __init__(self, data):
         self.z = zipfile.ZipFile(io.BytesIO(data))
-        self.names = set(self.z.namelist())
+        self.names = set(self.z.namelist()) | set(HAND)
 
     def json(self, path):
+        if path in HAND:
+            return json.loads(json.dumps(HAND[path]))
         return json.loads(self.z.read(path))
 
     def model(self, ref):
@@ -763,6 +781,81 @@ def material(name, kind, layer):
     return "rock"
 
 
+def sign_blocks(conv, jar, ru):
+    """Таблички 26.3 (в 1.8.9 — сущность, у нас — модель + текст отдельной отрисовкой Mc189Sign).
+    На породу четыре блока: <п>_sign и <п>_hanging_sign — вид rot16 (meta = поворот 0..15, как у ванильной таблички),
+    <п>_wall_sign и <п>_wall_hanging_sign — dirh. Наклон -67.5° 1.8.9 не умеет: rot_3 = +22.5° и ещё четверть оборота.
+    Висячая на потолке поворачивается по 90° (цепи у неё уже под 45°, ещё наклон 1.8.9 не примет)."""
+    out = []
+    woods = sorted(n.rsplit("/", 1)[1][:-10] for n in jar.names
+                   if n.startswith("assets/minecraft/blockstates/") and n.endswith("_sign.json")
+                   and not n.endswith(("_hanging_sign.json", "_wall_sign.json")))
+    flat_item = lambda t: {"parent": "builtin/generated", "textures": {"layer0": t}, "display": ITEM_FLAT}
+    for w in woods:
+        if not (jar.has_tex("block/%s_sign" % w) and jar.has_tex("block/%s_hanging_sign" % w)):
+            continue
+        # стоячая
+        els, _, part = conv.flat("block/%s_sign_rot_0" % w)
+        models, variants = {}, {}
+        for tag, ang in (("r0", 0), ("r1", -22.5), ("r2", -45), ("rm1", 22.5)):
+            m = []
+            for e in els:
+                e = copy.deepcopy(e)
+                e["rotation"] = {"origin": [8, 0, 8], "axis": "y", "angle": ang}
+                m.append(e)
+            models["%s_sign_%s" % (w, tag)] = {"textures": {"particle": part}, "ambientocclusion": False, "elements": m}
+        for r in range(16):
+            q, k = divmod(r, 4)
+            tag = ("r0", "r1", "r2", "rm1")[k]
+            if k == 3:
+                q += 1
+            v = {"model": "m/%s_sign_%s" % (w, tag)}
+            if q % 4:
+                v["y"] = 90 * (q % 4)
+            variants["rotation=%d" % r] = v
+        box = "|".join("%d:4,0,4,12,16,12" % r for r in range(16))
+        out.append((w + "_sign", "rot16", "cutout", "", "wood", ru.get("block.minecraft.%s_sign" % w, w + "_sign"), variants,
+                    ["block/%s_sign_rot_0" % w], {"models": models, "item": flat_item("item/%s_sign" % w)}, box))
+        # висячая под блоком
+        els, _, part = conv.flat("block/%s_hanging_sign_rot_0" % w)
+        for e in els:
+            if "rotation" in e and abs(e["rotation"].get("angle", 0)) < 0.01:
+                e["rotation"]["angle"] = 0
+        models = {"%s_hanging_sign" % w: {"textures": {"particle": part}, "ambientocclusion": False, "elements": els}}
+        variants = {}
+        for r in range(16):
+            q = int(r / 4 + 0.5) % 4
+            v = {"model": "m/%s_hanging_sign" % w}
+            if q:
+                v["y"] = 90 * q
+            variants["rotation=%d" % r] = v
+        box = "|".join("%d:1,0,1,15,16,15" % r for r in range(16))
+        out.append((w + "_hanging_sign", "rot16", "cutout", "", "wood", ru.get("block.minecraft.%s_hanging_sign" % w, w + "_hanging_sign"),
+                    variants, ["block/%s_hanging_sign_rot_0" % w], {"models": models, "item": flat_item("item/%s_hanging_sign" % w)}, box))
+        # на стене: обычная и висячая
+        for kind, boxes in (("wall_sign", {"north": "0,4,14,16,13,16", "south": "0,4,0,16,13,2", "west": "14,4,0,16,13,16", "east": "0,4,0,2,13,16"}),
+                            ("wall_hanging_sign", {"north": "0,0,6,16,16,10", "south": "0,0,6,16,16,10", "west": "6,0,0,10,16,16", "east": "6,0,0,10,16,16"})):
+            name = "%s_%s" % (w, kind)
+            els, _, part = conv.flat("block/" + name)
+            for e in els:
+                if "rotation" in e and abs(e["rotation"].get("angle", 0)) < 0.01:
+                    e["rotation"]["angle"] = 0
+            models = {name: {"textures": {"particle": part}, "ambientocclusion": False, "elements": els}}
+            st = jar.json("assets/minecraft/blockstates/%s.json" % name)["variants"]
+            variants = {}
+            for f in FACES:
+                src = st["facing=" + (f if f in ("north", "south", "west", "east") else "north")]
+                v = {"model": "m/" + name}
+                if src.get("y"):
+                    v["y"] = src["y"]
+                variants["facing=" + f] = v
+            box = "|".join("%d:%s" % (i, boxes[f if f in boxes else "north"]) for i, f in enumerate(FACES))
+            item = flat_item("item/%s_%s" % (w, "hanging_sign" if "hanging" in kind else "sign"))
+            out.append((name, "dirh", "cutout", "", "wood", ru.get("block.minecraft." + name, name), variants,
+                        ["block/" + name], {"models": models, "item": item}, box))
+    return out
+
+
 def main():
     report = "--report" in sys.argv
     jar = Jar(fetch(MODERN_URL, MODERN_SHA1))
@@ -786,7 +879,8 @@ def main():
     states = sorted(n for n in jar.names if n.startswith("assets/minecraft/blockstates/") and n.endswith(".json"))
     for path in states:
         name = path.rsplit("/", 1)[1][:-5]
-        if name in EXISTED or name in SKIP or name in CONSUMED or name.startswith(SKIP_PREFIX) or name.endswith(SKIP_SUFFIX):
+        hand = "assets/minecraft/blockstates/%s.json" % name in HAND
+        if name in EXISTED or name in SKIP or name in CONSUMED or name.startswith(SKIP_PREFIX) or (name.endswith(SKIP_SUFFIX) and not hand):
             continue
         if name in old_states:
             skipped[name] = "имя занято в 1.8.9"
@@ -886,6 +980,8 @@ def main():
         print("   %3d  %s  (%s)" % (n, why, ", ".join(sorted(k for k, v in skipped.items() if v == why)[:6 if "-v" not in sys.argv else 999])))
     if report:
         return
+
+    taken += sign_blocks(conv, jar, ru)
 
     st_dir = os.path.join(RES, "assets/minecraft/blockstates")
     mb_dir = os.path.join(RES, "assets/minecraft/models/block/m")

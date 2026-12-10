@@ -1,0 +1,79 @@
+{
+ "textures": {
+  "particle": "block/bamboo_planks",
+  "t0": "block/bamboo_sign"
+ },
+ "ambientocclusion": false,
+ "elements": [
+  {
+   "from": [
+    0,
+    4.33333,
+    0.33333
+   ],
+   "to": [
+    16,
+    12.33333,
+    1.66667
+   ],
+   "faces": {
+    "north": {
+     "uv": [
+      0,
+      8,
+      12,
+      14
+     ],
+     "texture": "#t0"
+    },
+    "east": {
+     "uv": [
+      12,
+      1,
+      13,
+      7
+     ],
+     "cullface": "east",
+     "texture": "#t0"
+    },
+    "south": {
+     "uv": [
+      0,
+      1,
+      12,
+      7
+     ],
+     "texture": "#t0"
+    },
+    "west": {
+     "uv": [
+      12,
+      8,
+      13,
+      14
+     ],
+     "cullface": "west",
+     "texture": "#t0"
+    },
+    "up": {
+     "uv": [
+      0,
+      0,
+      12,
+      1
+     ],
+     "texture": "#t0"
+    },
+    "down": {
+     "uv": [
+      0,
+      14,
+      12,
+      15
+     ],
+     "texture": "#t0"
+    }
+   }
+  }
+ ]
+}

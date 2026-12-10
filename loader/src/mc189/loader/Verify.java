@@ -89,6 +89,31 @@ final class Verify {
             System.out.println("VERIFY: НПС-модели — ОШИБКА " + t);
             fail++;
         }
+        // таблички 26.3: вставка в handleUpdateSign и разбор пакета 0x33 (мира нет — текст просто запоминается)
+        try {
+            ClassLoader cl = net.minecraft.launchwrapper.Launch.classLoader;
+            Class.forName("bcy", true, cl);
+            Class<?> cj = Class.forName("cj", true, cl), eu = Class.forName("eu", true, cl), fa = Class.forName("fa", true, cl);
+            Object pos = cj.getConstructor(int.class, int.class, int.class).newInstance(5, 70, -3);
+            Object lines = java.lang.reflect.Array.newInstance(eu, 4);
+            String[] want = {"Привет", "", "Cadance", "4"};
+            for (int i = 0; i < 4; i++) java.lang.reflect.Array.set(lines, i, fa.getConstructor(String.class).newInstance(want[i]));
+            Class<?> hw = Class.forName("hw", true, cl);
+            Object pkt = hw.getConstructor(Class.forName("adm", false, cl), cj, lines.getClass()).newInstance(null, pos, lines);
+            Class<?> sign = Class.forName("Mc189Sign", true, cl);
+            boolean took = (Boolean) sign.getMethod("update", hw).invoke(null, pkt);
+            long key = (Long) cj.getMethod("g").invoke(pos);
+            String[] got = (String[]) ((java.util.Map<?, ?>) sign.getDeclaredField("TEXT").get(null)).get(Long.valueOf(key));
+            boolean good = HookTransformer.injectedSign && took && got != null && java.util.Arrays.equals(got, want) && SignHooks.render != null;
+            SignHooks.reset();
+            System.out.println("VERIFY: таблички 26.3: вставка в handleUpdateSign " + HookTransformer.injectedSign + ", текст "
+                    + (got == null ? "нет" : java.util.Arrays.toString(got)) + " — " + (good ? "верно" : "ОШИБКА"));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: таблички 26.3 — ОШИБКА " + (t instanceof java.lang.reflect.InvocationTargetException ? t.getCause() : t));
+            if (t.getCause() != null) t.getCause().printStackTrace(System.out);
+            fail++;
+        }
         // звуки блоков 26.3 (make_modern_sounds.py): тип звука, пак домена mc189s, sounds.json, файлы от лаунчера
         try {
             Object snd = Class.forName("Mc189Sound", true, lcl).getConstructor(String.class).newInstance("copper");

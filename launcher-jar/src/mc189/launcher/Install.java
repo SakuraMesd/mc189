@@ -556,7 +556,7 @@ public final class Install {
 
     static File installModern(Progress p, Paths paths) throws IOException {
         File dir = new File(new File(paths.root, "modern"), MODERN), mark = new File(dir, ".done");
-        String map = retexture(), want = MODERN_SHA1 + "+" + retextureHash(map) + "+items1";
+        String map = retexture(), want = MODERN_SHA1 + "+" + retextureHash(map) + "+items1+chest1";
         if (mark.isFile() && want.equals(new String(read(mark), "UTF-8"))) {
             try { // значки второй руки — не повод не запустить игру
                 installOffhandAssets(p, paths, dir);
@@ -577,7 +577,7 @@ public final class Install {
             for (Enumeration<? extends ZipEntry> en = z.entries(); en.hasMoreElements(); ) {
                 ZipEntry e = en.nextElement();
                 String name = e.getName();
-                if (!(name.startsWith("assets/minecraft/textures/block/") || name.startsWith("assets/minecraft/textures/item/")) || name.contains("..") || !(name.endsWith(".png") || name.endsWith(".mcmeta"))) continue;
+                if (!(name.startsWith("assets/minecraft/textures/block/") || name.startsWith("assets/minecraft/textures/item/") || name.startsWith("assets/minecraft/textures/entity/chest/")) || name.contains("..") || !(name.endsWith(".png") || name.endsWith(".mcmeta"))) continue;
                 InputStream in = z.getInputStream(e);
                 write(new File(dir, name), readAll(in));
                 in.close();

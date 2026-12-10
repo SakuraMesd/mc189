@@ -88,7 +88,7 @@ public final class Blocks {
     /** виды блоков, которые лежат во вкладке «Декоративные блоки» */
     static final java.util.Set<String> DECO = new java.util.HashSet<String>(java.util.Arrays.asList(
             "plant", "model", "fence", "wall", "pane", "gate", "trapdoor", "door", "button", "plate", "carpet",
-            "torch", "dir", "dirh", "lantern", "fan", "chain", "decor", "tall"));
+            "torch", "dir", "dirh", "lantern", "fan", "chain", "decor", "tall", "rot16"));
 
     /** Звук блока: своя группа свежей версии (Mc189Sound) или ванильный по материалу. */
     static Object sound(Def d, Object vanilla) {
@@ -152,6 +152,7 @@ public final class Blocks {
             kinds.put("torch", mc("Mc189Torch"));
             kinds.put("dir", mc("Mc189Dir"));
             kinds.put("dirh", mc("Mc189DirH"));
+            kinds.put("rot16", mc("Mc189Rot16"));
             kinds.put("lantern", mc("Mc189Lantern"));
             kinds.put("fan", mc("Mc189Fan"));
             kinds.put("chain", mc("Mc189Chain"));
@@ -185,6 +186,7 @@ public final class Blocks {
                         if (cubeClass.isAssignableFrom(k)) setup.invoke(b, layer == 0, layer, d.tint, d.name.contains("glass"));
                         if (d.boxes != null && partClass.isAssignableFrom(k)) k.getMethod("setBoxes", float[][].class).invoke(b, (Object) boxes(d.boxes));
                         if (d.kind.equals("pane")) k.getField("layer").setInt(b, Math.max(1, layer));
+                        if (d.name.endsWith("_sign") && partClass.isAssignableFrom(k)) k.getField("noCollide").setBoolean(b, true); // таблички — насквозь
                         if (d.kind.equals("model")) {
                             float[] box = BBModels.box(d.name);
                             if (box != null) k.getMethod("setBox", float[].class).invoke(b, (Object) box);
@@ -195,7 +197,9 @@ public final class Blocks {
                         step.invoke(b, sound(d, f(block, (String) mat[1])));
                     }
                     uname.invoke(b, d.name);
-                    tab.invoke(b, tabOwn != null && d.name.startsWith("mc189_") ? tabOwn : DECO.contains(d.kind) ? tabDeco : tabBlock);
+                    // табличка на стене — тот же предмет, что и стоячая (сервер ставит нужную по грани): во вкладку не кладём
+                    if (!(d.name.endsWith("_wall_sign") || d.name.endsWith("_wall_hanging_sign")))
+                        tab.invoke(b, tabOwn != null && d.name.startsWith("mc189_") ? tabOwn : DECO.contains(d.kind) ? tabDeco : tabBlock);
                     if (d.light > 0) light.invoke(b, d.light / 15f);
                     reg.invoke(null, d.id, d.name, b);
                     d.block = b;

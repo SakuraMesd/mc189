@@ -70,6 +70,7 @@ public class HookTransformer implements IClassTransformer {
             if (prof) changed |= patchProfiler(cn);
             if (gl) changed |= patchGl(cn, transformedName);
             if (payload) changed |= patchPayload(cn);
+            if (payload) changed |= patchSign(cn);
             if (clouds) changed |= patchClouds(cn);
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
@@ -169,6 +170,31 @@ public class HookTransformer implements IClassTransformer {
             System.err.println("[loader] Bootstrap.checkAddress не изменён: " + t);
         }
         return bytes;
+    }
+
+    /** handleUpdateSign (bcy.a(hw)): после проверки потока — «if (Mc189Sign.update(пакет)) return;» (таблички 26.3). */
+    public static volatile boolean injectedSign;
+    static boolean patchSign(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lhw;)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            AbstractInsnNode first = null;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() == Opcodes.INVOKESTATIC) { first = in; break; }
+            }
+            if (first == null) return false;
+            LabelNode go = new LabelNode();
+            InsnList l = new InsnList();
+            l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Sign", "update", "(Lhw;)Z", false));
+            l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+            l.add(new InsnNode(Opcodes.RETURN));
+            l.add(go);
+            l.add(new FrameNode(Opcodes.F_NEW, 2, new Object[] {cn.name, "hw"}, 0, new Object[0]));
+            m.instructions.insert(first, l);
+            injectedSign = true;
+            return true;
+        }
+        return false;
     }
 
     /** «if (Mc189Npc.render(игрок, x, y, z, yaw, pt)) return;» в начало RenderPlayer.doRender (bln) */

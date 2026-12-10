@@ -14,14 +14,27 @@ use std::time::Duration;
 pub const WIN: u8 = 5;
 pub const BLOCK: u16 = 54;
 
-/// Блоки-хранилища с окном сундука на 27 ячеек: сундук 54 и бочка 26.3 (id из списка блоков).
-pub fn is_container(id: u16) -> bool {
-    id == BLOCK || Some(id) == barrel()
+/// Блоки-хранилища с окном сундука на 27 ячеек: сундук 54, бочка и медные сундуки 26.3 (id из списка блоков).
+const MODERN: [(&str, &str); 5] = [
+    ("barrel", "Бочка"),
+    ("copper_chest", "Медный сундук"),
+    ("exposed_copper_chest", "Медный сундук"),
+    ("weathered_copper_chest", "Медный сундук"),
+    ("oxidized_copper_chest", "Медный сундук"),
+];
+
+fn modern() -> &'static [(u16, &'static str)] {
+    static M: std::sync::OnceLock<Vec<(u16, &'static str)>> = std::sync::OnceLock::new();
+    M.get_or_init(|| MODERN.iter().filter_map(|(n, t)| crate::blocks::id_by_name(n).map(|id| (id, *t))).collect())
 }
 
-pub fn barrel() -> Option<u16> {
-    static B: std::sync::OnceLock<Option<u16>> = std::sync::OnceLock::new();
-    *B.get_or_init(|| crate::blocks::id_by_name("barrel"))
+pub fn is_container(id: u16) -> bool {
+    id == BLOCK || modern().iter().any(|(m, _)| *m == id)
+}
+
+/// Заголовок окна хранилища по блоку.
+pub fn title(id: u16) -> &'static str {
+    modern().iter().find(|(m, _)| *m == id).map_or("Сундук", |(_, t)| t)
 }
 pub const SIZE: usize = 27;
 const TOTAL: usize = SIZE + 36;
@@ -605,9 +618,9 @@ impl crate::Conn {
             save_shared(&self.sh.chests, false);
         }
         self.chest = Some(View { key, drag: None });
-        let barrel = barrel().is_some_and(|b| self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) >> 4 == b);
-        let title = if barrel { "{\"text\":\"Бочка\"}" } else { "{\"text\":\"Сундук\"}" };
-        self.send(Buf::packet(0x2D).u8(WIN).string("minecraft:chest").string(title).u8(SIZE as u8).take());
+        let here = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) >> 4;
+        let title = format!("{{\"text\":\"{}\"}}", title(here));
+        self.send(Buf::packet(0x2D).u8(WIN).string("minecraft:chest").string(&title).u8(SIZE as u8).take());
         self.chest_sync();
         for it in over {
             self.sh.spawn_drop(self.wid, (x as f64 + 0.5, y as f64 + 1.0, z as f64 + 0.5), (0.0, 0.2, 0.0), it, None);

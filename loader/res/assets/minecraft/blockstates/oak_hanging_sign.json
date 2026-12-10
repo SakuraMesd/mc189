@@ -1,0 +1,64 @@
+{
+ "variants": {
+  "rotation=0": {
+   "model": "m/oak_hanging_sign"
+  },
+  "rotation=1": {
+   "model": "m/oak_hanging_sign"
+  },
+  "rotation=2": {
+   "model": "m/oak_hanging_sign",
+   "y": 90
+  },
+  "rotation=3": {
+   "model": "m/oak_hanging_sign",
+   "y": 90
+  },
+  "rotation=4": {
+   "model": "m/oak_hanging_sign",
+   "y": 90
+  },
+  "rotation=5": {
+   "model": "m/oak_hanging_sign",
+   "y": 90
+  },
+  "rotation=6": {
+   "model": "m/oak_hanging_sign",
+   "y": 180
+  },
+  "rotation=7": {
+   "model": "m/oak_hanging_sign",
+   "y": 180
+  },
+  "rotation=8": {
+   "model": "m/oak_hanging_sign",
+   "y": 180
+  },
+  "rotation=9": {
+   "model": "m/oak_hanging_sign",
+   "y": 180
+  },
+  "rotation=10": {
+   "model": "m/oak_hanging_sign",
+   "y": 270
+  },
+  "rotation=11": {
+   "model": "m/oak_hanging_sign",
+   "y": 270
+  },
+  "rotation=12": {
+   "model": "m/oak_hanging_sign",
+   "y": 270
+  },
+  "rotation=13": {
+   "model": "m/oak_hanging_sign",
+   "y": 270
+  },
+  "rotation=14": {
+   "model": "m/oak_hanging_sign"
+  },
+  "rotation=15": {
+   "model": "m/oak_hanging_sign"
+  }
+ }
+}

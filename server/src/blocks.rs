@@ -35,6 +35,8 @@ pub enum Kind {
     Fan,
     /// двухэтажное растение: meta 0 нижняя, 8 верхняя (ставится и ломается парой, как дверь)
     Tall,
+    /// поворот на 16 положений (таблички 26.3): meta = поворот, лицом к игроку, как у таблички игры
+    Rot16,
 }
 
 #[derive(Clone, Copy)]
@@ -136,6 +138,7 @@ fn table() -> &'static [Option<Def>; 4096] {
                 "torch" => Kind::Torch,
                 "dir" => Kind::Dir,
                 "dirh" => Kind::DirH,
+                "rot16" => Kind::Rot16,
                 "lantern" => Kind::Lantern,
                 "fan" => Kind::Fan,
                 "tall" => Kind::Tall,
@@ -166,6 +169,10 @@ fn names() -> &'static (Vec<(u16, String)>, std::collections::HashMap<String, u1
         }
         (v, m)
     })
+}
+
+pub fn all_names() -> Vec<(u16, String)> {
+    names().0.clone()
 }
 
 pub fn id_by_name(n: &str) -> Option<u16> {
@@ -252,6 +259,11 @@ pub fn door_upper(hinge_right: bool) -> u16 {
 
 /// meta нового блока: грань, по которой кликнули (0 низ, 1 верх, 2 север, 3 юг, 4 запад, 5 восток),
 /// высота точки клика в клетке (0..1) и поворот игрока. Должно совпадать с onBlockPlaced у Mc189* в загрузчике.
+/// Поворот 0..15 лицом к игроку (как ItemSign игры: floor((yaw + 180) × 16 / 360 + 0.5) & 15).
+pub fn rotation16(yaw: f32) -> u16 {
+    ((((yaw + 180.0) * 16.0 / 360.0) + 0.5).floor() as i32 & 15) as u16
+}
+
 pub fn place_meta(kind: Kind, face: u8, hit_y: f32, yaw: f32) -> u16 {
     let top = face == 0 || (face != 1 && hit_y > 0.5);
     match kind {
@@ -268,6 +280,7 @@ pub fn place_meta(kind: Kind, face: u8, hit_y: f32, yaw: f32) -> u16 {
         Kind::Dir => face.min(5) as u16,
         // лицом к игроку: смотрит в сторону, противоположную взгляду (взгляд юг 0 → север 2, запад 1 → восток 5, север 2 → юг 3, восток 3 → запад 4)
         Kind::DirH => [2u16, 5, 3, 4][horizontal(yaw) as usize],
+        Kind::Rot16 => rotation16(yaw),
         Kind::Lantern => (face != 0) as u16,
         Kind::Fan => if face == 0 { 1 } else { face.min(5) as u16 },
         Kind::Tall => 0,
