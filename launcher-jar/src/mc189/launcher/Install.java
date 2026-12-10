@@ -503,6 +503,7 @@ public final class Install {
 
     /** Карта «текстура 1.8.9 = текстура 26.3» (launcher/assets/retexture.txt, кладётся в jar сборкой). */
     static String retexture() throws IOException {
+        if (Update.retexture != null) return Update.retexture; // свежая с хоста (Update.java)
         InputStream in = Install.class.getResourceAsStream("/retexture.txt");
         if (in == null) return "";
         try {
@@ -521,13 +522,15 @@ public final class Install {
 
     /** Звуки блоков 26.3 (loader/tools/make_modern_sounds.py, launcher/assets/modern_sounds.txt в jar): «sha1 размер путь». */
     static void installModernSounds(Progress p, File dir) throws IOException {
-        InputStream in = Install.class.getResourceAsStream("/modern_sounds.txt");
-        if (in == null) return;
-        String list;
-        try {
-            list = new String(readAll(in), "UTF-8");
-        } finally {
-            in.close();
+        String list = Update.modernSounds; // свежий с хоста (Update.java) или вшитый
+        if (list == null) {
+            InputStream in = Install.class.getResourceAsStream("/modern_sounds.txt");
+            if (in == null) return;
+            try {
+                list = new String(readAll(in), "UTF-8");
+            } finally {
+                in.close();
+            }
         }
         File mark = new File(dir, ".sounds");
         String want = retextureHash(list); // тот же FNV-1a, что fnv() в Rust-лаунчере
@@ -664,6 +667,7 @@ public final class Install {
     static Installed installInner(Progress p, Paths paths, int javaMajor) throws IOException {
         Installed in = new Installed();
         in.javaMajor = javaMajor;
+        Update.check(p, paths.root); // свежие загрузчик и списки с хоста (docs/CLIENT-UPDATES.md)
         in.java = installJava(p, paths, javaMajor);
 
         p.status("Minecraft 1.8.9: описание версии");
@@ -739,10 +743,13 @@ public final class Install {
         downloadAll(p, "Ресурсы", jobs);
 
         // загрузчик модов: вшитая копия, если изменилась
-        InputStream ls = Install.class.getResourceAsStream("/mc189-loader.jar");
-        if (ls == null) throw new IOException("в лаунчере нет mc189-loader.jar (собирай build-launcher-jar)");
-        byte[] lj = readAll(ls);
-        ls.close();
+        byte[] lj = Update.loader; // свежий с хоста (Update.java) или вшитый
+        if (lj == null) {
+            InputStream ls = Install.class.getResourceAsStream("/mc189-loader.jar");
+            if (ls == null) throw new IOException("в лаунчере нет mc189-loader.jar (собирай build-launcher-jar)");
+            lj = readAll(ls);
+            ls.close();
+        }
         File lf2 = paths.loaderJar();
         if (!lf2.isFile() || !Arrays.equals(read(lf2), lj)) write(lf2, lj);
 

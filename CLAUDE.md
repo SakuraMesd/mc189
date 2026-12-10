@@ -42,6 +42,11 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Блоки новых версий: после правки генератора/моделей — `java -jar dist/MC189-Launcher.jar --prepare-only --verify --no-optifine`
   (печёт все модели как игра). id в `loader/res/mc189_blocks.txt` не менять никогда — на них стоят миры.
 
+## Обновления клиента (docs/CLIENT-UPDATES.md)
+- Игроки не перекачивают Cadance: правки клиента (loader/, списки в launcher/assets) выпускаются командой
+  `python tools/publish_client.py` (новый лаунчер — `--cadance` из ветки pc/launcher-tauri). Только по просьбе юзера,
+  как выкладку сервера. Ключ подписи — ~/.mc189-sign.key (вне git; копия honoka-ru:/root/keys), не терять и не публиковать.
+
 ## Нельзя
 - Раздавать OptiFine (лицензия): лаунчер берёт jar, скачанный игроком с optifine.net.
 - Класть в git/лаунчер файлы Mojang (client.jar, текстуры): их качает лаунчер или build-loader у себя.
