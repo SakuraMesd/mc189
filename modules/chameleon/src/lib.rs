@@ -94,7 +94,14 @@ pub enum Act {
     Heal(i32),
     Give(i32, i16),
     Log(String),
+    /// белый скин прячущегося (true) или вернуть свой (false)
+    Skin(i32, bool),
+    /// ник над головой виден
+    Tag(i32, bool),
 }
+
+/// Белая заготовка прячущегося (64×64, контур граней, бледные глаза) — её раскрашивают (этап 2).
+const WHITE_SKIN: &[u8] = include_bytes!("../white.png");
 
 pub struct Game {
     pub phase: Phase,
@@ -152,6 +159,16 @@ impl Game {
         a.push(Act::Gm(p, 2));
         a.push(Act::Clear(p));
         a.push(Act::Heal(p));
+    }
+
+    /// Вернуть всем участникам свои скины и ники (конец раунда, остановка).
+    fn restore_all(&self, a: &mut Vec<Act>) {
+        let mut ps: Vec<i32> = self.roles.keys().copied().collect();
+        ps.sort();
+        for p in ps {
+            a.push(Act::Skin(p, false));
+            a.push(Act::Tag(p, true));
+        }
     }
 
     pub fn join(&mut self, cfg: &Cfg, p: i32, name: &str) -> Vec<Act> {
@@ -214,6 +231,8 @@ impl Game {
             ps.swap(i, j);
         }
         let watchers: Vec<i32> = ps.split_off(ps.len().min(cfg.max_players.max(2)));
+        // прошлый раунд мог не дойти до лобби (старт во время итога): сначала всем своё
+        self.restore_all(&mut a);
         let mut cand = ps.clone();
         cand.sort_by_key(|p| self.last_hunters.contains(&self.name(*p)));
         let h = Self::hunters_for(ps.len(), cfg.hunters_per);
@@ -239,7 +258,9 @@ impl Game {
                 if let Some(s) = spot {
                     a.push(Act::Tp(p, s));
                 }
-                a.push(Act::To(p, format!("§a§lТы прячешься. §fУ тебя {} с, чтобы найти место и слиться с ним.", cfg.prep)));
+                a.push(Act::Skin(p, true));
+                a.push(Act::Tag(p, false));
+                a.push(Act::To(p, format!("§a§lТы прячешься. §fТы белый, ника над тобой не видно. У тебя {} с, чтобы найти место и слиться с ним.", cfg.prep)));
             }
         }
         for &p in &watchers {
@@ -294,6 +315,8 @@ impl Game {
             return a;
         }
         let who = self.name(p);
+        a.push(Act::Skin(p, false));
+        a.push(Act::Tag(p, true));
         match by {
             Some(h) => {
                 *self.catches.entry(h).or_default() += 1;
@@ -372,6 +395,7 @@ impl Game {
             }
             Phase::End(l) => {
                 if l == 0 {
+                    self.restore_all(&mut a);
                     for &p in online {
                         Self::to_lobby(cfg, p, &mut a);
                     }
@@ -389,6 +413,7 @@ impl Game {
     /// Остановить раунд без победителя (команда).
     pub fn stop(&mut self, cfg: &Cfg, online: &[i32]) -> Vec<Act> {
         let mut a = vec![Act::All("§cРаунд остановлен".into())];
+        self.restore_all(&mut a);
         for &p in online {
             Self::to_lobby(cfg, p, &mut a);
         }
@@ -530,6 +555,16 @@ fn run(s: &Server, acts: Vec<Act>) {
             Act::Give(p, id) => {
                 s.set_slot(p, HOTBAR, None, Item::new(id, 1, 0));
             }
+            Act::Skin(p, white) => {
+                if white {
+                    s.set_skin(p, WHITE_SKIN, false);
+                } else {
+                    s.reset_skin(p);
+                }
+            }
+            Act::Tag(p, visible) => {
+                s.set_nametag(p, visible);
+            }
         }
     }
 }
@@ -640,6 +675,16 @@ impl Module for Chameleon {
                 run(s, acts);
             }
         }
+    }
+
+    /// Выгрузка или перезагрузка модуля посреди раунда: вернуть скины и ники, раунд остановить.
+    fn disable(&self, s: &Server) {
+        let mut st = self.st.lock().unwrap();
+        let mut a = Vec::new();
+        st.game.restore_all(&mut a);
+        st.game.roles.clear();
+        drop(st);
+        run(s, a);
     }
 
     fn join(&self, s: &Server, p: Player) {
@@ -1126,6 +1171,42 @@ mod tests {
         assert!(a.iter().any(|a| matches!(a, Act::All(t) if t.contains("выбыл"))));
         let a = g.respawned(&c, hider);
         assert!(a.contains(&Act::Tp(hider, c.center.unwrap())) && a.contains(&Act::Gm(hider, 3)));
+    }
+
+    #[test]
+    fn hiders_go_white_and_get_their_skin_back() {
+        let c = cfg();
+        let (mut g, ps) = game(3);
+        let a = g.start(&c, &ps);
+        let hiders: Vec<i32> = g.roles.iter().filter(|(_, r)| **r == Role::Hider).map(|(p, _)| *p).collect();
+        let hunter = *g.roles.iter().find(|(_, r)| **r == Role::Hunter).unwrap().0;
+        for h in &hiders {
+            assert!(a.contains(&Act::Skin(*h, true)) && a.contains(&Act::Tag(*h, false)));
+        }
+        assert!(!a.contains(&Act::Skin(hunter, true)), "охотник остаётся в своём скине");
+        for _ in 0..3 {
+            g.second(&c, &ps);
+        }
+        // пойманный — снова свой скин и ник
+        let a = g.caught(&c, hiders[0], Some(hunter));
+        assert!(a.contains(&Act::Skin(hiders[0], false)) && a.contains(&Act::Tag(hiders[0], true)));
+        // конец раунда → лобби: всем своё
+        g.finish(&c, false);
+        let mut a = Vec::new();
+        for _ in 0..3 {
+            a.extend(g.second(&c, &ps));
+        }
+        assert!(a.contains(&Act::Skin(hiders[1], false)) && a.contains(&Act::Tag(hiders[1], true)));
+        // остановка тоже возвращает
+        g.start(&c, &ps);
+        let a = g.stop(&c, &ps);
+        assert!(ps.iter().all(|p| a.contains(&Act::Skin(*p, false))));
+    }
+
+    #[test]
+    fn white_skin_is_a_64_png() {
+        assert!(WHITE_SKIN.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert_eq!(&WHITE_SKIN[16..24], &[0, 0, 0, 64, 0, 0, 0, 64]);
     }
 
     #[test]

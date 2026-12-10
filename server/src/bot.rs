@@ -6720,6 +6720,10 @@ async fn chameleon_step(addr: &str) -> Result<()> {
     struct View {
         chat: Vec<String>,
         pos: (f64, f64, f64),
+        /// MC189|Skin: ник и длина PNG скина (0 — обычный)
+        skins: Vec<(String, usize)>,
+        /// команда скрытых ников mc189hide: (режим 3 — скрыт / 4 — снова виден, ник)
+        tags: Vec<(u8, String)>,
     }
     struct Hand {
         name: &'static str,
@@ -6748,6 +6752,25 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                             0x02 => {
                                 if let Ok(s) = r.string(32767) {
                                     vv.lock().unwrap().chat.push(s);
+                                }
+                            }
+                            0x3F => {
+                                if r.string(20).ok().as_deref() == Some("MC189|Skin") {
+                                    if let (Ok(n), Ok(_), Ok(len)) = (r.string(32), r.u8(), r.u16()) {
+                                        vv.lock().unwrap().skins.push((n, len as usize));
+                                    }
+                                }
+                            }
+                            0x3E => {
+                                if r.string(16).ok().as_deref() == Some("mc189hide") {
+                                    if let Ok(m @ (3 | 4)) = r.u8() {
+                                        let k = r.varint().unwrap_or(0);
+                                        for _ in 0..k {
+                                            if let Ok(n) = r.string(16) {
+                                                vv.lock().unwrap().tags.push((m, n));
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             0x08 => {
@@ -6811,6 +6834,23 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         }
         let hunter = hunters[0];
         println!("C) раунд начался: охотник {}, прячутся {} и {}", hunter.name, hiders[0].name, hiders[1].name);
+        // этап 1: охотник видит прячущихся белыми и без ников
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        {
+            let v = hunter.v.lock().unwrap();
+            for h in [hiders[0], hiders[1]] {
+                if !v.skins.iter().any(|(n, l)| n == h.name && *l > 100) {
+                    bail!("C) охотник не получил белый скин {}: {:?}", h.name, v.skins);
+                }
+                if !v.tags.iter().any(|(m, n)| *m == 3 && n == h.name) {
+                    bail!("C) ник {} не скрыт у охотника: {:?}", h.name, v.tags);
+                }
+            }
+            if v.skins.iter().any(|(n, l)| n == hunter.name && *l > 0) {
+                bail!("C) охотник стал белым");
+            }
+        }
+        println!("C) прячущиеся белые и без ников (у охотника — MC189|Skin и команда mc189hide)");
         hunter.wait("Охота началась", 8).await?;
         tokio::time::sleep(Duration::from_millis(500)).await;
         // охотник подходит к первому прячущемуся на 2 блока, смотрит на него и бросает сеть
@@ -6833,11 +6873,28 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         let _ = hunter.tx.send(Buf::packet(0x08).position(-1, -1, -1).u8(255).bytes(&slot.0).u8(0).u8(0).u8(0).take());
         a.wait(&format!("{} §fпойман", hiders[0].name), 4).await?;
         println!("C) охотник поймал {} сетью (ПКМ вплотную)", hiders[0].name);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        {
+            let v = hunter.v.lock().unwrap();
+            if !v.skins.iter().any(|(n, l)| n == hiders[0].name && *l == 0) || !v.tags.iter().any(|(m, n)| *m == 4 && n == hiders[0].name) {
+                bail!("C) пойманному {} не вернули скин и ник: {:?} {:?}", hiders[0].name, v.skins, v.tags);
+            }
+        }
+        println!("C) пойманному вернули свой скин и ник");
         a.wait("Прячущиеся победили", 16).await?;
         if !a.saw(&format!("Дожили: §a{}", hiders[1].name)) {
             bail!("C) в итоге нет выжившего {}", hiders[1].name);
         }
         println!("C) время вышло → «Прячущиеся победили», дожил {}", hiders[1].name);
+        // после итога (2 с) — всем своё
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        {
+            let v = hunter.v.lock().unwrap();
+            if !v.skins.iter().any(|(n, l)| n == hiders[1].name && *l == 0) || !v.tags.iter().any(|(m, n)| *m == 4 && n == hiders[1].name) {
+                bail!("C) после раунда {} не вернули скин и ник", hiders[1].name);
+            }
+        }
+        println!("C) после раунда — у всех свои скины и ники");
         Ok(())
     }
     .await;

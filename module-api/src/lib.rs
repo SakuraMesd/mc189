@@ -32,7 +32,7 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 4;
+pub const ABI: u32 = 5;
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -198,6 +198,11 @@ pub struct Host {
     pub menu_close: extern "C" fn(*mut c_void, i32) -> bool,
     /// выполнить команду (без «/») от имени игрока или консоли (player −1): ядро и модули, как будто введена
     pub run_command: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    // ---------- ABI 5 ----------
+    /// временный скин игрока для всех (MC189|Skin: u8 модель, u16 + PNG скина, u16 + PNG плаща); пусто — вернуть свой
+    pub set_skin: extern "C" fn(*mut c_void, i32, *const u8, usize) -> bool,
+    /// ник над головой игрока виден другим (false — скрыт у всех)
+    pub set_nametag: extern "C" fn(*mut c_void, i32, bool) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -395,6 +400,27 @@ impl Server {
     /// Команда (без «/») от имени игрока p, или консоли при None.
     pub fn run_command(&self, p: Option<Player>, line: &str) -> bool {
         (self.h().run_command)(self.h().ctx, p.unwrap_or(-1), Str::new(line))
+    }
+    /// ABI 5: временный скин игрока для всех — PNG 64×64 (тонкие руки — slim), без плаща. false — сервер старше или
+    /// нет игрока.
+    pub fn set_skin(&self, p: Player, png: &[u8], slim: bool) -> bool {
+        if self.h().abi < 5 || png.len() > 30000 {
+            return false;
+        }
+        let mut d = Vec::with_capacity(png.len() + 5);
+        d.push(slim as u8);
+        d.extend_from_slice(&(png.len() as u16).to_be_bytes());
+        d.extend_from_slice(png);
+        d.extend_from_slice(&0u16.to_be_bytes());
+        (self.h().set_skin)(self.h().ctx, p, d.as_ptr(), d.len())
+    }
+    /// ABI 5: вернуть игроку его собственный скин.
+    pub fn reset_skin(&self, p: Player) -> bool {
+        self.h().abi >= 5 && (self.h().set_skin)(self.h().ctx, p, std::ptr::null(), 0)
+    }
+    /// ABI 5: показать или скрыть ник над головой игрока у всех.
+    pub fn set_nametag(&self, p: Player, visible: bool) -> bool {
+        self.h().abi >= 5 && (self.h().set_nametag)(self.h().ctx, p, visible)
     }
 }
 

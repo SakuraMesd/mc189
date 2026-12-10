@@ -16,6 +16,8 @@ static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 struct Ctx {
     id: Mutex<String>,
     commands: Mutex<Vec<(String, String)>>,
+    /// модуль ставил временные скины или скрывал ники (ABI 5): при выгрузке вернуть всем своё
+    skins: std::sync::atomic::AtomicBool,
 }
 
 struct Loaded {
@@ -83,7 +85,7 @@ fn load(file: &Path) -> Result<String, String> {
         (vt.drop)(vt.state);
         return Err(format!("модуль {id} уже загружен"));
     }
-    let mut ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()) });
+    let mut ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()), skins: Default::default() });
     let host = Box::new(Host {
         abi: ABI,
         ctx: &mut *ctx as *mut Ctx as *mut c_void,
@@ -113,6 +115,8 @@ fn load(file: &Path) -> Result<String, String> {
         menu_open: h_menu_open,
         menu_close: h_menu_close,
         run_command: h_run_command,
+        set_skin: h_set_skin,
+        set_nametag: h_set_nametag,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -123,6 +127,9 @@ fn load(file: &Path) -> Result<String, String> {
 fn unload_one(m: Loaded) {
     (m.vt.disable)(m.vt.state);
     crate::lobby::drop_owner(sh(), &m.id); // его голограммы, НПС и меню
+    if m.ctx.skins.load(std::sync::atomic::Ordering::Relaxed) {
+        crate::clear_overrides(sh()); // его белые скины и скрытые ники, если сам не вернул
+    }
     (m.vt.drop)(m.vt.state);
     drop(m.host);
     drop(m.ctx);
@@ -354,6 +361,19 @@ extern "C" fn h_run_command(c: *mut c_void, p: i32, line: Str) -> bool {
     let Some(pl) = ps.get_mut(&p) else { return false };
     pl.pending.push(Pending::Command(line));
     true
+}
+
+/// ABI 5: временный скин игрока (пусто — вернуть свой).
+extern "C" fn h_set_skin(c: *mut c_void, p: i32, d: *const u8, n: usize) -> bool {
+    unsafe { &*(c as *const Ctx) }.skins.store(true, std::sync::atomic::Ordering::Relaxed);
+    let data = if d.is_null() || n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(d, n) } };
+    crate::skin_override(sh(), p, data)
+}
+
+/// ABI 5: ник над головой виден или скрыт у всех.
+extern "C" fn h_set_nametag(c: *mut c_void, p: i32, visible: bool) -> bool {
+    unsafe { &*(c as *const Ctx) }.skins.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::nametag(sh(), p, visible)
 }
 
 extern "C" fn h_log(c: *mut c_void, s: Str) {

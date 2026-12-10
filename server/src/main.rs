@@ -144,6 +144,10 @@ struct Player {
     ch: i32,
     /// скин и плащ из лаунчера: готовое сообщение MC189|Skin для рассылки
     skin: Option<Vec<u8>>,
+    /// временный скин от модуля (ABI 5, «Хамелеон»): виден всем вместо своего, пока модуль не вернёт
+    skin_override: Option<Vec<u8>>,
+    /// ник над головой скрыт (модуль, ABI 5): игрок в команде NAMETAG_TEAM у всех
+    nametag_hidden: bool,
     /// кредиты (валюта)
     credits: i64,
     /// копия инвентаря, ячейка в руке и здоровье (сохранение профиля, что видно на игроке другим)
@@ -1528,6 +1532,8 @@ impl Conn {
             held: 0,
             health: self.health,
             skin: None,
+            skin_override: None,
+            nametag_hidden: false,
             parts: 0x7F,
             vd: self.vd,
             skills: prof.as_ref().map_or_else(skills::Data::default, |p| skills::Data::new(p.skills.clone(), p.visited.clone())),
@@ -1619,11 +1625,14 @@ impl Conn {
         // другие игроки ↔ я
         {
             let mut ps = self.sh.players.lock().unwrap();
+            // скрытые ники (модуль, ABI 5): команда со всеми, у кого ник скрыт
+            let hidden: Vec<String> = ps.values().filter(|p| p.nametag_hidden).map(|p| p.name.clone()).collect();
+            self.send(nametag_team_create(&hidden));
             self.send(player_list_add(&me));
             for (id, p) in ps.iter() {
                 self.send(player_list_add(p));
                 send(&p.tx, player_list_add(&me));
-                if let Some(s) = &p.skin {
+                if let Some(s) = p.skin_override.as_ref().or(p.skin.as_ref()) {
                     self.send(s.clone());
                 }
                 if p.wid == me.wid {
@@ -1799,6 +1808,9 @@ impl Conn {
             let Some(p) = ps.get_mut(&self.eid) else { return };
             let body = Buf::packet(0x3F).string("MC189|Skin").string(&p.name).bytes(d).take();
             p.skin = Some(body.clone());
+            if p.skin_override.is_some() {
+                return; // модуль держит временный скин — свой покажем, когда он его вернёт
+            }
             body
         };
         self.sh.broadcast(body, None);
@@ -1823,6 +1835,14 @@ impl Conn {
             modules::quit(self.eid);
             self.sh.broadcast(player_list_remove(uuid), None);
             self.sh.broadcast(Buf::packet(0x13).varint(1).varint(self.eid).take(), None);
+            // временный скин (модуль) — вернуть у всех свой, иначе он останется у них и после перезахода
+            if let Some(p) = gone.as_ref().filter(|p| p.skin_override.is_some()) {
+                self.sh.broadcast(p.skin.clone().unwrap_or_else(|| Buf::packet(0x3F).string("MC189|Skin").string(&p.name).u8(0).u16(0).u16(0).take()), None);
+            }
+            // скрытый ник — убрать из команды (иначе ник того, кто зайдёт под этим именем, останется скрыт)
+            if gone.as_ref().is_some_and(|p| p.nametag_hidden) {
+                self.sh.broadcast(Buf::packet(0x3E).string(NAMETAG_TEAM).u8(4).varint(1).string(name).take(), None);
+            }
             self.sh.broadcast_chat(&format!("§e{name} вышел"));
         }
     }
@@ -3399,6 +3419,67 @@ fn ui_hangar(d: &[u8]) -> bool {
 }
 
 /// Проверка MC189|Skin: поля на месте, картинки — PNG.
+/// Команда для скрытых ников (модули, ABI 5).
+const NAMETAG_TEAM: &str = "mc189hide";
+
+fn nametag_team_create(names: &[String]) -> Vec<u8> {
+    let mut b = Buf::packet(0x3E);
+    b.string(NAMETAG_TEAM).u8(0).string("").string("").string("").u8(0).string("never").u8(15).varint(names.len() as i32);
+    for n in names {
+        b.string(n);
+    }
+    b.take()
+}
+
+/// Временный скин игрока от модуля: data — MC189|Skin без ника; пусто — вернуть свой (или обычный, если своего нет).
+fn skin_override(sh: &Shared, p: i32, data: &[u8]) -> bool {
+    if !data.is_empty() && !skin_ok(data) {
+        return false;
+    }
+    let body = {
+        let mut ps = sh.players.lock().unwrap();
+        let Some(pl) = ps.get_mut(&p) else { return false };
+        if data.is_empty() {
+            if pl.skin_override.take().is_none() {
+                return true;
+            }
+            // своего нет — «пустой» скин: у клиентов снова обычный
+            pl.skin.clone().unwrap_or_else(|| Buf::packet(0x3F).string("MC189|Skin").string(&pl.name).u8(0).u16(0).u16(0).take())
+        } else {
+            let b = Buf::packet(0x3F).string("MC189|Skin").string(&pl.name).bytes(data).take();
+            pl.skin_override = Some(b.clone());
+            b
+        }
+    };
+    sh.broadcast(body, None);
+    true
+}
+
+/// Выгружен модуль: вернуть всем свои скины и ники (временные ставят только модули).
+pub fn clear_overrides(sh: &Shared) {
+    let ids: Vec<i32> = sh.players.lock().unwrap().iter().filter(|(_, p)| p.skin_override.is_some() || p.nametag_hidden).map(|(id, _)| *id).collect();
+    for id in ids {
+        skin_override(sh, id, &[]);
+        nametag(sh, id, true);
+    }
+}
+
+/// Ник над головой виден (true) или скрыт у всех (false).
+fn nametag(sh: &Shared, p: i32, visible: bool) -> bool {
+    let name = {
+        let mut ps = sh.players.lock().unwrap();
+        let Some(pl) = ps.get_mut(&p) else { return false };
+        if pl.nametag_hidden == !visible {
+            return true;
+        }
+        pl.nametag_hidden = !visible;
+        pl.name.clone()
+    };
+    // 3 — добавить в команду (скрыть), 4 — убрать
+    sh.broadcast(Buf::packet(0x3E).string(NAMETAG_TEAM).u8(if visible { 4 } else { 3 }).varint(1).string(&name).take(), None);
+    true
+}
+
 fn skin_ok(d: &[u8]) -> bool {
     const PNG: &[u8] = &[0x89, 0x50, 0x4E, 0x47];
     let mut r = Reader::new(d);
