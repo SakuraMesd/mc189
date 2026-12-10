@@ -63,7 +63,7 @@ public final class HoloShot {
             GL11.glEnable(GL11.GL_ALPHA_TEST);
             GL11.glAlphaFunc(GL11.GL_GREATER, 0.004f);
             GL11.glDisable(GL11.GL_CULL_FACE);
-            GL11.glDepthMask(false); // как Holo.render в игре
+            GL11.glDepthMask(true); // как Holo.render в игре
             GL11.glDepthFunc(GL11.GL_LEQUAL);
             Holo.draw(p, 0, 0, 0, 0f, 0f, 0);
         }

@@ -345,7 +345,9 @@ public final class Holo {
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glEnable(GL11.GL_ALPHA_TEST);
             GL11.glAlphaFunc(GL11.GL_GREATER, 0.004f);
-            GL11.glDepthMask(false);
+            // глубину пишем: облака и прозрачное игра рисует после сущностей — без этого они видны сквозь голограмму
+            GL11.glDepthMask(true);
+            GL11.glDepthFunc(GL11.GL_LEQUAL); // текст и тень — на той же глубине, что фон
             GL11.glEnable(GL11.GL_TEXTURE_2D);
             for (Panel p : panels.values()) {
                 String pv = preview.get(p.id);
