@@ -50,6 +50,16 @@ struct ModelRef {
     sha: String,
     scale: f32,
     anim: String,
+    /// откуда: module/<owner>/models/<id>.bbmodel и отметка файла (время, длина) — перезалитый файл подхватывается в tick
+    owner: String,
+    id: String,
+    stamp: Option<(std::time::SystemTime, u64)>,
+}
+
+/// Отметка файла модели: время изменения и длина (None — файла нет).
+fn model_stamp(owner: &str, id: &str) -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(crate::modules::dir().join(owner).join("models").join(format!("{id}.bbmodel"))).ok()?;
+    Some((m.modified().ok()?, m.len()))
 }
 
 /// Оснастки моделей: sha256(JSON) → zlib(JSON). Клиент просит по хэшу (MC189|ModelC), хранит у себя.
@@ -85,8 +95,88 @@ fn model_of(owner: &str, id: &str) -> Result<String, String> {
 /// MC189|ModelC 1 GET sha от игрока: пакет с оснасткой (каждую — игроку один раз).
 pub fn model_get(player: i32, sha: &str) -> Option<Vec<u8>> {
     let z = MODELS.lock().unwrap().as_ref()?.get(sha)?.clone();
-    let first = with(|s| s.views.entry(player).or_default().sent.insert(sha.to_string()));
-    first.then(|| Buf::packet(0x3F).string("MC189|Model").u8(2).string(sha).bytes(&z).take())
+    // каждый запрос отвечаем (у клиента модель могла не загрузиться — он попросит снова), но тот же хэш — не чаще раза
+    // в 30 с: частые повторы молча отбрасываются (запросы от чужого клиента не забьют канал и журнал)
+    let now = Instant::now();
+    let ok = with(|s| {
+        let v = s.views.entry(player).or_default();
+        let fresh = v.sent.get(sha).map_or(true, |t| now.duration_since(*t) >= Duration::from_secs(30));
+        if fresh {
+            v.sent.insert(sha.to_string(), now);
+        }
+        fresh
+    });
+    if ok {
+        println!("[модели] игрок {player}: модель {} отправлена", &sha[..sha.len().min(12)]);
+    }
+    ok.then(|| Buf::packet(0x3F).string("MC189|Model").u8(2).string(sha).bytes(&z).take())
+}
+
+/// Раз в секунду: файлы моделей НПС, изменившиеся на диске (перезалили), переводятся заново, и НПС
+/// пересоздаются у всех с новым хэшем (клиенты докачают). Ошибка перевода — в журнал, остаётся прежняя модель.
+fn reload_models() {
+    let refs: Vec<(u32, String, String, Option<(std::time::SystemTime, u64)>)> = with(|s| {
+        s.ents
+            .iter()
+            .filter_map(|(h, e)| match &e.kind {
+                Kind::Npc { model: Some(m), .. } => Some((*h, m.owner.clone(), m.id.clone(), m.stamp)),
+                _ => None,
+            })
+            .collect()
+    });
+    let mut done: HashMap<(String, String), Option<(String, Option<(std::time::SystemTime, u64)>)>> = HashMap::new();
+    for (h, owner, id, stamp) in refs {
+        let now = model_stamp(&owner, &id);
+        if now.is_none() || now == stamp {
+            continue;
+        }
+        let res = done
+            .entry((owner.clone(), id.clone()))
+            .or_insert_with(|| match model_of(&owner, &id) {
+                Ok(sha) => {
+                    println!("[{owner}] модель {id}: файл изменился — НПС обновлены");
+                    Some((sha, now))
+                }
+                Err(err) => {
+                    println!("[{owner}] {err} — осталась прежняя модель");
+                    None
+                }
+            })
+            .clone();
+        let replaced = with(|s| {
+            let mut old = None;
+            let ver = s.ver + 1;
+            if let Some(e) = s.ents.get_mut(&h) {
+                if let Kind::Npc { model: Some(m), .. } = &mut e.kind {
+                    if m.id == id && m.owner == owner {
+                        m.stamp = now; // и при ошибке — чтобы не переводить каждую секунду
+                        if let Some((sha, _)) = &res {
+                            if *sha != m.sha {
+                                old = Some(std::mem::replace(&mut m.sha, sha.clone()));
+                                s.ver = ver;
+                                e.ver = ver;
+                            }
+                        }
+                    }
+                }
+            }
+            // прежняя версия больше никому не нужна — убрать из памяти
+            let still: std::collections::HashSet<String> = s
+                .ents
+                .values()
+                .filter_map(|e| match &e.kind {
+                    Kind::Npc { model: Some(m), .. } => Some(m.sha.clone()),
+                    _ => None,
+                })
+                .collect();
+            old.filter(|o| !still.contains(o))
+        });
+        if let Some(o) = replaced {
+            if let Some(map) = MODELS.lock().unwrap().as_mut() {
+                map.remove(&o);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -139,8 +229,8 @@ struct Viewer {
     wid: usize,
     wy: i32,
     seen: HashMap<u32, Seen>,
-    /// оснастки моделей, уже отправленные этому игроку
-    sent: std::collections::HashSet<String>,
+    /// оснастки моделей, отправленные этому игроку, и когда (повторный запрос — не чаще раза в 3 с)
+    sent: HashMap<String, Instant>,
 }
 
 struct Menu {
@@ -335,9 +425,12 @@ fn parse(sh: &Shared, owner: &str, handle: u32, spec: &str) -> Result<Ent, Strin
             let hand = v.get("hand").and_then(item_of);
             let model = match v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()) {
                 Some(id) => Some(ModelRef {
+                    stamp: model_stamp(owner, id),
                     sha: model_of(owner, id)?,
                     scale: f(&v, "model_scale").unwrap_or(1.0).clamp(0.05, 16.0) as f32,
                     anim: v.get("model_anim").and_then(Value::as_str).unwrap_or("").chars().take(64).collect(),
+                    owner: owner.to_string(),
+                    id: id.to_string(),
                 }),
                 None => None,
             };
@@ -486,6 +579,9 @@ fn spawn(e: &Ent, f: Frame) -> (Vec<Vec<u8>>, Option<String>, Option<[u8; 16]>) 
             if let Some(m) = model {
                 out.push(Buf::packet(0x3F).string("MC189|Model").u8(1).string(&m.sha).take());
                 out.push(Buf::packet(0x3F).string("MC189|Model").u8(3).i32(e.eids[0]).string(&m.sha).f32(m.scale).string(&m.anim).take());
+            } else {
+                // модели нет (или её убрали): клиент забывает прежнюю привязку этого eid — снова обычный игрок
+                out.push(Buf::packet(0x3F).string("MC189|Model").u8(4).i32(e.eids[0]).take());
             }
             // имя над головой скрыто: команда с nameTagVisibility never; подпись — строки голограммы
             let t = format!("mc189n{}", e.eids[0]);
@@ -551,6 +647,9 @@ struct Eye {
 
 /// Раз в 50 мс (поток ядра, main.rs): показать/спрятать/подвинуть сущности у всех игроков.
 pub fn tick(sh: &Shared, n: u64) {
+    if n % 20 == 0 {
+        reload_models();
+    }
     let eyes: Vec<Eye> = sh
         .players
         .lock()

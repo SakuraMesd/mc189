@@ -32,6 +32,8 @@ public final class NpcModels {
 
     static final Map<String, Rig> rigs = new ConcurrentHashMap<String, Rig>();
     static final Set<String> asked = ConcurrentHashMap.newKeySet();
+    /** сколько раз модель перезагружали после сбоя отрисовки */
+    static final Map<String, Integer> retries = new ConcurrentHashMap<String, Integer>();
     static final Map<Integer, Bind> byEid = new ConcurrentHashMap<Integer, Bind>();
     static final Charset UTF8 = Charset.forName("UTF-8");
 
@@ -43,6 +45,33 @@ public final class NpcModels {
     public static void reset() {
         byEid.clear();
         asked.clear();
+    }
+
+    static java.lang.reflect.Field fWorld, fNoCull;
+    static java.lang.reflect.Method mById;
+
+    /**
+     * Игра решает «рисовать ли» по рамке игрока 0.6×1.8: у модели больше (коса, крылья) края пропадали бы, когда
+     * рамка уходит из кадра. Сущности с моделью — ignoreFrustumCheck (pk.ah).
+     */
+    static void wholeView(int eid) {
+        try {
+            Object mc = Ships.mc();
+            if (fWorld == null) {
+                fWorld = mc.getClass().getDeclaredField("f");
+                fWorld.setAccessible(true);
+                ClassLoader cl = Launch.classLoader;
+                mById = Class.forName("adm", false, cl).getDeclaredMethod("a", int.class);
+                mById.setAccessible(true);
+                fNoCull = Class.forName("pk", false, cl).getDeclaredField("ah");
+                fNoCull.setAccessible(true);
+            }
+            Object w = fWorld.get(mc);
+            Object e = w == null ? null : mById.invoke(w, eid);
+            if (e != null) fNoCull.setBoolean(e, true);
+        } catch (Throwable t) {
+            System.err.println("[npc] отсечение: " + t);
+        }
     }
 
     public static Bind bound(int eid) {
@@ -122,7 +151,17 @@ public final class NpcModels {
         switch (d[0]) {
             case 1: { // DEF
                 String sha = str(d, p);
-                if (!validSha(sha) || rigs.containsKey(sha)) return;
+                if (!validSha(sha)) return;
+                Rig have = rigs.get(sha);
+                if (have != null && !have.failed()) return;
+                if (have != null) {
+                    // не рисовалась — освободить её текстуры и загрузить заново (не больше двух попыток за запуск игры)
+                    int n = retries.merge(sha, 1, Integer::sum);
+                    if (n > 2) return;
+                    rigs.remove(sha);
+                    have.free();
+                    asked.remove(sha);
+                }
                 File f = new File(dir(), sha + ".rig");
                 if (f.isFile() && load(sha, java.nio.file.Files.readAllBytes(f.toPath()))) return;
                 if (asked.add(sha)) {
@@ -139,7 +178,11 @@ public final class NpcModels {
                 String sha = str(d, p);
                 if (!validSha(sha)) return;
                 byte[] z = java.util.Arrays.copyOfRange(d, p[0], d.length);
-                if (load(sha, z)) {
+                if (!load(sha, z)) {
+                    asked.remove(sha); // испорчена — при следующем DEF попросим снова
+                    return;
+                }
+                {
                     try {
                         File dir = dir();
                         dir.mkdirs();
@@ -159,6 +202,11 @@ public final class NpcModels {
                 String anim = p[0] < d.length ? str(d, p) : "";
                 if (!(scale > 0.01f && scale < 64f)) scale = 1f;
                 byEid.put(eid, new Bind(sha, scale, anim));
+                wholeView(eid);
+                return;
+            }
+            case 4: { // UNBIND: у НПС модель убрали — снова обычный игрок
+                byEid.remove(i32(d, p));
                 return;
             }
             default:

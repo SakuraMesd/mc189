@@ -346,6 +346,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // только редактор НПС (модуль npc, MC189|NpcEd; docs/LOBBY.md)
+    if std::env::args().nth(2).as_deref() == Some("--npced") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), npced_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только меню выбора режима (modes.rs, docs/MODES-MENU.md)
     if std::env::args().nth(2).as_deref() == Some("--modes") {
         tokio::time::timeout(std::time::Duration::from_secs(60), modes_step(&addr)).await??;
@@ -6107,6 +6113,85 @@ fn blocks_id(name: &str) -> u16 {
 }
 
 /// Звук установки: медный блок (471, группа copper) → 0x29 «mc189s:block.copper.place»; блок убирается.
+/// Редактор НПС: /npc edit → open; create → новый НПС; save подписи → get видит её; «убрать подпись»;
+/// /npc name; delete. Убирает за собой (созданный НПС удаляется в любом случае).
+async fn npced_step(addr: &str) -> Result<()> {
+    let mut a = Bot::login(addr, "BotA").await?;
+    let mut sa = Stats::default();
+    let pl = a.wait_for(0x08, &mut sa).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    async fn ed(a: &mut Bot, secs: f64, want: impl Fn(&serde_json::Value) -> bool) -> Result<Option<serde_json::Value>> {
+        let end = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+        while tokio::time::Instant::now() < end {
+            a.send(Buf::packet(0x03).u8(1).take()).await?;
+            let p = match tokio::time::timeout(Duration::from_millis(250), a.rd.packet(a.comp.is_some())).await {
+                Ok(p) => p?,
+                Err(_) => continue,
+            };
+            let mut r = Reader::new(&p);
+            if r.varint()? != 0x3F || r.string(20).ok().as_deref() != Some("MC189|NpcEd") {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(r.rest()) {
+                if want(&v) {
+                    return Ok(Some(v));
+                }
+            }
+        }
+        Ok(None)
+    }
+    let op = |j: serde_json::Value| Buf::packet(0x17).string("MC189|NpcEd").bytes(j.to_string().as_bytes()).take();
+    a.send(Buf::packet(0x01).string("/npc edit").take()).await?;
+    ed(&mut a, 5.0, |v| v["op"] == "open").await?.ok_or_else(|| anyhow::anyhow!("E) /npc edit: нет open"))?;
+    a.send(op(serde_json::json!({"op": "create"}))).await?;
+    let st = ed(&mut a, 5.0, |v| v["op"] == "state" && v["id"].as_str().is_some_and(|i| i.starts_with("npc"))).await?.ok_or_else(|| anyhow::anyhow!("E) create: нет state с новым НПС"))?;
+    let id = st["id"].as_str().unwrap().to_string();
+    let res: Result<()> = async {
+        let mut npc = st["npc"].clone();
+        npc["lines"] = serde_json::json!(["&aТест-ник"]);
+        a.send(op(serde_json::json!({"op": "save", "id": id, "npc": npc}))).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let lines_of = |v: &serde_json::Value| v["npc"]["lines"].clone();
+        a.send(op(serde_json::json!({"op": "get", "id": id}))).await?;
+        let g = ed(&mut a, 5.0, |v| v["id"] == id.as_str() && v.get("npc").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) get: нет ответа"))?;
+        if lines_of(&g) != serde_json::json!(["&aТест-ник"]) {
+            bail!("E) подпись не сохранилась: {}", lines_of(&g));
+        }
+        npc["lines"] = serde_json::json!([]);
+        a.send(op(serde_json::json!({"op": "save", "id": id, "npc": npc}))).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        a.send(op(serde_json::json!({"op": "get", "id": id}))).await?;
+        let g = ed(&mut a, 5.0, |v| v["id"] == id.as_str() && v.get("npc").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) get: нет ответа"))?;
+        if lines_of(&g) != serde_json::json!([]) {
+            bail!("E) подпись не убралась: {}", lines_of(&g));
+        }
+        a.send(Buf::packet(0x01).string(&format!("/npc name {id} &eПривет")).take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        a.send(op(serde_json::json!({"op": "get", "id": id}))).await?;
+        let g = ed(&mut a, 5.0, |v| v["id"] == id.as_str() && v.get("npc").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) get: нет ответа"))?;
+        if lines_of(&g) != serde_json::json!(["&eПривет"]) {
+            bail!("E) /npc name: {}", lines_of(&g));
+        }
+        // плохая подпись (9 строк) — отказ, НПС прежний
+        npc["lines"] = serde_json::json!(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+        a.send(op(serde_json::json!({"op": "save", "id": id, "npc": npc}))).await?;
+        ed(&mut a, 5.0, |v| v.get("msg").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) 9 строк приняты без отказа"))?;
+        println!("E) редактор НПС: open, create «{id}», подпись сменилась и убралась, /npc name, отказ на 9 строк");
+        Ok(())
+    }
+    .await;
+    a.send(op(serde_json::json!({"op": "delete", "id": id}))).await?;
+    let gone = ed(&mut a, 5.0, |v| v["op"] == "state" && v["ids"].as_array().is_some_and(|ids| !ids.iter().any(|i| i == id.as_str()))).await?;
+    res?;
+    if gone.is_none() {
+        bail!("E) delete: НПС «{id}» остался");
+    }
+    println!("E) НПС «{id}» удалён");
+    Ok(())
+}
+
 /// Меню режимов: клик без меню — мимо; /modes → JSON; закрытый режим — ничего; «sao» → команда spawn (телепорт 0x08).
 async fn modes_step(addr: &str) -> Result<()> {
     let mut a = Bot::login(addr, "BotA").await?;
@@ -6346,7 +6431,8 @@ async fn lobby_step(addr: &str) -> Result<()> {
             Some((op, String::from_utf8_lossy(r.rest()).into_owned()))
         }
         cmd(&mut a, "/holo create lbtest &aЛобби-тест {online}").await?;
-        until(&mut a, 8, 0x3F, |d| holo(d).is_some_and(|(op, t)| op == 1 && t.contains("Лобби-тест 1") && t.contains("\"tag\":\"lbtest\"")), "голограмма: SHOW с «Лобби-тест 1»").await?;
+        // {online} — число игроков: на боевом их больше одного
+        until(&mut a, 8, 0x3F, |d| holo(d).is_some_and(|(op, t)| op == 1 && t.contains("Лобби-тест ") && !t.contains("{online}") && t.contains("\"tag\":\"lbtest\"")), "голограмма: SHOW с «Лобби-тест <онлайн>»").await?;
         cmd(&mut a, "/holo set lbtest 1 <gradient:#ff00ff:#00ffff>Второй текст</gradient>").await?;
         until(&mut a, 8, 0x3F, |d| holo(d).is_some_and(|(op, t)| op == 1 && t.contains("Второй текст")), "голограмма: новый SHOW после /holo set").await?;
         // редактор: список и сохранение стиля

@@ -502,7 +502,48 @@ final class VerifyUi {
             ed.style = null;
             Holo.preview.clear();
             System.out.println("VERIFY: редактор голограмм нарисован → game/ui-holoedit-{text,style,anim,media}.png (подложки " + edPx + ")");
-            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk;
+            // редактор НПС (docs/LOBBY.md §5): все вкладки картинками; «Убрать подпись» → «Вернуть»
+            NpcEditor ne = NpcEditor.INSTANCE;
+            ne.ids.clear();
+            ne.ids.add("guide");
+            ne.ids.add("lika");
+            ne.models.clear();
+            ne.models.add("halo");
+            ne.models.add("lika");
+            ne.skins.clear();
+            ne.skins.add("guide.png");
+            ne.skins.add("skins/Steve.png");
+            ne.anims.clear();
+            ne.anims.put("lika", java.util.Arrays.asList("idle", "wave", "dance"));
+            ne.anims.put("halo", java.util.Arrays.asList("spin"));
+            ne.load("lika", new com.google.gson.JsonParser().parse("{\"world\":0,\"x\":12.5,\"y\":64,\"z\":-3.25,\"yaw\":90,"
+                    + "\"lines\":[\"&d&lЛика\",\"&7Кликни, чтобы открыть кейс\",\"&eонлайн-гид &f| &aSAO\"],\"skin_player\":\"\",\"skin_file\":\"skins/Steve.png\","
+                    + "\"slim\":true,\"look\":true,\"model\":\"lika\",\"model_scale\":1.5,\"model_anim\":\"wave\",\"hand\":276,"
+                    + "\"actions\":[\"msg:&aПривет, {player}!\",\"cmd:case open common\",\"console:credits give {player} 5\"]}").getAsJsonObject());
+            ne.act.set("spawn");
+            String[] ntabs = {"caption", "look", "model", "actions"};
+            int nePx = 0;
+            for (int k = 0; k < ntabs.length; k++) {
+                ne.tab = k;
+                ne.focus = k == 1 ? "nick" : k == 3 ? "act" : "text";
+                frame(W, H, ne, W - 200, 300, 7);
+                nePx += save(W, H, "ui-npcedit-" + ntabs[k] + ".png")[1];
+            }
+            ne.tab = 0;
+            ne.clearCaption();
+            frame(W, H, ne, W - 200, 300, 7);
+            nePx += save(W, H, "ui-npcedit-nocaption.png")[1];
+            boolean capOk = ne.noCaption() && ne.lastLines.get("lika") != null;
+            ne.restoreCaption();
+            capOk &= !ne.noCaption() && NpcEditor.colored("&aЛ&&x").equals("§aЛ&&x");
+            ne.changedAt = 0;
+            ne.sel = null;
+            ne.npc = null;
+            ne.lastLines.clear();
+            boolean npcEdOk = nePx > 20000 && capOk;
+            System.out.println("VERIFY: редактор НПС нарисован → game/ui-npcedit-{caption,look,model,actions,nocaption}.png (подложки " + nePx
+                    + ", убрать/вернуть подпись " + capOk + ")" + (npcEdOk ? " — верно" : " — НЕВЕРНО"));
+            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk && npcEdOk;
             System.out.println("VERIFY: ui окна нарисованы → game/ui-hangar-test.png (синих " + a[0] + ", подложки " + a[1] + "), game/ui-navigator-test.png (синих "
                     + b[0] + ", подложки " + b[1] + ", выбрана «" + nv.selKey + "», прокрутка " + nv.listOver() + ")" + (ok ? " — верно" : " — НЕВЕРНО"));
             return ok;

@@ -272,6 +272,11 @@ public final class Rig {
      * Нарисовать в текущей матрице (координаты модели, пиксели; масштаб 1/16 ставит вызывающий).
      * headYaw/headPitch — доворот головы (градусы) относительно тела.
      */
+    /** Отрисовка сломалась (видеокарта, текстура): НПС показываем обычным игроком, модель потом грузится заново. */
+    public boolean failed() {
+        return glFailed;
+    }
+
     public void render(float[][] pose, float headYaw, float headPitch) {
         if (glFailed) return;
         try {

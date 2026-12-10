@@ -171,7 +171,7 @@ final class Screens {
         Ships.begin2d(dw, dh);
         try {
             Ui.flat();
-            if (!(w instanceof HoloEditor)) Ui.rect(0, 0, dw, dh, 0x66060810); // редактор голограмм — мир не затемняем
+            if (!(w instanceof HoloEditor) && !(w instanceof NpcEditor)) Ui.rect(0, 0, dw, dh, 0x66060810); // редакторы голограмм и НПС — мир не затемняем
             w.draw(mx, my, pt);
         } finally {
             Ships.end2d();
