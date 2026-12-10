@@ -1,13 +1,22 @@
 //! НПС (docs/LOBBY.md §5): «игроки» лобби со скином, подписью над головой, предметом в руке и действиями по клику.
 //! Хранятся в module/npc/npcs.json, показывает ядро (виртуальные сущности ABI 4). Скин — ник игрока (ядро сохраняет
 //! его PNG в module/npc/skins/) или свой файл в module/npc/. Модель Blockbench — поле model (docs/LOBBY.md §7).
+//! Редактор в игре — /npc edit (MC189|NpcEd, JSON как у редактора голограмм; docs/LOBBY.md §5).
 use mc189_module_api::*;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
+use std::time::SystemTime;
 
+const DIR: &str = "module/npc";
 const FILE: &str = "module/npc/npcs.json";
 const PERM: &str = "npc.admin";
+const CH: &str = "MC189|NpcEd";
+const MAX_LINES: usize = 8;
+const MAX_LINE: usize = 64;
+const MAX_ACTIONS: usize = 16;
+const MAX_ACTION: usize = 200;
 
 #[derive(Serialize, Deserialize, Clone, Default)]
 struct Npc {
@@ -66,6 +75,8 @@ fn is_one(v: &f32) -> bool {
 struct St {
     npcs: BTreeMap<String, Npc>,
     handles: BTreeMap<String, u32>,
+    /// анимации моделей для редактора: имя → (время файла, названия)
+    anims: BTreeMap<String, (Option<SystemTime>, Vec<String>)>,
 }
 
 #[derive(Default)]
@@ -141,6 +152,200 @@ fn action(a: &str, player: &str) -> Option<(&'static str, String)> {
     }
 }
 
+// ---------- редактор в игре (MC189|NpcEd) ----------
+
+/// Имена файлов в папке модуля с расширением ext (без расширения, если strip), по алфавиту.
+fn files(dir: &str, ext: &str, strip: bool) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .map(|r| {
+            r.flatten()
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .filter_map(|e| e.file_name().to_str().map(str::to_string))
+                .filter(|n| !n.starts_with('.') && n.to_ascii_lowercase().ends_with(ext))
+                .map(|n| if strip { n[..n.len() - ext.len()].to_string() } else { n })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v
+}
+
+/// Модели: module/npc/models/<имя>.bbmodel.
+fn models() -> Vec<String> {
+    files(&format!("{DIR}/models"), ".bbmodel", true)
+}
+
+/// Файлы скинов (значение skin_file — путь внутри module/npc/): *.png в корне и skins/*.png.
+fn skins() -> Vec<String> {
+    let mut v = files(DIR, ".png", false);
+    v.extend(files(&format!("{DIR}/skins"), ".png", false).into_iter().map(|f| format!("skins/{f}")));
+    v
+}
+
+/// Названия анимаций из .bbmodel ("animations"[].name).
+fn anim_names(bb: &Value) -> Vec<String> {
+    bb.get("animations")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.get("name").and_then(Value::as_str)).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Поворот (yaw Minecraft), чтобы из (nx, nz) смотреть на (px, pz).
+fn yaw_to(nx: f64, nz: f64, px: f64, pz: f64) -> f32 {
+    let (dx, dz) = (px - nx, pz - nz);
+    if dx.abs() < 1e-6 && dz.abs() < 1e-6 {
+        return 0.0;
+    }
+    ((-dx).atan2(dz).to_degrees() as f32 * 10.0).round() / 10.0
+}
+
+fn valid_nick(n: &str) -> bool {
+    (1..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Путь PNG внутри папки модуля, без выхода наружу.
+fn valid_skin_file(f: &str) -> bool {
+    !f.is_empty()
+        && f.len() <= 96
+        && f.to_ascii_lowercase().ends_with(".png")
+        && !f.starts_with('/')
+        && !f.contains('\\')
+        && !f.contains(':')
+        && f.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// Подпись одной строкой для /npc name: «-» — убрать.
+fn caption(text: &str) -> Result<Vec<String>, String> {
+    let t = text.trim();
+    if t == "-" {
+        Ok(Vec::new())
+    } else if t.is_empty() {
+        Err("Текст подписи пуст (убрать — /npc name <id> -)".into())
+    } else if t.chars().count() > MAX_LINE {
+        Err(format!("Подпись длиннее {MAX_LINE} символов"))
+    } else {
+        Ok(vec![t.to_string()])
+    }
+}
+
+/// Редактируемые поля НПС для редактора.
+fn npc_json(n: &Npc) -> Value {
+    json!({
+        "world": n.world, "x": n.x, "y": n.y, "z": n.z, "yaw": n.yaw,
+        "lines": n.lines,
+        "skin_player": n.skin_player.clone().unwrap_or_default(),
+        "skin_file": n.skin_file.clone().unwrap_or_default(),
+        "slim": n.slim, "look": n.look,
+        "model": n.model, "model_scale": n.model_scale, "model_anim": n.model_anim,
+        "actions": n.actions,
+        "hand": n.hand.map(|h| h.id),
+    })
+}
+
+fn strings(v: &Value, key: &str) -> Result<Option<Vec<String>>, String> {
+    match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(a)) => a.iter().map(|x| x.as_str().map(str::to_string).ok_or_else(|| format!("{key}: не строка"))).collect::<Result<_, _>>().map(Some),
+        _ => Err(format!("{key}: нужен список строк")),
+    }
+}
+
+fn text(v: &Value, key: &str) -> Option<String> {
+    v.get(key).and_then(Value::as_str).map(|s| s.trim().to_string())
+}
+
+/// Правка из редактора: проверить всё и только потом применить (ошибка — НПС не меняется).
+/// Нет поля — остаётся как было. models — доступные модели (module/npc/models).
+fn apply_edit(n: &mut Npc, v: &Value, models: &[String]) -> Result<(), String> {
+    if !v.is_object() {
+        return Err("npc: нужен объект".into());
+    }
+    let mut m = n.clone();
+    // проверяем только то, что меняется: НПС со старыми значениями (из команд/файла) остаётся редактируемым
+    if let Some(mut lines) = strings(v, "lines")?.filter(|l| *l != n.lines) {
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        if lines.len() > MAX_LINES {
+            return Err(format!("подпись: не больше {MAX_LINES} строк"));
+        }
+        if lines.iter().any(|l| l.chars().count() > MAX_LINE) {
+            return Err(format!("подпись: строка длиннее {MAX_LINE} символов"));
+        }
+        m.lines = lines;
+    }
+    if let Some(sp) = text(v, "skin_player").filter(|s| Some(s) != n.skin_player.as_ref() && !(s.is_empty() && n.skin_player.is_none())) {
+        if !sp.is_empty() && !valid_nick(&sp) {
+            return Err(format!("ник скина «{sp}»: латиница, цифры и _, до 16"));
+        }
+        m.skin_player = Some(sp).filter(|s| !s.is_empty());
+    }
+    if let Some(sf) = text(v, "skin_file").filter(|s| Some(s) != n.skin_file.as_ref() && !(s.is_empty() && n.skin_file.is_none())) {
+        if !sf.is_empty() && !valid_skin_file(&sf) {
+            return Err(format!("файл скина «{sf}»: PNG внутри module/npc/"));
+        }
+        m.skin_file = Some(sf).filter(|s| !s.is_empty());
+    }
+    if m.skin_file.is_some() {
+        m.skin_player = None; // файл главнее ника (как /npc skinfile)
+    }
+    if let Some(b) = v.get("slim").and_then(Value::as_bool) {
+        m.slim = b;
+    }
+    if let Some(b) = v.get("look").and_then(Value::as_bool) {
+        m.look = b;
+    }
+    if let Some(md) = text(v, "model").filter(|m| *m != n.model) {
+        if !md.is_empty() && !models.contains(&md) {
+            return Err(format!("модели «{md}» нет в module/npc/models/"));
+        }
+        m.model = md;
+    }
+    if let Some(sc) = v.get("model_scale").and_then(Value::as_f64) {
+        m.model_scale = if sc.is_finite() { (sc as f32).clamp(0.05, 16.0) } else { 1.0 };
+    }
+    if let Some(a) = text(v, "model_anim").filter(|a| *a != n.model_anim) {
+        if a.chars().count() > MAX_LINE {
+            return Err("название анимации слишком длинное".into());
+        }
+        m.model_anim = a;
+    }
+    if let Some(acts) = strings(v, "actions")?.filter(|a| *a != n.actions) {
+        let acts: Vec<String> = acts.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
+        if acts.len() > MAX_ACTIONS {
+            return Err(format!("действий не больше {MAX_ACTIONS}"));
+        }
+        for a in &acts {
+            if a.chars().count() > MAX_ACTION {
+                return Err(format!("действие длиннее {MAX_ACTION} символов"));
+            }
+            if action(a, "x").is_none() {
+                return Err(format!("действие «{}»: начни с msg:, cmd: или console:", a.chars().take(24).collect::<String>()));
+            }
+        }
+        m.actions = acts;
+    }
+    *n = m;
+    Ok(())
+}
+
+/// Ответ редактору не больше 32000 байт: сначала выкидываются анимации, потом — ошибка.
+fn fit_reply(mut v: Value) -> String {
+    let d = v.to_string();
+    if d.len() <= 32000 {
+        return d;
+    }
+    if let Some(a) = v.get_mut("assets").and_then(Value::as_object_mut) {
+        a.remove("anims");
+    }
+    let d = v.to_string();
+    if d.len() <= 32000 {
+        d
+    } else {
+        json!({ "msg": "ответ больше 32 КБ" }).to_string()
+    }
+}
+
 impl Npcs {
     fn show(&self, s: &Server, st: &mut St, id: &str) {
         let Some(n) = st.npcs.get(id) else {
@@ -183,9 +388,164 @@ impl Npcs {
             Err(e) => s.send_message(p, &format!("§cНе сохранено: {e}")),
         };
     }
+
+    /// Правка из редактора: показать и сохранить без сообщений в чат; ошибка — текстом.
+    fn commit(&self, s: &Server, st: &mut St, id: &str) -> Result<(), String> {
+        self.show(s, st, id);
+        save(&st.npcs).map_err(|e| format!("не сохранено: {e}"))
+    }
+
+    fn reply(&self, s: &Server, p: Player, v: Value) {
+        s.send_plugin(p, CH, fit_reply(v).as_bytes());
+    }
+
+    /// Анимации моделей (кэш по времени файла: .bbmodel бывают по мегабайту).
+    fn anims(st: &mut St, models: &[String]) -> Value {
+        st.anims.retain(|k, _| models.contains(k));
+        let mut out = serde_json::Map::new();
+        for m in models {
+            let path = format!("{DIR}/models/{m}.bbmodel");
+            let mt = std::fs::metadata(&path).and_then(|x| x.modified()).ok();
+            let fresh = st.anims.get(m).is_some_and(|(t, _)| t.is_some() && *t == mt);
+            if !fresh {
+                let names = std::fs::read(&path).ok().and_then(|d| serde_json::from_slice::<Value>(&d).ok()).map(|v| anim_names(&v)).unwrap_or_default();
+                st.anims.insert(m.clone(), (mt, names));
+            }
+            out.insert(m.clone(), json!(st.anims[m].1));
+        }
+        Value::Object(out)
+    }
+
+    /// Полное состояние для редактора: список, выбранный НПС, файлы.
+    fn state(&self, st: &mut St, op: &str, sel: Option<&str>) -> Value {
+        let models = models();
+        let anims = Self::anims(st, &models);
+        let mut v = json!({ "op": op, "ids": st.npcs.keys().collect::<Vec<_>>(), "assets": { "models": models, "skins": skins(), "anims": anims } });
+        if let Some(id) = sel.filter(|id| st.npcs.contains_key(*id)) {
+            v["id"] = json!(id);
+            v["npc"] = npc_json(&st.npcs[id]);
+        }
+        v
+    }
+
+    /// Только выбранный НПС (после переноса/поворота — без чтения файлов).
+    fn one(st: &St, id: &str, msg: Option<&str>) -> Value {
+        let mut v = json!({ "op": "npc" });
+        if let Some(n) = st.npcs.get(id) {
+            v["id"] = json!(id);
+            v["npc"] = npc_json(n);
+        }
+        if let Some(m) = msg {
+            v["msg"] = json!(m);
+        }
+        v
+    }
+
+    fn new_id(st: &St) -> String {
+        (1..).map(|n| format!("npc{n}")).find(|id| !st.npcs.contains_key(id)).unwrap()
+    }
+
+    /// Ближний НПС в мире игрока, иначе первый.
+    fn nearest(s: &Server, p: Player, st: &St) -> Option<String> {
+        let near = s.player_pos(p).and_then(|pos| {
+            st.npcs
+                .iter()
+                .filter(|(_, n)| n.world == pos.world)
+                .min_by(|a, b| {
+                    let d = |n: &Npc| (n.x - pos.x).powi(2) + (n.y - pos.y).powi(2) + (n.z - pos.z).powi(2);
+                    d(a.1).total_cmp(&d(b.1))
+                })
+                .map(|(id, _)| id.clone())
+        });
+        near.or_else(|| st.npcs.keys().next().cloned())
+    }
+
+    /// Сообщение редактора (JSON).
+    fn editor(&self, s: &Server, p: Player, v: &Value) {
+        let op = v["op"].as_str().unwrap_or("");
+        let id = v["id"].as_str().unwrap_or("").to_string();
+        let mut st = self.st.lock().unwrap();
+        match op {
+            "list" => {
+                let sel = Self::nearest(s, p, &st);
+                let r = self.state(&mut st, "state", sel.as_deref());
+                self.reply(s, p, r);
+            }
+            "get" => {
+                let r = self.state(&mut st, "state", Some(&id));
+                self.reply(s, p, r);
+            }
+            "save" => {
+                let models = models();
+                let Some(n) = st.npcs.get_mut(&id) else { return self.reply(s, p, json!({ "msg": "нет такого НПС" })) };
+                if let Err(e) = apply_edit(n, &v["npc"], &models) {
+                    // вернуть редактору то, что на сервере на самом деле
+                    let r = Self::one(&st, &id, Some(&e));
+                    return self.reply(s, p, r);
+                }
+                if let Err(e) = self.commit(s, &mut st, &id) {
+                    self.reply(s, p, json!({ "msg": e }));
+                }
+            }
+            "create" => {
+                let Some(pos) = s.player_pos(p) else { return };
+                let nid = Self::new_id(&st);
+                let n = Npc { world: pos.world, x: pos.x, y: pos.y, z: pos.z, yaw: pos.yaw, lines: vec![format!("&e{nid}")], look: true, ..Default::default() };
+                st.npcs.insert(nid.clone(), n);
+                let e = self.commit(s, &mut st, &nid).err();
+                let mut r = self.state(&mut st, "state", Some(&nid));
+                r["msg"] = json!(e.unwrap_or_else(|| format!("НПС {nid} создан")));
+                self.reply(s, p, r);
+            }
+            "delete" => {
+                if st.npcs.remove(&id).is_none() {
+                    return self.reply(s, p, json!({ "msg": "нет такого НПС" }));
+                }
+                let e = self.commit(s, &mut st, &id).err();
+                let next = Self::nearest(s, p, &st);
+                let mut r = self.state(&mut st, "state", next.as_deref());
+                r["msg"] = json!(e.unwrap_or_else(|| format!("НПС {id} удалён")));
+                self.reply(s, p, r);
+            }
+            "movehere" | "face" | "nudge" | "hand" => {
+                let pos = s.player_pos(p);
+                let held = if op == "hand" { s.player_info(p).and_then(|i| s.get_slot(p, 36 + i.held as i32)).filter(|it| !it.is_empty()) } else { None };
+                let Some(n) = st.npcs.get_mut(&id) else { return self.reply(s, p, json!({ "msg": "нет такого НПС" })) };
+                let msg = match op {
+                    "movehere" => {
+                        let Some(pos) = pos else { return };
+                        (n.world, n.x, n.y, n.z, n.yaw) = (pos.world, pos.x, pos.y, pos.z, pos.yaw);
+                        "перенесён к тебе"
+                    }
+                    "face" => {
+                        let Some(pos) = pos else { return };
+                        n.yaw = yaw_to(n.x, n.z, pos.x, pos.z);
+                        "повёрнут к тебе"
+                    }
+                    "hand" => {
+                        n.hand = held.map(|it| Hand { id: it.id, damage: it.damage });
+                        if held.is_some() { "предмет в руке выдан" } else { "рука пуста" }
+                    }
+                    _ => {
+                        let d = |k: &str| v[k].as_f64().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(-16.0, 16.0);
+                        n.x += d("dx");
+                        n.y += d("dy");
+                        n.z += d("dz");
+                        "сдвинут"
+                    }
+                };
+                let e = self.commit(s, &mut st, &id).err();
+                let r = Self::one(&st, &id, Some(e.as_deref().unwrap_or(msg)));
+                self.reply(s, p, r);
+            }
+            _ => {}
+        }
+    }
 }
 
 const HELP: &[&str] = &[
+    "§e/npc edit [id] §7— редактор в игре (подпись, скин, модель, действия; без id — ближний)",
+    "§e/npc name <id> <текст> §7— подпись одной строкой (&a — цвет) | §e/npc name <id> - §7— убрать подпись",
     "§e/npc create <id> [подпись] §7— НПС на твоём месте, смотрит как ты",
     "§e/npc move <id> §7— сюда | §e/npc delete <id> §7| §e/npc list §7| §e/npc near §7| §e/npc reload",
     "§e/npc line <id> add|set <n>|remove <n> [текст] §7— подпись над головой",
@@ -235,6 +595,20 @@ impl Module for Npcs {
         true
     }
 
+    fn plugin_message(&self, s: &Server, p: Player, channel: &str, data: &[u8]) -> bool {
+        if channel != CH {
+            return false;
+        }
+        if !s.has_perm(p, PERM) {
+            self.reply(s, p, json!({ "msg": "нет прав (npc.admin)" }));
+            return true;
+        }
+        if let Ok(v) = serde_json::from_slice::<Value>(data) {
+            self.editor(s, p, &v);
+        }
+        true
+    }
+
     fn command(&self, s: &Server, p: Player, name: &str, args: &str) -> bool {
         if name != "npc" {
             return false;
@@ -257,6 +631,19 @@ impl Module for Npcs {
             }
         }
         match a.as_slice() {
+            ["edit", more @ ..] => {
+                let sel = more.first().map(|x| x.to_string()).or_else(|| Self::nearest(s, p, &st));
+                let r = self.state(&mut st, "open", sel.as_deref());
+                self.reply(s, p, r);
+            }
+            ["name", id, ..] if a.len() >= 3 => match caption(&rest(2)) {
+                Ok(lines) => {
+                    let gone = lines.is_empty();
+                    st.npcs.get_mut(*id).unwrap().lines = lines;
+                    self.changed(s, p, &mut st, id, if gone { "Подпись убрана" } else { "Подпись изменена" });
+                }
+                Err(e) => msg(&format!("§c{e}")),
+            },
             ["create", id, ..] => {
                 if !valid_id(id) {
                     msg("§cid: латиница, цифры, _ и -, до 32");
@@ -419,5 +806,79 @@ mod tests {
         assert_eq!(v["type"], "npc");
         assert_eq!(v["lines"][0], "§eГид");
         assert_eq!(v["skin_player"], "Steve");
+    }
+    fn guide() -> Npc {
+        Npc { lines: vec!["&eГид".into()], skin_player: Some("Steve".into()), look: true, model_scale: 1.0, ..Default::default() }
+    }
+    #[test]
+    fn edit_applies_all_fields() {
+        let mut n = guide();
+        let models = vec!["lika".to_string()];
+        let v = json!({ "lines": ["&aЛика", "&7кликни", ""], "skin_player": "", "skin_file": "skins/Lika.png", "slim": true, "look": false,
+            "model": "lika", "model_scale": 99.0, "model_anim": "idle", "actions": ["msg:&aПривет, {player}", " cmd:case open gold "] });
+        apply_edit(&mut n, &v, &models).unwrap();
+        assert_eq!(n.lines, vec!["&aЛика", "&7кликни"]); // хвостовая пустая строка отброшена
+        assert_eq!(n.skin_file.as_deref(), Some("skins/Lika.png"));
+        assert!(n.skin_player.is_none());
+        assert!(n.slim && !n.look);
+        assert_eq!(n.model, "lika");
+        assert_eq!(n.model_scale, 16.0);
+        assert_eq!(n.actions[1], "cmd:case open gold");
+        // убрать подпись и модель
+        apply_edit(&mut n, &json!({ "lines": [], "model": "" }), &models).unwrap();
+        assert!(n.lines.is_empty() && n.model.is_empty());
+        assert_eq!(n.actions.len(), 2); // нет поля — не трогается
+    }
+    #[test]
+    fn edit_rejects_bad_input_without_changes() {
+        let models = vec!["lika".to_string()];
+        let bad = [
+            json!({ "lines": vec!["x"; 9] }),
+            json!({ "lines": ["x".repeat(65)] }),
+            json!({ "lines": "строка" }),
+            json!({ "model": "halo" }),
+            json!({ "skin_player": "плохой ник" }),
+            json!({ "skin_file": "../npcs.json" }),
+            json!({ "skin_file": "skins/../../x.png" }),
+            json!({ "actions": ["tp 0 0 0"] }),
+            json!({ "actions": vec!["msg:a"; 17] }),
+            json!({ "actions": [format!("msg:{}", "a".repeat(200))] }),
+            json!({ "lines": ["ok"], "model": "nope" }),
+            json!("не объект"),
+        ];
+        for v in bad {
+            let mut n = guide();
+            assert!(apply_edit(&mut n, &v, &models).is_err(), "{v}");
+            assert_eq!(n.lines, vec!["&eГид"], "{v}");
+            assert!(n.model.is_empty());
+        }
+        let mut n = guide();
+        apply_edit(&mut n, &json!({ "lines": ["я".repeat(64)], "model_scale": 0.0 }), &models).unwrap(); // 64 символа кириллицы — можно
+        assert_eq!(n.model_scale, 0.05);
+    }
+    #[test]
+    fn caption_and_face() {
+        assert_eq!(caption(" &aЛика ").unwrap(), vec!["&aЛика"]);
+        assert!(caption("-").unwrap().is_empty());
+        assert!(caption("  ").is_err());
+        assert!(caption(&"x".repeat(65)).is_err());
+        // игрок на юге (+Z) — yaw 0, на западе (−X) — 90, на востоке (+X) — −90, на севере — 180
+        assert_eq!(yaw_to(0.0, 0.0, 0.0, 5.0), 0.0);
+        assert_eq!(yaw_to(0.0, 0.0, -5.0, 0.0), 90.0);
+        assert_eq!(yaw_to(0.0, 0.0, 5.0, 0.0), -90.0);
+        assert_eq!(yaw_to(0.0, 0.0, 0.0, -5.0).abs(), 180.0);
+    }
+    #[test]
+    fn anims_and_reply_limit() {
+        let bb = json!({ "animations": [{ "name": "idle" }, { "name": "wave" }, { "x": 1 }] });
+        assert_eq!(anim_names(&bb), vec!["idle", "wave"]);
+        assert!(anim_names(&json!({})).is_empty());
+        let big: Vec<String> = (0..4000).map(|i| format!("anim{i}")).collect();
+        let r: Value = serde_json::from_str(&fit_reply(json!({ "op": "state", "ids": ["a"], "assets": { "models": ["m"], "anims": { "m": big } } }))).unwrap();
+        assert_eq!(r["ids"][0], "a");
+        assert!(r["assets"].get("anims").is_none());
+        assert_eq!(r["assets"]["models"][0], "m");
+        assert!(valid_skin_file("skins/Steve.png") && valid_skin_file("guide.PNG"));
+        assert!(!valid_skin_file("/etc/x.png") && !valid_skin_file("a.jpg") && !valid_skin_file("C:x.png"));
     }
 }

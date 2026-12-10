@@ -22,7 +22,7 @@ public final class Mc189Npc {
         NpcModels.Bind b = NpcModels.bound(e.F());
         if (b == null) return false;
         Rig rig = NpcModels.rig(b.sha);
-        if (rig == null) return false; // модель ещё едет — пока обычный игрок
+        if (rig == null || rig.failed()) return false; // модель ещё едет или не рисуется — обычный игрок со скином НПС
         float body = e.aJ + (e.aI - e.aJ) * pt;
         float head = e.aL + (e.aK - e.aL) * pt;
         float pitch = e.B + (e.z - e.B) * pt;
@@ -49,7 +49,7 @@ public final class Mc189Npc {
             bfl.o();
             bfl.F();
         }
-        return true;
+        return !rig.failed(); // сломалась в этом кадре — пусть игра нарисует игрока
     }
 
     private Mc189Npc() {}
