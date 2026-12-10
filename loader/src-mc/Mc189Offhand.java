@@ -1,5 +1,6 @@
 import mc189.loader.Offhand;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 
 /** Предварительная отрисовка дополнительной руки после ванильной основной. */
 public final class Mc189Offhand {
@@ -45,7 +46,7 @@ public final class Mc189Offhand {
             if (item != null) {
                 zx stack = new zx(item, Offhand.count, Offhand.damage);
                 ave mc = ave.A();
-                avc.b();
+                avc.c(); // GUI-освещение, как у ванильного хотбара
                 mc.ag().a(stack, x, y);
                 mc.ag().a(mc.k, stack, x, y);
                 avc.a();
@@ -98,7 +99,7 @@ public final class Mc189Offhand {
         bfl.c(1, 1, 1, 1);
         avp.a(x - 5, y - 2, 0, 0, 29, 24, 29, 24);
         zx stack = new zx(item, Offhand.count, Offhand.damage);
-        avc.b();
+        avc.c(); // GUI-освещение, как у ванильного хотбара
         mc.ag().a(stack, x, y);
         mc.ag().a(mc.k, stack, x, y);
         avc.a();
@@ -110,27 +111,33 @@ public final class Mc189Offhand {
         if (Mc189Gun.holding()) return; // собственная двухручная анимация оружия
         zw item = zw.b(Offhand.id);
         if (item == null) return;
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
-        GL11.glPushMatrix();
+        // Как ванильный ItemRenderer.renderItemInFirstPerson для основной руки, только зеркально (левая рука,
+        // как firstperson_lefthand в 1.9+). Без glPushAttrib: он ломал кэш состояний bfl (GlStateManager),
+        // и после него хотбар рисовался с чужим освещением. Руку под предметом не рисуем — как в новых версиях.
+        bew p = mc.h;
+        bfl.E();
         try {
-            avc.b();
-            GL11.glColor4f(1, 1, 1, 1);
-            GL11.glTranslatef(-0.65f, -0.6f, -1.0f);
-            GL11.glRotatef(35, 0, 1, 0);
-            GL11.glPushMatrix();
-            try {
-                Object playerRenderer = mc.af().a((pk) mc.h);
-                if (playerRenderer instanceof bln) ((bln) playerRenderer).c(mc.h);
-            } finally { GL11.glPopMatrix(); }
-            GL11.glTranslatef(0.0f, 0.30f, -0.12f);
-            GL11.glScalef(-1, 1, 1);
+            float pitch = p.B + (p.z - p.B) * partialTicks, yaw = p.A + (p.y - p.A) * partialTicks;
+            bfl.E();
+            bfl.b(pitch, 1, 0, 0);
+            bfl.b(yaw, 0, 1, 0);
+            avc.b(); // enableStandardItemLighting в повороте камеры, как rotateArroundXAndY
+            bfl.F();
+            GL11.glEnable(GL12.GL_RESCALE_NORMAL);
+            bfl.c(1, 1, 1, 1);
+            bfl.a(-1, 1, 1);                 // зеркало: правая рука -> левая
             GL11.glFrontFace(GL11.GL_CW);
-            renderer.a(mc.h, new zx(item, Offhand.count, Offhand.damage), bgr.b.class.getEnumConstants()[2]);
+            bfl.b(0.56f, -0.52f, -0.72f);    // transformFirstPersonItem(0, 0)
+            bfl.b(45, 0, 1, 0);
+            bfl.a(0.4f, 0.4f, 0.4f);
+            renderer.a(p, new zx(item, Offhand.count, Offhand.damage), bgr.b.class.getEnumConstants()[2]);
         } catch (Throwable t) {
             System.err.println("[offhand] отрисовка: " + t);
         } finally {
-            GL11.glPopMatrix();
-            GL11.glPopAttrib();
+            GL11.glFrontFace(GL11.GL_CCW);
+            GL11.glDisable(GL12.GL_RESCALE_NORMAL);
+            avc.a();
+            bfl.F();
         }
     }
     private Mc189Offhand() {}
