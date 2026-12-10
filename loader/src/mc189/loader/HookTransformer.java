@@ -39,7 +39,8 @@ public class HookTransformer implements IClassTransformer {
     @Override
     public byte[] transform(String name, String transformedName, byte[] bytes) {
         if (bytes == null) return null;
-        boolean mc = MC_OBF.equals(transformedName) || MC_DEOBF.equals(transformedName);
+        if ("io.netty.bootstrap.Bootstrap".equals(transformedName)) return noBlockedServers(bytes);
+        boolean mc =MC_OBF.equals(transformedName) || MC_DEOBF.equals(transformedName);
         boolean prof = contains(bytes, PROF_BYTES);
         boolean gl = contains(bytes, GL11_BYTES);
         // только клиентский NetHandlerPlayClient (у встроенного сервера та же строка)
@@ -136,6 +137,36 @@ public class HookTransformer implements IClassTransformer {
             }
         }
         return changed;
+    }
+
+    /**
+     * Bootstrap.checkAddress из com.mojang:netty (patchy) перед каждым подключением делает обратный DNS по IP
+     * (getHostName) и качает список «запрещённых серверов» Mojang. У IP нашего сервера нет PTR, и Windows ждёт
+     * таймауты резолвера: 15–20 с от «Connecting» до первого пакета (JFR: поток Server Connector в
+     * Inet6AddressImpl.getHostByAddr / lookupAllHostAddr). Наш клиент ходит только на наш сервер — проверка не нужна:
+     * checkAddress сразу возвращает null («адрес разрешён»).
+     */
+    static volatile boolean injectedNoBlocklist;
+    static byte[] noBlockedServers(byte[] bytes) {
+        try {
+            ClassNode cn = new ClassNode();
+            new ClassReader(bytes).accept(cn, 0);
+            for (MethodNode m : cn.methods) {
+                if (!m.name.equals("checkAddress") || !m.desc.equals("(Ljava/net/SocketAddress;)Lio/netty/channel/ChannelFuture;")) continue;
+                m.instructions.clear(); // тело целиком: без недостижимого старого кода и его кадров
+                m.tryCatchBlocks.clear();
+                if (m.localVariables != null) m.localVariables.clear();
+                m.instructions.add(new InsnNode(Opcodes.ACONST_NULL));
+                m.instructions.add(new InsnNode(Opcodes.ARETURN));
+                ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+                cn.accept(cw);
+                injectedNoBlocklist = true;
+                return cw.toByteArray();
+            }
+        } catch (Throwable t) {
+            System.err.println("[loader] Bootstrap.checkAddress не изменён: " + t);
+        }
+        return bytes;
     }
 
     static volatile boolean offhandDrawHook, offhandClickHook, offhandKeyHook;
