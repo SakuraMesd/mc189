@@ -74,6 +74,22 @@ final class Verify {
         System.out.println("VERIFY: отметки времени слушателей ресурсов вшиты: " + HookTransformer.injectedReload);
         if (HookTransformer.injectedReload < 2) fail++; // оба вызова слушателей в SimpleReloadableResourceManager (docs/FAST-START.md З4)
         System.out.println("VERIFY: вызовы отрисовки подменены: " + HookTransformer.sites());
+        // проверка Mojang «запрещённых серверов» выключена: checkAddress сразу null, без DNS и скачивания списка
+        try {
+            Class<?> bs = Class.forName("io.netty.bootstrap.Bootstrap", true, lcl);
+            java.lang.reflect.Method ca = bs.getDeclaredMethod("checkAddress", java.net.SocketAddress.class);
+            ca.setAccessible(true);
+            long t0 = System.nanoTime();
+            Object r = ca.invoke(bs.getConstructor().newInstance(),
+                    new java.net.InetSocketAddress(java.net.InetAddress.getByAddress(new byte[] {2, (byte) 152, 87, 39}), 25591));
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            boolean good = HookTransformer.injectedNoBlocklist && r == null && ms < 50;
+            System.out.println("VERIFY: проверка запрещённых серверов Mojang (DNS при входе) выключена: " + good + ", " + ms + " мс");
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: проверка запрещённых серверов Mojang — ОШИБКА " + t);
+            fail++;
+        }
         // свои блоки: начальная загрузка игры (как у выделенного сервера, без графики) и проверка
         try {
             Class<?> boot = Class.forName("kb", true, lcl);
