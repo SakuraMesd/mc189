@@ -606,6 +606,11 @@ public final class Tall {
      * Применить пришедший куб к существующей секции по отличиям. false — отличий слишком много (заменить целиком).
      * Пересчитывает свет сама игра (как при 0x23), поэтому пересчёт столбца SkyLight тут не нужен.
      */
+    /** Состояние из секции (id&lt;&lt;4 | meta) → номер для Block.getStateById (id | meta&lt;&lt;12). */
+    static int stateId(int v) {
+        return (v >> 4) | ((v & 15) << 12);
+    }
+
     static boolean applyDiff(Object world, char[] old, byte[] d, int a, int cx, int sy, int cz) throws Exception {
         int n = 0;
         int[] diff = new int[DIFF_MAX];
@@ -625,7 +630,8 @@ public final class Tall {
         }
         for (int k = 0; k < n; k++) {
             int j = diff[k] >>> 16, v = diff[k] & 0xFFFF;
-            Object state = mStateById.invoke(null, v);
+            // в секции состояние хранится как id<<4 | meta, а Block.getStateById ждёт id | meta<<12
+            Object state = mStateById.invoke(null, stateId(v));
             if (state == null) continue;
             Object pos = kPos.newInstance((cx << 4) + (j & 15), (sy << 4) + (j >> 8), (cz << 4) + ((j >> 4) & 15));
             mSetState.invoke(world, pos, state, 3);

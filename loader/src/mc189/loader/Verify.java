@@ -260,6 +260,25 @@ final class Verify {
         fail += VerifyPlanet.run(); // планеты v3: MC189|Planet, Hi 3, небо и модель вблизи (свой Pbuffer — после всех кадров)
         fail += VerifyZone.run(); // башни ИИ: MC189|Zone, туман и небо зоны, луч-маяк (свой Pbuffer)
         fail += VerifyDrill.run(); // бур корабля: DRILL_INFO/DRILL/BEAM, ЛКМ в корабле, луч (свой Pbuffer)
+        // правка секции по отличиям (Tall.applyDiff): состояние из секции → Block.getStateById → то же состояние
+        try {
+            java.lang.reflect.Method byState = Class.forName("afh", false, lcl).getMethod("d", int.class);
+            Class<?> cBlock = Class.forName("afh", false, lcl), cState = Class.forName("alz", false, lcl);
+            java.lang.reflect.Method idOf = cBlock.getMethod("a", cBlock), blockOf = cState.getMethod("c"), metaOf = cBlock.getMethod("c", cState);
+            int[][] cases = {{35, 14}, {1, 0}, {44, 3}, {159, 11}};
+            StringBuilder bad = new StringBuilder();
+            for (int[] c : cases) {
+                Object st = byState.invoke(null, Tall.stateId(c[0] << 4 | c[1]));
+                Object b = blockOf.invoke(st);
+                int id = (Integer) idOf.invoke(null, b), meta = (Integer) metaOf.invoke(b, st);
+                if (id != c[0] || meta != c[1]) bad.append(" ").append(c[0]).append(':').append(c[1]).append("→").append(id).append(':').append(meta);
+            }
+            System.out.println("VERIFY: смена блока по отличиям: красная шерсть, камень, плита, глина — " + (bad.length() == 0 ? "верно" : "НЕВЕРНО" + bad));
+            if (bad.length() > 0) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: смена блока по отличиям — ОШИБКА " + t);
+            fail++;
+        }
         System.out.println("VERIFY: модов " + mods.size() + ", точек входа " + Hooks.MODS.size());
         System.out.println("VERIFY: трансформеров " + lcl.getTransformers().size());
         return fail == 0 && HookTransformer.injectedGameStarted;
