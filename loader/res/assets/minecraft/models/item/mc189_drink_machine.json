@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/drink_machine"
+ "parent": "block/bb/drink_machine",
+ "textures": {}
 }

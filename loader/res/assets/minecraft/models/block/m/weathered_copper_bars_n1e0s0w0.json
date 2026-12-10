@@ -22,7 +22,7 @@
       9,
       9
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -31,7 +31,7 @@
       9,
       9
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -54,7 +54,7 @@
       9,
       9
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -63,7 +63,7 @@
       9,
       9
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -86,7 +86,7 @@
       7,
       16
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -95,7 +95,7 @@
       8,
       16
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -118,7 +118,7 @@
       7,
       16
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -127,7 +127,7 @@
       9,
       16
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -150,7 +150,7 @@
       8,
       16
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -159,7 +159,7 @@
       16,
       16
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -183,7 +183,7 @@
       16
      ],
      "cullface": "north",
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -206,7 +206,7 @@
       7,
       7
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -215,7 +215,7 @@
       9,
       7
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -238,7 +238,7 @@
       7,
       7
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -247,7 +247,7 @@
       9,
       7
      ],
-     "texture": "block/weathered_copper_bars"
+     "texture": "#particle"
     }
    }
   }

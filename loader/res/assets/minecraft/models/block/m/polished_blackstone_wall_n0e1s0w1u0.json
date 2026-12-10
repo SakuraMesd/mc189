@@ -17,20 +17,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     }
    }
   },
@@ -48,20 +48,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     },
     "west": {
      "cullface": "west",
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/polished_blackstone"
+     "texture": "#particle"
     }
    }
   }

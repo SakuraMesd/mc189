@@ -17,20 +17,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/tuff_bricks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/tuff_bricks"
+     "texture": "#particle"
     },
     "west": {
      "cullface": "west",
-     "texture": "block/tuff_bricks"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/tuff_bricks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/tuff_bricks"
+     "texture": "#particle"
     }
    }
   }

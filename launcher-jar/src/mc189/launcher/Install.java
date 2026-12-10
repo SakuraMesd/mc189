@@ -519,6 +519,41 @@ public final class Install {
         return String.format("%08x", h);
     }
 
+    /** Звуки блоков 26.3 (loader/tools/make_modern_sounds.py, launcher/assets/modern_sounds.txt в jar): «sha1 размер путь». */
+    static void installModernSounds(Progress p, File dir) throws IOException {
+        InputStream in = Install.class.getResourceAsStream("/modern_sounds.txt");
+        if (in == null) return;
+        String list;
+        try {
+            list = new String(readAll(in), "UTF-8");
+        } finally {
+            in.close();
+        }
+        File mark = new File(dir, ".sounds");
+        String want = retextureHash(list); // тот же FNV-1a, что fnv() в Rust-лаунчере
+        if (mark.isFile() && want.equals(new String(read(mark), "UTF-8"))) return;
+        File base = new File(dir, "assets/mc189s/sounds");
+        List<Job> jobs = new ArrayList<Job>();
+        for (String line : list.split("\n")) {
+            line = line.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            String[] f = line.split(" ", 3);
+            if (f.length < 3 || f[0].length() != 40 || f[2].contains("..") || f[2].contains("\\") || f[2].startsWith("/")) continue;
+            jobs.add(new Job("https://resources.download.minecraft.net/" + f[0].substring(0, 2) + "/" + f[0], new File(base, f[2] + ".ogg"), f[0], Long.parseLong(f[1])));
+        }
+        downloadAll(p, "Звуки блоков 26.3", jobs);
+        write(mark, want.getBytes("UTF-8"));
+        p.log("Звуки блоков 26.3: " + jobs.size() + " файлов");
+    }
+
+    static void sounds(Progress p, File dir) {
+        try { // звуки — не повод не запустить игру
+            installModernSounds(p, dir);
+        } catch (IOException e) {
+            p.log("Звуки блоков 26.3 не скачаны (" + e.getMessage() + ") — у новых блоков будут обычные звуки");
+        }
+    }
+
     static File installModern(Progress p, Paths paths) throws IOException {
         File dir = new File(new File(paths.root, "modern"), MODERN), mark = new File(dir, ".done");
         String map = retexture(), want = MODERN_SHA1 + "+" + retextureHash(map);
@@ -528,6 +563,7 @@ public final class Install {
             } catch (IOException e) {
                 p.log("Значки второй руки не установлены (" + e.getMessage() + ") — игра запустится без них");
             }
+            sounds(p, dir);
             return dir;
         }
         File jar = new File(new File(paths.root, "modern"), MODERN + "-client.jar");
@@ -575,6 +611,7 @@ public final class Install {
             } catch (IOException e) {
                 p.log("Значки второй руки не установлены (" + e.getMessage() + ") — игра запустится без них");
             }
+        sounds(p, dir);
         return dir;
     }
 

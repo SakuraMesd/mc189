@@ -129,6 +129,7 @@ public final class Items {
             Object p = pack();
             if (packs != null && !packs.contains(p)) packs.add(p);
             Guns.addPack(packs); // домен tacz189 (ассеты оружия из jar загрузчика)
+            Blocks.addSoundPack(packs); // домен mc189s (звуки блоков 26.3)
         } catch (Throwable t) {
             lastError = String.valueOf(t);
             System.err.println("[items] пак предметов не подключён: " + t);

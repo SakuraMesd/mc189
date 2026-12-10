@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/terminal_desk"
+ "parent": "block/bb/terminal_desk",
+ "textures": {}
 }

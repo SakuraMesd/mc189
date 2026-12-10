@@ -1,6 +1,7 @@
 {
  "textures": {
-  "particle": "block/bamboo_fence_particle"
+  "particle": "block/bamboo_fence_particle",
+  "t0": "block/bamboo_fence"
  },
  "elements": [
   {
@@ -23,7 +24,7 @@
       4
      ],
      "cullface": "up",
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "down": {
      "uv": [
@@ -33,7 +34,7 @@
       4
      ],
      "cullface": "down",
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "north": {
      "uv": [
@@ -42,7 +43,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "east": {
      "uv": [
@@ -51,7 +52,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "south": {
      "uv": [
@@ -60,7 +61,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "west": {
      "uv": [
@@ -69,7 +70,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     }
    }
   },
@@ -92,7 +93,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "east": {
      "uv": [
@@ -102,7 +103,7 @@
       7
      ],
      "cullface": "east",
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "south": {
      "uv": [
@@ -111,7 +112,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "up": {
      "uv": [
@@ -121,7 +122,7 @@
       16
      ],
      "rotation": 270,
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "down": {
      "uv": [
@@ -131,7 +132,7 @@
       16
      ],
      "rotation": 90,
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     }
    }
   },
@@ -154,7 +155,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "east": {
      "uv": [
@@ -164,7 +165,7 @@
       7
      ],
      "cullface": "east",
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "south": {
      "uv": [
@@ -173,7 +174,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "up": {
      "uv": [
@@ -183,7 +184,7 @@
       16
      ],
      "rotation": 270,
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "down": {
      "uv": [
@@ -193,7 +194,7 @@
       16
      ],
      "rotation": 90,
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     }
    }
   },
@@ -216,7 +217,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "south": {
      "uv": [
@@ -226,7 +227,7 @@
       7
      ],
      "cullface": "south",
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "west": {
      "uv": [
@@ -235,7 +236,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "up": {
      "uv": [
@@ -244,7 +245,7 @@
       15,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "down": {
      "uv": [
@@ -253,7 +254,7 @@
       15,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     }
    }
   },
@@ -276,7 +277,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "south": {
      "uv": [
@@ -286,7 +287,7 @@
       7
      ],
      "cullface": "south",
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "west": {
      "uv": [
@@ -295,7 +296,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "up": {
      "uv": [
@@ -304,7 +305,7 @@
       15,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "down": {
      "uv": [
@@ -313,7 +314,7 @@
       15,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     }
    }
   },
@@ -336,7 +337,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "south": {
      "uv": [
@@ -345,7 +346,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "west": {
      "uv": [
@@ -355,7 +356,7 @@
       7
      ],
      "cullface": "west",
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "up": {
      "uv": [
@@ -365,7 +366,7 @@
       16
      ],
      "rotation": 270,
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "down": {
      "uv": [
@@ -375,7 +376,7 @@
       16
      ],
      "rotation": 90,
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     }
    }
   },
@@ -398,7 +399,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "south": {
      "uv": [
@@ -407,7 +408,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "west": {
      "uv": [
@@ -417,7 +418,7 @@
       7
      ],
      "cullface": "west",
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "up": {
      "uv": [
@@ -427,7 +428,7 @@
       16
      ],
      "rotation": 270,
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     },
     "down": {
      "uv": [
@@ -437,7 +438,7 @@
       16
      ],
      "rotation": 90,
-     "texture": "block/bamboo_fence"
+     "texture": "#t0"
     }
    }
   }

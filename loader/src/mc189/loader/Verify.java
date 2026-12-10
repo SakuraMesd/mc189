@@ -89,6 +89,26 @@ final class Verify {
             System.out.println("VERIFY: НПС-модели — ОШИБКА " + t);
             fail++;
         }
+        // звуки блоков 26.3 (make_modern_sounds.py): тип звука, пак домена mc189s, sounds.json, файлы от лаунчера
+        try {
+            Object snd = Class.forName("Mc189Sound", true, lcl).getConstructor(String.class).newInstance("copper");
+            String br = (String) snd.getClass().getMethod("a").invoke(snd), pl = (String) snd.getClass().getMethod("b").invoke(snd);
+            Object pack = Class.forName("Mc189ModernPack", true, lcl).getConstructor().newInstance();
+            Class<?> cLoc = Class.forName("jy", false, lcl);
+            java.lang.reflect.Constructor<?> kLoc = cLoc.getConstructor(String.class, String.class);
+            boolean json = (Boolean) pack.getClass().getMethod("b", cLoc).invoke(pack, kLoc.newInstance("mc189s", "sounds.json"));
+            com.google.gson.JsonObject sj = new com.google.gson.JsonParser().parse(new java.io.InputStreamReader(
+                    (java.io.InputStream) pack.getClass().getMethod("a", cLoc).invoke(pack, kLoc.newInstance("mc189s", "sounds.json")), "UTF-8")).getAsJsonObject();
+            com.google.gson.JsonArray cp = sj.getAsJsonObject("block.copper.place").getAsJsonArray("sounds");
+            String first = cp.get(0).getAsJsonObject().get("name").getAsString();
+            boolean ogg = (Boolean) pack.getClass().getMethod("b", cLoc).invoke(pack, kLoc.newInstance("mc189s", "sounds/" + first + ".ogg"));
+            boolean good = br.equals("mc189s:block.copper.break") && pl.equals("mc189s:block.copper.place") && json && sj.entrySet().size() > 100;
+            System.out.println("VERIFY: звуки блоков 26.3: событий " + sj.entrySet().size() + ", медь «" + pl + "», файл " + first + ".ogg " + (ogg ? "скачан" : "НЕ скачан (лаунчер ещё не качал)") + (good ? " — верно" : " — НЕВЕРНО"));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: звуки блоков 26.3 — ОШИБКА " + t);
+            fail++;
+        }
         // проверка Mojang «запрещённых серверов» выключена: checkAddress сразу null, без DNS и скачивания списка
         try {
             Class<?> bs = Class.forName("io.netty.bootstrap.Bootstrap", true, lcl);
@@ -354,6 +374,25 @@ final class Verify {
      * Модели своих блоков так, как их грузит игра (ModelBakery 1.8.9, без окна и без OpenGL): каждый вариант
      * blockstate и предмет должны испечься. Ошибки JSON новых версий видны тут, а не фиолетовыми кубами в игре.
      */
+    /** Сколько граней модели берут текстуру из спрайта-заглушки (UV внутри его прямоугольника). */
+    static int missingQuads(Object m, float u0, float u1, float v0, float v1) throws Exception {
+        if (m == null) return 0;
+        java.util.List<Object> qs = new java.util.ArrayList<Object>();
+        java.util.List<?> g = (java.util.List<?>) m.getClass().getMethod("a").invoke(m);
+        if (g != null) qs.addAll(g);
+        for (Object f : Class.forName("cq", false, m.getClass().getClassLoader()).getEnumConstants()) {
+            java.util.List<?> l = (java.util.List<?>) m.getClass().getMethod("a", f.getClass()).invoke(m, f);
+            if (l != null) qs.addAll(l);
+        }
+        int n = 0;
+        for (Object q : qs) {
+            int[] d = (int[]) q.getClass().getMethod("a").invoke(q);
+            float u = Float.intBitsToFloat(d[4]), v = Float.intBitsToFloat(d[5]);
+            if (u >= u0 && u <= u1 && v >= v0 && v <= v1) n++;
+        }
+        return n;
+    }
+
     static int bakeModels(ClassLoader lcl, java.lang.reflect.Method byId, java.lang.reflect.Method fromMeta, java.lang.reflect.Method props,
                           java.lang.reflect.Method pname, java.lang.reflect.Method vname) {
         try {
@@ -388,7 +427,13 @@ final class Verify {
             Class<?> ms = Class.forName("bny", true, lcl), rm = Class.forName("bnn", true, lcl), pack = Class.forName("bna", true, lcl);
             Class<?> tm = Class.forName("bmh", true, lcl), mm = Class.forName("bou", true, lcl), bakery = Class.forName("bot", true, lcl);
             Class<?> mrl = Class.forName("bov", true, lcl), reg = Class.forName("db", true, lcl);
-            Object res = rm.getConstructor(ms).newInstance(ms.getConstructor().newInstance());
+            Object serializer = ms.getConstructor().newInstance();
+            // разборщики .mcmeta как у игры (Minecraft.<init>): texture, font, animation, pack, language — иначе текстуры
+            // с .mcmeta (анимации, у 26.3 ещё и «texture») не грузятся и проверка видит ложные «missingno»
+            java.lang.reflect.Method regMs = ms.getMethod("a", Class.forName("bnx", false, lcl), Class.class);
+            for (String[] pr : new String[][] {{"boo", "bon"}, {"boe", "bod"}, {"bob", "boa"}, {"bok", "boj"}, {"boh", "bog"}})
+                regMs.invoke(serializer, Class.forName(pr[0], true, lcl).getConstructor().newInstance(), Class.forName(pr[1], false, lcl));
+            Object res = rm.getConstructor(ms).newInstance(serializer);
             rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, pack.getConstructor(java.util.Map.class).newInstance(new java.util.HashMap<String, java.io.File>()));
             rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, Items.pack()); // свои предметы (VerifyItems)
             rm.getMethod("a", Class.forName("bnk", false, lcl)).invoke(res, Guns.pack()); // домен tacz189 (VerifyGun)
@@ -442,6 +487,32 @@ final class Verify {
             }
             System.out.println("VERIFY: модели Blockbench в реестре: " + bbOk + "/" + bbAll + ", четырёхугольников " + quads + " (на краю клетки, прячутся за соседом: " + edge + ")");
             if (bbOk != bbAll) return 1;
+            // грани с текстурой «missingno» (фиолетово-чёрные): UV внутри спрайта-заглушки атласа. Модели предметов своих
+            // блоков — поимённо, все запечённые модели игры — числом
+            {
+                Object missing = tex.getClass().getMethod("f").invoke(tex);
+                float mu0 = (Float) missing.getClass().getMethod("e").invoke(missing), mu1 = (Float) missing.getClass().getMethod("f").invoke(missing);
+                float mv0 = (Float) missing.getClass().getMethod("g").invoke(missing), mv1 = (Float) missing.getClass().getMethod("h").invoke(missing);
+                StringBuilder miss = new StringBuilder();
+                int nMiss = 0, nAll = 0;
+                for (Blocks.Def d : Blocks.defs) {
+                    Object im = get.invoke(baked, loc.newInstance("minecraft:" + d.name, "inventory"));
+                    if (im == null) continue;
+                    nAll++;
+                    if (missingQuads(im, mu0, mu1, mv0, mv1) > 0) {
+                        nMiss++;
+                        if (miss.length() < 1500) miss.append(" ").append(d.name);
+                    }
+                }
+                int allBad = 0, allModels = 0;
+                for (Object m : (Iterable<?>) baked) {
+                    allModels++;
+                    if (missingQuads(m, mu0, mu1, mv0, mv1) > 0) allBad++;
+                }
+                System.out.println("VERIFY: фиолетово-чёрные грани: предметы своих блоков " + nMiss + " из " + nAll + (nMiss > 0 ? ":" + miss : "")
+                        + "; всех моделей игры с такими гранями " + allBad + " из " + allModels + (nMiss == 0 ? " — верно" : " — НЕВЕРНО"));
+                if (nMiss > 0) ok--;
+            }
             int itemFail = VerifyItems.models(baked, get, loc);
             fontShot(lcl, res);
             shipShot();

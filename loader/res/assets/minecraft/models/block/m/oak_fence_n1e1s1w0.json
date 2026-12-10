@@ -23,7 +23,7 @@
       10
      ],
      "cullface": "down",
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -33,7 +33,7 @@
       10
      ],
      "cullface": "up",
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "north": {
      "uv": [
@@ -42,7 +42,7 @@
       10,
       16
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -51,7 +51,7 @@
       10,
       16
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -60,7 +60,7 @@
       10,
       16
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -69,7 +69,7 @@
       10,
       16
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     }
    }
   },
@@ -92,7 +92,7 @@
       9,
       9
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -101,7 +101,7 @@
       9,
       9
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "north": {
      "uv": [
@@ -111,7 +111,7 @@
       4
      ],
      "cullface": "north",
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -120,7 +120,7 @@
       9,
       4
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -129,7 +129,7 @@
       9,
       4
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     }
    }
   },
@@ -152,7 +152,7 @@
       9,
       9
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -161,7 +161,7 @@
       9,
       9
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "north": {
      "uv": [
@@ -171,7 +171,7 @@
       10
      ],
      "cullface": "north",
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -180,7 +180,7 @@
       9,
       10
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -189,7 +189,7 @@
       9,
       10
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     }
    }
   },
@@ -212,17 +212,17 @@
       9,
       9
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -231,7 +231,7 @@
       9,
       4
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     }
    }
   },
@@ -254,17 +254,17 @@
       9,
       9
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -273,7 +273,7 @@
       9,
       10
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     }
    }
   },
@@ -296,17 +296,17 @@
       9,
       9
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "south": {
      "cullface": "south",
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -315,7 +315,7 @@
       9,
       4
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     }
    }
   },
@@ -338,17 +338,17 @@
       9,
       9
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "south": {
      "cullface": "south",
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -357,7 +357,7 @@
       9,
       10
      ],
-     "texture": "block/oak_planks"
+     "texture": "#particle"
     }
    }
   }

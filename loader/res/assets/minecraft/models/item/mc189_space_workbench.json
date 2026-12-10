@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/space_workbench"
+ "parent": "block/bb/space_workbench",
+ "textures": {}
 }

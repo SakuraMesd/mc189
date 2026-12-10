@@ -17,20 +17,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     }
    }
   },
@@ -48,20 +48,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "south": {
      "cullface": "south",
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     }
    }
   },
@@ -79,20 +79,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "west": {
      "cullface": "west",
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/diorite"
+     "texture": "#particle"
     }
    }
   }

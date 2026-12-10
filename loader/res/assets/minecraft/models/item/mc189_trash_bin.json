@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/trash_bin"
+ "parent": "block/bb/trash_bin",
+ "textures": {}
 }

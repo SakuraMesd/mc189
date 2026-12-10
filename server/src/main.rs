@@ -911,6 +911,25 @@ fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState
     if old >> 4 == 1036 {
         towers::on_block_changed(sh, wid, x, y, z, old, b, except); // узел башни ИИ
     }
+    // звук установки (в 1.8.9 его проигрывает сервер — и самому строителю): только когда блок поставил игрок
+    if b != AIR && except.is_some() && old >> 4 != b >> 4 {
+        let (name, vol, pitch) = blocks::place_sound(b);
+        let (px, py, pz) = (x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5);
+        sh.broadcast_with(None, |v| {
+            let f = v.view_block(x, z);
+            let (dx, dz) = (v.x - px, v.z - pz);
+            (v.wid == wid && dx * dx + dz * dz < 48.0 * 48.0).then(|| {
+                Buf::packet(0x29)
+                    .string(&name)
+                    .i32((f.x(px) * 8.0) as i32)
+                    .i32((f.y(py) * 8.0) as i32)
+                    .i32((f.z(pz) * 8.0) as i32)
+                    .f32(vol)
+                    .u8((pitch * 63.0).round().clamp(0.0, 255.0) as u8)
+                    .take()
+            })
+        });
+    }
     if b == AIR && old != AIR {
         // частицы и звук разрушения для остальных
         let data = ((old >> 4) as i32) | (((old & 15) as i32) << 12);

@@ -17,20 +17,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "north": {
      "cullface": "north",
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     }
    }
   },
@@ -48,20 +48,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     }
    }
   },
@@ -79,20 +79,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "west": {
      "cullface": "west",
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/mossy_stone_bricks"
+     "texture": "#particle"
     }
    }
   }

@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/cone_stack"
+ "parent": "block/bb/cone_stack",
+ "textures": {}
 }

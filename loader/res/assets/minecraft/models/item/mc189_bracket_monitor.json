@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/bracket_monitor"
+ "parent": "block/bb/bracket_monitor",
+ "textures": {}
 }

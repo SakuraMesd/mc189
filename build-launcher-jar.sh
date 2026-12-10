@@ -10,5 +10,6 @@ javac -nowarn -encoding UTF-8 --release 8 -cp "$GSON" -d "$OUT/classes" $(find l
 (cd "$OUT/classes" && jar xf "../../../$GSON" com)
 cp launcher/assets/mc189-loader.jar "$OUT/classes/mc189-loader.jar"
 cp launcher/assets/retexture.txt "$OUT/classes/retexture.txt"
+cp launcher/assets/modern_sounds.txt "$OUT/classes/modern_sounds.txt"
 jar --create --file dist/MC189-Launcher.jar --main-class mc189.launcher.Main -C "$OUT/classes" .
 echo "Лаунчер-jar: dist/MC189-Launcher.jar"

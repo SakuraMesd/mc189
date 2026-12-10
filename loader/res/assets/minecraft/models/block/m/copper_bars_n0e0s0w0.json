@@ -22,7 +22,7 @@
       9,
       9
      ],
-     "texture": "block/copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -31,7 +31,7 @@
       9,
       9
      ],
-     "texture": "block/copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -54,7 +54,7 @@
       9,
       9
      ],
-     "texture": "block/copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -63,7 +63,7 @@
       9,
       9
      ],
-     "texture": "block/copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -86,7 +86,7 @@
       9,
       16
      ],
-     "texture": "block/copper_bars"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -95,7 +95,7 @@
       7,
       16
      ],
-     "texture": "block/copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -118,7 +118,7 @@
       9,
       16
      ],
-     "texture": "block/copper_bars"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -127,7 +127,7 @@
       7,
       16
      ],
-     "texture": "block/copper_bars"
+     "texture": "#particle"
     }
    }
   }

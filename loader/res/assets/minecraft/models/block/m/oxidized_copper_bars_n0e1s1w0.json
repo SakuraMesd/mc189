@@ -22,7 +22,7 @@
       9,
       9
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -31,7 +31,7 @@
       9,
       9
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -54,7 +54,7 @@
       9,
       9
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -63,7 +63,7 @@
       9,
       9
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -86,7 +86,7 @@
       8,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -95,7 +95,7 @@
       16,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -119,7 +119,7 @@
       16
      ],
      "cullface": "east",
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -142,7 +142,7 @@
       7,
       7
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -151,7 +151,7 @@
       9,
       7
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -174,7 +174,7 @@
       7,
       7
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -183,7 +183,7 @@
       9,
       7
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -206,7 +206,7 @@
       0,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -215,7 +215,7 @@
       8,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -239,7 +239,7 @@
       16
      ],
      "cullface": "south",
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -248,7 +248,7 @@
       7,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -257,7 +257,7 @@
       9,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -280,7 +280,7 @@
       7,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -289,7 +289,7 @@
       9,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   },
@@ -312,7 +312,7 @@
       7,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -321,7 +321,7 @@
       9,
       16
      ],
-     "texture": "block/oxidized_copper_bars"
+     "texture": "#particle"
     }
    }
   }

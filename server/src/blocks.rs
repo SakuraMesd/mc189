@@ -45,6 +45,72 @@ pub struct Def {
 
 const LIST: &str = include_str!("../../loader/res/mc189_blocks.txt");
 
+/// Звук установки блока (пакет 0x29): имя, громкость, высота — как в 1.8.9 (ItemBlock: (громкость + 1) / 2,
+/// высота × 0,8). Свои блоки — группа звуков свежей версии (11-е поле списка, make_modern_sounds.py) или звук
+/// по материалу; ванильные — звуковой тип блока 1.8.9.
+pub fn place_sound(state: u16) -> (String, f32, f32) {
+    static T: OnceLock<std::collections::HashMap<u16, (String, String)>> = OnceLock::new();
+    let t = T.get_or_init(|| {
+        let mut m = std::collections::HashMap::new();
+        for line in LIST.lines() {
+            let p: Vec<&str> = line.trim().split(';').collect();
+            if let (Some(id), Some(mat)) = (p.first().and_then(|v| v.parse::<u16>().ok()), p.get(8)) {
+                m.insert(id, (mat.to_string(), p.get(10).copied().unwrap_or("").to_string()));
+            }
+        }
+        m
+    });
+    let id = state >> 4;
+    let vanilla = |kind: &str| -> (String, f32, f32) {
+        match kind {
+            "wood" => ("dig.wood".into(), 1.0, 0.8),
+            "gravel" => ("dig.gravel".into(), 1.0, 0.8),
+            "grass" => ("dig.grass".into(), 1.0, 0.8),
+            "metal" => ("dig.stone".into(), 1.0, 1.2),
+            "glass" => ("step.stone".into(), 1.0, 0.8),
+            "cloth" => ("dig.cloth".into(), 1.0, 0.8),
+            "sand" => ("dig.sand".into(), 1.0, 0.8),
+            "snow" => ("dig.snow".into(), 1.0, 0.8),
+            "anvil" => ("random.anvil_land".into(), 0.65, 0.8),
+            "slime" => ("mob.slime.big".into(), 1.0, 0.8),
+            _ => ("dig.stone".into(), 1.0, 0.8),
+        }
+    };
+    if let Some((mat, snd)) = t.get(&id) {
+        if !snd.is_empty() {
+            return (format!("mc189s:block.{snd}.place"), 1.0, 0.8);
+        }
+        return vanilla(match mat.as_str() {
+            "wood" => "wood",
+            "metal" => "metal",
+            "leaves" | "plant" => "grass",
+            "glass" => "glass",
+            "ground" => "gravel",
+            "cloth" => "cloth",
+            _ => "stone",
+        });
+    }
+    vanilla(vanilla_sound(id))
+}
+
+/// Звуковой тип ванильного блока 1.8.9 (Block.registerBlocks: setStepSound).
+fn vanilla_sound(id: u16) -> &'static str {
+    match id {
+        2 | 6 | 18 | 19 | 31 | 32 | 37..=40 | 46 | 59 | 83 | 106 | 110 | 111 | 141 | 142 | 161 | 170 | 175 => "grass",
+        3 | 13 | 60 | 82 => "gravel",
+        5 | 17 | 25 | 26 | 47 | 50 | 53 | 54 | 58 | 63 | 64 | 65 | 68 | 69 | 72 | 75 | 76 | 85..=86 | 91 | 93 | 94 | 96 | 99 | 100
+        | 103 | 104 | 105 | 107 | 125 | 126 | 127 | 134..=136 | 143 | 146 | 149 | 150 | 151 | 162 | 163 | 164 | 176 | 177 | 178 | 183..=197 => "wood",
+        12 | 88 => "sand",
+        20 | 79 | 89 | 90 | 95 | 102 | 119 | 120 | 123 | 124 | 138 | 160 | 169 | 174 => "glass",
+        27 | 28 | 41 | 42 | 52 | 57 | 66 | 71 | 101 | 133 | 137 | 152 | 154 | 157 | 167 | 210 | 211 => "metal",
+        35 | 51 | 81 | 92 | 171 => "cloth",
+        78 | 80 => "snow",
+        145 => "anvil",
+        165 => "slime",
+        _ => "stone",
+    }
+}
+
 fn table() -> &'static [Option<Def>; 4096] {
     static T: OnceLock<Box<[Option<Def>; 4096]>> = OnceLock::new();
     T.get_or_init(|| {

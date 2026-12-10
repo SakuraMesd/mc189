@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/leaning_ladder"
+ "parent": "block/bb/leaning_ladder",
+ "textures": {}
 }

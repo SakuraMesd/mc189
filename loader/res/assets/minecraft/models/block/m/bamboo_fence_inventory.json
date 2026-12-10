@@ -22,7 +22,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -31,7 +31,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -40,7 +40,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -49,7 +49,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -58,7 +58,7 @@
       8,
       4
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -68,7 +68,7 @@
       4
      ],
      "cullface": "down",
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     }
    }
   },
@@ -91,7 +91,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -100,7 +100,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -109,7 +109,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -118,7 +118,7 @@
       4,
       16
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -127,7 +127,7 @@
       8,
       4
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -137,7 +137,7 @@
       4
      ],
      "cullface": "down",
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     }
    }
   },
@@ -160,7 +160,7 @@
       16,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -169,7 +169,7 @@
       16,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -178,7 +178,7 @@
       13,
       15
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -187,7 +187,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     }
    }
   },
@@ -210,7 +210,7 @@
       15,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -219,7 +219,7 @@
       10,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -228,7 +228,7 @@
       10,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -237,7 +237,7 @@
       13,
       9
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -246,7 +246,7 @@
       13,
       9
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     }
    }
   },
@@ -269,7 +269,7 @@
       16,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -278,7 +278,7 @@
       15,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -287,7 +287,7 @@
       16,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -296,7 +296,7 @@
       13,
       15
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -305,7 +305,7 @@
       13,
       15
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     }
    }
   },
@@ -328,7 +328,7 @@
       16,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -337,7 +337,7 @@
       16,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -346,7 +346,7 @@
       13,
       15
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -355,7 +355,7 @@
       13,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     }
    }
   },
@@ -378,7 +378,7 @@
       15,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -387,7 +387,7 @@
       10,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -396,7 +396,7 @@
       10,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -405,7 +405,7 @@
       13,
       15
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -414,7 +414,7 @@
       13,
       15
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     }
    }
   },
@@ -437,7 +437,7 @@
       16,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -446,7 +446,7 @@
       15,
       7
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -455,7 +455,7 @@
       16,
       3
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -464,7 +464,7 @@
       13,
       15
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     },
     "down": {
      "uv": [
@@ -473,7 +473,7 @@
       13,
       15
      ],
-     "texture": "block/bamboo_fence"
+     "texture": "#particle"
     }
    }
   }

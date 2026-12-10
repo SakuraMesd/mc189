@@ -119,6 +119,37 @@ STATIC["candle"] = ("decor", {"candles": "1", "lit": "false"})
 OFF = {"powered": "false", "lit": "false", "tilt": "none", "waterlogged": "false"}  # у направленных блоков остальные свойства — в «выключенном» виде
 FACES = ["down", "up", "north", "south", "west", "east"]  # порядок EnumFacing 1.8.9 = meta направленных блоков
 
+def varify(m):
+    """Грани в 1.8.9 ссылаются на текстуры только переменными «#имя» (ModelBlock.resolveTextureName добавляет «#»
+    и ищет такую переменную) — прямой путь в грани даёт «missingno» (фиолетово-чёрное). Склеенные модели (flat)
+    пишут пути прямо: заводим переменные t0, t1… (или берём уже объявленную с тем же путём)."""
+    tex = dict(m.get("textures", {}))
+    # «particle»: «#side» внутри той же модели 1.8.9 считает ссылкой вверх (missingno) — подставляем путь
+    for k in list(tex):
+        v, depth = tex[k], 0
+        while v.startswith("#") and v[1:] in tex and depth < 8:
+            v, depth = tex[v[1:]], depth + 1
+        tex[k] = v
+    m["textures"] = tex
+    els = m.get("elements")
+    if not els:
+        return m
+    var = {v: k for k, v in tex.items() if not v.startswith("#")}
+    n = 0
+    for e in els:
+        for f in e.get("faces", {}).values():
+            t = f.get("texture", "")
+            if t and not t.startswith("#"):
+                if t not in var:
+                    while "t%d" % n in tex:
+                        n += 1
+                    tex["t%d" % n] = t
+                    var[t] = "t%d" % n
+                f["texture"] = "#" + var[t]
+    m["textures"] = tex
+    return m
+
+
 # id предметов 1.8.9: 256..431 и пластинки 2256..2267 — блоки туда ставить нельзя (предмет-блок перекроет предмет)
 def free_ids(used):
     i = 217
@@ -818,7 +849,7 @@ def main():
                 item["display"]["gui"] = {"rotation": [0, 180, 0]}
             if kind in ("gate", "trapdoor", "plate", "carpet", "dir", "dirh", "lantern", "chain", "decor"):
                 item["display"]["gui"] = FENCE_GUI
-        json.dump(item, open(os.path.join(mi_dir, name + ".json"), "w"), indent=1)
+        json.dump(varify(item), open(os.path.join(mi_dir, name + ".json"), "w"), indent=1)
         line = ";".join([str(int(have[name].split(";")[0])) if name in have else "", name, title, str(LIGHT.get(name, 0)),
                          "1" if mat == "metal" else "0", kind, layer, tint, mat] + ([bx] if bx else []))
         if name in have:
@@ -828,7 +859,7 @@ def main():
     for l in new_lines:
         lines.append(str(next(ids)) + l)
     for name, m in conv.out.items():
-        json.dump(m, open(os.path.join(mb_dir, name + ".json"), "w"), indent=1)
+        json.dump(varify(m), open(os.path.join(mb_dir, name + ".json"), "w"), indent=1)
     open(os.path.join(RES, "mc189_blocks.txt"), "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
     print("записано: блоков %d, моделей %d" % (len(taken), len(conv.out)))
     print("лаунчеру: MODERN=%s url=%s sha1=%s" % (MODERN, MODERN_URL, MODERN_SHA1))
