@@ -40,7 +40,9 @@ public final class Holo {
         public String json;
         // стиль
         List<List<String>> pages = new ArrayList<List<String>>();
-        float pageTime = 4f, size = 1f, opacity = 1f, spacing = 1f, yaw, pitch, bgAlpha = 0.25f, pad = 0.25f, video_w = 2f, border = 0;
+        float pageTime = 4f, size = 1f, opacity = 1f, spacing = 1f, yaw, pitch, bgAlpha = 0.25f, bgImageAlpha = 1f, pad = 0.25f, video_w = 2f, border = 0;
+        /** ошибки отрисовки этой панели подряд: после многих — панель не рисуется (остальные — да) */
+        int errors;
         int align, color = 0xFFFFFF, bg = 0x000000, borderColor = 0xFFFFFF;
         String billboard = "full", font, bgImage, video, videoPos = "top", anchor = "bottom";
         boolean shadow = true, through, bgOn = true, videoLoop = true;
@@ -126,6 +128,8 @@ public final class Holo {
         p.bgAlpha = Math.max(0f, Math.min(1f, f(bg, "alpha", 0.25f)));
         p.pad = Math.max(0f, Math.min(4f, f(bg, "padding", 0.25f)));
         p.bgImage = s(bg, "image", null);
+        // картинка фона непрозрачная, если прозрачность не задана явно (по умолчанию фон 25% — фото выглядело «нет»)
+        p.bgImageAlpha = bg.has("image_alpha") ? Math.max(0f, Math.min(1f, f(bg, "image_alpha", 1f))) : bg.has("alpha") ? p.bgAlpha : 1f;
         p.border = Math.max(0f, Math.min(1f, f(bg, "border", 0f)));
         p.borderColor = col(bg, "border_color", 0xFFFFFF);
         p.anims.clear();
@@ -195,6 +199,7 @@ public final class Holo {
     public static void reset() {
         panels.clear();
         preview.clear();
+        failed = false;
     }
 
     // ---------- ресурсы ----------
@@ -235,7 +240,7 @@ public final class Holo {
     // ---------- видео (.mjv: "MJV1", i32 w, i32 h, f32 кадров/с, i32 n, n × i32 размер, JPEG подряд) ----------
 
     static final class Video {
-        int w, h, n, tex = -1, shown = -1;
+        int w, h, n, tex = -1, shown = -1, texW, texH;
         float fps;
         int[] off, len;
         byte[] d;
@@ -281,9 +286,15 @@ public final class Holo {
         k = loop ? k % v.n : Math.min(k, v.n - 1);
         if (k != v.shown) {
             try {
-                BufferedImage img = ImageIO.read(new ByteArrayInputStream(v.d, v.off[k], v.len[k]));
+                BufferedImage img = HoloText.fit(ImageIO.read(new ByteArrayInputStream(v.d, v.off[k], v.len[k])));
+                if (v.tex >= 0 && (img.getWidth() != v.texW || img.getHeight() != v.texH)) {
+                    GL11.glDeleteTextures(v.tex); // кадр другого размера — новая текстура
+                    v.tex = -1;
+                }
                 if (v.tex < 0) {
                     v.tex = HoloText.upload(img, true);
+                    v.texW = img.getWidth();
+                    v.texH = img.getHeight();
                 } else {
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D, v.tex);
                     GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, img.getWidth(), img.getHeight(), GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, HoloText.rgba(img, 0, 0, img.getWidth(), img.getHeight()));
@@ -345,9 +356,11 @@ public final class Holo {
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glEnable(GL11.GL_ALPHA_TEST);
             GL11.glAlphaFunc(GL11.GL_GREATER, 0.004f);
-            // глубину пишем: облака и прозрачное игра рисует после сущностей — без этого они видны сквозь голограмму
-            GL11.glDepthMask(true);
-            GL11.glDepthFunc(GL11.GL_LEQUAL); // текст и тень — на той же глубине, что фон
+            // цвет — без записи глубины (слои в одной плоскости: фон, картинка, видео, тень, текст — с записью
+            // глубины они «дрались» друг с другом: текст рябил и мерцал, картинки и видео пропадали). Глубину панели
+            // пишет отдельный невидимый проход в конце draw(): облака и прозрачное игра рисует позже — сквозь не видны.
+            GL11.glDepthMask(false);
+            GL11.glDepthFunc(GL11.GL_LEQUAL);
             GL11.glEnable(GL11.GL_TEXTURE_2D);
             for (Panel p : panels.values()) {
                 String pv = preview.get(p.id);
@@ -357,7 +370,21 @@ public final class Holo {
                     } catch (Throwable ignored) {
                     }
                 }
-                draw(p, cam[0], cam[1], cam[2], viewYaw, viewPitch, wy);
+                if (p.errors > 20) continue; // сломалась насовсем — только она, остальные рисуются
+                int depth = GL11.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH);
+                try {
+                    draw(p, cam[0], cam[1], cam[2], viewYaw, viewPitch, wy);
+                } catch (Throwable t) {
+                    // ошибки копятся (не сбрасываются удачными кадрами): падающая через раз панель тоже выключится
+                    if (p.errors++ == 0) System.err.println("[holo] панель " + p.tag + ": " + t);
+                    // состояние — как до панели: матрица (иначе остальной кадр рисуется со сдвигом), глубина, смещение
+                    while (GL11.glGetInteger(GL11.GL_MODELVIEW_STACK_DEPTH) > depth) GL11.glPopMatrix();
+                    GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
+                    GL11.glPolygonOffset(0f, 0f);
+                    GL11.glEnable(GL11.GL_TEXTURE_2D);
+                    GL11.glDepthMask(false);
+                    GL11.glColorMask(true, true, true, true);
+                }
             }
         } catch (Throwable t) {
             failed = true;
@@ -450,13 +477,21 @@ public final class Holo {
         GL11.glScalef(-L, -L, L);
         if (p.through) GL11.glDisable(GL11.GL_DEPTH_TEST);
         else GL11.glEnable(GL11.GL_DEPTH_TEST);
+        // панель без фона: невидимого прямоугольника глубины нет — глубину пишут сами буквы и картинки, а слои
+        // разнесены смещением глубины (картинка < тень < буква), чтобы не «драться» в одной плоскости
+        boolean ownDepth = !p.through && !p.bgOn;
+        if (ownDepth) {
+            GL11.glDepthMask(true);
+            GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
+            GL11.glPolygonOffset(0f, 0f); // своё начало: не наследовать смещение прошлой панели
+        }
         // фон
         float x0 = -W / 2 - p.pad, x1 = W / 2 + p.pad, y0 = top - p.pad, y1 = top + total + p.pad;
         if (p.bgOn) {
             int[] bi = p.bgImage == null ? null : image(p, p.bgImage);
             if (bi != null) {
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, bi[0]);
-                quad(x0, y0, x1, y1, 0, 0, 1, 1, 0xFFFFFF, alpha * p.bgAlpha); // картинка — с прозрачностью фона
+                quad(x0, y0, x1, y1, 0, 0, 1, 1, 0xFFFFFF, alpha * p.bgImageAlpha);
             } else if (p.bgAlpha > 0) {
                 GL11.glDisable(GL11.GL_TEXTURE_2D);
                 quad(x0, y0, x1, y1, 0, 0, 0, 0, p.bg, p.bgAlpha * alpha);
@@ -476,11 +511,15 @@ public final class Holo {
         // видео сверху (или фоном — растянуто на панель)
         if (v != null) {
             int tex = frame(v, t, p.videoLoop);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
-            if (p.videoPos.equals("back")) quad(x0, y0, x1, y1, 0, 0, 1, 1, 0xFFFFFF, alpha);
-            else if (p.videoPos.equals("bottom")) quad(-vw / 2, top + H + 0.3f, vw / 2, top + H + 0.3f + vh, 0, 0, 1, 1, 0xFFFFFF, alpha);
-            else {
-                quad(-vw / 2, y, vw / 2, y + vh, 0, 0, 1, 1, 0xFFFFFF, alpha);
+            boolean ok = tex >= 0; // кадр не раскодировался — не рисуем белый квадрат
+            if (ok) GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+            if (ownDepth) GL11.glPolygonOffset(0f, 0f);
+            if (p.videoPos.equals("back")) {
+                if (ok) quad(x0, y0, x1, y1, 0, 0, 1, 1, 0xFFFFFF, alpha);
+            } else if (p.videoPos.equals("bottom")) {
+                if (ok) quad(-vw / 2, top + H + 0.3f, vw / 2, top + H + 0.3f + vh, 0, 0, 1, 1, 0xFFFFFF, alpha);
+            } else {
+                if (ok) quad(-vw / 2, y, vw / 2, y + vh, 0, 0, 1, 1, 0xFFFFFF, alpha);
                 y += vh + (H > 0 ? 0.3f : 0);
             }
         }
@@ -496,6 +535,7 @@ public final class Holo {
                     int[] im = image(p, c.img);
                     float iw = c.imgH * (im == null ? 1f : (float) im[1] / im[2]);
                     if (im != null) {
+                        if (ownDepth) GL11.glPolygonOffset(-1f, -1f);
                         GL11.glBindTexture(GL11.GL_TEXTURE_2D, im[0]);
                         quad(x, y + lh[i] - c.imgH * p.spacing, x + iw, y + lh[i] - c.imgH * p.spacing + c.imgH, 0, 0, 1, 1, 0xFFFFFF, alpha);
                     }
@@ -521,7 +561,9 @@ public final class Holo {
                     int tex = fnt.texture();
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
                     float gx = x + g.x0 + ox, gy = base + g.y0 + oy;
+                    if (ownDepth) GL11.glPolygonOffset(-1f, -2f);
                     if (p.shadow) glyph(g, gx + 0.08f, gy + 0.08f, sk, shade(rgb), alpha);
+                    if (ownDepth) GL11.glPolygonOffset(-1f, -4f);
                     glyph(g, gx, gy, sk, rgb, alpha);
                     if (bold && fnt.fakeBold()) glyph(g, gx + 0.07f, gy, sk, rgb, alpha);
                 }
@@ -535,6 +577,22 @@ public final class Holo {
                 x += adv;
             }
             y += lh[i];
+        }
+        if (ownDepth) {
+            GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
+            GL11.glDepthMask(false);
+        }
+        // глубина панели — одним невидимым прямоугольником (облака и прозрачное игры позже не просвечивают)
+        float seen = Math.max(p.bgAlpha, p.bgImage != null ? p.bgImageAlpha : 0f) * alpha;
+        if (!p.through && p.bgOn && seen >= 0.05f) { // невидимый фон не вырезает дыру в облаках
+            float b = p.border;
+            GL11.glColorMask(false, false, false, false);
+            GL11.glDepthMask(true);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            quad(x0 - b, y0 - b, x1 + b, y1 + b, 0, 0, 0, 0, 0, 1f);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glDepthMask(false);
+            GL11.glColorMask(true, true, true, true);
         }
         GL11.glPopMatrix();
     }

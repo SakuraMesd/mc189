@@ -89,6 +89,25 @@ final class Verify {
             System.out.println("VERIFY: НПС-модели — ОШИБКА " + t);
             fail++;
         }
+        // анимация по клику (MC189|Model 5 PLAY): привязка запоминает её поверх обычной
+        try {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream d = new java.io.DataOutputStream(o);
+            String sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            d.writeByte(3); d.writeInt(77001); d.writeByte(64); d.write(sha.getBytes("UTF-8")); d.writeFloat(1f); d.writeByte(4); d.write("idle".getBytes("UTF-8"));
+            NpcModels.onPayload(null, o.toByteArray());
+            o.reset();
+            d.writeByte(5); d.writeInt(77001); d.writeByte(4); d.write("open".getBytes("UTF-8"));
+            NpcModels.onPayload(null, o.toByteArray());
+            NpcModels.Bind b = NpcModels.bound(77001);
+            boolean good = b != null && "open".equals(b.once) && b.onceT0 > 0 && "idle".equals(b.anim);
+            NpcModels.reset();
+            System.out.println("VERIFY: анимация НПС по клику (PLAY) — " + (good ? "верно" : "ОШИБКА"));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: анимация НПС по клику — ОШИБКА " + t);
+            fail++;
+        }
         // таблички 26.3: вставка в handleUpdateSign и разбор пакета 0x33 (мира нет — текст просто запоминается)
         try {
             ClassLoader cl = net.minecraft.launchwrapper.Launch.classLoader;

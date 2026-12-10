@@ -47,6 +47,9 @@ struct Npc {
     model_scale: f32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     model_anim: String,
+    /// анимация по клику: проигрывается один раз у всех, кто видит НПС (сундук открывается и т.п.)
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    click_anim: String,
     /// действия по ПКМ: "msg:<текст>", "cmd:<команда от игрока>", "console:<команда консоли>"; {player} — ник
     #[serde(default)]
     actions: Vec<String>,
@@ -120,6 +123,9 @@ fn spec(n: &Npc) -> String {
         v["model_scale"] = n.model_scale.into();
         if !n.model_anim.is_empty() {
             v["model_anim"] = n.model_anim.clone().into();
+        }
+        if !n.click_anim.is_empty() {
+            v["model_click_anim"] = n.click_anim.clone().into();
         }
     }
     v.to_string()
@@ -236,7 +242,7 @@ fn npc_json(n: &Npc) -> Value {
         "skin_player": n.skin_player.clone().unwrap_or_default(),
         "skin_file": n.skin_file.clone().unwrap_or_default(),
         "slim": n.slim, "look": n.look,
-        "model": n.model, "model_scale": n.model_scale, "model_anim": n.model_anim,
+        "model": n.model, "model_scale": n.model_scale, "model_anim": n.model_anim, "click_anim": n.click_anim,
         "actions": n.actions,
         "hand": n.hand.map(|h| h.id),
     })
@@ -256,6 +262,11 @@ fn text(v: &Value, key: &str) -> Option<String> {
 
 /// Правка из редактора: проверить всё и только потом применить (ошибка — НПС не меняется).
 /// Нет поля — остаётся как было. models — доступные модели (module/npc/models).
+/// Поворот в 0..360.
+fn norm_yaw(y: f32) -> f32 {
+    y.rem_euclid(360.0)
+}
+
 fn apply_edit(n: &mut Npc, v: &Value, models: &[String]) -> Result<(), String> {
     if !v.is_object() {
         return Err("npc: нужен объект".into());
@@ -309,6 +320,12 @@ fn apply_edit(n: &mut Npc, v: &Value, models: &[String]) -> Result<(), String> {
             return Err("название анимации слишком длинное".into());
         }
         m.model_anim = a;
+    }
+    if let Some(a) = text(v, "click_anim").filter(|a| *a != n.click_anim) {
+        if a.chars().count() > MAX_LINE {
+            return Err("название анимации слишком длинное".into());
+        }
+        m.click_anim = a;
     }
     if let Some(acts) = strings(v, "actions")?.filter(|a| *a != n.actions) {
         let acts: Vec<String> = acts.into_iter().map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).collect();
@@ -507,7 +524,7 @@ impl Npcs {
                 r["msg"] = json!(e.unwrap_or_else(|| format!("НПС {id} удалён")));
                 self.reply(s, p, r);
             }
-            "movehere" | "face" | "nudge" | "hand" => {
+            "movehere" | "face" | "nudge" | "hand" | "turn" => {
                 let pos = s.player_pos(p);
                 let held = if op == "hand" { s.player_info(p).and_then(|i| s.get_slot(p, 36 + i.held as i32)).filter(|it| !it.is_empty()) } else { None };
                 let Some(n) = st.npcs.get_mut(&id) else { return self.reply(s, p, json!({ "msg": "нет такого НПС" })) };
@@ -521,6 +538,11 @@ impl Npcs {
                         let Some(pos) = pos else { return };
                         n.yaw = yaw_to(n.x, n.z, pos.x, pos.z);
                         "повёрнут к тебе"
+                    }
+                    "turn" => {
+                        let d = v["dyaw"].as_f64().filter(|x| x.is_finite()).unwrap_or(0.0).clamp(-360.0, 360.0) as f32;
+                        n.yaw = norm_yaw(n.yaw + d);
+                        "повёрнут"
                     }
                     "hand" => {
                         n.hand = held.map(|it| Hand { id: it.id, damage: it.damage });
@@ -553,6 +575,8 @@ const HELP: &[&str] = &[
     "§e/npc look <id> on|off §7— смотреть на игрока | §e/npc hand <id> §7— твой предмет в руке ему (пусто — убрать)",
     "§e/npc action <id> add msg:|cmd:|console:<текст> §7| §e/npc action <id> list|clear",
     "§e/npc model <id> <модель|-> [масштаб] [анимация] §7— модель Blockbench (module/npc/models/<модель>.bbmodel), анимация по умолчанию idle",
+    "§e/npc clickanim <id> <анимация|-> §7— проиграть анимацию модели по клику (сундук открывается и т.п.)",
+    "§e/npc rotate <id> <градусы|+N|-N> §7— повернуть (0 — на юг, 90 — на запад; +15 — на 15° по часовой)",
     "§7Цвета: &a … Подстановка в действиях: {player}",
 ];
 
@@ -668,6 +692,19 @@ impl Module for Npcs {
                     msg("§cТолько в игре");
                 }
             }
+            ["rotate", id, deg] => {
+                // «+15»/«-15» — повернуть на столько, «90» — поставить ровно
+                let rel = deg.starts_with('+') || deg.starts_with('-');
+                match deg.parse::<f32>().ok().filter(|v| v.is_finite()) {
+                    Some(v) => {
+                        let n = st.npcs.get_mut(*id).unwrap();
+                        n.yaw = norm_yaw(if rel { n.yaw + v } else { v });
+                        let txt = format!("Повёрнут: {:.0}°", n.yaw);
+                        self.changed(s, p, &mut st, id, &txt);
+                    }
+                    None => msg("§c/npc rotate <id> <градусы|+N|-N>"),
+                }
+            }
             ["move", id] => {
                 if let Some(pos) = s.player_pos(p) {
                     let n = st.npcs.get_mut(*id).unwrap();
@@ -722,6 +759,9 @@ impl Module for Npcs {
             }
             ["model", id, m, more @ ..] => {
                 let n = st.npcs.get_mut(*id).unwrap();
+                if *m != n.model {
+                    n.click_anim.clear(); // у другой модели такой анимации может не быть (как в редакторе)
+                }
                 if *m == "-" {
                     n.model.clear();
                 } else {
@@ -730,6 +770,12 @@ impl Module for Npcs {
                     n.model_anim = more.get(1).map(|a| a.to_string()).unwrap_or_default();
                 }
                 let txt = if n.model.is_empty() { "Модель убрана".to_string() } else { format!("Модель {m} (файл module/npc/models/{m}.bbmodel; если не появилась — ошибка в журнале сервера)") };
+                self.changed(s, p, &mut st, id, &txt);
+            }
+            ["clickanim", id, an] => {
+                let n = st.npcs.get_mut(*id).unwrap();
+                n.click_anim = if *an == "-" { String::new() } else { an.chars().take(64).collect() };
+                let txt = if n.click_anim.is_empty() { "Анимация по клику убрана".to_string() } else { format!("По клику — анимация «{an}» (один раз у всех рядом)") };
                 self.changed(s, p, &mut st, id, &txt);
             }
             ["action", id, "add", ..] if a.len() >= 4 => {

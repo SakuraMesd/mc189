@@ -6174,11 +6174,86 @@ async fn npced_step(addr: &str) -> Result<()> {
         if lines_of(&g) != serde_json::json!(["&eПривет"]) {
             bail!("E) /npc name: {}", lines_of(&g));
         }
+        // поворот: +45° из редактора, потом ровно 90° командой
+        let y0 = g["npc"]["yaw"].as_f64().unwrap_or(0.0);
+        a.send(op(serde_json::json!({"op": "turn", "id": id, "dyaw": 45}))).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        a.send(op(serde_json::json!({"op": "get", "id": id}))).await?;
+        let g2 = ed(&mut a, 5.0, |v| v["id"] == id.as_str() && v.get("npc").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) get после поворота: нет ответа"))?;
+        let y1 = g2["npc"]["yaw"].as_f64().unwrap_or(-1.0);
+        if ((y1 - (y0 + 45.0).rem_euclid(360.0)).abs()) > 0.01 {
+            bail!("E) поворот +45: было {y0}, стало {y1}");
+        }
+        a.send(Buf::packet(0x01).string(&format!("/npc rotate {id} 90")).take()).await?;
+        {
+            let end = tokio::time::Instant::now() + Duration::from_millis(800);
+            while tokio::time::Instant::now() < end {
+                let p = match tokio::time::timeout(Duration::from_millis(200), a.rd.packet(a.comp.is_some())).await {
+                    Ok(p) => p?,
+                    Err(_) => continue,
+                };
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x02 {
+                    if std::env::var("MC189_BOT_DEBUG").is_ok() {
+                        eprintln!("  E) чат: {}", r.string(32767).unwrap_or_default());
+                    }
+                }
+            }
+        }
+        a.send(op(serde_json::json!({"op": "get", "id": id}))).await?;
+        let g3 = ed(&mut a, 5.0, |v| v["id"] == id.as_str() && v.get("npc").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) get после /npc rotate: нет ответа"))?;
+        if (g3["npc"]["yaw"].as_f64().unwrap_or(-1.0) - 90.0).abs() > 0.01 {
+            bail!("E) /npc rotate 90: {}", g3["npc"]["yaw"]);
+        }
+        println!("E) поворот: +45° из редактора ({y0} → {y1}), /npc rotate 90");
         // плохая подпись (9 строк) — отказ, НПС прежний
         npc["lines"] = serde_json::json!(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
         a.send(op(serde_json::json!({"op": "save", "id": id, "npc": npc}))).await?;
         ed(&mut a, 5.0, |v| v.get("msg").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) 9 строк приняты без отказа"))?;
         println!("E) редактор НПС: open, create «{id}», подпись сменилась и убралась, /npc name, отказ на 9 строк");
+        // анимация по клику: модель lika, по клику walk → MC189|Model 5 PLAY eid walk
+        let has_lika = st["assets"]["models"].as_array().is_some_and(|m| m.iter().any(|x| x == "lika"));
+        if has_lika {
+            let mut npc2 = g["npc"].clone();
+            npc2["model"] = serde_json::json!("lika");
+            npc2["click_anim"] = serde_json::json!("walk");
+            a.send(op(serde_json::json!({"op": "save", "id": id, "npc": npc2}))).await?;
+            // BIND (MC189|Model 3): номер сущности НПС у бота
+            let end = tokio::time::Instant::now() + Duration::from_secs(6);
+            let mut eid = None;
+            while tokio::time::Instant::now() < end && eid.is_none() {
+                a.send(Buf::packet(0x03).u8(1).take()).await?;
+                let p = match tokio::time::timeout(Duration::from_millis(250), a.rd.packet(a.comp.is_some())).await {
+                    Ok(p) => p?,
+                    Err(_) => continue,
+                };
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x3F && r.string(20).ok().as_deref() == Some("MC189|Model") && r.u8()? == 3 {
+                    eid = Some(r.i32()?);
+                }
+            }
+            let eid = eid.ok_or_else(|| anyhow::anyhow!("E) нет привязки модели (BIND) у НПС с моделью"))?;
+            a.send(Buf::packet(0x02).varint(eid).varint(0).take()).await?;
+            let end = tokio::time::Instant::now() + Duration::from_secs(5);
+            let mut played = false;
+            while tokio::time::Instant::now() < end && !played {
+                a.send(Buf::packet(0x03).u8(1).take()).await?;
+                let p = match tokio::time::timeout(Duration::from_millis(250), a.rd.packet(a.comp.is_some())).await {
+                    Ok(p) => p?,
+                    Err(_) => continue,
+                };
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x3F && r.string(20).ok().as_deref() == Some("MC189|Model") && r.u8()? == 5 {
+                    played = r.i32()? == eid && r.string(64)? == "walk";
+                }
+            }
+            if !played {
+                bail!("E) клик по НПС: нет PLAY walk");
+            }
+            println!("E) клик по НПС с моделью → анимация «walk» у видящих (PLAY eid {eid})");
+        } else {
+            println!("E) модели lika нет на сервере — анимацию по клику не проверяю");
+        }
         Ok(())
     }
     .await;

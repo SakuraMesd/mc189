@@ -182,6 +182,10 @@ final class Update {
     static void check(Install.Progress p, File root) {
         loader = null;
         retexture = modernSounds = null;
+        if (base() == null) { // выключены (CADANCE_UPD=0) — только вшитое
+            p.log("Обновления клиента выключены (CADANCE_UPD=0) — играю на вшитом");
+            return;
+        }
         Manifest m;
         try {
             m = fetch(root);

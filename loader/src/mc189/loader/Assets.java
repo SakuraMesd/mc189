@@ -19,6 +19,11 @@ public final class Assets {
     static final Map<String, byte[]> ready = new ConcurrentHashMap<String, byte[]>();
     /** качаются: sha → принятое */
     static final Map<String, ByteArrayOutputStream> loading = new ConcurrentHashMap<String, ByteArrayOutputStream>();
+    /** когда последний раз была подвижка по загрузке: застряла дольше STALL — просим с того же места снова */
+    static final Map<String, Long> moved = new ConcurrentHashMap<String, Long>();
+    /** повторы без подвижки: пауза растёт (5, 10, 20, 40 с), после 6 — ресурс считается недоступным */
+    static final Map<String, Integer> retries = new ConcurrentHashMap<String, Integer>();
+    static final long STALL = 5000;
     static final Map<String, Boolean> bad = new ConcurrentHashMap<String, Boolean>();
     /** каталог кэша (без игры — задаёт проверка) */
     public static volatile File dir;
@@ -37,7 +42,27 @@ public final class Assets {
         if (!validSha(sha) || bad.containsKey(sha)) return null;
         byte[] d = ready.get(sha);
         if (d != null) return d;
-        if (loading.containsKey(sha)) return null;
+        ByteArrayOutputStream acc = loading.get(sha);
+        if (acc != null) {
+            Long t = moved.get(sha);
+            long now = System.currentTimeMillis();
+            int n = retries.containsKey(sha) ? retries.get(sha) : 0;
+            if (t != null && now - t > STALL << Math.min(n, 4)) { // кусок потерялся или сервер не ответил — ещё раз
+                if (n >= 6) {
+                    loading.remove(sha);
+                    moved.remove(sha);
+                    retries.remove(sha);
+                    bad.put(sha, true);
+                    System.err.println("[assets] " + sha.substring(0, 8) + ": не загрузилась (" + acc.size() + " байт) — бросаю до перезахода");
+                    return null;
+                }
+                moved.put(sha, now);
+                retries.put(sha, n + 1);
+                System.err.println("[assets] " + sha.substring(0, 8) + ": загрузка встала на " + acc.size() + " — прошу снова");
+                request(sha, acc.size());
+            }
+            return null;
+        }
         File f = new File(dir(), sha);
         try {
             if (f.isFile()) {
@@ -50,6 +75,7 @@ public final class Assets {
         } catch (Throwable ignored) {
         }
         loading.put(sha, new ByteArrayOutputStream());
+        moved.put(sha, System.currentTimeMillis());
         request(sha, 0);
         return null;
     }
@@ -99,6 +125,8 @@ public final class Assets {
             ByteArrayOutputStream acc = loading.get(sha);
             if (acc == null || acc.size() != off || total < 0 || total > (96 << 20)) return;
             acc.write(d, p, d.length - p);
+            moved.put(sha, System.currentTimeMillis());
+            retries.remove(sha);
             if (acc.size() < total) {
                 request(sha, acc.size());
                 return;
@@ -129,6 +157,8 @@ public final class Assets {
     /** Новое подключение: незаконченные загрузки — заново. */
     static void reset() {
         loading.clear();
+        moved.clear();
+        retries.clear();
     }
 
     private Assets() {}

@@ -3178,7 +3178,7 @@ impl Conn {
                 let target = r.varint()?;
                 let kind = r.varint()?;
                 if self.gamemode != 3 {
-                    lobby::click(self.eid, target, kind);
+                    lobby::click(&self.sh, self.eid, target, kind);
                 }
             }
             0x0D => {

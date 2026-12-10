@@ -32,6 +32,18 @@ public final class Mc189Npc {
         Rig.Anim an = b.anim.isEmpty() ? rig.anim("idle") : rig.anim(b.anim);
         if (an == null) for (Rig.Anim a : rig.anims) if (a.loop == 1) { an = a; break; }
         float t = (System.nanoTime() - b.t0) / 1e9f;
+        // анимация по клику: пока идёт — она, потом снова обычная
+        String once = b.once;
+        if (once != null) {
+            Rig.Anim oa = rig.anim(once);
+            float ot = (System.nanoTime() - b.onceT0) / 1e9f;
+            if (oa != null && ot < oa.len) {
+                an = oa;
+                t = ot;
+            } else {
+                b.once = null;
+            }
+        }
         bfl.E();
         bfl.p(); // отсечение граней — выкл (как ванильный doRender)
         GL11.glEnable(GL11.GL_NORMALIZE); // масштаб 1/16 — нормали к единичной длине (GlStateManager это не кэширует)
