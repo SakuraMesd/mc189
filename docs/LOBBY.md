@@ -47,6 +47,10 @@
 - Файл: `module/npc/models/<имя>.bbmodel` (текстуры внутри файла). Поддержано: кубы и меши, группы-кости с поворотами,
   анимации (linear, catmullrom, step; molang не считается). Лицо модели — на север (−Z), как обычно в Blockbench.
   Кость `head`/`голова` доворачивается за взглядом. По умолчанию играет `idle` (или первая зацикленная).
+  Скрытое в редакторе («глаз» в Blockbench) рисуется, как в ModelEngine/BetterModel; не попадает в модель только
+  «Export: off». Модели с фермы (ModelEngine `blueprints/*.bbmodel`) кладутся как есть — так перенесена Лика (`lika`).
+- Перевод и снимок без игры: `MC189_RIG_IN=<файл.bbmodel> MC189_RIG_OUT=<папка> cargo test --release sample_models`
+  → `<папка>/<имя>.rig.json`, потом RigShot (ниже).
 - Сервер (`server/src/rig.rs`) переводит модель в оснастку, раздаёт по SHA-256 (`MC189|Model`: DEF/DATA/BIND,
   клиент просит `MC189|ModelC` GET); клиент кэширует в `<игра>/mc189/models/`. Нужен загрузчик с поддержкой — новый Cadance.
 - Проверка без игры: `java mc189.loader.RigShot <rig.json> <out.png> [анимация] [время]` — пять видов модели.

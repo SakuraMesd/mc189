@@ -130,7 +130,9 @@ pub fn convert(src: &[u8]) -> Result<Value, String> {
                 rot: v3(&g["rotation"], 0.0),
             });
             let ph = parent.is_some_and(|p| hidden[p]);
-            hidden.push(ph || is_false(&g["visibility"]) || is_false(&g["export"]));
+            // «visibility» — только видимость в редакторе Blockbench: ModelEngine/BetterModel такие части рисуют
+            // (рога Лики с фермы скрыты в редакторе); не попадает в модель лишь «export: false»
+            hidden.push(ph || is_false(&g["export"]));
             bog.insert(uuid, idx);
             walk(&n["children"], Some(idx), gdef, bones, hidden, bog, boe, root);
         }
@@ -155,7 +157,7 @@ pub fn convert(src: &[u8]) -> Result<Value, String> {
         tris.push(Value::Array(t));
     };
     for e in m["elements"].as_array().into_iter().flatten() {
-        if is_false(&e["export"]) || is_false(&e["visibility"]) {
+        if is_false(&e["export"]) {
             continue;
         }
         let uuid = e["uuid"].as_str().unwrap_or("");
@@ -325,6 +327,13 @@ mod tests {
     /// Образцы с этого ПК (если есть): конвертируются, в выводе — сводка. Записывает JSON для проверки отрисовки.
     #[test]
     fn sample_models() {
+        // любой файл: MC189_RIG_IN=<путь .bbmodel> MC189_RIG_OUT=<папка> → <папка>/<имя>.rig.json
+        if let (Ok(inp), Ok(out)) = (std::env::var("MC189_RIG_IN"), std::env::var("MC189_RIG_OUT")) {
+            let p = std::path::Path::new(&inp);
+            let r = convert(&std::fs::read(p).unwrap()).unwrap();
+            println!("{inp}: костей {}, треугольников {}, анимаций {}", r["bones"].as_array().unwrap().len(), r["tris"].as_array().unwrap().len(), r["anims"].as_array().unwrap().len());
+            std::fs::write(format!("{out}/{}.rig.json", p.file_stem().unwrap().to_string_lossy()), r.to_string()).unwrap();
+        }
         let root = std::path::Path::new("../../blockbench_live/models");
         for f in ["нпс/Девушка с нимбом.bbmodel", "kitty_girl/kitty_girl.bbmodel"] {
             let Ok(src) = std::fs::read(root.join(f)) else { continue };
