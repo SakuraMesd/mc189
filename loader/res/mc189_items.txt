@@ -1,0 +1,335 @@
+6000;abandoned_camp_map;Карта заброшенного лагеря;64;materials;0
+6001;acacia_boat;Акациевая лодка;1;misc;0
+6002;acacia_chest_boat;Акациевая грузовая лодка;1;misc;0
+6003;allay_spawn_egg;Яйцо призыва тихони;64;misc;0
+6004;amethyst_shard;Осколок аметиста;64;materials;0
+6005;angler_pottery_sherd;Глиняный черепок «Рыбак»;64;misc;0
+6006;archer_pottery_sherd;Глиняный черепок «Лучник»;64;misc;0
+6007;armadillo_scute;Щиток броненосца;64;materials;0
+6008;armadillo_spawn_egg;Яйцо призыва броненосца;64;misc;0
+6009;arms_up_pottery_sherd;Глиняный черепок «Руки вверх»;64;misc;0
+6010;axolotl_bucket;Аксолотль в ведре;1;materials;0
+6011;axolotl_spawn_egg;Яйцо призыва аксолотля;64;misc;0
+6012;bamboo_chest_raft;Грузовой бамбуковый плот;1;misc;0
+6013;bamboo_raft;Бамбуковый плот;1;misc;0
+6014;bat_spawn_egg;Яйцо призыва летучей мыши;64;misc;0
+6015;bee_spawn_egg;Яйцо призыва пчелы;64;misc;0
+6016;beetroot;Свёкла;64;food;0
+6017;beetroot_seeds;Семена свёклы;64;materials;0
+6018;beetroot_soup;Свекольный суп;1;food;0
+6019;birch_boat;Берёзовая лодка;1;misc;0
+6020;birch_chest_boat;Берёзовая грузовая лодка;1;misc;0
+6021;black_bundle;Чёрный мешок;1;materials;0
+6022;black_cushion;Чёрная подушка;64;materials;0
+6023;black_harness;Чёрная упряжь;1;materials;0
+6024;blade_pottery_sherd;Глиняный черепок «Клинок»;64;misc;0
+6025;blaze_spawn_egg;Яйцо призыва всполоха;64;misc;0
+6026;blue_bundle;Синий мешок;1;materials;0
+6027;blue_cushion;Синяя подушка;64;materials;0
+6028;blue_egg;Голубое яйцо;16;materials;0
+6029;blue_harness;Синяя упряжь;1;materials;0
+6030;bogged_spawn_egg;Яйцо призыва болотника;64;misc;0
+6031;bolt_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6032;bordure_indented_banner_pattern;Узор флага «Зубчатая кайма»;16;misc;0
+6033;breeze_rod;Вихревой стержень;64;tools;1
+6034;breeze_spawn_egg;Яйцо призыва вихря;64;misc;0
+6035;brewer_pottery_sherd;Глиняный черепок «Зельевар»;64;misc;0
+6036;brown_bundle;Коричневый мешок;1;materials;0
+6037;brown_cushion;Коричневая подушка;64;materials;0
+6038;brown_egg;Коричневое яйцо;16;materials;0
+6039;brown_harness;Коричневая упряжь;1;materials;0
+6040;brush;Кисть;1;tools;0
+6041;bundle;Мешок;1;materials;0
+6042;buried_ancient_city_map;Карта древнего города;64;materials;0
+6043;buried_mineshaft_map;Карта заброшенной шахты;64;materials;0
+6044;buried_treasure_map;Карта клада;64;materials;0
+6045;buried_trial_chambers_map;Карта дворца испытаний;64;materials;0
+6046;burn_pottery_sherd;Глиняный черепок «Пламя»;64;misc;0
+6047;camel_husk_spawn_egg;Яйцо призыва верблюда-кадавра;64;misc;0
+6048;camel_spawn_egg;Яйцо призыва верблюда;64;misc;0
+6049;cat_spawn_egg;Яйцо призыва кошки;64;misc;0
+6050;cave_spider_spawn_egg;Яйцо призыва пещерного паука;64;misc;0
+6051;cherry_boat;Вишнёвая лодка;1;misc;0
+6052;cherry_chest_boat;Вишнёвая грузовая лодка;1;misc;0
+6053;chicken_spawn_egg;Яйцо призыва курицы;64;misc;0
+6054;chorus_fruit;Плод хоруса;64;food;0
+6055;coast_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6056;cod_bucket;Треска в ведре;1;materials;0
+6057;cod_spawn_egg;Яйцо призыва трески;64;misc;0
+6058;copper_axe;Медный топор;1;tools;1
+6059;copper_boots;Медные ботинки;1;combat;0
+6060;copper_chestplate;Медный нагрудник;1;combat;0
+6061;copper_golem_spawn_egg;Яйцо призыва медного голема;64;misc;0
+6062;copper_helmet;Медный шлем;1;combat;0
+6063;copper_hoe;Медная мотыга;1;tools;1
+6064;copper_horse_armor;Медная конская броня;1;combat;0
+6065;copper_ingot;Медный слиток;64;materials;0
+6066;copper_leggings;Медные поножи;1;combat;0
+6067;copper_nautilus_armor;Медная броня наутилуса;64;materials;0
+6068;copper_nugget;Кусочек меди;64;materials;0
+6069;copper_pickaxe;Медная кирка;1;tools;1
+6070;copper_shovel;Медная лопата;1;tools;1
+6071;copper_spear;Медное копьё;1;combat;0
+6072;copper_sword;Медный меч;1;combat;1
+6073;cow_spawn_egg;Яйцо призыва коровы;64;misc;0
+6074;creaking_spawn_egg;Яйцо призыва скрипуна;64;misc;0
+6075;creeper_banner_pattern;Узор флага;16;misc;0
+6076;creeper_spawn_egg;Яйцо призыва крипера;64;misc;0
+6077;crossbow;Арбалет;1;combat;0
+6078;cyan_bundle;Бирюзовый мешок;1;materials;0
+6079;cyan_cushion;Бирюзовая подушка;64;materials;0
+6080;cyan_harness;Бирюзовая упряжь;1;materials;0
+6081;danger_pottery_sherd;Глиняный черепок «Угроза»;64;misc;0
+6082;dark_oak_boat;Лодка из тёмного дуба;1;misc;0
+6083;dark_oak_chest_boat;Грузовая лодка из тёмного дуба;1;misc;0
+6084;debug_stick;Палочка отладки;1;tools;1
+6085;desert_pyramid_map;Карта пустынной пирамиды;64;materials;0
+6086;desert_village_map;Карта пустынной деревни;64;materials;0
+6087;diamond_nautilus_armor;Алмазная броня наутилуса;64;materials;0
+6088;diamond_spear;Алмазное копьё;1;combat;0
+6089;disc_fragment_5;Осколок пластинки;64;materials;0
+6090;dolphin_spawn_egg;Яйцо призыва дельфина;64;misc;0
+6091;donkey_spawn_egg;Яйцо призыва осла;64;misc;0
+6092;dragon_breath;Дыхание дракона;64;materials;0
+6093;dried_kelp;Сушёная ламинария;64;food;0
+6094;drowned_spawn_egg;Яйцо призыва утопленника;64;misc;0
+6095;dune_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6096;echo_shard;Осколок эха;64;materials;0
+6097;elder_guardian_spawn_egg;Яйцо призыва древнего стража;64;misc;0
+6098;elytra;Элитры;1;materials;0
+6099;end_crystal;Кристалл Энда;64;materials;0
+6100;ender_dragon_spawn_egg;Яйцо призыва Эндер-дракона;64;misc;0
+6101;enderman_spawn_egg;Яйцо призыва эндермена;64;misc;0
+6102;endermite_spawn_egg;Яйцо призыва эндермита;64;misc;0
+6103;evoker_spawn_egg;Яйцо призыва заклинателя;64;misc;0
+6104;explorer_pottery_sherd;Глиняный черепок «Исследователь»;64;misc;0
+6105;eye_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6106;field_masoned_banner_pattern;Узор флага «Муровка»;16;misc;0
+6107;flow_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6108;flow_banner_pattern;Узор флага;16;misc;0
+6109;flow_pottery_sherd;Глиняный черепок «Поток»;64;misc;0
+6110;flower_banner_pattern;Узор флага;16;misc;0
+6111;fox_spawn_egg;Яйцо призыва лисицы;64;misc;0
+6112;friend_pottery_sherd;Глиняный черепок «Друг»;64;misc;0
+6113;frog_spawn_egg;Яйцо призыва лягушки;64;misc;0
+6114;ghast_spawn_egg;Яйцо призыва гаста;64;misc;0
+6115;globe_banner_pattern;Узор флага;16;misc;0
+6116;glow_berries;Светящиеся ягоды;64;food;0
+6117;glow_ink_sac;Светящийся чернильный мешок;64;materials;0
+6118;glow_squid_spawn_egg;Яйцо призыва светящегося спрута;64;misc;0
+6119;goat_horn;Козий рог;1;materials;0
+6120;goat_spawn_egg;Яйцо призыва козы;64;misc;0
+6121;golden_nautilus_armor;Золотая броня наутилуса;64;materials;0
+6122;golden_spear;Золотое копьё;1;combat;0
+6123;gray_bundle;Серый мешок;1;materials;0
+6124;gray_cushion;Серая подушка;64;materials;0
+6125;gray_harness;Серая упряжь;1;materials;0
+6126;green_bundle;Зелёный мешок;1;materials;0
+6127;green_cushion;Зелёная подушка;64;materials;0
+6128;green_harness;Зелёная упряжь;1;materials;0
+6129;guardian_spawn_egg;Яйцо призыва стража;64;misc;0
+6130;guster_banner_pattern;Узор флага;16;misc;0
+6131;guster_pottery_sherd;Глиняный черепок «Вихрь»;64;misc;0
+6132;happy_ghast_spawn_egg;Яйцо призыва счастливого гаста;64;misc;0
+6133;heart_of_the_sea;Сердце моря;64;materials;0
+6134;heart_pottery_sherd;Глиняный черепок «Сердце»;64;misc;0
+6135;heartbreak_pottery_sherd;Глиняный черепок «Разбитое сердце»;64;misc;0
+6136;hoglin_spawn_egg;Яйцо призыва хоглина;64;misc;0
+6137;honey_bottle;Бутылочка мёда;1;food;0
+6138;honeycomb;Пчелиные соты;64;materials;0
+6139;horse_spawn_egg;Яйцо призыва лошади;64;misc;0
+6140;host_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6141;howl_pottery_sherd;Глиняный черепок «Вой»;64;misc;0
+6142;husk_spawn_egg;Яйцо призыва кадавра;64;misc;0
+6143;iron_golem_spawn_egg;Яйцо призыва железного голема;64;misc;0
+6144;iron_nautilus_armor;Железная броня наутилуса;64;materials;0
+6145;iron_nugget;Кусочек железа;64;materials;0
+6146;iron_spear;Железное копьё;1;combat;0
+6147;jungle_boat;Лодка из джунглевого дерева;1;misc;0
+6148;jungle_chest_boat;Грузовая лодка из джунглевого дерева;1;misc;0
+6149;jungle_pyramid_map;Карта джунглевой пирамиды;64;materials;0
+6150;knowledge_book;Книга знаний;1;materials;0
+6151;leather_horse_armor;Кожаная конская броня;1;combat;0
+6152;light_blue_bundle;Голубой мешок;1;materials;0
+6153;light_blue_cushion;Голубая подушка;64;materials;0
+6154;light_blue_harness;Голубая упряжь;1;materials;0
+6155;light_gray_bundle;Светло-серый мешок;1;materials;0
+6156;light_gray_cushion;Светло-серая подушка;64;materials;0
+6157;light_gray_harness;Светло-серая упряжь;1;materials;0
+6158;lime_bundle;Лаймовый мешок;1;materials;0
+6159;lime_cushion;Лаймовая подушка;64;materials;0
+6160;lime_harness;Лаймовая упряжь;1;materials;0
+6161;lingering_potion;Туманное зелье;1;materials;0
+6162;llama_spawn_egg;Яйцо призыва ламы;64;misc;0
+6163;mace;Булава;1;combat;1
+6164;magenta_bundle;Пурпурный мешок;1;materials;0
+6165;magenta_cushion;Пурпурная подушка;64;materials;0
+6166;magenta_harness;Пурпурная упряжь;1;materials;0
+6167;magma_cube_spawn_egg;Яйцо призыва магмового куба;64;misc;0
+6168;mangrove_boat;Мангровая лодка;1;misc;0
+6169;mangrove_chest_boat;Мангровая грузовая лодка;1;misc;0
+6170;miner_pottery_sherd;Глиняный черепок «Шахтёр»;64;misc;0
+6171;mojang_banner_pattern;Узор флага;16;misc;0
+6172;mooshroom_spawn_egg;Яйцо призыва муушрума;64;misc;0
+6173;mourner_pottery_sherd;Глиняный черепок «Скорбь»;64;misc;0
+6174;mule_spawn_egg;Яйцо призыва мула;64;misc;0
+6175;music_disc_5;Пластинка;1;misc;0
+6176;music_disc_bounce;Пластинка;1;misc;0
+6177;music_disc_creator;Пластинка;1;misc;0
+6178;music_disc_creator_music_box;Пластинка;1;misc;0
+6179;music_disc_lava_chicken;Пластинка;1;misc;0
+6180;music_disc_otherside;Пластинка;1;misc;0
+6181;music_disc_pigstep;Пластинка;1;misc;0
+6182;music_disc_precipice;Пластинка;1;misc;0
+6183;music_disc_relic;Пластинка;1;misc;0
+6184;music_disc_tears;Пластинка;1;misc;0
+6185;nautilus_shell;Раковина наутилуса;64;materials;0
+6186;nautilus_spawn_egg;Яйцо призыва наутилуса;64;misc;0
+6187;netherite_axe;Незеритовый топор;1;tools;1
+6188;netherite_boots;Незеритовые ботинки;1;combat;0
+6189;netherite_chestplate;Незеритовый нагрудник;1;combat;0
+6190;netherite_helmet;Незеритовый шлем;1;combat;0
+6191;netherite_hoe;Незеритовая мотыга;1;tools;1
+6192;netherite_horse_armor;Незеритовая конская броня;1;combat;0
+6193;netherite_ingot;Незеритовый слиток;64;materials;0
+6194;netherite_leggings;Незеритовые поножи;1;combat;0
+6195;netherite_nautilus_armor;Незеритовая броня наутилуса;64;materials;0
+6196;netherite_pickaxe;Незеритовая кирка;1;tools;1
+6197;netherite_scrap;Незеритовый лом;64;materials;0
+6198;netherite_shovel;Незеритовая лопата;1;tools;1
+6199;netherite_spear;Незеритовое копьё;1;combat;0
+6200;netherite_sword;Незеритовый меч;1;combat;1
+6201;netherite_upgrade_smithing_template;Кузнечный шаблон;64;materials;0
+6202;oak_chest_boat;Дубовая грузовая лодка;1;misc;0
+6203;ocean_monument_map;Карта океанского монумента;64;materials;0
+6204;ocelot_spawn_egg;Яйцо призыва оцелота;64;misc;0
+6205;ominous_bottle;Зловещая бутылочка;1;food;0
+6206;ominous_trial_key;Зловещий ключ испытаний;64;materials;0
+6207;orange_bundle;Оранжевый мешок;1;materials;0
+6208;orange_cushion;Оранжевая подушка;64;materials;0
+6209;orange_harness;Оранжевая упряжь;1;materials;0
+6210;pale_oak_boat;Лодка из бледного дуба;1;misc;0
+6211;pale_oak_chest_boat;Грузовая лодка из бледного дуба;1;misc;0
+6212;panda_spawn_egg;Яйцо призыва панды;64;misc;0
+6213;parched_spawn_egg;Яйцо призыва пустынника;64;misc;0
+6214;parrot_spawn_egg;Яйцо призыва попугая;64;misc;0
+6215;phantom_membrane;Мембрана фантома;64;materials;0
+6216;phantom_spawn_egg;Яйцо призыва фантома;64;misc;0
+6217;pig_spawn_egg;Яйцо призыва свиньи;64;misc;0
+6218;piglin_banner_pattern;Узор флага;16;misc;0
+6219;piglin_brute_spawn_egg;Яйцо призыва брутального пиглина;64;misc;0
+6220;piglin_spawn_egg;Яйцо призыва пиглина;64;misc;0
+6221;pillager_spawn_egg;Яйцо призыва разбойника;64;misc;0
+6222;pink_bundle;Розовый мешок;1;materials;0
+6223;pink_cushion;Розовая подушка;64;materials;0
+6224;pink_harness;Розовая упряжь;1;materials;0
+6225;pitcher_pod;Стручок кувшинницы;64;materials;0
+6226;plains_village_map;Карта равнинной деревни;64;materials;0
+6227;plenty_pottery_sherd;Глиняный черепок «Изобилие»;64;misc;0
+6228;polar_bear_spawn_egg;Яйцо призыва белого медведя;64;misc;0
+6229;poplar_boat;Тополевая лодка;1;misc;0
+6230;poplar_chest_boat;Тополевая грузовая лодка;1;misc;0
+6231;popped_chorus_fruit;Прожаренный плод хоруса;64;materials;0
+6232;powder_snow_bucket;Ведро с рыхлым снегом;1;materials;0
+6233;prize_pottery_sherd;Глиняный черепок «Награда»;64;misc;0
+6234;pufferfish_bucket;Иглобрюх в ведре;1;materials;0
+6235;pufferfish_spawn_egg;Яйцо призыва иглобрюха;64;misc;0
+6236;purple_bundle;Фиолетовый мешок;1;materials;0
+6237;purple_cushion;Фиолетовая подушка;64;materials;0
+6238;purple_harness;Фиолетовая упряжь;1;materials;0
+6239;rabbit_spawn_egg;Яйцо призыва кролика;64;misc;0
+6240;raiser_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6241;ravager_spawn_egg;Яйцо призыва разорителя;64;misc;0
+6242;raw_copper;Рудная медь;64;materials;0
+6243;raw_gold;Рудное золото;64;materials;0
+6244;raw_iron;Рудное железо;64;materials;0
+6245;recovery_compass;Возвратный компас;1;tools;0
+6246;red_bundle;Красный мешок;1;materials;0
+6247;red_cushion;Красная подушка;64;materials;0
+6248;red_harness;Красная упряжь;1;materials;0
+6249;resin_brick;Смоляной кирпич;64;materials;0
+6250;rib_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6251;salmon_bucket;Лосось в ведре;1;materials;0
+6252;salmon_spawn_egg;Яйцо призыва лосося;64;misc;0
+6253;savanna_village_map;Карта саванной деревни;64;materials;0
+6254;scrape_pottery_sherd;Глиняный черепок «Обтёсывание»;64;misc;0
+6255;sentry_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6256;shaper_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6257;sheaf_pottery_sherd;Глиняный черепок «Сноп»;64;misc;0
+6258;sheep_spawn_egg;Яйцо призыва овцы;64;misc;0
+6259;shelter_pottery_sherd;Глиняный черепок «Укрытие»;64;misc;0
+6260;shulker_shell;Панцирь шалкера;64;materials;0
+6261;shulker_spawn_egg;Яйцо призыва шалкера;64;misc;0
+6262;silence_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6263;silverfish_spawn_egg;Яйцо призыва чешуйницы;64;misc;0
+6264;skeleton_horse_spawn_egg;Яйцо призыва лошади-скелета;64;misc;0
+6265;skeleton_spawn_egg;Яйцо призыва скелета;64;misc;0
+6266;skull_banner_pattern;Узор флага;16;misc;0
+6267;skull_pottery_sherd;Глиняный черепок «Череп»;64;misc;0
+6268;slime_spawn_egg;Яйцо призыва слизня;64;misc;0
+6269;sniffer_spawn_egg;Яйцо призыва нюхача;64;misc;0
+6270;snort_pottery_sherd;Глиняный черепок «Шмыг»;64;misc;0
+6271;snout_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6272;snow_golem_spawn_egg;Яйцо призыва снежного голема;64;misc;0
+6273;snowy_village_map;Карта заснеженной деревни;64;materials;0
+6274;spectral_arrow;Спектральная стрела;64;combat;0
+6275;spider_spawn_egg;Яйцо призыва паука;64;misc;0
+6276;spire_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6277;splash_potion;Взрывное зелье;1;materials;0
+6278;spruce_boat;Еловая лодка;1;misc;0
+6279;spruce_chest_boat;Еловая грузовая лодка;1;misc;0
+6280;squid_spawn_egg;Яйцо призыва спрута;64;misc;0
+6281;stone_spear;Каменное копьё;1;combat;0
+6282;stray_spawn_egg;Яйцо призыва зимогора;64;misc;0
+6283;strider_spawn_egg;Яйцо призыва лавомерки;64;misc;0
+6284;sulfur_cube_bucket;Серный куб в ведре;64;materials;0
+6285;sulfur_cube_spawn_egg;Яйцо призыва серного куба;64;misc;0
+6286;suspicious_stew;Загадочное рагу;1;food;0
+6287;swamp_hut_map;Карта болотной хижины;64;materials;0
+6288;sweet_berries;Сладкие ягоды;64;food;0
+6289;tadpole_bucket;Головастик в ведре;1;materials;0
+6290;tadpole_spawn_egg;Яйцо призыва головастика;64;misc;0
+6291;taiga_village_map;Карта таёжной деревни;64;materials;0
+6292;tide_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6293;tipped_arrow;Обработанная стрела;64;combat;0
+6294;torchflower_seeds;Семена факельника;64;materials;0
+6295;totem_of_undying;Тотем бессмертия;1;combat;0
+6296;trader_llama_spawn_egg;Яйцо призыва ламы торговца;64;misc;0
+6297;trial_key;Ключ испытаний;64;materials;0
+6298;trident;Трезубец;1;combat;0
+6299;tropical_fish_bucket;Тропическая рыба в ведре;1;materials;0
+6300;tropical_fish_spawn_egg;Яйцо призыва тропической рыбы;64;misc;0
+6301;turtle_helmet;Черепаший панцирь;1;combat;0
+6302;turtle_scute;Черепаший щиток;64;materials;0
+6303;turtle_spawn_egg;Яйцо призыва черепахи;64;misc;0
+6304;vex_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6305;vex_spawn_egg;Яйцо призыва вредины;64;misc;0
+6306;villager_spawn_egg;Яйцо призыва крестьянина;64;misc;0
+6307;vindicator_spawn_egg;Яйцо призыва поборника;64;misc;0
+6308;wandering_trader_spawn_egg;Яйцо призыва странствующего торговца;64;misc;0
+6309;ward_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6310;warden_spawn_egg;Яйцо призыва хранителя;64;misc;0
+6311;warm_ocean_ruins_map;Карта руин в тёплом океане;64;materials;0
+6312;warped_fungus_on_a_stick;Удочка с искажённым грибом;1;tools;1
+6313;wayfinder_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6314;white_bundle;Белый мешок;1;materials;0
+6315;white_cushion;Белая подушка;64;materials;0
+6316;white_harness;Белая упряжь;1;materials;0
+6317;wild_armor_trim_smithing_template;Кузнечный шаблон;64;materials;0
+6318;wind_charge;Заряд ветра;16;combat;0
+6319;witch_spawn_egg;Яйцо призыва ведьмы;64;misc;0
+6320;wither_skeleton_spawn_egg;Яйцо призыва визер-скелета;64;misc;0
+6321;wither_spawn_egg;Яйцо призыва визера;64;misc;0
+6322;wolf_armor;Волчья броня;1;combat;0
+6323;wolf_spawn_egg;Яйцо призыва волка;64;misc;0
+6324;wooden_spear;Деревянное копьё;1;combat;0
+6325;woodland_mansion_map;Карта лесного особняка;64;materials;0
+6326;yellow_bundle;Жёлтый мешок;1;materials;0
+6327;yellow_cushion;Жёлтая подушка;64;materials;0
+6328;yellow_harness;Жёлтая упряжь;1;materials;0
+6329;zoglin_spawn_egg;Яйцо призыва зоглина;64;misc;0
+6330;zombie_horse_spawn_egg;Яйцо призыва лошади-зомби;64;misc;0
+6331;zombie_nautilus_spawn_egg;Яйцо призыва наутилуса-зомби;64;misc;0
+6332;zombie_spawn_egg;Яйцо призыва зомби;64;misc;0
+6333;zombie_villager_spawn_egg;Яйцо призыва крестьянина-зомби;64;misc;0
+6334;zombified_piglin_spawn_egg;Яйцо призыва зомбифицированного пиглина;64;misc;0

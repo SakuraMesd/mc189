@@ -262,6 +262,7 @@ public final class Blocks {
         } catch (Throwable t) {
             System.err.println("[blocks] предметы: " + t);
         }
+        ModernItems.registerItems(); // предметы свежей версии 6000+ (make_modern_items.py)
         Items.registerItems(); // пул своих предметов 5000..5999
     }
 
@@ -281,6 +282,7 @@ public final class Blocks {
         } catch (Throwable t) {
             System.err.println("[blocks] модели предметов: " + t);
         }
+        ModernItems.registerModels(renderItem);
         Items.registerModels(renderItem);
     }
 
@@ -296,6 +298,7 @@ public final class Blocks {
                 props.put("tile." + d.name + ".name", d.title);
                 if (d.kind.equals("door")) props.put("item." + d.name + ".name", d.title); // название двери игра берёт у предмета
             }
+            ModernItems.names(props);
         } catch (Throwable t) {
             System.err.println("[blocks] названия: " + t);
         }

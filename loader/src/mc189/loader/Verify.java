@@ -509,6 +509,22 @@ final class Verify {
                     allModels++;
                     if (missingQuads(m, mu0, mu1, mv0, mv1) > 0) allBad++;
                 }
+                // предметы свежей версии (make_modern_items.py): зарегистрированы, модель есть, текстура слоя на месте
+                int mAll = 0, mMiss = 0, mNo = 0;
+                StringBuilder mBad = new StringBuilder();
+                for (ModernItems.Def d : ModernItems.defs) {
+                    mAll++;
+                    Object im = get.invoke(baked, loc.newInstance("minecraft:" + d.name, "inventory"));
+                    if (im == null || d.item == null) {
+                        mNo++;
+                        if (mBad.length() < 600) mBad.append(" нет:").append(d.name);
+                    } else if (missingQuads(im, mu0, mu1, mv0, mv1) > 0) {
+                        mMiss++;
+                        if (mBad.length() < 600) mBad.append(" ").append(d.name);
+                    }
+                }
+                System.out.println("VERIFY: предметы 26.3: " + mAll + ", без модели " + mNo + ", без текстуры " + mMiss + (mBad.length() > 0 ? ":" + mBad : "") + (mNo + mMiss == 0 && mAll > 300 ? " — верно" : " — НЕВЕРНО"));
+                if (mNo + mMiss > 0) ok--;
                 System.out.println("VERIFY: фиолетово-чёрные грани: предметы своих блоков " + nMiss + " из " + nAll + (nMiss > 0 ? ":" + miss : "")
                         + "; всех моделей игры с такими гранями " + allBad + " из " + allModels + (nMiss == 0 ? " — верно" : " — НЕВЕРНО"));
                 if (nMiss > 0) ok--;
