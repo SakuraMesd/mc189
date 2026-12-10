@@ -90,7 +90,7 @@ def main():
     dry = a[a.index("--dry") + 1] if "--dry" in a else None
     app = a[a.index("--app") + 1] if "--app" in a else None
     if not dry:
-        paths = ["loader", "launcher", "launcher-jar"] + (["launcher-tauri", "Cargo.toml", "Cargo.lock"] if "--cadance" in a or app else [])
+        paths = ["loader", "launcher", "launcher-jar", "build-launcher-jar.ps1", "build-launcher-jar.sh", "build-loader.ps1", "build-loader.sh"] + (["launcher-tauri", "Cargo.toml", "Cargo.lock"] if "--cadance" in a or app else [])
         dirty = subprocess.run(["git", "status", "--porcelain", "--"] + paths, cwd=ROOT, capture_output=True, text=True).stdout.strip()
         if dirty:
             sys.exit("Есть незакоммиченные правки клиента — закоммить, потом публикуй:\n" + dirty)
@@ -114,8 +114,15 @@ def main():
         stub = os.path.join(ROOT, "target", "stub2", "release", "Cadance.exe")
         os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
         shutil.copy(stub, os.path.join(ROOT, "dist", "Cadance.exe"))
+    # jar-лаунчер (Mac и все): собрать с номером выпуска — он сам скачает себя новым (launcher-jar SelfUpdate)
+    env = dict(os.environ, MC189_LAUNCHER_SEQ=str(seq))
+    if os.name == "nt":
+        run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "build-launcher-jar.ps1"], cwd=ROOT, env=env)
+    else:
+        run(["bash", "build-launcher-jar.sh"], cwd=ROOT, env=env)
     jar = os.path.join(ROOT, "launcher", "assets", "mc189-loader.jar")
     parts = {
+        "launcher_jar": os.path.join(ROOT, "dist", "MC189-Launcher.jar"),
         "loader": jar,
         "retexture": os.path.join(ROOT, "launcher", "assets", "retexture.txt"),
         "modern_sounds": os.path.join(ROOT, "launcher", "assets", "modern_sounds.txt"),

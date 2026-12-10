@@ -20,7 +20,8 @@ import java.util.List;
  * с --verify ещё и прогнать классы игры через загрузчик модов.
  */
 public final class Main {
-    static final String DEFAULT_SERVER = "2.152.87.39:25590";
+    /** вход через прокси на главный сервер (docs/BRIDGE.md); 25590 — старый космос, остановлен */
+    static final String DEFAULT_SERVER = "2.152.87.39:25591";
 
     /** launcher.json (поля как у Rust-лаунчера) */
     static final class Config {
@@ -50,7 +51,7 @@ public final class Main {
             c = null;
         }
         if (c == null) c = new Config();
-        if (c.server == null || c.server.trim().isEmpty() || c.server.equals("127.0.0.1:25565")) c.server = DEFAULT_SERVER;
+        if (c.server == null || c.server.trim().isEmpty() || c.server.equals("127.0.0.1:25565") || c.server.trim().equals("2.152.87.39:25590")) c.server = DEFAULT_SERVER;
         // на Mac старый LWJGL 2 надёжнее всего на Java 8; на Windows/Linux — 25
         if (c.java == null) c.java = Install.OS == Install.Os.MAC ? 8 : 25;
         if (c.gc == null) c.gc = "zgc";
@@ -85,6 +86,42 @@ public final class Main {
 
     public static void main(String[] args) throws Exception {
         List<String> av = java.util.Arrays.asList(args);
+        // картинка окна без показа (проверка оформления): --preview <файл.png>
+        if (av.contains("--preview")) {
+            final String out = av.get(av.indexOf("--preview") + 1);
+            SwingUtilities.invokeAndWait(new Runnable() {
+                public void run() {
+                    Main m = new Main();
+                    m.show(false);
+                    m.updMsg.setText("Лаунчер обновлён до выпуска 4 (со след. запуска)");
+                    m.prog.status("Проверка файлов игры…");
+                    m.showProgress();
+                    m.bar.setVisible(true);
+                    m.bar.setValue(62);
+                    Container c = m.frame.getContentPane();
+                    c.setSize(980, 600);
+                    layoutAll(c);
+                    java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(980, 600, java.awt.image.BufferedImage.TYPE_INT_RGB);
+                    Graphics2D g = img.createGraphics();
+                    c.paint(g);
+                    g.dispose();
+                    try {
+                        javax.imageio.ImageIO.write(img, "png", new File(out));
+                    } catch (IOException e) {
+                        e.printStackTrace();
+                    }
+                    m.frame.dispose();
+                }
+            });
+            System.exit(0);
+            return;
+        }
+        // обновлённый лаунчер уже скачан — запустить его (сам лаунчер остаётся запасным)
+        if (!av.contains("--prepare-only") && SelfUpdate.delegate(args)) return;
+        if (av.contains("--version")) {
+            System.out.println("Cadance jar-лаунчер, выпуск " + SelfUpdate.ownSeq());
+            return;
+        }
         if (av.contains("--prepare-only")) {
             int jm = av.indexOf("--java") >= 0 ? Integer.parseInt(av.get(av.indexOf("--java") + 1)) : (Install.OS == Install.Os.MAC ? 8 : 25);
             final Install.Progress p = new Install.Progress();
@@ -151,32 +188,25 @@ public final class Main {
 
     static final int[] VRD = {8, 12, 16, 24, 32, 0};
 
+    JDialog settingsDlg, skinDlg, logDlg;
+    JLabel updMsg;
+
     void show() {
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception ignored) {
-        }
-        frame = new JFrame("Minecraft 1.8.9");
+        show(true);
+    }
+
+    /** Окно в стиле Cadance (Look): слева панель входа с кнопкой «Играть», справа снизу — настройки, скин, журнал. */
+    void show(boolean visible) {
+        Look.load();
+        frame = new JFrame("Cadance — Minecraft 1.8.9");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        JPanel root = new JPanel(new BorderLayout(0, 10));
-        root.setBorder(new EmptyBorder(14, 16, 12, 16));
+        if (Look.logo != null) frame.setIconImage(Look.logo);
+        Look.Backdrop root = new Look.Backdrop(new GridBagLayout());
 
-        JPanel head = new JPanel(new GridLayout(2, 1));
-        JLabel t = new JLabel("Minecraft 1.8.9", SwingConstants.CENTER);
-        t.setFont(t.getFont().deriveFont(Font.BOLD, 26f));
-        JLabel sub = new JLabel("OptiFine · свой загрузчик модов · сервер на Rust", SwingConstants.CENTER);
-        sub.setForeground(Color.GRAY);
-        head.add(t);
-        head.add(sub);
-        root.add(head, BorderLayout.NORTH);
-
-        JPanel form = new JPanel(new GridBagLayout());
-        GridBagConstraints g = new GridBagConstraints();
-        g.insets = new Insets(3, 3, 3, 3);
-        g.anchor = GridBagConstraints.WEST;
-        nick = new JTextField(cfg.nick, 18);
-        server = new JTextField(cfg.server, 18);
-        pass = new JPasswordField(18);
+        // ---------- поля (часть — в окне «Настройки») ----------
+        nick = Look.field(new JTextField(cfg.nick, 16));
+        pass = Look.field(new JPasswordField(16));
+        server = Look.field(new JTextField(cfg.server, 16));
         ram = new JSpinner(new SpinnerNumberModel(Math.max(1024, Math.min(16384, cfg.ram_mb)), 1024, 16384, 512));
         j25 = new JRadioButton("25 (быстрее)", cfg.java != 8);
         j8 = new JRadioButton("8 (запасная" + (Install.OS == Install.Os.MAC ? ", лучше для Mac)" : ")"), cfg.java == 8);
@@ -188,60 +218,124 @@ public final class Main {
         vrd = new JComboBox<String>();
         for (int v : VRD) vrd.addItem(v == 0 ? "как по горизонтали" : v + " чанков");
         for (int i = 0; i < VRD.length; i++) if (VRD[i] == cfg.vrd) vrd.setSelectedIndex(i);
-        row(form, g, 0, "Ник", nick);
-        row(form, g, 1, "Пароль", pass);
-        row(form, g, 2, "Сервер", server);
-        row(form, g, 3, "Память, МБ", ram);
-        row(form, g, 4, "Java", flow(j25, j8));
-        row(form, g, 5, "Сборщик", flow(zgc, g1));
-        row(form, g, 6, "Профиль", jfr);
-        row(form, g, 7, "Вертикаль", vrd);
-        File gameDir = new Install.Paths().game();
-        JLabel skinMsg = new JLabel(" ");
-        skinMsg.setFont(skinMsg.getFont().deriveFont(11f));
-        JCheckBox slim = new JCheckBox("тонкие руки (как у Алекс)");
-        row(form, g, 8, "Скин", Skin.row(frame, gameDir, false, skinMsg, slim));
-        row(form, g, 9, "", slim);
-        row(form, g, 10, "Плащ", Skin.row(frame, gameDir, true, skinMsg, null));
-        row(form, g, 11, "", skinMsg);
         renderer = new JCheckBox("свой (эксперимент; с OptiFine выключится)", cfg.renderer);
-        row(form, g, 12, "Рендерер", renderer);
 
-        JPanel mid = new JPanel(new BorderLayout(0, 8));
-        mid.add(form, BorderLayout.NORTH);
-        JPanel playBox = new JPanel(new BorderLayout(0, 4));
-        play = new JButton("ИГРАТЬ");
-        play.setFont(play.getFont().deriveFont(Font.BOLD, 20f));
-        play.setPreferredSize(new Dimension(220, 46));
-        JPanel pc = new JPanel(new FlowLayout(FlowLayout.CENTER));
-        pc.add(play);
-        playBox.add(pc, BorderLayout.NORTH);
-        hint = new JLabel(" ", SwingConstants.CENTER);
-        hint.setForeground(new Color(200, 60, 60));
-        playBox.add(hint, BorderLayout.CENTER);
-        status = new JLabel(" ");
-        bar = new JProgressBar(0, 100);
-        bar.setStringPainted(true);
-        bar.setVisible(false);
-        JPanel st = new JPanel(new BorderLayout(0, 4));
-        st.add(status, BorderLayout.NORTH);
-        st.add(bar, BorderLayout.SOUTH);
-        playBox.add(st, BorderLayout.SOUTH);
-        mid.add(playBox, BorderLayout.CENTER);
-        log = new JTextArea(6, 40);
+        // ---------- панель входа ----------
+        Look.Sheet sheet = new Look.Sheet(new GridBagLayout());
+        GridBagConstraints g = new GridBagConstraints();
+        g.gridx = 0;
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.anchor = GridBagConstraints.WEST;
+        g.insets = new Insets(2, 0, 2, 0);
+        g.weightx = 1;
+        JLabel head = Look.label("Вход", 26, Color.WHITE);
+        head.setFont(Look.b(26));
+        sheet.add(head, g);
+        g.insets = new Insets(10, 0, 2, 0);
+        sheet.add(Look.label("Ник", 13, Look.MUTED), g);
+        g.insets = new Insets(2, 0, 2, 0);
+        sheet.add(nick, g);
+        g.insets = new Insets(8, 0, 2, 0);
+        sheet.add(Look.label("Пароль", 13, Look.MUTED), g);
+        g.insets = new Insets(2, 0, 2, 0);
+        sheet.add(pass, g);
+        hint = Look.label(" ", 12, Look.WARN);
+        g.insets = new Insets(6, 0, 6, 0);
+        sheet.add(hint, g);
+        play = new Look.PlayButton();
+        play.setPreferredSize(new Dimension(340, 74));
+        g.insets = new Insets(4, 0, 8, 0);
+        g.fill = GridBagConstraints.NONE;
+        g.anchor = GridBagConstraints.CENTER;
+        sheet.add(play, g);
+        g.fill = GridBagConstraints.HORIZONTAL;
+        status = Look.label(" ", 12, Look.TEXT);
+        g.insets = new Insets(2, 0, 4, 0);
+        sheet.add(status, g);
+        final Look.Bar lb = new Look.Bar();
+        lb.setVisible(false);
+        sheet.add(lb, g);
+        updMsg = Look.label(" ", 11, Look.MUTED);
+        sheet.add(updMsg, g);
+        bar = new JProgressBar(0, 100) {
+            public void setValue(int v) { super.setValue(v); lb.set(v); }
+            public void setVisible(boolean v) { lb.setVisible(v); }
+        };
+        log = new JTextArea(18, 70);
         log.setEditable(false);
-        log.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
-        mid.add(new JScrollPane(log), BorderLayout.SOUTH);
-        root.add(mid, BorderLayout.CENTER);
+        log.setFont(Look.f(11));
+        log.setBackground(Look.NAVY);
+        log.setForeground(Look.MUTED);
 
-        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        GridBagConstraints r = new GridBagConstraints();
+        r.gridx = 0;
+        r.gridy = 0;
+        r.anchor = GridBagConstraints.NORTHWEST;
+        r.insets = new Insets(100, 36, 20, 20);
+        r.weightx = 1;
+        r.weighty = 1;
+        // строки статуса не растягивают панель (иначе раскладка сожмёт кнопку до минимума)
+        for (JComponent c : new JComponent[] {hint, status, updMsg, lb, nick, pass}) {
+            Dimension d = c.getPreferredSize();
+            c.setPreferredSize(new Dimension(340, d.height));
+            c.setMinimumSize(new Dimension(340, d.height));
+        }
+        play.setMinimumSize(play.getPreferredSize());
+        sheet.setPreferredSize(new Dimension(390, sheet.getPreferredSize().height));
+        root.add(sheet, r);
+
+        // ---------- кнопки внизу справа ----------
+        JPanel bottom = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        bottom.setOpaque(false);
         final Install.Paths paths = new Install.Paths();
-        bottom.add(button("Папка OptiFine", new Runnable() { public void run() { open(paths.optifineDir()); } }));
+        bottom.add(Look.small("Настройки", new Runnable() { public void run() { settingsDlg.pack(); settingsDlg.setVisible(true); } }));
+        bottom.add(Look.small("Скин", new Runnable() { public void run() { skinDlg.pack(); skinDlg.setVisible(true); } }));
+        bottom.add(Look.small("Журнал", new Runnable() { public void run() { logDlg.setVisible(true); } }));
+        bottom.add(Look.small("Папка игры", new Runnable() { public void run() { open(paths.game()); } }));
+        r.gridy = 1;
+        r.weighty = 0;
+        r.anchor = GridBagConstraints.SOUTHEAST;
+        r.insets = new Insets(0, 20, 18, 20);
+        root.add(bottom, r);
+
+        // ---------- окно «Настройки» ----------
+        JPanel form = new JPanel(new GridBagLayout());
+        GridBagConstraints f = new GridBagConstraints();
+        f.insets = new Insets(4, 4, 4, 4);
+        f.anchor = GridBagConstraints.WEST;
+        row(form, f, 0, "Сервер", server);
+        row(form, f, 1, "Память, МБ", ram);
+        row(form, f, 2, "Java", flow(j25, j8));
+        row(form, f, 3, "Сборщик", flow(zgc, g1));
+        row(form, f, 4, "Профиль", jfr);
+        row(form, f, 5, "Вертикаль", vrd);
+        row(form, f, 6, "Рендерер", renderer);
+        JPanel of = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        of.add(Look.small("Папка OptiFine", new Runnable() { public void run() { open(paths.optifineDir()); } }));
         // официальная страница нужной версии; файл ляжет в «Загрузки», лаунчер найдёт его сам
-        bottom.add(button("Скачать OptiFine", new Runnable() { public void run() { browse("https://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar"); } }));
-        bottom.add(button("Замеры", new Runnable() { public void run() { open(new File(paths.game(), "bench")); } }));
-        bottom.add(button("Папка игры", new Runnable() { public void run() { open(paths.game()); } }));
-        root.add(bottom, BorderLayout.SOUTH);
+        of.add(Look.small("Скачать OptiFine", new Runnable() { public void run() { browse("https://optifine.net/adloadx?f=OptiFine_1.8.9_HD_U_M5.jar"); } }));
+        of.add(Look.small("Замеры", new Runnable() { public void run() { open(new File(paths.game(), "bench")); } }));
+        row(form, f, 7, "", of);
+        settingsDlg = dialog("Настройки", form);
+
+        // ---------- окно «Скин» ----------
+        File gameDir = paths.game();
+        JPanel sk = new JPanel(new GridBagLayout());
+        GridBagConstraints k = new GridBagConstraints();
+        k.insets = new Insets(4, 4, 4, 4);
+        k.anchor = GridBagConstraints.WEST;
+        JLabel skinMsg = new JLabel(" ");
+        JCheckBox slim = new JCheckBox("тонкие руки (как у Алекс)");
+        row(sk, k, 0, "Скин", Skin.row(frame, gameDir, false, skinMsg, slim));
+        row(sk, k, 1, "", slim);
+        row(sk, k, 2, "Плащ", Skin.row(frame, gameDir, true, skinMsg, null));
+        row(sk, k, 3, "", skinMsg);
+        skinDlg = dialog("Скин и плащ", sk);
+
+        // ---------- окно «Журнал» ----------
+        JScrollPane ls = new JScrollPane(log);
+        ls.setBorder(BorderFactory.createLineBorder(Look.EDGE_DIM, 2));
+        logDlg = dialog("Журнал", ls);
 
         java.awt.event.ActionListener upd = new java.awt.event.ActionListener() {
             public void actionPerformed(java.awt.event.ActionEvent e) { refresh(); }
@@ -264,11 +358,38 @@ public final class Main {
             }
         };
         frame.setContentPane(root);
-        frame.pack();
-        frame.setMinimumSize(new Dimension(480, frame.getHeight()));
+        frame.setSize(980, 600);
+        frame.setMinimumSize(new Dimension(820, 540));
         frame.setLocationRelativeTo(null);
         refresh();
-        frame.setVisible(true);
+        if (visible) {
+            frame.setVisible(true);
+            SelfUpdate.checkLater(this); // обновление самого лаунчера — фоном
+        }
+    }
+
+    /** Тёмное окно-лист (настройки, скин, журнал). */
+    JDialog dialog(String title, JComponent body) {
+        JDialog d = new JDialog(frame, title, false);
+        Look.Sheet sh = new Look.Sheet(new BorderLayout(0, 10));
+        JLabel h = Look.label(title, 22, Color.WHITE);
+        h.setFont(Look.b(22));
+        sh.add(h, BorderLayout.NORTH);
+        sh.add(body, BorderLayout.CENTER);
+        Look.darken(sh);
+        JPanel back = new JPanel(new BorderLayout());
+        back.setBackground(Look.SHEET);
+        back.setBorder(new EmptyBorder(8, 8, 8, 8));
+        back.add(sh);
+        d.setContentPane(back);
+        d.pack();
+        d.setLocationRelativeTo(frame);
+        return d;
+    }
+
+    static void layoutAll(Container c) {
+        c.doLayout();
+        for (Component k : c.getComponents()) if (k instanceof Container) layoutAll((Container) k);
     }
 
     static void group(AbstractButton... bs) {
@@ -285,7 +406,9 @@ public final class Main {
     static void row(JPanel f, GridBagConstraints g, int y, String label, JComponent c) {
         g.gridx = 0;
         g.gridy = y;
-        f.add(new JLabel(label), g);
+        JLabel l = new JLabel(label);
+        l.setForeground(Look.MUTED);
+        f.add(l, g);
         g.gridx = 1;
         f.add(c, g);
     }
@@ -340,7 +463,7 @@ public final class Main {
         hint.setText(!nickOk ? "Ник: 3–16 символов, латиница, цифры, _"
                 : !passOk ? "Пароль: не короче " + Auth.MIN_LEN + " символов (первый вход с новым ником его запомнит)"
                 : hasKey() && pl == 0 ? "Пароль сохранён" : " ");
-        hint.setForeground(ok ? new Color(60, 140, 60) : new Color(200, 60, 60));
+        hint.setForeground(ok ? Look.OK : Look.WARN);
     }
 
     void showProgress() {

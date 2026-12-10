@@ -15,6 +15,9 @@ Pop-Location
 Copy-Item "$root\launcher\assets\mc189-loader.jar" "$out\classes\mc189-loader.jar"
 Copy-Item "$root\launcher\assets\retexture.txt" "$out\classes\retexture.txt"
 Copy-Item "$root\launcher\assets\modern_sounds.txt" "$out\classes\modern_sounds.txt"
+# оформление (картинки и шрифты Cadance) и номер выпуска для самообновления (publish_client.py ставит MC189_LAUNCHER_SEQ)
+Copy-Item -Recurse "$root\launcher-jar\res" "$out\classes\res"
+if ($env:MC189_LAUNCHER_SEQ) { [IO.File]::WriteAllText("$out\classes\launcher_seq.txt", $env:MC189_LAUNCHER_SEQ) }
 jar --create --file "$root\dist\MC189-Launcher.jar" --main-class mc189.launcher.Main -C "$out\classes" .
 if ($LASTEXITCODE) { throw 'jar launcher-jar' }
 Write-Host "Лаунчер-jar: $root\dist\MC189-Launcher.jar"
