@@ -24,6 +24,7 @@ mod items;
 mod lobby;
 mod mining;
 mod mode;
+mod modes;
 mod edit;
 mod modules;
 mod navpoints;
@@ -1191,6 +1192,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         furnace: None,
         chest: None,
         sign_edit: None,
+        modes_open: None,
         repair: None,
         craft_x: 0,
         health: survival::MAX_HEALTH,
@@ -1256,6 +1258,8 @@ struct Conn {
     chest: Option<chest::View>,
     /// табличка, которую игрок сейчас пишет (мировые координаты; signs.rs)
     sign_edit: Option<(i32, i32, i32)>,
+    /// меню режимов открыл сервер (когда) — следующий клик MC189|ModesC в течение 2 минут принимается (modes.rs)
+    modes_open: Option<std::time::Instant>,
     /// открытая станция ремонта (repair.rs)
     repair: Option<repair::Repair>,
     craft_x: u64,
@@ -2594,6 +2598,47 @@ impl Conn {
         Ok(())
     }
 
+    /// Меню выбора режима (modes.rs): видимые игроку режимы, онлайн и кредиты — клиенту MC189|Modes.
+    fn modes_open(&mut self) {
+        let cfg = modes::get();
+        let (credits, total, worlds) = {
+            let ps = self.sh.players.lock().unwrap();
+            let mut w = std::collections::HashMap::<usize, usize>::new();
+            for p in ps.values() {
+                *w.entry(p.wid).or_default() += 1;
+            }
+            (ps.get(&self.eid).map(|p| p.credits), ps.len(), w)
+        };
+        let body = {
+            let perms = self.sh.perms.lock().unwrap();
+            modes::payload(&cfg, |p| perms.has(&self.name, p), credits, total, |w| worlds.get(&w).copied().unwrap_or(0))
+        };
+        self.modes_open = Some(std::time::Instant::now());
+        self.send(Buf::packet(0x3F).string("MC189|Modes").bytes(&body).take());
+    }
+
+    /// Клик в меню режимов: только после modes_open; закрытый режим и режим без права — ничего.
+    fn modes_click(&mut self, id: &str) {
+        if !self.modes_open.take().is_some_and(|t| t.elapsed() < Duration::from_secs(120)) {
+            return;
+        }
+        let cfg = modes::get();
+        let res = {
+            let perms = self.sh.perms.lock().unwrap();
+            modes::action(&cfg, id, &self.name, |p| perms.has(&self.name, p))
+        };
+        match res {
+            Ok(Some((false, line))) => self.command(&line),
+            Ok(Some((true, line))) => {
+                let sh = self.sh.clone();
+                println!("[modes] {} → консоль: {line}", self.name);
+                tokio::task::spawn_blocking(move || console(&sh, &line)); // как строки консоли из stdin
+            }
+            Ok(None) => {}
+            Err(e) => println!("[modes] {}: {e}", self.name),
+        }
+    }
+
     /// Установка из руки: если блок встал — счётчик (в выживании по нему списывается предмет).
     fn place_counted(&self, x: i32, y: i32, z: i32, b: BlockState) {
         self.set_block(x, y, z, b);
@@ -2712,6 +2757,7 @@ impl Conn {
             "tower" | "towers" => towers::tower_perm(&args[1..]),
             "planet" => Some("planet.admin"),
             "rock" => Some("ship"),
+            "modes" | "menu" if args.get(1) == Some(&"reload") => Some("modes.admin"),
             c if admin::perm(c).is_some() => admin::perm(c),
             _ => None,
         };
@@ -2755,7 +2801,7 @@ impl Conn {
             }
             "help" => {
                 let sao = mode::sao();
-                let mut cmds = if sao { vec!["/spawn", "/list", "/skills [top <навык>]", "/item list|info"] } else { vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"] };
+                let mut cmds = if sao { vec!["/spawn", "/modes", "/list", "/skills [top <навык>]", "/item list|info"] } else { vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"] };
                 for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3> [ник]"), ("tp", "/tp <ник>|<кого> <к кому>, /tphere <ник>, /y <высота>, /bench"), ("time", "/day, /night, /time set|add"), ("weather", "/weather clear|rain"), ("heal", "/heal [ник]"), ("kill", "/kill [ник]"), ("clear", "/clear [ник] — очистить инвентарь"), ("kick", "/kick <ник> [причина]"), ("ban", "/ban <ник> [причина], /unban, /banlist"), ("say", "/say <текст>"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp|reset"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     // sao: без команд космоса (/space, /earth, /build, /bench, корабли, руины, башни, планеты)
@@ -2810,6 +2856,11 @@ impl Conn {
                 _ => self.msg("§c/gm <0|1|2|3>"),
             },
             "spawn" => self.go_hub(),
+            "modes" | "menu" if args.get(1) == Some(&"reload") => match modes::reload() {
+                Ok(n) => self.msg(&format!("§aМеню режимов перечитано: режимов {n}")),
+                Err(e) => self.msg(&format!("§cmodes.json не принят: {e} (осталось прежнее меню)")),
+            },
+            "modes" | "menu" => self.modes_open(),
             "setspawn" => {
                 if self.wid == BUILD {
                     return self.msg("§cСтанцию-хаб нельзя ставить в мире построек");
@@ -3222,6 +3273,10 @@ impl Conn {
                     "MC189|ShipC" => self.on_ship_packet(r.rest())?,
                     "MC189|PlanetC" => self.on_planet_packet(r.rest()),
                     // sao: окно ангара (клавиша H) — отказ; навыки (K) и прочие окна — как есть
+                    "MC189|ModesC" => {
+                        let id = String::from_utf8_lossy(r.rest()).trim().to_string();
+                        self.modes_click(&id);
+                    }
                     "MC189|UiC" => {
                         let d = r.rest();
                         if mode::sao() && ui_hangar(d) {

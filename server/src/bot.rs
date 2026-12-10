@@ -346,6 +346,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // только меню выбора режима (modes.rs, docs/MODES-MENU.md)
+    if std::env::args().nth(2).as_deref() == Some("--modes") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), modes_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только звук установки блока свежей версии (медь → mc189s:block.copper.place)
     if std::env::args().nth(2).as_deref() == Some("--sounds") {
         tokio::time::timeout(std::time::Duration::from_secs(60), sounds_step(&addr)).await??;
@@ -6101,6 +6107,67 @@ fn blocks_id(name: &str) -> u16 {
 }
 
 /// Звук установки: медный блок (471, группа copper) → 0x29 «mc189s:block.copper.place»; блок убирается.
+/// Меню режимов: клик без меню — мимо; /modes → JSON; закрытый режим — ничего; «sao» → команда spawn (телепорт 0x08).
+async fn modes_step(addr: &str) -> Result<()> {
+    let mut a = Bot::login(addr, "BotA").await?;
+    let mut sa = Stats::default();
+    let pl = a.wait_for(0x08, &mut sa).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // ждать пакет: Some(тело) по условию или None за время
+    async fn next(a: &mut Bot, secs: f64, want: impl Fn(i32, &[u8]) -> bool) -> Result<Option<Vec<u8>>> {
+        let end = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+        while tokio::time::Instant::now() < end {
+            a.send(Buf::packet(0x03).u8(1).take()).await?;
+            let p = match tokio::time::timeout(Duration::from_millis(250), a.rd.packet(a.comp.is_some())).await {
+                Ok(p) => p?,
+                Err(_) => continue,
+            };
+            let mut r = Reader::new(&p);
+            let id = r.varint()?;
+            let rest = r.rest().to_vec();
+            if want(id, &rest) {
+                return Ok(Some(rest));
+            }
+        }
+        Ok(None)
+    }
+    let click = |id: &str| Buf::packet(0x17).string("MC189|ModesC").bytes(id.as_bytes()).take();
+    let is_menu = |id: i32, d: &[u8]| id == 0x3F && Reader::new(d).string(20).ok().as_deref() == Some("MC189|Modes");
+    // 1) клик без открытого меню — сервер не слушает
+    a.send(click("sao")).await?;
+    if next(&mut a, 1.5, |id, _| id == 0x08).await?.is_some() {
+        bail!("M) клик без меню сработал");
+    }
+    // 2) /modes → меню
+    a.send(Buf::packet(0x01).string("/modes").take()).await?;
+    let d = next(&mut a, 5.0, is_menu).await?.ok_or_else(|| anyhow::anyhow!("M) /modes: нет MC189|Modes"))?;
+    let mut r = Reader::new(&d);
+    r.string(20)?;
+    let v: serde_json::Value = serde_json::from_slice(r.rest())?;
+    let ids: Vec<&str> = v["modes"].as_array().map(|a| a.iter().filter_map(|m| m["id"].as_str()).collect()).unwrap_or_default();
+    if !ids.contains(&"sao") || v["online"].as_u64().unwrap_or(0) < 1 || v["modes"][0]["online"].as_u64().unwrap_or(0) < 1 {
+        bail!("M) меню без sao или онлайна: {v}");
+    }
+    println!("M) /modes: «{}», режимов {}, онлайн {}", v["title"].as_str().unwrap_or(""), ids.len(), v["online"]);
+    // 3) закрытый — ничего
+    a.send(click("bedwars")).await?;
+    if next(&mut a, 1.5, |id, _| id == 0x08).await?.is_some() {
+        bail!("M) закрытый режим сработал");
+    }
+    // 4) открыть снова и выбрать sao → spawn
+    a.send(Buf::packet(0x01).string("/modes").take()).await?;
+    next(&mut a, 5.0, is_menu).await?.ok_or_else(|| anyhow::anyhow!("M) повторный /modes: нет меню"))?;
+    a.send(click("sao")).await?;
+    if next(&mut a, 5.0, |id, _| id == 0x08).await?.is_none() {
+        bail!("M) выбор «sao» не выполнил spawn (нет телепорта)");
+    }
+    println!("M) клик без меню и по закрытому — мимо, «sao» → spawn");
+    Ok(())
+}
+
 async fn sounds_step(addr: &str) -> Result<()> {
     let mut a = Bot::login(addr, "BotA").await?;
     let mut sa = Stats::default();

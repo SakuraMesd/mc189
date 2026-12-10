@@ -233,6 +233,8 @@ public final class Tall {
                 Assets.onPayload(d);
             } else if (ch.equals("MC189|HoloEd")) {
                 HoloEditor.onPayload(d);
+            } else if (ch.equals("MC189|Modes")) {
+                ModeSelect.onPayload(d); // меню выбора режима (docs/MODES-MENU.md)
             } else if (ch.equals("MC189|Model")) {
                 NpcModels.onPayload(handler, d);
             } else if (ch.equals("MC189|HoBuild")) {

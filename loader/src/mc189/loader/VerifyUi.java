@@ -443,6 +443,39 @@ final class VerifyUi {
             frame(W, H, nv, (nv.lx + 40) * nv.sc, (nv.ly + 3 + hub * (ListWindow.RH + ListWindow.RG) + 8) * nv.sc, 5);
             boolean selOk = "planet0".equals(nv.selKey) && nv.listOver();
             int[] b = save(W, H, "ui-navigator-test.png");
+            // меню выбора режима (docs/MODES-MENU.md): наведена вторая карточка; потом список длиннее окна — прокрутка
+            ModeSelect ms = ModeSelect.INSTANCE;
+            ms.load(new com.google.gson.JsonParser().parse(modesJson(10)).getAsJsonObject());
+            ms.opened();
+            ms.openedAt -= 5000;
+            ms.size(W, H);
+            ms.layout();
+            int[] c1 = ms.cardPos(1);
+            frame(W, H, ms, (c1[0] + 30) * ms.sc, (c1[1] + 40) * ms.sc, 9);
+            int[] m1 = save(W, H, "ui-modes-test.png");
+            Screens.sink.clear();
+            Screens.current = ms;
+            ms.click((c1[0] + 30) * ms.sc, (c1[1] + 40) * ms.sc, 0);
+            boolean picked = Screens.sink.size() == 1 && new String(Screens.sink.get(0), "UTF-8").equals("bedwars");
+            int[] cl = ms.cardPos(3);
+            Screens.current = ms;
+            ms.click((cl[0] + 30) * ms.sc, (cl[1] + 40) * ms.sc, 0); // закрытый режим — не выбирается
+            boolean lockedOk = Screens.sink.size() == 1;
+            ms.load(new com.google.gson.JsonParser().parse(modesJson(17)).getAsJsonObject());
+            ms.opened();
+            ms.openedAt -= 5000;
+            ms.size(W, H);
+            ms.layout();
+            ms.wheel(0, 0, -120);
+            ms.scroll = ms.scrollTo;
+            boolean scrolls = ms.maxScroll() > 0 && ms.scroll > 0;
+            frame(W, H, ms, 0, 0, 9);
+            save(W, H, "ui-modes-scroll.png");
+            Screens.current = null;
+            boolean modesOk = ModeSelect.tex >= 0 && ModeSelect.SPR.size() == 26 && picked && lockedOk && scrolls && m1[1] >= 0;
+            System.out.println("VERIFY: меню режимов нарисовано → game/ui-modes-test.png, ui-modes-scroll.png (картинок в атласе "
+                    + ModeSelect.SPR.size() + ", клик → «" + (Screens.sink.isEmpty() ? "" : new String(Screens.sink.get(0), "UTF-8"))
+                    + "», закрытый не выбран " + lockedOk + ", прокрутка " + scrolls + ")" + (modesOk ? " — верно" : " — НЕВЕРНО"));
             // редактор голограмм (docs/HOLO.md §5): вкладки «Текст», «Стиль», «Аним», «Медиа» — картинками
             HoloEditor ed = HoloEditor.INSTANCE;
             ed.ids.clear();
@@ -469,7 +502,7 @@ final class VerifyUi {
             ed.style = null;
             Holo.preview.clear();
             System.out.println("VERIFY: редактор голограмм нарисован → game/ui-holoedit-{text,style,anim,media}.png (подложки " + edPx + ")");
-            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000;
+            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk;
             System.out.println("VERIFY: ui окна нарисованы → game/ui-hangar-test.png (синих " + a[0] + ", подложки " + a[1] + "), game/ui-navigator-test.png (синих "
                     + b[0] + ", подложки " + b[1] + ", выбрана «" + nv.selKey + "», прокрутка " + nv.listOver() + ")" + (ok ? " — верно" : " — НЕВЕРНО"));
             return ok;
@@ -488,6 +521,26 @@ final class VerifyUi {
             Space.active = keepSpace;
             Nav.reset();
         }
+    }
+
+    /** Пример меню режимов: n карточек по кругу из 12 значков; 4-я — закрытая, у первых — ярлыки. */
+    static String modesJson(int n) {
+        String[][] m = {{"microfarm", "MicroFarm", "farm", "#7FC03A", "new"}, {"bedwars", "BedWars", "bed", "#C0392B", "popular"},
+                {"csc", "CSC", "sword", "#E07A3A", ""}, {"murder", "Murder", "pistol", "#4A5470", ""},
+                {"buildbattle", "BuildBattle", "crafting", "#2E8B57", ""}, {"colorcontrol", "ColorControl", "cubes", "#3A80FF", ""},
+                {"blockparty", "BlockParty", "party", "#E6B422", "event"}, {"tntrun", "TNT Run", "tnt", "#7B3FC4", ""},
+                {"prison", "Prison", "pickaxe", "#8E6CEB", ""}, {"skywars", "SkyWars", "island", "#2A2E66", ""},
+                {"sao", "SAO: Bullet Ascension", "rifle", "#0C34D2", "new"}, {"soon", "Скоро", "soon", "", ""}};
+        StringBuilder b = new StringBuilder("{\"title\":\"Выбор режима\",\"currency\":1250,\"online\":37,\"modes\":[");
+        for (int i = 0; i < n; i++) {
+            String[] r = m[i % m.length];
+            if (i > 0) b.append(',');
+            b.append("{\"id\":\"").append(r[0]).append(i >= m.length ? "" + i : "").append("\",\"name\":\"").append(r[1])
+                    .append("\",\"icon\":\"").append(r[2]).append("\",\"color\":\"").append(r[3]).append("\",\"badge\":\"").append(r[4])
+                    .append("\",\"online\":").append((i * 7) % 23).append(",\"desc\":\"Режим ").append(r[1]).append(" — описание с сервера\"")
+                    .append(i == 3 || r[0].equals("soon") ? ",\"locked\":true" : "").append('}');
+        }
+        return b.append("]}").toString();
     }
 
     private VerifyUi() {}
