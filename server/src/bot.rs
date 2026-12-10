@@ -6115,14 +6115,53 @@ async fn lobby_step(addr: &str) -> Result<()> {
     let mut sa = Stats::default();
     a.wait_for(0x08, &mut sa).await.context("L) BotA не вошёл")?;
     let res: Result<()> = async {
-        // голограмма
+        // голограмма-панель (docs/HOLO.md): MC189|Holo SHOW с текстом, правка — новый SHOW, редактор, ресурс
+        fn holo(d: &[u8]) -> Option<(u8, String)> {
+            let mut r = Reader::new(d);
+            if r.string(20).ok()? != "MC189|Holo" {
+                return None;
+            }
+            let op = r.u8().ok()?;
+            Some((op, String::from_utf8_lossy(r.rest()).into_owned()))
+        }
         cmd(&mut a, "/holo create lbtest &aЛобби-тест {online}").await?;
-        let h = until(&mut a, 8, 0x0F, |d| { let mut r = Reader::new(d); let _ = r.varint(); r.u8().ok() == Some(30) && has(d, "Лобби-тест 1") }, "голограмма: стойка с именем «Лобби-тест 1»").await?;
-        let heid = eid(&h);
-        if std::env::var("MC189_BOT_DEBUG").is_ok() { eprintln!("  L) eid голограммы {heid}"); }
-        cmd(&mut a, "/holo set lbtest 1 Второй текст").await?;
-        until(&mut a, 8, 0x1C, |d| eid(d) == heid && has(d, "Второй текст"), "голограмма: новый текст той же стойке (0x1C)").await?;
-        println!("L) голограмма: появилась, текст меняется без пересоздания");
+        until(&mut a, 8, 0x3F, |d| holo(d).is_some_and(|(op, t)| op == 1 && t.contains("Лобби-тест 1") && t.contains("\"tag\":\"lbtest\"")), "голограмма: SHOW с «Лобби-тест 1»").await?;
+        cmd(&mut a, "/holo set lbtest 1 <gradient:#ff00ff:#00ffff>Второй текст</gradient>").await?;
+        until(&mut a, 8, 0x3F, |d| holo(d).is_some_and(|(op, t)| op == 1 && t.contains("Второй текст")), "голограмма: новый SHOW после /holo set").await?;
+        // редактор: список и сохранение стиля
+        a.send(Buf::packet(0x17).string("MC189|HoloEd").bytes(br#"{"op":"list"}"#).take()).await?;
+        until(&mut a, 8, 0x3F, |d| has(d, "MC189|HoloEd") && has(d, "lbtest") && has(d, "\"assets\""), "редактор: список голограмм и файлов").await?;
+        a.send(Buf::packet(0x17).string("MC189|HoloEd").bytes(r#"{"op":"save","id":"lbtest","style":{"lines":["Из редактора"],"size":1.7,"anim":[{"type":"bob"}]}}"#.as_bytes()).take()).await?;
+        until(&mut a, 8, 0x3F, |d| holo(d).is_some_and(|(op, t)| op == 1 && t.contains("Из редактора") && t.contains("1.7")), "редактор: сохранение → новый SHOW").await?;
+        println!("L) голограмма-панель: появилась, правка командой и из редактора доходит");
+        if let Ok(font) = std::env::var("MC189_BOT_HOLO_FONT") {
+            cmd(&mut a, &format!("/holo style lbtest font {font}")).await?;
+            let show = until(&mut a, 8, 0x3F, |d| holo(d).is_some_and(|(op, t)| op == 1 && t.contains(&format!("fonts/{font}"))), "панель со шрифтом: SHOW с картой ресурсов").await?;
+            let (_, t) = holo(&show).unwrap();
+            let js = &t[t.find('{').unwrap_or(0)..];
+            let v: serde_json::Value = serde_json::from_str(js).unwrap_or_default();
+            let sha = v["assets"][format!("fonts/{font}")].as_str().unwrap_or("").to_string();
+            let mut got: Vec<u8> = Vec::new();
+            loop {
+                a.send(Buf::packet(0x17).string("MC189|AssetC").u8(1).string(&sha).i32(got.len() as i32).take()).await?;
+                let part = until(&mut a, 8, 0x3F, |d| has(d, "MC189|Asset") && !has(d, "MC189|AssetC"), "ресурс: кусок").await?;
+                let mut r = Reader::new(&part);
+                r.string(20)?;
+                r.u8()?;
+                r.string(64)?;
+                let (_off, total) = (r.i32()?, r.i32()? as usize);
+                got.extend_from_slice(r.rest());
+                if got.len() >= total {
+                    break;
+                }
+            }
+            use sha2::Digest;
+            let h: String = sha2::Sha256::digest(&got).iter().map(|b| format!("{b:02x}")).collect();
+            if h != sha {
+                bail!("L) ресурс: хэш не сошёлся");
+            }
+            println!("L) ресурс fonts/{font}: {} КБ частями, хэш сходится", got.len() / 1024);
+        }
         // НПС
         cmd(&mut a, "/npc create lbnpc &eГид").await?;
         let n = until(&mut a, 8, 0x0C, |_| true, "НПС: появление игрока (0x0C)").await?;

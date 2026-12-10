@@ -716,6 +716,7 @@ public final class Ships {
         Nav.capture(pt); // матрицы камеры — для меток навигации в HUD
         BuilderSelection.render(pt);
         Zone.render(pt); // луч-маяк над живыми ядрами башен ИИ
+        Holo.renderGame(pt); // голограммы-панели (docs/HOLO.md)
         if (renderFailed || (ships.isEmpty() && pilot == null)) return;
         ensure();
         if (failed) return;

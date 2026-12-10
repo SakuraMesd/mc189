@@ -7,6 +7,7 @@
 
 mod accounts;
 mod admin;
+mod assets;
 mod bbmesh;
 mod blocks;
 mod build;
@@ -3127,6 +3128,17 @@ impl Conn {
                         }
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
+                    // ресурсы панелей (assets.rs, docs/HOLO.md §3): 1 GET sha смещение → кусок
+                    "MC189|AssetC" => {
+                        let mut q = proto::Reader::new(r.rest());
+                        if q.u8().ok() == Some(1) {
+                            if let (Ok(sha), Ok(off)) = (q.string(64), q.i32()) {
+                                if let Some(pkt) = assets::part(&sha, off.max(0) as u32) {
+                                    self.send(pkt);
+                                }
+                            }
+                        }
+                    }
                     // модель НПС (lobby.rs, docs/LOBBY.md §7): 1 GET sha → оснастка
                     "MC189|ModelC" => {
                         let d = r.rest();
