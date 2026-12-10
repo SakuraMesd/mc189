@@ -208,6 +208,7 @@ impl Conn {
 
     /// Очередь модулей (modules::Pending): записи ячеек и урон. Зовётся после каждого пакета клиента.
     pub fn module_inbox(&mut self) {
+        let mut cmds: Vec<String> = Vec::new();
         let dmg: Vec<(f32, String)> = {
             let mut ps = self.sh.players.lock().unwrap();
             let Some(p) = ps.get_mut(&self.eid) else { return };
@@ -219,6 +220,7 @@ impl Conn {
             for op in all {
                 match op {
                     crate::modules::Pending::Damage(a, w) => d.push((a, w)),
+                    crate::modules::Pending::Command(c) => cmds.push(c),
                     s => rest.push(s),
                 }
             }
@@ -228,6 +230,10 @@ impl Conn {
         self.mirror_inv(false); // записи ячеек
         for (a, why) in dmg {
             self.damage(a, &why);
+        }
+        // команды модулей от имени игрока (run_command, ABI 4) — с его правами
+        for c in cmds {
+            self.command(&c);
         }
     }
 
@@ -252,6 +258,9 @@ impl Conn {
 
     /// 0x0E: клик в окне игрока.
     pub fn on_click(&mut self, window: u8, slot: i16, button: u8, action: i16, mode: u8) {
+        if window == crate::lobby::MENU_WIN {
+            return self.menu_click(slot, button, action, mode);
+        }
         if self.table.as_ref().is_some_and(|t| t.win == window) {
             return self.table_click(slot, button, action, mode);
         }
@@ -284,8 +293,32 @@ impl Conn {
         self.inv_changed();
     }
 
+    /// Клик в меню модуля (lobby.rs): всегда отмена — клиенту обратно ячейки меню, его инвентарь и пустой курсор;
+    /// модулю — событие menu_click.
+    fn menu_click(&mut self, slot: i16, button: u8, action: i16, mode: u8) {
+        self.send(Buf::packet(0x32).u8(crate::lobby::MENU_WIN).i16(action).bool(false).take());
+        let Some((owner, id, size, items)) = crate::lobby::menu_clicked(self.eid) else {
+            self.send(Buf::packet(0x2E).u8(crate::lobby::MENU_WIN).take());
+            return;
+        };
+        self.send(items);
+        // инвентарь игрока в нижней части окна: ячейки size.. = рюкзак 9..35 и хотбар 36..44
+        let mut b = Buf::packet(0x30);
+        b.u8(0).i16(inventory::SLOTS as i16);
+        for s in self.inv.s.iter() {
+            write_slot(&mut b, *s);
+        }
+        self.send(b.take());
+        self.send(set_slot(-1, -1, None));
+        crate::modules::menu_click(&owner, self.eid, &id, slot as i32, button as u32, mode as u32);
+        let _ = size;
+    }
+
     /// 0x0D: окно закрыто — курсор и сетка крафта обратно в рюкзак.
     pub fn on_close(&mut self, window: u8) {
+        if window == crate::lobby::MENU_WIN {
+            return crate::lobby::menu_closed_by(self.eid);
+        }
         if self.table.as_ref().is_some_and(|t| t.win == window) {
             return self.close_table(false);
         }

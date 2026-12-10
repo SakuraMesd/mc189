@@ -3,7 +3,7 @@
 //! потом `module reload` в консоли. Список и вызовы — под RwLock: обработчики идут параллельно, перезагрузка ждёт их.
 
 use crate::{Shared, World};
-use mc189_module_api::{Hit, Host, Item, ModuleVTable, PlayerInfo, Pos, Str, ABI, ENTRY};
+use mc189_module_api::{Hit, Host, Item, ModuleVTable, PlayerInfo, Pos, Str, ABI, ABI_MIN, ENTRY};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -20,6 +20,8 @@ struct Ctx {
 
 struct Loaded {
     id: String,
+    /// версия API модуля: у ABI 3 нет событий лобби и tick (поля таблицы за plugin_message не читать)
+    abi: u32,
     version: String,
     file: PathBuf,
     vt: ModuleVTable,
@@ -71,9 +73,10 @@ fn load(file: &Path) -> Result<String, String> {
         let f: libloading::Symbol<extern "C" fn() -> ModuleVTable> = lib.get(ENTRY).map_err(|_| "нет экспорта mc189_module (это не модуль?)".to_string())?;
         f()
     };
-    if vt.abi != ABI {
-        return Err(format!("версия API {} (сервер — {ABI}): пересоберите модуль", vt.abi));
+    if !(ABI_MIN..=ABI).contains(&vt.abi) {
+        return Err(format!("версия API {} (сервер — {ABI_MIN}…{ABI}): пересоберите модуль", vt.abi));
     }
+    let abi = vt.abi;
     let id = unsafe { vt.id.as_str() }.to_string();
     let version = unsafe { vt.version.as_str() }.to_string();
     if MODS.read().unwrap().iter().any(|m| m.id == id) {
@@ -105,15 +108,21 @@ fn load(file: &Path) -> Result<String, String> {
         send_plugin: h_send_plugin,
         play_sound_to: h_play_sound_to,
         client_y_base: h_client_y_base,
+        entity_set: h_entity_set,
+        entity_remove: h_entity_remove,
+        menu_open: h_menu_open,
+        menu_close: h_menu_close,
+        run_command: h_run_command,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
-    MODS.write().unwrap().push(Loaded { id: id.clone(), version, file: file.to_path_buf(), vt, ctx, host, _lib: lib });
+    MODS.write().unwrap().push(Loaded { id: id.clone(), abi, version, file: file.to_path_buf(), vt, ctx, host, _lib: lib });
     Ok(id)
 }
 
 fn unload_one(m: Loaded) {
     (m.vt.disable)(m.vt.state);
+    crate::lobby::drop_owner(sh(), &m.id); // его голограммы, НПС и меню
     (m.vt.drop)(m.vt.state);
     drop(m.host);
     drop(m.ctx);
@@ -243,6 +252,30 @@ pub fn plugin_message(p: i32, ch: &str, data: &[u8]) -> bool {
     MODS.read().unwrap().iter().any(|m| (m.vt.plugin_message)(m.vt.state, p, Str::new(ch), data.as_ptr(), data.len()))
 }
 
+/// ABI 4: клик по сущности модуля owner.
+pub fn entity_click(owner: &str, p: i32, handle: u32, action: u32) -> bool {
+    MODS.read().unwrap().iter().filter(|m| m.abi >= 4 && m.id == owner).any(|m| (m.vt.entity_click)(m.vt.state, p, handle, action))
+}
+
+pub fn menu_click(owner: &str, p: i32, menu: &str, slot: i32, button: u32, mode: u32) {
+    for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4 && m.id == owner) {
+        (m.vt.menu_click)(m.vt.state, p, Str::new(menu), slot, button, mode);
+    }
+}
+
+pub fn menu_closed(owner: &str, p: i32, menu: &str) {
+    for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4 && m.id == owner) {
+        (m.vt.menu_closed)(m.vt.state, p, Str::new(menu));
+    }
+}
+
+/// Тик модулей ABI 4 (поток lobby-tick, 20 раз в секунду).
+pub fn tick() {
+    for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4) {
+        (m.vt.tick)(m.vt.state);
+    }
+}
+
 // ---------- очередь действий модулей для соединения игрока ----------
 // Здоровье и инвентарь ведёт соединение игрока (Conn) в своём потоке. Модуль (из любого потока) кладёт действие в
 // очередь игрока (Player::pending), соединение забирает её после каждого пакета клиента (клиент шлёт их 20 раз в секунду).
@@ -250,6 +283,8 @@ pub fn plugin_message(p: i32, ch: &str, data: &[u8]) -> bool {
 pub enum Pending {
     /// урон и причина смерти
     Damage(f32, String),
+    /// команда от имени игрока (run_command, ABI 4) — с его правами
+    Command(String),
     /// ячейка окна, ожидаемый id (i32::MIN — не проверять, −1 — пусто), новый предмет
     Slot(usize, i32, Option<crate::inventory::Item>),
 }
@@ -269,7 +304,7 @@ pub fn apply_slots(pending: &mut Vec<Pending>, inv: &mut crate::inventory::Inv) 
             out.push(crate::survival::set_slot(0, *slot as i16, inv.s[*slot]));
             false
         }
-        Pending::Damage(..) => true,
+        Pending::Damage(..) | Pending::Command(..) => true,
     });
     out
 }
@@ -284,6 +319,43 @@ fn ctx_id(c: *mut c_void) -> String {
     unsafe { &*(c as *const Ctx) }.id.lock().unwrap().clone()
 }
 
+// ---------- ABI 4: лобби ----------
+
+extern "C" fn h_entity_set(c: *mut c_void, handle: u32, spec: Str) -> u32 {
+    crate::lobby::set(sh(), &ctx_id(c), handle, unsafe { spec.as_str() })
+}
+
+extern "C" fn h_entity_remove(c: *mut c_void, handle: u32) -> bool {
+    crate::lobby::remove(&ctx_id(c), handle)
+}
+
+extern "C" fn h_menu_open(c: *mut c_void, p: i32, spec: Str) -> bool {
+    crate::lobby::menu_open(sh(), &ctx_id(c), p, unsafe { spec.as_str() })
+}
+
+extern "C" fn h_menu_close(c: *mut c_void, p: i32) -> bool {
+    crate::lobby::menu_close(sh(), &ctx_id(c), p)
+}
+
+/// Команда от имени игрока (в очередь его соединения — выполнится с его правами) или консоли (p = −1, сразу).
+extern "C" fn h_run_command(c: *mut c_void, p: i32, line: Str) -> bool {
+    let line = unsafe { line.as_str() }.trim().trim_start_matches('/').to_string();
+    if line.is_empty() || line.len() > 256 {
+        return false;
+    }
+    if p < 0 {
+        println!("[{}] консоль: {line}", ctx_id(c));
+        // не из потока модуля под замком MODS на чтение: консоль может перезагрузить модули (запись) — отдельный поток
+        let s = sh().clone();
+        std::thread::spawn(move || crate::console(&s, &line));
+        return true;
+    }
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    pl.pending.push(Pending::Command(line));
+    true
+}
+
 extern "C" fn h_log(c: *mut c_void, s: Str) {
     println!("[{}] {}", ctx_id(c), unsafe { s.as_str() });
 }
@@ -292,7 +364,14 @@ extern "C" fn h_broadcast(_c: *mut c_void, s: Str) {
     sh().broadcast_chat(unsafe { s.as_str() });
 }
 
+/// Отправитель «консоль» у команд модулей (console → modules::command): ник CONSOLE, все права, ответы — в журнал.
+pub const CONSOLE: i32 = -1;
+
 extern "C" fn h_send_message(_c: *mut c_void, p: i32, s: Str) -> bool {
+    if p == CONSOLE {
+        println!("{}", crate::strip_colors(unsafe { s.as_str() }));
+        return true;
+    }
     let ps = sh().players.lock().unwrap();
     match ps.get(&p) {
         Some(pl) => {
@@ -305,8 +384,11 @@ extern "C" fn h_send_message(_c: *mut c_void, p: i32, s: Str) -> bool {
 
 extern "C" fn h_player_name(_c: *mut c_void, p: i32, buf: *mut u8, cap: usize) -> usize {
     let ps = sh().players.lock().unwrap();
-    let Some(pl) = ps.get(&p) else { return 0 };
-    let b = pl.name.as_bytes();
+    let name = if p == CONSOLE { "CONSOLE".to_string() } else {
+        let Some(pl) = ps.get(&p) else { return 0 };
+        pl.name.clone()
+    };
+    let b = name.as_bytes();
     let n = b.len().min(cap);
     unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), buf, n) };
     n
@@ -368,6 +450,9 @@ extern "C" fn h_player_info(_c: *mut c_void, p: i32, out: *mut PlayerInfo) -> bo
 }
 
 extern "C" fn h_has_perm(_c: *mut c_void, p: i32, perm: Str) -> bool {
+    if p == CONSOLE {
+        return true;
+    }
     let Some(name) = sh().players.lock().unwrap().get(&p).map(|pl| pl.name.clone()) else { return false };
     sh().perms.lock().unwrap().has(&name, unsafe { perm.as_str() })
 }

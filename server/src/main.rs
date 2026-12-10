@@ -19,6 +19,7 @@ mod chest;
 mod repair;
 mod inventory;
 mod items;
+mod lobby;
 mod mining;
 mod mode;
 mod edit;
@@ -683,6 +684,7 @@ async fn main() -> Result<()> {
     let listener = TcpListener::bind(&addr).await.with_context(|| format!("не занять {addr}"))?;
     println!("mc189-server: слушаю {addr}, мир в {dir}");
     modules::init(sh.clone());
+    lobby::start(sh.clone()); // сущности лобби и tick модулей (ABI 4)
     // эту строку ждёт панель, чтобы показать «запущен»
     println!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
 
@@ -841,6 +843,8 @@ fn console(sh: &Arc<Shared>, line: &str) {
         "module" | "modules" => modules::console(&args[1..]),
         c => match admin::on_player(sh, c, &args[1..], "Сервер") {
             Some(t) => println!("{}", strip_colors(&t)),
+            // команды модулей от консоли (отправитель modules::CONSOLE: ник CONSOLE, все права)
+            None if modules::command(modules::CONSOLE, c, &args[1..].join(" ")) => {}
             None => println!("неизвестная команда {c}. help — список"),
         },
     }
@@ -1740,6 +1744,7 @@ impl Conn {
             st.nav.remove(&self.eid);
         }
         ui::gone(self.eid);
+        lobby::forget(self.eid); // вне замков: модулю уходит menu_closed
         let gone = self.sh.players.lock().unwrap().remove(&self.eid);
         if let Some(p) = gone.as_ref().filter(|p| !is_test_bot(&p.name)) {
             accounts::save_profile(&p.name, &profile_of(p));
@@ -3031,6 +3036,14 @@ impl Conn {
                 if (0..9).contains(&s) {
                     self.held = s as usize;
                     self.mirror_inv(true);
+                }
+            }
+            0x02 => {
+                // клик по сущности: лобби (голограммы, НПС, витрины модулей) — модулю; прочее ядро не обрабатывает
+                let target = r.varint()?;
+                let kind = r.varint()?;
+                if self.gamemode != 3 {
+                    lobby::click(self.eid, target, kind);
                 }
             }
             0x0D => {

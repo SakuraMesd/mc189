@@ -451,6 +451,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cases"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cc"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1216,6 +1225,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "holograms"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1653,6 +1671,15 @@ name = "nohash-hasher"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
+
+[[package]]
+name = "npc"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "num-traits"

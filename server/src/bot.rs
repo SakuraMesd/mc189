@@ -346,6 +346,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // только лобби (lobby.rs + модули holograms, npc, cases; docs/LOBBY.md §8)
+    if std::env::args().nth(2).as_deref() == Some("--lobby") {
+        tokio::time::timeout(std::time::Duration::from_secs(120), lobby_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только команды администратора (admin.rs): время, погода, режим, телепорт, лечение, очистка, кик, бан
     if std::env::args().nth(2).as_deref() == Some("--admin") {
         tokio::time::timeout(std::time::Duration::from_secs(120), admin_step(&addr)).await??;
@@ -6071,6 +6077,85 @@ async fn sao_step(addr: &str) -> Result<()> {
 
 /// Команды администратора (server/src/admin.rs). BotA — оператор, BotB — цель; BotC — бан и разбан.
 /// Уборка: разбан BotC, ясно, день, режим BotB 0.
+/// Лобби: голограмма (появление, смена текста без пересоздания, удаление), НПС (появление игроком, клик → действие),
+/// кейс (ключ, витрина, клик → меню, «Открыть» → клик отменён, рулетка → награда). Убирает за собой.
+async fn lobby_step(addr: &str) -> Result<()> {
+    async fn cmd(b: &mut Bot, text: &str) -> Result<()> {
+        b.send(Buf::packet(0x01).string(text).take()).await
+    }
+    async fn until(b: &mut Bot, secs: u64, id: i32, ok: impl Fn(&[u8]) -> bool, what: &str) -> Result<Vec<u8>> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        loop {
+            if tokio::time::Instant::now() > end {
+                bail!("L) не дождался: {what}");
+            }
+            b.send(Buf::packet(0x03).u8(1).take()).await?;
+            let p = match tokio::time::timeout(Duration::from_millis(300), b.rd.packet(b.comp.is_some())).await {
+                Ok(p) => p?,
+                Err(_) => continue,
+            };
+            let mut r = Reader::new(&p);
+            let got = r.varint()?;
+            let body = r.rest();
+            if std::env::var("MC189_BOT_DEBUG").is_ok() && matches!(got, 0x0F | 0x1C | 0x13 | 0x0C | 0x38 | 0x2D | 0x32) {
+                eprintln!("  L) пакет 0x{got:02X} {} байт: {:02X?}", body.len(), &body[..body.len().min(12)]);
+            }
+            if got == id && ok(body) {
+                return Ok(body.to_vec());
+            }
+        }
+    }
+    fn has(d: &[u8], s: &str) -> bool {
+        d.windows(s.len()).any(|w| w == s.as_bytes())
+    }
+    fn eid(d: &[u8]) -> i32 {
+        Reader::new(d).varint().unwrap_or(-1)
+    }
+    let mut a = Bot::login(addr, "BotA").await?;
+    let mut sa = Stats::default();
+    a.wait_for(0x08, &mut sa).await.context("L) BotA не вошёл")?;
+    let res: Result<()> = async {
+        // голограмма
+        cmd(&mut a, "/holo create lbtest &aЛобби-тест {online}").await?;
+        let h = until(&mut a, 8, 0x0F, |d| { let mut r = Reader::new(d); let _ = r.varint(); r.u8().ok() == Some(30) && has(d, "Лобби-тест 1") }, "голограмма: стойка с именем «Лобби-тест 1»").await?;
+        let heid = eid(&h);
+        if std::env::var("MC189_BOT_DEBUG").is_ok() { eprintln!("  L) eid голограммы {heid}"); }
+        cmd(&mut a, "/holo set lbtest 1 Второй текст").await?;
+        until(&mut a, 8, 0x1C, |d| eid(d) == heid && has(d, "Второй текст"), "голограмма: новый текст той же стойке (0x1C)").await?;
+        println!("L) голограмма: появилась, текст меняется без пересоздания");
+        // НПС
+        cmd(&mut a, "/npc create lbnpc &eГид").await?;
+        let n = until(&mut a, 8, 0x0C, |_| true, "НПС: появление игрока (0x0C)").await?;
+        let neid = eid(&n);
+        cmd(&mut a, "/npc action lbnpc add msg:Привет, {player}").await?;
+        until(&mut a, 8, 0x02, |d| has(d, "Действие добавлено"), "НПС: действие добавлено").await?;
+        a.send(Buf::packet(0x02).varint(neid).varint(0).take()).await?;
+        until(&mut a, 8, 0x02, |d| has(d, "Привет, BotA"), "НПС: ПКМ → сообщение «Привет, BotA»").await?;
+        println!("L) НПС: появился, ПКМ → действие");
+        // кейс
+        cmd(&mut a, "/case give BotA common 1").await?;
+        until(&mut a, 8, 0x02, |d| has(d, "Получено ключей"), "кейс: ключ выдан").await?;
+        cmd(&mut a, "/case station add common").await?;
+        let st = until(&mut a, 8, 0x04, |d| { let mut r = Reader::new(d); let _ = r.varint(); r.i16().ok() == Some(4) && r.i16().ok() == Some(54) }, "кейс: витрина с сундуком на голове").await?;
+        a.send(Buf::packet(0x02).varint(eid(&st)).varint(0).take()).await?;
+        until(&mut a, 8, 0x2D, |d| d.first() == Some(&120), "кейс: клик по витрине → окно 120").await?;
+        a.send(Buf::packet(0x0E).u8(120).i16(40).u8(0).i16(7).u8(0).i16(-1).take()).await?;
+        until(&mut a, 8, 0x32, |d| { let mut r = Reader::new(d); r.u8().ok() == Some(120) && r.i16().ok() == Some(7) && r.bool().ok() == Some(false) }, "кейс: клик в меню отменён ядром").await?;
+        until(&mut a, 20, 0x02, |d| has(d, "Обычный кейс"), "кейс: рулетка доехала, награда").await?;
+        println!("L) кейс: ключ, витрина, меню, клик отменён, рулетка → награда");
+        Ok(())
+    }
+    .await;
+    // уборка — в любом случае
+    let _ = a.send(Buf::packet(0x0D).u8(120).take()).await;
+    for c in ["/holo delete lbtest", "/npc delete lbnpc", "/case station remove", "/case take BotA common 1", "/credits set BotA 0"] {
+        let _ = cmd(&mut a, c).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    let _ = until(&mut a, 4, 0x02, |d| has(d, "Витрина убрана") || has(d, "витрины нет"), "уборка").await;
+    res
+}
+
 async fn admin_step(addr: &str) -> Result<()> {
     async fn cmd(b: &mut Bot, text: &str) -> Result<()> {
         b.send(Buf::packet(0x01).string(text).take()).await
