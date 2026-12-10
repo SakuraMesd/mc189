@@ -161,7 +161,7 @@ fn plaza(x: i32, z: i32) -> bool {
 
 pub fn generate(seed: u64) -> Plan {
     let mut r = Rng::new(seed);
-    let mut p = Plan { cells: vec![KEEP; (Plan::SX * Plan::SZ * H) as usize], spawns: Vec::new(), center: [100, 1, 100], hunters: [100, 40, 100], lobby: [100, 1, -13], used: Vec::new() };
+    let mut p = Plan { cells: vec![KEEP; (Plan::SX * Plan::SZ * H) as usize], spawns: Vec::new(), center: [100, 1, 90], hunters: [100, 40, 100], lobby: [100, 1, -13], used: Vec::new() };
     // земля и воздух над деревней
     for x in 0..W {
         for z in 0..D {
@@ -680,10 +680,15 @@ mod tests {
         let f = p.get(97, 0, 97) >> 4;
         assert!(f == 9 || f == 155, "фонтан: {f}");
         assert_eq!(p.spawns.len(), 24);
-        // точки появления — на улице, над ногами пусто
-        for s in &p.spawns {
-            assert_eq!(p.get(s[0], s[1], s[2]), AIR, "{s:?}");
-            assert_eq!(p.get(s[0], s[1] + 1, s[2]), AIR, "{s:?}");
+        // все точки, куда ставят игроков (появление, центр, лобби, комната охотников): ноги и голова — в воздухе,
+        // под ногами — твёрдое (центр однажды попал в столб фонтана — охотник оказался внутри блока)
+        let mut spots = p.spawns.clone();
+        spots.extend([p.center, p.lobby, p.hunters]);
+        for s in &spots {
+            assert_eq!(p.get(s[0], s[1], s[2]), AIR, "ноги {s:?}");
+            assert_eq!(p.get(s[0], s[1] + 1, s[2]), AIR, "голова {s:?}");
+            let under = p.get(s[0], s[1] - 1, s[2]);
+            assert!(under != AIR && under != KEEP && under >> 4 != 9, "под ногами {s:?}: {under}");
         }
         // домов много
         let houses = p.cells.iter().filter(|&&c| c == GLOWSTONE).count();

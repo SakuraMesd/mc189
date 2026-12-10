@@ -587,6 +587,11 @@ fn build_arena(s: &Server, g: &mut Game, cfg: &mut Cfg, w: u32, x0: i32, y0: i32
         let b = PATCHES[(g.rnd() % PATCHES.len() as u64) as usize];
         let (lx, lz) = if g.rnd() % 2 == 0 { (4, 1) } else { (1, 4) };
         let h = 2 + (g.rnd() % 2) as i32;
+        // не на точках, куда ставят игроков (центр и точки прячущихся) — иначе игрок окажется внутри блока
+        let spots = [(N / 2, N / 2), (6, 6), (N - 7, 6), (6, N - 7), (N - 7, N - 7), (N / 2, 6), (N / 2, N - 7), (6, N / 2), (N - 7, N / 2)];
+        if spots.iter().any(|&(sx, sz)| (cx..cx + lx).contains(&sx) && (cz..cz + lz).contains(&sz)) {
+            continue;
+        }
         for dx in 0..lx {
             for dz in 0..lz {
                 for dy in 1..=h {

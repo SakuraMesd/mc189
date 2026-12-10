@@ -352,6 +352,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // побыть в игре с людьми: mc189-bot <адрес> --idle <ник> [минут]
+    if std::env::args().nth(2).as_deref() == Some("--idle") {
+        let name = std::env::args().nth(3).unwrap_or_else(|| "BotA".into());
+        let min = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(20);
+        return idle_step(&addr, &name, min).await;
+    }
     // задержка ответа сервера (диагностика лагов): mc189-bot <адрес> --rtt [N]
     if std::env::args().nth(2).as_deref() == Some("--rtt") {
         let n = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(20);
@@ -6981,5 +6987,50 @@ async fn bridge_step(addr: &str) -> Result<()> {
         bail!("B) обычный вход без перехода — не на главном");
     }
     println!("B) обычный вход без заказа перехода → главный");
+    Ok(())
+}
+
+/// Побыть в игре (для ручной проверки с людьми): mc189-bot <адрес> --idle <ник> [минут]. Отвечает на keep-alive,
+/// принимает телепорты (стоит, где поставили), раз в секунду «я на месте», пишет в консоль чат.
+async fn idle_step(addr: &str, name: &str, minutes: u64) -> Result<()> {
+    let mut b = Bot::login(addr, name).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(minutes * 60);
+    let mut pos = (0.0f64, 0.0f64, 0.0f64);
+    let mut last = tokio::time::Instant::now();
+    println!("{name}: в игре на {minutes} мин");
+    while tokio::time::Instant::now() < end {
+        if last.elapsed() >= Duration::from_secs(1) {
+            b.send(Buf::packet(0x04).f64(pos.0).f64(pos.1).f64(pos.2).bool(true).take()).await?;
+            last = tokio::time::Instant::now();
+        }
+        let p = match tokio::time::timeout(Duration::from_millis(300), b.rd.packet(b.comp.is_some())).await {
+            Ok(p) => p?,
+            Err(_) => continue,
+        };
+        let mut r = Reader::new(&p);
+        match r.varint()? {
+            0x00 => {
+                let k = r.varint()?;
+                b.send(Buf::packet(0x00).varint(k).take()).await?;
+            }
+            0x08 => {
+                pos = (r.f64()?, r.f64()?, r.f64()?);
+                b.send(Buf::packet(0x06).f64(pos.0).f64(pos.1).f64(pos.2).f32(0.0).f32(0.0).bool(true).take()).await?;
+            }
+            0x02 => {
+                if let Ok(s) = r.string(32767) {
+                    if r.u8().unwrap_or(0) != 2 {
+                        println!("{name} чат: {}", s.chars().take(200).collect::<String>());
+                    }
+                }
+            }
+            0x40 => {
+                println!("{name}: выкинули: {}", r.string(32767).unwrap_or_default());
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    println!("{name}: время вышло, ухожу");
     Ok(())
 }
