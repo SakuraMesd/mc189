@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/road_barrier"
+ "parent": "block/bb/road_barrier",
+ "textures": {}
 }

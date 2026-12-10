@@ -17,23 +17,23 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "up": {
      "cullface": "up",
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     }
    }
   },
@@ -51,20 +51,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "south": {
      "cullface": "south",
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/cinnabar_bricks"
+     "texture": "#particle"
     }
    }
   }

@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/traffic_cone"
+ "parent": "block/bb/traffic_cone",
+ "textures": {}
 }

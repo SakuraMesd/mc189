@@ -17,23 +17,23 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "up": {
      "cullface": "up",
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     }
    }
   },
@@ -51,20 +51,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "north": {
      "cullface": "north",
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     }
    }
   },
@@ -82,20 +82,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     }
    }
   },
@@ -113,20 +113,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "west": {
      "cullface": "west",
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/tuff"
+     "texture": "#particle"
     }
    }
   }

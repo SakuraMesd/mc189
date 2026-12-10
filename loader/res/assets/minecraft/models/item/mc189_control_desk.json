@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/control_desk"
+ "parent": "block/bb/control_desk",
+ "textures": {}
 }

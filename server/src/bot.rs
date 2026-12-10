@@ -346,6 +346,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // только звук установки блока свежей версии (медь → mc189s:block.copper.place)
+    if std::env::args().nth(2).as_deref() == Some("--sounds") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), sounds_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только лобби (lobby.rs + модули holograms, npc, cases; docs/LOBBY.md §8)
     if std::env::args().nth(2).as_deref() == Some("--lobby") {
         tokio::time::timeout(std::time::Duration::from_secs(120), lobby_step(&addr)).await??;
@@ -436,6 +442,12 @@ async fn main() -> Result<()> {
     let pos = r.position()?;
     let st = r.varint()?;
     println!("5) поставлен блок {pos:?} = {} ", st >> 4);
+    // звук установки (в 1.8.9 его шлёт сервер, и самому строителю)
+    let snd = b.wait_for(0x29, &mut sb).await?;
+    if Reader::new(&snd).string(256)? != "dig.stone" {
+        bail!("5) звук установки камня не dig.stone");
+    }
+    println!("5) звук установки: dig.stone");
     if pos != (3, gy + 1, 3) || st >> 4 != 1 {
         bail!("не тот блок");
     }
@@ -6077,6 +6089,50 @@ async fn sao_step(addr: &str) -> Result<()> {
 
 /// Команды администратора (server/src/admin.rs). BotA — оператор, BotB — цель; BotC — бан и разбан.
 /// Уборка: разбан BotC, ясно, день, режим BotB 0.
+/// Звук установки: медный блок (471, группа copper) → 0x29 «mc189s:block.copper.place»; блок убирается.
+async fn sounds_step(addr: &str) -> Result<()> {
+    let mut a = Bot::login(addr, "BotA").await?;
+    let mut sa = Stats::default();
+    let pl = a.wait_for(0x08, &mut sa).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    a.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let (bx, gy, bz) = (x.floor() as i32 + 2, y.floor() as i32 - 1, z.floor() as i32);
+    let mut slot = Buf::default();
+    slot.i16(471).u8(1).i16(0).u8(0);
+    a.send(Buf::packet(0x10).i16(36).bytes(&slot.0).take()).await?;
+    a.send(Buf::packet(0x09).i16(0).take()).await?;
+    a.send(Buf::packet(0x08).position(bx, gy, bz).u8(1).bytes(&slot.0).u8(8).u8(16).u8(8).take()).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    let mut got = String::new();
+    while tokio::time::Instant::now() < end {
+        a.send(Buf::packet(0x03).u8(1).take()).await?;
+        let p = match tokio::time::timeout(Duration::from_millis(300), a.rd.packet(a.comp.is_some())).await {
+            Ok(p) => p?,
+            Err(_) => continue,
+        };
+        let mut r = Reader::new(&p);
+        if r.varint()? == 0x29 {
+            got = r.string(256)?;
+            if got.starts_with("mc189s:") {
+                break;
+            }
+        }
+    }
+    // убрать за собой: сломать (творческий режим — сразу)
+    a.send(Buf::packet(0x07).u8(0).position(bx, gy + 1, bz).u8(1).take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    if got != "mc189s:block.copper.place" {
+        bail!("S) звук установки меди: «{got}» вместо mc189s:block.copper.place");
+    }
+    println!("S) звук установки меди: {got}");
+    Ok(())
+}
+
 /// Лобби: голограмма (появление, смена текста без пересоздания, удаление), НПС (появление игроком, клик → действие),
 /// кейс (ключ, витрина, клик → меню, «Открыть» → клик отменён, рулетка → награда). Убирает за собой.
 async fn lobby_step(addr: &str) -> Result<()> {

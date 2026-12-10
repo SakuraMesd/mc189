@@ -17,20 +17,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/end_stone_bricks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/end_stone_bricks"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/end_stone_bricks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/end_stone_bricks"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/end_stone_bricks"
+     "texture": "#particle"
     }
    }
   }

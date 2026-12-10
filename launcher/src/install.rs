@@ -515,6 +515,46 @@ pub struct Installed {
 
 /// Карта «текстура 1.8.9 = текстура 26.3» (loader/tools/make_retexture_map.py): старые ванильные блоки получают новые текстуры.
 const RETEXTURE: &str = include_str!("../assets/retexture.txt");
+/// Звуки блоков свежей версии (loader/tools/make_modern_sounds.py): «sha1 размер путь» — качаем с серверов Mojang.
+const MODERN_SOUNDS: &str = include_str!("../assets/modern_sounds.txt");
+
+fn fnv(s: &str) -> String {
+    let mut h: u32 = 0x811c9dc5;
+    for b in s.bytes() {
+        h = (h ^ b as u32).wrapping_mul(0x01000193);
+    }
+    format!("{h:08x}")
+}
+
+/// Звуки блоков 26.3 в dir/assets/mc189s/sounds (пак Mc189ModernPack загрузчика). Отметка .sounds — хэш списка.
+fn install_modern_sounds(p: &Shared, dir: &Path) -> Res<()> {
+    let mark = dir.join(".sounds");
+    let want = fnv(MODERN_SOUNDS);
+    if std::fs::read_to_string(&mark).ok().as_deref() == Some(want.as_str()) {
+        return Ok(());
+    }
+    let base = dir.join("assets/mc189s/sounds");
+    let mut jobs = Vec::new();
+    for line in MODERN_SOUNDS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let mut it = line.splitn(3, ' ');
+        let (Some(h), Some(size), Some(path)) = (it.next(), it.next(), it.next()) else { continue };
+        if h.len() != 40 || path.contains("..") || path.contains('\\') || path.starts_with('/') {
+            continue;
+        }
+        jobs.push(Job {
+            url: format!("https://resources.download.minecraft.net/{}/{h}", &h[..2]),
+            path: base.join(format!("{path}.ogg")),
+            sha1: Some(h.to_string()),
+            size: size.parse().ok(),
+            stamp: true,
+        });
+    }
+    let n = jobs.len();
+    download_all(p, "Звуки блоков 26.3", jobs)?;
+    std::fs::write(&mark, want).map_err(|e| e.to_string())?;
+    log(p, format!("Звуки блоков 26.3: {n} файлов"));
+    Ok(())
+}
 
 /// FNV-1a от карты: попадает в .done, чтобы при смене карты уже установленные текстуры распаковались заново.
 fn retexture_hash() -> String {
@@ -536,6 +576,9 @@ fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
     if let Err(e) = install_offhand_assets(p, paths, &dir) {
         log(p, format!("Значки второй руки не установлены ({e}) — игра запустится без них"));
     }
+        if let Err(e) = install_modern_sounds(p, &dir) {
+            log(p, format!("Звуки блоков 26.3 не скачаны ({e}) — у новых блоков будут обычные звуки"));
+        }
         return Ok(dir);
     }
     let jar = paths.root.join("modern").join(format!("{ver}-client.jar"));
@@ -582,6 +625,9 @@ fn install_modern(p: &Shared, paths: &Paths) -> Res<PathBuf> {
     // значки второй руки — не повод не запустить игру: без них слот рисуется без подложки
     if let Err(e) = install_offhand_assets(p, paths, &dir) {
         log(p, format!("Значки второй руки не установлены ({e}) — игра запустится без них"));
+    }
+    if let Err(e) = install_modern_sounds(p, &dir) {
+        log(p, format!("Звуки блоков 26.3 не скачаны ({e}) — у новых блоков будут обычные звуки"));
     }
     Ok(dir)
 }

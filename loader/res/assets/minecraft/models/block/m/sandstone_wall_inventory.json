@@ -23,7 +23,7 @@
       12
      ],
      "cullface": "down",
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -32,7 +32,7 @@
       12,
       12
      ],
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "north": {
      "uv": [
@@ -41,7 +41,7 @@
       12,
       16
      ],
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -50,7 +50,7 @@
       12,
       16
      ],
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -59,7 +59,7 @@
       12,
       16
      ],
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -68,7 +68,7 @@
       12,
       16
      ],
-     "texture": "block/sandstone"
+     "texture": "#particle"
     }
    }
   },
@@ -92,7 +92,7 @@
       16
      ],
      "cullface": "down",
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -101,7 +101,7 @@
       11,
       16
      ],
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "north": {
      "uv": [
@@ -111,7 +111,7 @@
       16
      ],
      "cullface": "north",
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -121,7 +121,7 @@
       16
      ],
      "cullface": "south",
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -130,7 +130,7 @@
       16,
       16
      ],
-     "texture": "block/sandstone"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -139,7 +139,7 @@
       16,
       16
      ],
-     "texture": "block/sandstone"
+     "texture": "#particle"
     }
    }
   }

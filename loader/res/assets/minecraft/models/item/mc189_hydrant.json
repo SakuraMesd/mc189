@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/hydrant"
+ "parent": "block/bb/hydrant",
+ "textures": {}
 }

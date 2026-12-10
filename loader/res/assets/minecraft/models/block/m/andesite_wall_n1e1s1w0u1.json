@@ -17,23 +17,23 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "up": {
      "cullface": "up",
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     }
    }
   },
@@ -51,20 +51,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "north": {
      "cullface": "north",
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     }
    }
   },
@@ -82,20 +82,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     }
    }
   },
@@ -113,20 +113,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "south": {
      "cullface": "south",
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/andesite"
+     "texture": "#particle"
     }
    }
   }

@@ -23,7 +23,7 @@
       10
      ],
      "cullface": "down",
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -33,7 +33,7 @@
       10
      ],
      "cullface": "up",
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "north": {
      "uv": [
@@ -42,7 +42,7 @@
       10,
       16
      ],
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -51,7 +51,7 @@
       10,
       16
      ],
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -60,7 +60,7 @@
       10,
       16
      ],
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -69,7 +69,7 @@
       10,
       16
      ],
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     }
    }
   },
@@ -92,17 +92,17 @@
       9,
       9
      ],
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -111,7 +111,7 @@
       9,
       4
      ],
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     }
    }
   },
@@ -134,17 +134,17 @@
       9,
       9
      ],
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -153,7 +153,7 @@
       9,
       10
      ],
-     "texture": "block/pale_oak_planks"
+     "texture": "#particle"
     }
    }
   }

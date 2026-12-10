@@ -17,20 +17,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     }
    }
   }

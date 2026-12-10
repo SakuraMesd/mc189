@@ -23,7 +23,7 @@
       10
      ],
      "cullface": "down",
-     "texture": "block/poplar_planks"
+     "texture": "#particle"
     },
     "up": {
      "uv": [
@@ -33,7 +33,7 @@
       10
      ],
      "cullface": "up",
-     "texture": "block/poplar_planks"
+     "texture": "#particle"
     },
     "north": {
      "uv": [
@@ -42,7 +42,7 @@
       10,
       16
      ],
-     "texture": "block/poplar_planks"
+     "texture": "#particle"
     },
     "south": {
      "uv": [
@@ -51,7 +51,7 @@
       10,
       16
      ],
-     "texture": "block/poplar_planks"
+     "texture": "#particle"
     },
     "west": {
      "uv": [
@@ -60,7 +60,7 @@
       10,
       16
      ],
-     "texture": "block/poplar_planks"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -69,7 +69,7 @@
       10,
       16
      ],
-     "texture": "block/poplar_planks"
+     "texture": "#particle"
     }
    }
   }

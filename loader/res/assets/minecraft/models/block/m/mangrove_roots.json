@@ -2,7 +2,7 @@
  "textures": {
   "side": "block/mangrove_roots_side",
   "top": "block/mangrove_roots_top",
-  "particle": "#side"
+  "particle": "block/mangrove_roots_side"
  },
  "elements": [
   {

@@ -17,23 +17,23 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "up": {
      "cullface": "up",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     }
    }
   },
@@ -51,20 +51,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "north": {
      "cullface": "north",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     }
    }
   },
@@ -82,20 +82,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "east": {
      "cullface": "east",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     }
    }
   },
@@ -113,20 +113,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "south": {
      "cullface": "south",
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "east": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     },
     "west": {
-     "texture": "block/sulfur"
+     "texture": "#particle"
     }
    }
   }

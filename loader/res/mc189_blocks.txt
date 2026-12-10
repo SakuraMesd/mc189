@@ -16,20 +16,20 @@
 215;mc189_cobalt_ore;Кобальтовая руда;0;0
 216;mc189_flint_ore;Кремнёвая порода;0;0
 217;acacia_wood;Акациевая древесина;0;0;pillar;solid;;wood
-218;amethyst_block;Аметистовый блок;0;0;cube;solid;;rock
-219;ancient_debris;Древние обломки;0;0;cube;solid;;rock
+218;amethyst_block;Аметистовый блок;0;0;cube;solid;;rock;;amethyst_block
+219;ancient_debris;Древние обломки;0;0;cube;solid;;rock;;ancient_debris
 220;andesite_slab;Андезитовая плита;0;0;slab;solid;;rock
 221;andesite_stairs;Андезитовые ступеньки;0;0;stairs;solid;;rock
-222;azalea_leaves;Листья азалии;0;0;cube;cutout;;leaves
-223;bamboo_block;Блок бамбука;0;0;pillar;solid;;wood
-224;bamboo_mosaic;Бамбуковая мозаика;0;0;cube;solid;;wood
-225;bamboo_mosaic_slab;Плита из бамбуковой мозаики;0;0;slab;solid;;wood
-226;bamboo_mosaic_stairs;Ступеньки из бамбуковой мозаики;0;0;stairs;solid;;wood
-227;bamboo_planks;Бамбуковые доски;0;0;cube;solid;;wood
-228;bamboo_sapling;Побег бамбука;0;0;plant;cutout;;plant
-229;bamboo_slab;Бамбуковая плита;0;0;slab;solid;;wood
-230;bamboo_stairs;Бамбуковые ступеньки;0;0;stairs;solid;;wood
-231;basalt;Базальт;0;0;pillar;solid;;rock
+222;azalea_leaves;Листья азалии;0;0;cube;cutout;;leaves;;azalea_leaves
+223;bamboo_block;Блок бамбука;0;0;pillar;solid;;wood;;bamboo
+224;bamboo_mosaic;Бамбуковая мозаика;0;0;cube;solid;;wood;;bamboo_wood
+225;bamboo_mosaic_slab;Плита из бамбуковой мозаики;0;0;slab;solid;;wood;;bamboo_wood
+226;bamboo_mosaic_stairs;Ступеньки из бамбуковой мозаики;0;0;stairs;solid;;wood;;bamboo_wood
+227;bamboo_planks;Бамбуковые доски;0;0;cube;solid;;wood;;bamboo
+228;bamboo_sapling;Побег бамбука;0;0;plant;cutout;;plant;;bamboo
+229;bamboo_slab;Бамбуковая плита;0;0;slab;solid;;wood;;bamboo
+230;bamboo_stairs;Бамбуковые ступеньки;0;0;stairs;solid;;wood;;bamboo
+231;basalt;Базальт;0;0;pillar;solid;;rock;;basalt
 232;birch_wood;Берёзовая древесина;0;0;pillar;solid;;wood
 233;black_concrete;Чёрный бетон;0;0;cube;solid;;rock
 234;black_concrete_powder;Чёрный сухой бетон;0;0;cube;solid;;ground
@@ -49,7 +49,7 @@
 248;blue_ice;Синий лёд;0;0;cube;solid;;rock
 249;blue_wool_slab;Синяя шерстяная плита;0;0;slab;solid;;cloth
 250;blue_wool_stairs;Синие шерстяные ступеньки;0;0;stairs;solid;;cloth
-251;bone_block;Костный блок;0;0;pillar;solid;;rock
+251;bone_block;Костный блок;0;0;pillar;solid;;rock;;bone_block
 252;brain_coral;Коралл-мозговик;0;0;plant;cutout;;plant
 253;brain_coral_block;Блок коралла-мозговика;0;0;cube;solid;;rock
 254;brown_concrete;Коричневый бетон;0;0;cube;solid;;rock
@@ -64,51 +64,51 @@
 439;budding_amethyst;Цветущий аметист;0;0;cube;solid;;rock
 440;bush;Куст;0;0;plant;cutout;91BD59;plant
 441;cactus_flower;Цветок кактуса;0;0;plant;cutout;;plant
-442;calcite;Кальцит;0;0;cube;solid;;rock
+442;calcite;Кальцит;0;0;cube;solid;;rock;;calcite
 443;cartography_table;Стол картографа;0;0;cube;solid;;rock
 444;carved_pumpkin;Вырезанная тыква;0;0;facing;solid;;rock
-445;cherry_leaves;Вишнёвые листья;0;0;cube;cutout;;leaves
-446;cherry_log;Вишнёвое бревно;0;0;pillar;solid;;wood
-447;cherry_planks;Вишнёвые доски;0;0;cube;solid;;wood
-448;cherry_sapling;Саженец вишни;0;0;plant;cutout;;plant
-449;cherry_slab;Вишнёвая плита;0;0;slab;solid;;wood
-450;cherry_stairs;Вишнёвые ступеньки;0;0;stairs;solid;;wood
-451;cherry_wood;Вишнёвая древесина;0;0;pillar;solid;;wood
+445;cherry_leaves;Вишнёвые листья;0;0;cube;cutout;;leaves;;cherry_leaves
+446;cherry_log;Вишнёвое бревно;0;0;pillar;solid;;wood;;cherry_wood
+447;cherry_planks;Вишнёвые доски;0;0;cube;solid;;wood;;cherry_wood
+448;cherry_sapling;Саженец вишни;0;0;plant;cutout;;plant;;cherry_sapling
+449;cherry_slab;Вишнёвая плита;0;0;slab;solid;;wood;;cherry_wood
+450;cherry_stairs;Вишнёвые ступеньки;0;0;stairs;solid;;wood;;cherry_wood
+451;cherry_wood;Вишнёвая древесина;0;0;pillar;solid;;wood;;cherry_wood
 452;chiseled_cinnabar;Резная киноварь;0;0;cube;solid;;rock
 453;chiseled_copper;Точёный медный блок;0;1;cube;solid;;metal
-454;chiseled_deepslate;Резной глубинный сланец;0;0;cube;solid;;rock
+454;chiseled_deepslate;Резной глубинный сланец;0;0;cube;solid;;rock;;deepslate
 455;chiseled_nether_bricks;Резные незерские кирпичи;0;0;cube;solid;;rock
 456;chiseled_polished_blackstone;Резной полированный чернит;0;0;cube;solid;;rock
-457;chiseled_resin_bricks;Резные смоляные кирпичи;0;0;cube;solid;;rock
+457;chiseled_resin_bricks;Резные смоляные кирпичи;0;0;cube;solid;;rock;;resin_bricks
 458;chiseled_sulfur;Резная сера;0;0;cube;solid;;rock
 459;chiseled_tuff;Резной туф;0;0;cube;solid;;rock
-460;chiseled_tuff_bricks;Резные туфовые кирпичи;0;0;cube;solid;;rock
-461;cinnabar;Киноварь;0;0;cube;solid;;rock
+460;chiseled_tuff_bricks;Резные туфовые кирпичи;0;0;cube;solid;;rock;;tuff_bricks
+461;cinnabar;Киноварь;0;0;cube;solid;;rock;;cinnabar
 462;cinnabar_brick_slab;Плита из киноварного кирпича;0;0;slab;solid;;rock
 463;cinnabar_brick_stairs;Ступеньки из киноварного кирпича;0;0;stairs;solid;;rock
 464;cinnabar_bricks;Киноварные кирпичи;0;0;cube;solid;;rock
-465;cinnabar_slab;Киноварная плита;0;0;slab;solid;;rock
-466;cinnabar_stairs;Киноварные ступеньки;0;0;stairs;solid;;rock
+465;cinnabar_slab;Киноварная плита;0;0;slab;solid;;rock;;cinnabar
+466;cinnabar_stairs;Киноварные ступеньки;0;0;stairs;solid;;rock;;cinnabar
 467;closed_eyeblossom;Закрытая глазалия;0;0;plant;cutout;;plant
-468;cobbled_deepslate;Колотый глубинный сланец;0;0;cube;solid;;rock
-469;cobbled_deepslate_slab;Плита из колотого глубинного сланца;0;0;slab;solid;;rock
-470;cobbled_deepslate_stairs;Ступеньки из колотого глубинного сланца;0;0;stairs;solid;;rock
-471;copper_block;Медный блок;0;1;cube;solid;;metal
-472;copper_grate;Медная решётка;0;1;cube;cutout;;metal
+468;cobbled_deepslate;Колотый глубинный сланец;0;0;cube;solid;;rock;;deepslate
+469;cobbled_deepslate_slab;Плита из колотого глубинного сланца;0;0;slab;solid;;rock;;deepslate
+470;cobbled_deepslate_stairs;Ступеньки из колотого глубинного сланца;0;0;stairs;solid;;rock;;deepslate
+471;copper_block;Медный блок;0;1;cube;solid;;metal;;copper
+472;copper_grate;Медная решётка;0;1;cube;cutout;;metal;;copper_grate
 473;copper_ore;Медная руда;0;1;cube;solid;;metal
 474;cornflower;Синий василёк;0;0;plant;cutout;;plant
-475;cracked_deepslate_bricks;Потрескавшиеся глубинносланцевые кирпичи;0;0;cube;solid;;rock
-476;cracked_deepslate_tiles;Потрескавшийся глубинносланцевый плитняк;0;0;cube;solid;;rock
+475;cracked_deepslate_bricks;Потрескавшиеся глубинносланцевые кирпичи;0;0;cube;solid;;rock;;deepslate_bricks
+476;cracked_deepslate_tiles;Потрескавшийся глубинносланцевый плитняк;0;0;cube;solid;;rock;;deepslate_tiles
 477;cracked_nether_bricks;Потрескавшиеся незерские кирпичи;0;0;cube;solid;;rock
 478;cracked_polished_blackstone_bricks;Потрескавшиеся полированно-чернитные кирпичи;0;0;cube;solid;;rock
 479;crimson_fungus;Багровый гриб;0;0;plant;cutout;;plant
-480;crimson_hyphae;Багровые гифы;0;0;pillar;solid;;wood
+480;crimson_hyphae;Багровые гифы;0;0;pillar;solid;;wood;;stem
 481;crimson_nylium;Багровый нилий;0;0;cube;solid;;wood
-482;crimson_planks;Багровые доски;0;0;cube;solid;;wood
+482;crimson_planks;Багровые доски;0;0;cube;solid;;wood;;nether_wood
 483;crimson_roots;Багровые корни;0;0;plant;cutout;;plant
-484;crimson_slab;Багровая плита;0;0;slab;solid;;wood
-485;crimson_stairs;Багровые ступеньки;0;0;stairs;solid;;wood
-486;crimson_stem;Багровая ножка;0;0;pillar;solid;;wood
+484;crimson_slab;Багровая плита;0;0;slab;solid;;wood;;nether_wood
+485;crimson_stairs;Багровые ступеньки;0;0;stairs;solid;;wood;;nether_wood
+486;crimson_stem;Багровая ножка;0;0;pillar;solid;;wood;;stem
 487;crying_obsidian;Плачущий обсидиан;10;0;cube;solid;;rock
 488;cut_copper;Резной медный блок;0;1;cube;solid;;metal
 489;cut_copper_slab;Резная медная плита;0;1;slab;solid;;metal
@@ -135,31 +135,31 @@
 510;dead_horn_coral_block;Блок мёртвого рогового коралла;0;0;cube;solid;;rock
 511;dead_tube_coral;Мёртвый трубчатый коралл;0;0;plant;cutout;;plant
 512;dead_tube_coral_block;Блок мёртвого трубчатого коралла;0;0;cube;solid;;rock
-513;deepslate;Глубинный сланец;0;0;pillar;solid;;rock
-514;deepslate_brick_slab;Плита из глубинносланцевого кирпича;0;0;slab;solid;;rock
-515;deepslate_brick_stairs;Ступеньки из глубинносланцевого кирпича;0;0;stairs;solid;;rock
-516;deepslate_bricks;Глубинносланцевые кирпичи;0;0;cube;solid;;rock
-517;deepslate_coal_ore;Глубинносланцевая угольная руда;0;0;cube;solid;;rock
-518;deepslate_copper_ore;Глубинносланцевая медная руда;0;1;cube;solid;;metal
-519;deepslate_diamond_ore;Глубинносланцевая алмазная руда;0;0;cube;solid;;rock
-520;deepslate_emerald_ore;Глубинносланцевая изумрудная руда;0;0;cube;solid;;rock
-521;deepslate_gold_ore;Глубинносланцевая золотая руда;0;1;cube;solid;;metal
-522;deepslate_iron_ore;Глубинносланцевая железная руда;0;1;cube;solid;;metal
-523;deepslate_lapis_ore;Глубинносланцевая лазуритовая руда;0;0;cube;solid;;rock
-524;deepslate_redstone_ore;Глубинносланцевая редстоуновая руда;0;0;cube;solid;;rock
-525;deepslate_tile_slab;Плита из глубинносланцевого плитняка;0;0;slab;solid;;rock
-526;deepslate_tile_stairs;Ступеньки из глубинносланцевого плитняка;0;0;stairs;solid;;rock
-527;deepslate_tiles;Глубинносланцевый плитняк;0;0;cube;solid;;rock
+513;deepslate;Глубинный сланец;0;0;pillar;solid;;rock;;deepslate
+514;deepslate_brick_slab;Плита из глубинносланцевого кирпича;0;0;slab;solid;;rock;;deepslate_bricks
+515;deepslate_brick_stairs;Ступеньки из глубинносланцевого кирпича;0;0;stairs;solid;;rock;;deepslate_bricks
+516;deepslate_bricks;Глубинносланцевые кирпичи;0;0;cube;solid;;rock;;deepslate_bricks
+517;deepslate_coal_ore;Глубинносланцевая угольная руда;0;0;cube;solid;;rock;;deepslate
+518;deepslate_copper_ore;Глубинносланцевая медная руда;0;1;cube;solid;;metal;;deepslate
+519;deepslate_diamond_ore;Глубинносланцевая алмазная руда;0;0;cube;solid;;rock;;deepslate
+520;deepslate_emerald_ore;Глубинносланцевая изумрудная руда;0;0;cube;solid;;rock;;deepslate
+521;deepslate_gold_ore;Глубинносланцевая золотая руда;0;1;cube;solid;;metal;;deepslate
+522;deepslate_iron_ore;Глубинносланцевая железная руда;0;1;cube;solid;;metal;;deepslate
+523;deepslate_lapis_ore;Глубинносланцевая лазуритовая руда;0;0;cube;solid;;rock;;deepslate
+524;deepslate_redstone_ore;Глубинносланцевая редстоуновая руда;0;0;cube;solid;;rock;;deepslate
+525;deepslate_tile_slab;Плита из глубинносланцевого плитняка;0;0;slab;solid;;rock;;deepslate_tiles
+526;deepslate_tile_stairs;Ступеньки из глубинносланцевого плитняка;0;0;stairs;solid;;rock;;deepslate_tiles
+527;deepslate_tiles;Глубинносланцевый плитняк;0;0;cube;solid;;rock;;deepslate_tiles
 528;diorite_slab;Диоритовая плита;0;0;slab;solid;;rock
 529;diorite_stairs;Диоритовые ступеньки;0;0;stairs;solid;;rock
 530;dried_kelp_block;Блок сушёной ламинарии;0;0;cube;solid;;rock
-531;dripstone_block;Натёчный камень;0;0;cube;solid;;ground
+531;dripstone_block;Натёчный камень;0;0;cube;solid;;ground;;dripstone_block
 532;end_stone_brick_slab;Плита из эндернякового кирпича;0;0;slab;solid;;rock
 533;end_stone_brick_stairs;Ступеньки из эндернякового кирпича;0;0;stairs;solid;;rock
 534;end_stone_bricks;Эндерняковые кирпичи;0;0;cube;solid;;rock
 535;exposed_chiseled_copper;Потемневший точёный медный блок;0;1;cube;solid;;metal
-536;exposed_copper;Потемневший медный блок;0;1;cube;solid;;metal
-537;exposed_copper_grate;Потемневшая медная решётка;0;1;cube;cutout;;metal
+536;exposed_copper;Потемневший медный блок;0;1;cube;solid;;metal;;copper
+537;exposed_copper_grate;Потемневшая медная решётка;0;1;cube;cutout;;metal;;copper_grate
 538;exposed_cut_copper;Потемневший резной медный блок;0;1;cube;solid;;metal
 539;exposed_cut_copper_slab;Потемневшая резная медная плита;0;1;slab;solid;;metal
 540;exposed_cut_copper_stairs;Потемневшие резные медные ступеньки;0;1;stairs;solid;;metal
@@ -168,7 +168,7 @@
 543;firefly_bush;Куст со светлячками;2;0;plant;cutout;;plant
 544;fletching_table;Стол лучника;0;0;cube;solid;;rock
 545;flowering_azalea_leaves;Листья цветущей азалии;0;0;cube;cutout;;leaves
-546;gilded_blackstone;Золочёный чернит;0;0;cube;solid;;rock
+546;gilded_blackstone;Золочёный чернит;0;0;cube;solid;;rock;;gilded_blackstone
 547;golden_dandelion;Золотой одуванчик;0;0;plant;cutout;;plant
 548;granite_slab;Гранитная плита;0;0;slab;solid;;rock
 549;granite_stairs;Гранитные ступеньки;0;0;stairs;solid;;rock
@@ -186,7 +186,7 @@
 561;green_glazed_terracotta;Зелёная глазурованная керамика;0;0;facing;solid;;rock
 562;green_wool_slab;Зелёная шерстяная плита;0;0;slab;solid;;cloth
 563;green_wool_stairs;Зелёные шерстяные ступеньки;0;0;stairs;solid;;cloth
-564;hanging_roots;Свисающие корни;0;0;plant;cutout;;plant
+564;hanging_roots;Свисающие корни;0;0;plant;cutout;;plant;;hanging_roots
 565;honeycomb_block;Блок пчелиных сот;0;0;cube;solid;;rock
 566;horn_coral;Роговый коралл;0;0;plant;cutout;;plant
 567;horn_coral_block;Блок рогового коралла;0;0;cube;solid;;rock
@@ -216,7 +216,7 @@
 591;lime_glazed_terracotta;Лаймовая глазурованная керамика;0;0;facing;solid;;rock
 592;lime_wool_slab;Лаймовая шерстяная плита;0;0;slab;solid;;cloth
 593;lime_wool_stairs;Лаймовые шерстяные ступеньки;0;0;stairs;solid;;cloth
-594;lodestone;Магнетит;0;1;cube;solid;;metal
+594;lodestone;Магнетит;0;1;cube;solid;;metal;;lodestone
 595;loom;Ткацкий станок;0;0;facing;solid;;rock
 596;magenta_concrete;Пурпурный бетон;0;0;cube;solid;;rock
 597;magenta_concrete_powder;Пурпурный сухой бетон;0;0;cube;solid;;ground
@@ -232,20 +232,20 @@
 607;mangrove_slab;Мангровая плита;0;0;slab;solid;;wood
 608;mangrove_stairs;Мангровые ступеньки;0;0;stairs;solid;;wood
 609;mangrove_wood;Мангровая древесина;0;0;pillar;solid;;wood
-610;moss_block;Блок мха;0;0;cube;solid;;ground
+610;moss_block;Блок мха;0;0;cube;solid;;ground;;moss
 611;mossy_cobblestone_slab;Замшелая булыжная плита;0;0;slab;solid;;rock
 612;mossy_cobblestone_stairs;Замшелые булыжные ступеньки;0;0;stairs;solid;;rock
 613;mossy_stone_brick_slab;Плита из замшелого каменного кирпича;0;0;slab;solid;;rock
 614;mossy_stone_brick_stairs;Ступеньки из замшелого каменного кирпича;0;0;stairs;solid;;rock
-615;mud;Грязь;0;0;cube;solid;;ground
-616;mud_brick_slab;Саманная плита;0;0;slab;solid;;ground
-617;mud_brick_stairs;Саманные ступеньки;0;0;stairs;solid;;ground
-618;mud_bricks;Саманные кирпичи;0;0;cube;solid;;ground
-619;muddy_mangrove_roots;Грязные мангровые корни;0;0;pillar;solid;;wood
-620;nether_gold_ore;Незерская золотая руда;0;1;cube;solid;;metal
-621;nether_sprouts;Незерские ростки;0;0;plant;cutout;;plant
+615;mud;Грязь;0;0;cube;solid;;ground;;mud
+616;mud_brick_slab;Саманная плита;0;0;slab;solid;;ground;;mud_bricks
+617;mud_brick_stairs;Саманные ступеньки;0;0;stairs;solid;;ground;;mud_bricks
+618;mud_bricks;Саманные кирпичи;0;0;cube;solid;;ground;;mud_bricks
+619;muddy_mangrove_roots;Грязные мангровые корни;0;0;pillar;solid;;wood;;muddy_mangrove_roots
+620;nether_gold_ore;Незерская золотая руда;0;1;cube;solid;;metal;;nether_gold_ore
+621;nether_sprouts;Незерские ростки;0;0;plant;cutout;;plant;;nether_sprouts
 622;nether_wart_block;Блок незерского нароста;0;0;cube;solid;;rock
-623;netherite_block;Незеритовый блок;0;1;cube;solid;;metal
+623;netherite_block;Незеритовый блок;0;1;cube;solid;;metal;;netherite_block
 624;oak_wood;Дубовая древесина;0;0;pillar;solid;;wood
 625;ochre_froglight;Охристая квампа;15;0;pillar;solid;;rock
 626;open_eyeblossom;Раскрытая глазалия;0;0;plant;cutout;;plant
@@ -258,12 +258,12 @@
 633;orange_wool_slab;Оранжевая шерстяная плита;0;0;slab;solid;;cloth
 634;orange_wool_stairs;Оранжевые шерстяные ступеньки;0;0;stairs;solid;;cloth
 635;oxidized_chiseled_copper;Окисленный точёный медный блок;0;1;cube;solid;;metal
-636;oxidized_copper;Окисленный медный блок;0;1;cube;solid;;metal
-637;oxidized_copper_grate;Окисленная медная решётка;0;1;cube;cutout;;metal
+636;oxidized_copper;Окисленный медный блок;0;1;cube;solid;;metal;;copper
+637;oxidized_copper_grate;Окисленная медная решётка;0;1;cube;cutout;;metal;;copper_grate
 638;oxidized_cut_copper;Окисленный резной медный блок;0;1;cube;solid;;metal
 639;oxidized_cut_copper_slab;Окисленная резная медная плита;0;1;slab;solid;;metal
 640;oxidized_cut_copper_stairs;Окисленные резные медные ступеньки;0;1;stairs;solid;;metal
-641;packed_mud;Плотная грязь;0;0;cube;solid;;ground
+641;packed_mud;Плотная грязь;0;0;cube;solid;;ground;;packed_mud
 642;pale_moss_block;Блок бледного мха;0;0;cube;solid;;ground
 643;pale_oak_leaves;Листья бледного дуба;0;0;cube;cutout;;leaves
 644;pale_oak_log;Бревно бледного дуба;0;0;pillar;solid;;wood
@@ -292,9 +292,9 @@
 667;polished_cinnabar;Полированная киноварь;0;0;cube;solid;;rock
 668;polished_cinnabar_slab;Плита из полированной киновари;0;0;slab;solid;;rock
 669;polished_cinnabar_stairs;Ступеньки из полированной киновари;0;0;stairs;solid;;rock
-670;polished_deepslate;Полированный глубинный сланец;0;0;cube;solid;;rock
-671;polished_deepslate_slab;Плита из полированного глубинного сланца;0;0;slab;solid;;rock
-672;polished_deepslate_stairs;Ступеньки из полированного глубинного сланца;0;0;stairs;solid;;rock
+670;polished_deepslate;Полированный глубинный сланец;0;0;cube;solid;;rock;;polished_deepslate
+671;polished_deepslate_slab;Плита из полированного глубинного сланца;0;0;slab;solid;;rock;;polished_deepslate
+672;polished_deepslate_stairs;Ступеньки из полированного глубинного сланца;0;0;stairs;solid;;rock;;polished_deepslate
 673;polished_diorite_slab;Плита из полированного диорита;0;0;slab;solid;;rock
 674;polished_diorite_stairs;Ступеньки из полированного диорита;0;0;stairs;solid;;rock
 675;polished_granite_slab;Плита из полированного гранита;0;0;slab;solid;;rock
@@ -302,16 +302,16 @@
 677;polished_sulfur;Полированная сера;0;0;cube;solid;;rock
 678;polished_sulfur_slab;Плита из полированной серы;0;0;slab;solid;;rock
 679;polished_sulfur_stairs;Ступеньки из полированной серы;0;0;stairs;solid;;rock
-680;polished_tuff;Полированный туф;0;0;cube;solid;;rock
-681;polished_tuff_slab;Плита из полированного туфа;0;0;slab;solid;;rock
-682;polished_tuff_stairs;Ступеньки из полированного туфа;0;0;stairs;solid;;rock
+680;polished_tuff;Полированный туф;0;0;cube;solid;;rock;;polished_tuff
+681;polished_tuff_slab;Плита из полированного туфа;0;0;slab;solid;;rock;;polished_tuff
+682;polished_tuff_stairs;Ступеньки из полированного туфа;0;0;stairs;solid;;rock;;polished_tuff
 683;poplar_log;Тополевое бревно;0;0;pillar;solid;;wood
 684;poplar_planks;Тополевые доски;0;0;cube;solid;;wood
 685;poplar_sapling;Саженец тополя;0;0;plant;cutout;;plant
 686;poplar_slab;Тополевая плита;0;0;slab;solid;;wood
 687;poplar_stairs;Тополевые ступеньки;0;0;stairs;solid;;wood
 688;poplar_wood;Тополевая древесина;0;0;pillar;solid;;wood
-689;potent_sulfur;Активная сера;0;0;cube;solid;;rock
+689;potent_sulfur;Активная сера;0;0;cube;solid;;rock;;potent_sulfur
 690;prismarine_brick_slab;Плита из призмаринового кирпича;0;0;slab;solid;;rock
 691;prismarine_brick_stairs;Ступеньки из призмаринового кирпича;0;0;stairs;solid;;rock
 692;prismarine_slab;Призмариновая плита;0;0;slab;solid;;rock
@@ -336,21 +336,21 @@
 711;red_concrete_slab;Красная бетонная плита;0;0;slab;solid;;rock
 712;red_concrete_stairs;Красные бетонные ступеньки;0;0;stairs;solid;;rock
 713;red_glazed_terracotta;Красная глазурованная керамика;0;0;facing;solid;;rock
-714;red_nether_brick_slab;Плита из красного незерского кирпича;0;0;slab;solid;;rock
-715;red_nether_brick_stairs;Ступеньки из красного незерского кирпича;0;0;stairs;solid;;rock
-716;red_nether_bricks;Красные незерские кирпичи;0;0;cube;solid;;rock
+714;red_nether_brick_slab;Плита из красного незерского кирпича;0;0;slab;solid;;rock;;nether_bricks
+715;red_nether_brick_stairs;Ступеньки из красного незерского кирпича;0;0;stairs;solid;;rock;;nether_bricks
+716;red_nether_bricks;Красные незерские кирпичи;0;0;cube;solid;;rock;;nether_bricks
 717;red_poplar_leaves;Красные тополиные листья;0;0;cube;cutout;;leaves
 718;red_shrub;Красный куст;0;0;plant;cutout;;plant
 719;red_wool_slab;Красная шерстяная плита;0;0;slab;solid;;cloth
 720;red_wool_stairs;Красные шерстяные ступеньки;0;0;stairs;solid;;cloth
-721;resin_block;Смоляной блок;0;0;cube;solid;;rock
-722;resin_brick_slab;Плита из смоляного кирпича;0;0;slab;solid;;rock
-723;resin_brick_stairs;Ступеньки из смоляного кирпича;0;0;stairs;solid;;rock
-724;resin_bricks;Смоляные кирпичи;0;0;cube;solid;;rock
-725;rooted_dirt;Корнистая земля;0;0;cube;solid;;ground
-726;sculk;Скалк;0;0;cube;solid;;rock
+721;resin_block;Смоляной блок;0;0;cube;solid;;rock;;resin
+722;resin_brick_slab;Плита из смоляного кирпича;0;0;slab;solid;;rock;;resin_bricks
+723;resin_brick_stairs;Ступеньки из смоляного кирпича;0;0;stairs;solid;;rock;;resin_bricks
+724;resin_bricks;Смоляные кирпичи;0;0;cube;solid;;rock;;resin_bricks
+725;rooted_dirt;Корнистая земля;0;0;cube;solid;;ground;;rooted_dirt
+726;sculk;Скалк;0;0;cube;solid;;rock;;sculk
 727;short_dry_grass;Низкая сухая трава;0;0;plant;cutout;;plant
-728;shroomlight;Грибосвет;15;0;cube;solid;;rock
+728;shroomlight;Грибосвет;15;0;cube;solid;;rock;;shroomlight
 729;smithing_table;Стол кузнеца;0;0;cube;solid;;rock
 730;smooth_basalt;Гладкий базальт;0;0;cube;solid;;rock
 731;smooth_quartz;Гладкий кварц;0;0;cube;solid;;rock
@@ -361,15 +361,15 @@
 736;smooth_sandstone_slab;Плита из гладкого песчаника;0;0;slab;solid;;ground
 737;smooth_sandstone_stairs;Ступеньки из гладкого песчаника;0;0;stairs;solid;;ground
 738;smooth_stone;Гладкий камень;0;0;cube;solid;;rock
-739;soul_soil;Почва душ;0;0;cube;solid;;rock
+739;soul_soil;Почва душ;0;0;cube;solid;;rock;;soul_soil
 740;spruce_wood;Еловая древесина;0;0;pillar;solid;;wood
 741;stripped_acacia_log;Обтёсанное акациевое бревно;0;0;pillar;solid;;wood
 742;stripped_acacia_wood;Обтёсанная акациевая древесина;0;0;pillar;solid;;wood
 743;stripped_bamboo_block;Блок обтёсанного бамбука;0;0;pillar;solid;;wood
 744;stripped_birch_log;Обтёсанное берёзовое бревно;0;0;pillar;solid;;wood
 745;stripped_birch_wood;Обтёсанная берёзовая древесина;0;0;pillar;solid;;wood
-746;stripped_cherry_log;Обтёсанное вишнёвое бревно;0;0;pillar;solid;;wood
-747;stripped_cherry_wood;Обтёсанная вишнёвая древесина;0;0;pillar;solid;;wood
+746;stripped_cherry_log;Обтёсанное вишнёвое бревно;0;0;pillar;solid;;wood;;cherry_wood
+747;stripped_cherry_wood;Обтёсанная вишнёвая древесина;0;0;pillar;solid;;wood;;cherry_wood
 748;stripped_crimson_hyphae;Очищенные багровые гифы;0;0;pillar;solid;;wood
 749;stripped_crimson_stem;Очищенная багровая ножка;0;0;pillar;solid;;wood
 750;stripped_dark_oak_log;Обтёсанное бревно тёмного дуба;0;0;pillar;solid;;wood
@@ -388,43 +388,43 @@
 763;stripped_spruce_wood;Обтёсанная еловая древесина;0;0;pillar;solid;;wood
 764;stripped_warped_hyphae;Очищенные искажённые гифы;0;0;pillar;solid;;wood
 765;stripped_warped_stem;Очищенная искажённая ножка;0;0;pillar;solid;;wood
-766;sulfur;Сера;0;0;cube;solid;;rock
+766;sulfur;Сера;0;0;cube;solid;;rock;;sulfur
 767;sulfur_brick_slab;Плита из серного кирпича;0;0;slab;solid;;rock
 768;sulfur_brick_stairs;Ступеньки из серного кирпича;0;0;stairs;solid;;rock
 769;sulfur_bricks;Серные кирпичи;0;0;cube;solid;;rock
-770;sulfur_slab;Серная плита;0;0;slab;solid;;rock
-771;sulfur_stairs;Серные ступеньки;0;0;stairs;solid;;rock
+770;sulfur_slab;Серная плита;0;0;slab;solid;;rock;;sulfur
+771;sulfur_stairs;Серные ступеньки;0;0;stairs;solid;;rock;;sulfur
 772;tall_dry_grass;Высокая сухая трава;0;0;plant;cutout;;plant
 773;target;Мишень;0;0;cube;solid;;rock
 774;tinted_glass;Тонированное стекло;0;0;cube;translucent;;glass
 775;torchflower;Факельник;0;0;plant;cutout;;plant
 776;tube_coral;Трубчатый коралл;0;0;plant;cutout;;plant
 777;tube_coral_block;Блок трубчатого коралла;0;0;cube;solid;;rock
-778;tuff;Туф;0;0;cube;solid;;rock
-779;tuff_brick_slab;Плита из туфового кирпича;0;0;slab;solid;;rock
-780;tuff_brick_stairs;Ступеньки из туфового кирпича;0;0;stairs;solid;;rock
-781;tuff_bricks;Туфовые кирпичи;0;0;cube;solid;;rock
-782;tuff_slab;Туфовая плита;0;0;slab;solid;;rock
-783;tuff_stairs;Туфовые ступеньки;0;0;stairs;solid;;rock
+778;tuff;Туф;0;0;cube;solid;;rock;;tuff
+779;tuff_brick_slab;Плита из туфового кирпича;0;0;slab;solid;;rock;;tuff_bricks
+780;tuff_brick_stairs;Ступеньки из туфового кирпича;0;0;stairs;solid;;rock;;tuff_bricks
+781;tuff_bricks;Туфовые кирпичи;0;0;cube;solid;;rock;;tuff_bricks
+782;tuff_slab;Туфовая плита;0;0;slab;solid;;rock;;tuff
+783;tuff_stairs;Туфовые ступеньки;0;0;stairs;solid;;rock;;tuff
 784;twisting_vines;Вьющаяся лоза;0;0;plant;cutout;;plant
 785;twisting_vines_plant;Стебель вьющейся лозы;0;0;plant;cutout;;plant
 786;verdant_froglight;Малахитовая квампа;15;0;pillar;solid;;rock
 787;warped_fungus;Искажённый гриб;0;0;plant;cutout;;plant
-788;warped_hyphae;Искажённые гифы;0;0;pillar;solid;;wood
+788;warped_hyphae;Искажённые гифы;0;0;pillar;solid;;wood;;stem
 789;warped_nylium;Искажённый нилий;0;0;cube;solid;;wood
-790;warped_planks;Искажённые доски;0;0;cube;solid;;wood
+790;warped_planks;Искажённые доски;0;0;cube;solid;;wood;;nether_wood
 791;warped_roots;Искажённые корни;0;0;plant;cutout;;plant
-792;warped_slab;Искажённая плита;0;0;slab;solid;;wood
-793;warped_stairs;Искажённые ступеньки;0;0;stairs;solid;;wood
-794;warped_stem;Искажённая ножка;0;0;pillar;solid;;wood
+792;warped_slab;Искажённая плита;0;0;slab;solid;;wood;;nether_wood
+793;warped_stairs;Искажённые ступеньки;0;0;stairs;solid;;wood;;nether_wood
+794;warped_stem;Искажённая ножка;0;0;pillar;solid;;wood;;stem
 795;warped_wart_block;Блок искажённого нароста;0;0;cube;solid;;wood
 796;weathered_chiseled_copper;Состаренный точёный медный блок;0;1;cube;solid;;metal
-797;weathered_copper;Состаренный медный блок;0;1;cube;solid;;metal
-798;weathered_copper_grate;Состаренная медная решётка;0;1;cube;cutout;;metal
+797;weathered_copper;Состаренный медный блок;0;1;cube;solid;;metal;;copper
+798;weathered_copper_grate;Состаренная медная решётка;0;1;cube;cutout;;metal;;copper_grate
 799;weathered_cut_copper;Состаренный резной медный блок;0;1;cube;solid;;metal
 800;weathered_cut_copper_slab;Состаренная резная медная плита;0;1;slab;solid;;metal
 801;weathered_cut_copper_stairs;Состаренные резные медные ступеньки;0;1;stairs;solid;;metal
-802;weeping_vines;Плакучая лоза;0;0;plant;cutout;;plant
+802;weeping_vines;Плакучая лоза;0;0;plant;cutout;;plant;;weeping_vines
 803;weeping_vines_plant;Стебель плакучей лозы;0;0;plant;cutout;;plant
 804;white_concrete;Белый бетон;0;0;cube;solid;;rock
 805;white_concrete_powder;Белый сухой бетон;0;0;cube;solid;;ground
@@ -461,30 +461,30 @@
 836;mc189_drink_machine;Автомат с напитками;0;0;model;cutout;;metal
 837;acacia_trapdoor;Акациевый люк;0;0;trapdoor;cutout;;wood
 838;andesite_wall;Андезитовая ограда;0;0;wall;solid;;rock
-839;bamboo_fence;Бамбуковый забор;0;0;fence;cutout;;wood
-840;bamboo_fence_gate;Бамбуковые ворота;0;0;gate;cutout;;wood
-841;bamboo_trapdoor;Бамбуковый люк;0;0;trapdoor;cutout;;wood
+839;bamboo_fence;Бамбуковый забор;0;0;fence;cutout;;wood;;bamboo
+840;bamboo_fence_gate;Бамбуковые ворота;0;0;gate;cutout;;wood;;bamboo
+841;bamboo_trapdoor;Бамбуковый люк;0;0;trapdoor;cutout;;wood;;bamboo
 842;birch_trapdoor;Берёзовый люк;0;0;trapdoor;solid;;wood
 843;blackstone_wall;Чернитная ограда;0;0;wall;solid;;rock
 844;brick_wall;Кирпичная ограда;0;0;wall;solid;;rock
-845;cherry_fence;Вишнёвый забор;0;0;fence;solid;;wood
-846;cherry_fence_gate;Вишнёвые ворота;0;0;gate;solid;;wood
-847;cherry_trapdoor;Вишнёвый люк;0;0;trapdoor;cutout;;wood
+845;cherry_fence;Вишнёвый забор;0;0;fence;solid;;wood;;cherry_wood
+846;cherry_fence_gate;Вишнёвые ворота;0;0;gate;solid;;wood;;cherry_wood
+847;cherry_trapdoor;Вишнёвый люк;0;0;trapdoor;cutout;;wood;;cherry_wood
 848;cinnabar_brick_wall;Ограда из киноварного кирпича;0;0;wall;solid;;rock
-849;cinnabar_wall;Киноварная ограда;0;0;wall;solid;;rock
-850;cobbled_deepslate_wall;Ограда из колотого глубинного сланца;0;0;wall;solid;;rock
+849;cinnabar_wall;Киноварная ограда;0;0;wall;solid;;rock;;cinnabar
+850;cobbled_deepslate_wall;Ограда из колотого глубинного сланца;0;0;wall;solid;;rock;;deepslate
 851;copper_bars;Медные прутья;0;1;pane;cutout;;metal
-852;copper_trapdoor;Медный люк;0;1;trapdoor;cutout;;metal
-853;crimson_fence;Багровый забор;0;0;fence;solid;;wood
-854;crimson_fence_gate;Багровые ворота;0;0;gate;solid;;wood
-855;crimson_trapdoor;Багровый люк;0;0;trapdoor;cutout;;wood
+852;copper_trapdoor;Медный люк;0;1;trapdoor;cutout;;metal;;copper
+853;crimson_fence;Багровый забор;0;0;fence;solid;;wood;;nether_wood
+854;crimson_fence_gate;Багровые ворота;0;0;gate;solid;;wood;;nether_wood
+855;crimson_trapdoor;Багровый люк;0;0;trapdoor;cutout;;wood;;nether_wood
 856;dark_oak_trapdoor;Люк из тёмного дуба;0;0;trapdoor;solid;;wood
-857;deepslate_brick_wall;Ограда из глубинносланцевого кирпича;0;0;wall;solid;;rock
-858;deepslate_tile_wall;Ограда из глубинносланцевого плитняка;0;0;wall;solid;;rock
+857;deepslate_brick_wall;Ограда из глубинносланцевого кирпича;0;0;wall;solid;;rock;;deepslate_bricks
+858;deepslate_tile_wall;Ограда из глубинносланцевого плитняка;0;0;wall;solid;;rock;;deepslate_tiles
 859;diorite_wall;Диоритовая ограда;0;0;wall;solid;;rock
 860;end_stone_brick_wall;Ограда из эндернякового кирпича;0;0;wall;solid;;rock
 861;exposed_copper_bars;Потемневшие медные прутья;0;1;pane;cutout;;metal
-862;exposed_copper_trapdoor;Потемневший медный люк;0;1;trapdoor;cutout;;metal
+862;exposed_copper_trapdoor;Потемневший медный люк;0;1;trapdoor;cutout;;metal;;copper
 863;granite_wall;Гранитная ограда;0;0;wall;solid;;rock
 864;jungle_trapdoor;Люк из джунглевого дерева;0;0;trapdoor;cutout;;wood
 865;light_gray_stained_glass_pane;Светло-серая стеклянная панель;0;0;pane;translucent;;glass
@@ -492,68 +492,68 @@
 867;mangrove_fence_gate;Мангровые ворота;0;0;gate;solid;;wood
 868;mangrove_trapdoor;Мангровый люк;0;0;trapdoor;cutout;;wood
 869;mossy_stone_brick_wall;Ограда из замшелого каменного кирпича;0;0;wall;solid;;rock
-870;mud_brick_wall;Саманная ограда;0;0;wall;solid;;ground
-871;nether_brick_wall;Ограда из незерского кирпича;0;0;wall;solid;;rock
+870;mud_brick_wall;Саманная ограда;0;0;wall;solid;;ground;;mud_bricks
+871;nether_brick_wall;Ограда из незерского кирпича;0;0;wall;solid;;rock;;nether_bricks
 872;oak_fence;Дубовый забор;0;0;fence;solid;;wood
 873;oak_fence_gate;Дубовые ворота;0;0;gate;solid;;wood
 874;oak_trapdoor;Дубовый люк;0;0;trapdoor;cutout;;wood
 875;oxidized_copper_bars;Окисленные медные прутья;0;1;pane;cutout;;metal
-876;oxidized_copper_trapdoor;Окисленный медный люк;0;1;trapdoor;cutout;;metal
+876;oxidized_copper_trapdoor;Окисленный медный люк;0;1;trapdoor;cutout;;metal;;copper
 877;pale_oak_fence;Забор из бледного дуба;0;0;fence;solid;;wood
 878;pale_oak_fence_gate;Ворота из бледного дуба;0;0;gate;solid;;wood
 879;pale_oak_trapdoor;Люк из бледного дуба;0;0;trapdoor;solid;;wood
 880;polished_blackstone_brick_wall;Ограда из полированно-чернитного кирпича;0;0;wall;solid;;rock
 881;polished_blackstone_wall;Ограда из полированного чернита;0;0;wall;solid;;rock
 882;polished_cinnabar_wall;Ограда из полированной киновари;0;0;wall;solid;;rock
-883;polished_deepslate_wall;Ограда из полированного глубинного сланца;0;0;wall;solid;;rock
+883;polished_deepslate_wall;Ограда из полированного глубинного сланца;0;0;wall;solid;;rock;;polished_deepslate
 884;polished_sulfur_wall;Ограда из полированной серы;0;0;wall;solid;;rock
-885;polished_tuff_wall;Ограда из полированного туфа;0;0;wall;solid;;rock
+885;polished_tuff_wall;Ограда из полированного туфа;0;0;wall;solid;;rock;;polished_tuff
 886;poplar_fence;Тополевый забор;0;0;fence;solid;;wood
 887;poplar_fence_gate;Тополевые ворота;0;0;gate;solid;;wood
 888;poplar_trapdoor;Тополевый люк;0;0;trapdoor;cutout;;wood
 889;prismarine_wall;Призмариновая ограда;0;0;wall;solid;;rock
-890;red_nether_brick_wall;Ограда из красного незерского кирпича;0;0;wall;solid;;rock
+890;red_nether_brick_wall;Ограда из красного незерского кирпича;0;0;wall;solid;;rock;;nether_bricks
 891;red_sandstone_wall;Ограда из красного песчаника;0;0;wall;solid;;ground
-892;resin_brick_wall;Ограда из смоляного кирпича;0;0;wall;solid;;rock
+892;resin_brick_wall;Ограда из смоляного кирпича;0;0;wall;solid;;rock;;resin_bricks
 893;sandstone_wall;Песчаниковая ограда;0;0;wall;solid;;ground
 894;spruce_trapdoor;Еловый люк;0;0;trapdoor;solid;;wood
 895;stone_brick_wall;Ограда из каменного кирпича;0;0;wall;solid;;rock
 896;sulfur_brick_wall;Ограда из серного кирпича;0;0;wall;solid;;rock
-897;sulfur_wall;Серная ограда;0;0;wall;solid;;rock
-898;tuff_brick_wall;Ограда из туфового кирпича;0;0;wall;solid;;rock
-899;tuff_wall;Туфовая ограда;0;0;wall;solid;;rock
-900;warped_fence;Искажённый забор;0;0;fence;solid;;wood
-901;warped_fence_gate;Искажённые ворота;0;0;gate;solid;;wood
-902;warped_trapdoor;Искажённый люк;0;0;trapdoor;cutout;;wood
+897;sulfur_wall;Серная ограда;0;0;wall;solid;;rock;;sulfur
+898;tuff_brick_wall;Ограда из туфового кирпича;0;0;wall;solid;;rock;;tuff_bricks
+899;tuff_wall;Туфовая ограда;0;0;wall;solid;;rock;;tuff
+900;warped_fence;Искажённый забор;0;0;fence;solid;;wood;;nether_wood
+901;warped_fence_gate;Искажённые ворота;0;0;gate;solid;;wood;;nether_wood
+902;warped_trapdoor;Искажённый люк;0;0;trapdoor;cutout;;wood;;nether_wood
 903;weathered_copper_bars;Состаренные медные прутья;0;1;pane;cutout;;metal
-904;weathered_copper_trapdoor;Состаренный медный люк;0;1;trapdoor;cutout;;metal
+904;weathered_copper_trapdoor;Состаренный медный люк;0;1;trapdoor;cutout;;metal;;copper
 905;acacia_button;Акациевая кнопка;0;0;button;solid;;wood
 906;acacia_pressure_plate;Акациевая нажимная пластина;0;0;plate;solid;;wood
-907;bamboo_button;Бамбуковая кнопка;0;0;button;solid;;wood
-908;bamboo_door;Бамбуковая дверь;0;0;door;cutout;;wood
-909;bamboo_pressure_plate;Бамбуковая нажимная пластина;0;0;plate;solid;;wood
+907;bamboo_button;Бамбуковая кнопка;0;0;button;solid;;wood;;bamboo
+908;bamboo_door;Бамбуковая дверь;0;0;door;cutout;;wood;;bamboo
+909;bamboo_pressure_plate;Бамбуковая нажимная пластина;0;0;plate;solid;;wood;;bamboo
 910;birch_button;Берёзовая кнопка;0;0;button;solid;;wood
 911;birch_pressure_plate;Берёзовая нажимная пластина;0;0;plate;solid;;wood
-912;cherry_button;Вишнёвая кнопка;0;0;button;solid;;wood
-913;cherry_door;Вишнёвая дверь;0;0;door;cutout;;wood
-914;cherry_pressure_plate;Вишнёвая нажимная пластина;0;0;plate;solid;;wood
-915;copper_door;Медная дверь;0;1;door;cutout;;metal
-916;crimson_button;Багровая кнопка;0;0;button;solid;;wood
-917;crimson_door;Багровая дверь;0;0;door;solid;;wood
-918;crimson_pressure_plate;Багровая нажимная пластина;0;0;plate;solid;;wood
+912;cherry_button;Вишнёвая кнопка;0;0;button;solid;;wood;;cherry_wood
+913;cherry_door;Вишнёвая дверь;0;0;door;cutout;;wood;;cherry_wood
+914;cherry_pressure_plate;Вишнёвая нажимная пластина;0;0;plate;solid;;wood;;cherry_wood
+915;copper_door;Медная дверь;0;1;door;cutout;;metal;;copper
+916;crimson_button;Багровая кнопка;0;0;button;solid;;wood;;nether_wood
+917;crimson_door;Багровая дверь;0;0;door;solid;;wood;;nether_wood
+918;crimson_pressure_plate;Багровая нажимная пластина;0;0;plate;solid;;wood;;nether_wood
 919;dark_oak_button;Кнопка из тёмного дуба;0;0;button;solid;;wood
 920;dark_oak_pressure_plate;Нажимная пластина из тёмного дуба;0;0;plate;solid;;wood
-921;exposed_copper_door;Потемневшая медная дверь;0;1;door;cutout;;metal
+921;exposed_copper_door;Потемневшая медная дверь;0;1;door;cutout;;metal;;copper
 922;jungle_button;Кнопка из джунглевого дерева;0;0;button;solid;;wood
 923;jungle_pressure_plate;Нажимная пластина из джунглевого дерева;0;0;plate;solid;;wood
 924;mangrove_button;Мангровая кнопка;0;0;button;solid;;wood
 925;mangrove_door;Мангровая дверь;0;0;door;solid;;wood
 926;mangrove_pressure_plate;Мангровая нажимная пластина;0;0;plate;solid;;wood
-927;moss_carpet;Моховой ковёр;0;0;carpet;solid;;cloth
+927;moss_carpet;Моховой ковёр;0;0;carpet;solid;;cloth;;moss_carpet
 928;oak_button;Дубовая кнопка;0;0;button;solid;;wood
 929;oak_door;Дубовая дверь;0;0;door;cutout;;wood
 930;oak_pressure_plate;Дубовая нажимная пластина;0;0;plate;solid;;wood
-931;oxidized_copper_door;Окисленная медная дверь;0;1;door;cutout;;metal
+931;oxidized_copper_door;Окисленная медная дверь;0;1;door;cutout;;metal;;copper
 932;pale_oak_button;Кнопка из бледного дуба;0;0;button;solid;;wood
 933;pale_oak_door;Дверь из бледного дуба;0;0;door;solid;;wood
 934;pale_oak_pressure_plate;Нажимная пластина из бледного дуба;0;0;plate;solid;;wood
@@ -564,92 +564,92 @@
 939;poplar_pressure_plate;Тополевая нажимная пластина;0;0;plate;solid;;wood
 940;spruce_button;Еловая кнопка;0;0;button;solid;;wood
 941;spruce_pressure_plate;Еловая нажимная пластина;0;0;plate;solid;;wood
-942;warped_button;Искажённая кнопка;0;0;button;solid;;wood
-943;warped_door;Искажённая дверь;0;0;door;solid;;wood
-944;warped_pressure_plate;Искажённая нажимная пластина;0;0;plate;solid;;wood
-945;weathered_copper_door;Состаренная медная дверь;0;1;door;cutout;;metal
-946;amethyst_cluster;Аметистовая друза;5;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2
-947;azalea;Азалия;0;0;decor;cutout;;rock;0:0,0,0,16,16,16
+942;warped_button;Искажённая кнопка;0;0;button;solid;;wood;;nether_wood
+943;warped_door;Искажённая дверь;0;0;door;solid;;wood;;nether_wood
+944;warped_pressure_plate;Искажённая нажимная пластина;0;0;plate;solid;;wood;;nether_wood
+945;weathered_copper_door;Состаренная медная дверь;0;1;door;cutout;;metal;;copper
+946;amethyst_cluster;Аметистовая друза;5;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2;amethyst_cluster
+947;azalea;Азалия;0;0;decor;cutout;;rock;0:0,0,0,16,16,16;azalea
 948;beetroots;Свёкла;0;0;plant;cutout;;plant
-949;big_dripleaf;Большая бросянка;0;0;dirh;cutout;;rock;0:0,0,0,16,15,16|1:0,0,0,16,15,16|2:0,0,0,16,15,16|3:0,0,0,16,15,16|4:0,0,0,16,15,16|5:0,0,0,16,15,16
-950;black_candle;Чёрная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-951;blue_candle;Синяя свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+949;big_dripleaf;Большая бросянка;0;0;dirh;cutout;;rock;0:0,0,0,16,15,16|1:0,0,0,16,15,16|2:0,0,0,16,15,16|3:0,0,0,16,15,16|4:0,0,0,16,15,16|5:0,0,0,16,15,16;big_dripleaf
+950;black_candle;Чёрная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+951;blue_candle;Синяя свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
 952;brain_coral_fan;Веерный коралл-мозговик;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
-953;brown_candle;Коричневая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+953;brown_candle;Коричневая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
 954;bubble_coral_fan;Веерный пузырчатый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
-955;candle;Свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-956;cave_vines;Пещерная лоза;14;0;plant;cutout;;plant
+955;candle;Свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+956;cave_vines;Пещерная лоза;14;0;plant;cutout;;plant;;cave_vines
 957;cave_vines_plant;Стебель пещерной лозы;14;0;plant;cutout;;plant
 958;chorus_flower;Цветок хоруса;0;0;decor;solid;;rock;0:0,0,0,16,16,16
-959;copper_bulb;Медная лампа;15;1;cube;solid;;metal
-960;copper_chain;Медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
-961;copper_lantern;Медный фонарь;15;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+959;copper_bulb;Медная лампа;15;1;cube;solid;;metal;;copper_bulb
+960;copper_chain;Медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16;chain
+961;copper_lantern;Медный фонарь;15;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11;lantern
 962;copper_torch;Медный факел;14;0;torch;cutout;;plant
-963;creaking_heart;Скрипцевина;0;0;pillar;solid;;rock
-964;cyan_candle;Бирюзовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+963;creaking_heart;Скрипцевина;0;0;pillar;solid;;rock;;creaking_heart
+964;cyan_candle;Бирюзовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
 965;dead_brain_coral_fan;Мёртвый веерный коралл-мозговик;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
 966;dead_bubble_coral_fan;Мёртвый веерный пузырчатый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
 967;dead_fire_coral_fan;Мёртвый веерный огненный коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
 968;dead_horn_coral_fan;Мёртвый веерный роговый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
 969;dead_tube_coral_fan;Мёртвый веерный трубчатый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
 970;dirt_path;Тропинка;0;0;decor;cutout;;ground;0:0,0,0,16,15,16
-971;dried_ghast;Высохший гаст;0;0;dirh;solid;;rock;0:0,0,3,16,10,16|1:0,0,3,16,10,16|2:0,0,3,16,10,16|3:0,0,0,16,10,13|4:3,0,0,16,10,16|5:0,0,0,13,10,16
+971;dried_ghast;Высохший гаст;0;0;dirh;solid;;rock;0:0,0,3,16,10,16|1:0,0,3,16,10,16|2:0,0,3,16,10,16|3:0,0,0,16,10,13|4:3,0,0,16,10,16|5:0,0,0,13,10,16;dried_ghast
 972;end_rod;Стержень Энда;14;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
-973;exposed_copper_bulb;Потемневшая медная лампа;12;1;cube;solid;;metal
-974;exposed_copper_chain;Потемневшая медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
-975;exposed_copper_lantern;Потемневший медный фонарь;12;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+973;exposed_copper_bulb;Потемневшая медная лампа;12;1;cube;solid;;metal;;copper_bulb
+974;exposed_copper_chain;Потемневшая медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16;chain
+975;exposed_copper_lantern;Потемневший медный фонарь;12;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11;lantern
 976;exposed_lightning_rod;Потемневший громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
 977;fire_coral_fan;Веерный огненный коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
-978;flowering_azalea;Цветущая азалия;0;0;decor;cutout;;rock;0:0,0,0,16,16,16
-979;frogspawn;Лягушачья икра;0;0;decor;cutout;;rock;0:0,0,0,16,2,16
-980;gray_candle;Серая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-981;green_candle;Зелёная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-982;honey_block;Блок мёда;0;0;decor;translucent;;glass;0:0,0,0,16,16,16
+978;flowering_azalea;Цветущая азалия;0;0;decor;cutout;;rock;0:0,0,0,16,16,16;flowering_azalea
+979;frogspawn;Лягушачья икра;0;0;decor;cutout;;rock;0:0,0,0,16,2,16;frogspawn
+980;gray_candle;Серая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+981;green_candle;Зелёная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+982;honey_block;Блок мёда;0;0;decor;translucent;;glass;0:0,0,0,16,16,16;honey_block
 983;horn_coral_fan;Веерный роговый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
-984;iron_chain;Железная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
-985;lantern;Фонарь;15;0;lantern;cutout;;rock;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+984;iron_chain;Железная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16;chain
+985;lantern;Фонарь;15;0;lantern;cutout;;rock;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11;lantern
 986;large_amethyst_bud;Большой аметистовый бутон;4;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2
-987;light_blue_candle;Голубая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-988;light_gray_candle;Светло-серая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+987;light_blue_candle;Голубая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+988;light_gray_candle;Светло-серая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
 989;lightning_rod;Громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
 990;lily_pad;Кувшинка;0;0;decor;solid;;rock;0:0,0,0,16,2,16
-991;lime_candle;Лаймовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-992;magenta_candle;Пурпурная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+991;lime_candle;Лаймовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+992;magenta_candle;Пурпурная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
 993;mangrove_propagule;Мангровый отросток;0;0;plant;cutout;;plant
-994;mangrove_roots;Мангровые корни;0;0;decor;cutout;;wood;0:0,0,0,16,16,16
+994;mangrove_roots;Мангровые корни;0;0;decor;cutout;;wood;0:0,0,0,16,16,16;mangrove_roots
 995;medium_amethyst_bud;Средний аметистовый бутон;2;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2
-996;orange_candle;Оранжевая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-997;oxidized_copper_bulb;Окисленная медная лампа;4;1;cube;solid;;metal
-998;oxidized_copper_chain;Окисленная медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
-999;oxidized_copper_lantern;Окисленный медный фонарь;4;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+996;orange_candle;Оранжевая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+997;oxidized_copper_bulb;Окисленная медная лампа;4;1;cube;solid;;metal;;copper_bulb
+998;oxidized_copper_chain;Окисленная медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16;chain
+999;oxidized_copper_lantern;Окисленный медный фонарь;4;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11;lantern
 1000;oxidized_lightning_rod;Окисленный громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
 1001;pale_hanging_moss;Свисающий бледный мох;0;0;plant;cutout;;plant
-1002;pink_candle;Розовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+1002;pink_candle;Розовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
 1003;pitcher_crop;Росток кувшинницы;0;0;tall;cutout;;plant
 1004;pitcher_plant;Кувшинница;0;0;tall;cutout;;plant
-1005;pointed_dripstone;Капельник;0;0;decor;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2
-1006;purple_candle;Фиолетовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-1007;red_candle;Красная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+1005;pointed_dripstone;Капельник;0;0;decor;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2;pointed_dripstone
+1006;purple_candle;Фиолетовая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+1007;red_candle;Красная свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
 1008;respawn_anchor;Якорь возрождения;15;0;cube;solid;;rock
-1009;scaffolding;Подмостки;0;0;decor;cutout;;rock;0:0,0,0,16,16,16
+1009;scaffolding;Подмостки;0;0;decor;cutout;;rock;0:0,0,0,16,16,16;scaffolding
 1010;sea_pickle;Морской огурец;0;0;decor;cutout;;rock;0:6,0,6,10,6,10
 1011;small_amethyst_bud;Малый аметистовый бутон;1;0;dir;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2|1:0.8,0,0.8,15.2,16,15.2|2:0.8,0.8,0,15.2,15.2,16|3:0.8,0.8,0,15.2,15.2,16|4:0,0.8,0.8,16,15.2,15.2|5:0,0.8,0.8,16,15.2,15.2
 1012;sniffer_egg;Яйцо нюхача;0;0;decor;cutout;;rock;0:1,0,2,15,16,14
-1013;soul_lantern;Фонарь душ;10;0;lantern;cutout;;rock;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+1013;soul_lantern;Фонарь душ;10;0;lantern;cutout;;rock;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11;lantern
 1014;soul_torch;Факел душ;10;0;torch;cutout;;plant
-1015;spore_blossom;Спороцвет;0;0;decor;cutout;;rock;0:0,14,0,16,16,16
+1015;spore_blossom;Спороцвет;0;0;decor;cutout;;rock;0:0,14,0,16,16,16;spore_blossom
 1016;stonecutter;Камнерез;0;0;dirh;cutout;;rock;0:0,0,0,16,16,16|1:0,0,0,16,16,16|2:0,0,0,16,16,16|3:0,0,0,16,16,16|4:0,0,0,16,16,16|5:0,0,0,16,16,16
-1017;sulfur_spike;Серный шип;0;0;decor;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2
+1017;sulfur_spike;Серный шип;0;0;decor;cutout;;rock;0:0.8,0,0.8,15.2,16,15.2;sulfur_spike
 1018;sweet_berry_bush;Куст сладких ягод;0;0;plant;cutout;;plant
 1019;torchflower_crop;Росток факельника;0;0;plant;cutout;;plant
 1020;tube_coral_fan;Веерный трубчатый коралл;0;0;fan;cutout;;plant;0:0,0,0,16,4,16|1:0,0,0,16,4,16|2:0,0,12,16,16,16|3:0,0,0,16,16,4|4:12,0,0,16,16,16|5:0,0,0,4,16,16
 1021;turtle_egg;Черепашье яйцо;0;0;decor;cutout;;rock;0:5,0,4,9,7,8
-1022;weathered_copper_bulb;Состаренная медная лампа;8;1;cube;solid;;metal
-1023;weathered_copper_chain;Состаренная медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16
-1024;weathered_copper_lantern;Состаренный медный фонарь;8;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11
+1022;weathered_copper_bulb;Состаренная медная лампа;8;1;cube;solid;;metal;;copper_bulb
+1023;weathered_copper_chain;Состаренная медная цепь;0;1;chain;cutout;;metal;0:6.5,0,6.5,9.5,16,9.5|1:0,6.5,6.5,16,9.5,9.5|2:6.5,6.5,0,9.5,9.5,16;chain
+1024;weathered_copper_lantern;Состаренный медный фонарь;8;1;lantern;cutout;;metal;0:5,1,5,11,16,11|1:5,0,5,11,11,11|2:5,0,5,11,11,11|3:5,0,5,11,11,11|4:5,0,5,11,11,11|5:5,0,5,11,11,11;lantern
 1025;weathered_lightning_rod;Состаренный громоотвод;0;0;dir;cutout;;rock;0:6,0,6,10,16,10|1:6,0,6,10,16,10|2:6,6,0,10,10,16|3:6,6,0,10,10,16|4:0,6,6,16,10,10|5:0,6,6,16,10,10
-1026;white_candle;Белая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
-1027;yellow_candle;Жёлтая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9
+1026;white_candle;Белая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
+1027;yellow_candle;Жёлтая свеча;0;0;decor;cutout;;rock;0:7,0,7,9,7,9;candle
 1028;mc189_titanium_ore;Титановая руда;0;0;cube;solid;;rock
 1029;mc189_solar_quartz_ore;Солнечный кварц;7;0;cube;solid;;rock
 1030;mc189_cryo_ice;Криолёд;0;0;cube;translucent;;rock

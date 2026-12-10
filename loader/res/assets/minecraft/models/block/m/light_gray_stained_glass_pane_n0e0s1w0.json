@@ -1,6 +1,7 @@
 {
  "textures": {
-  "particle": "block/light_gray_stained_glass"
+  "particle": "block/light_gray_stained_glass",
+  "t0": "block/light_gray_stained_glass_pane_top"
  },
  "elements": [
   {
@@ -22,7 +23,7 @@
       9,
       9
      ],
-     "texture": "block/light_gray_stained_glass_pane_top"
+     "texture": "#t0"
     },
     "up": {
      "uv": [
@@ -31,7 +32,7 @@
       9,
       9
      ],
-     "texture": "block/light_gray_stained_glass_pane_top"
+     "texture": "#t0"
     }
    }
   },
@@ -54,7 +55,7 @@
       9,
       7
      ],
-     "texture": "block/light_gray_stained_glass_pane_top"
+     "texture": "#t0"
     },
     "up": {
      "uv": [
@@ -63,7 +64,7 @@
       9,
       7
      ],
-     "texture": "block/light_gray_stained_glass_pane_top"
+     "texture": "#t0"
     },
     "south": {
      "uv": [
@@ -73,7 +74,7 @@
       16
      ],
      "cullface": "south",
-     "texture": "block/light_gray_stained_glass_pane_top"
+     "texture": "#t0"
     },
     "west": {
      "uv": [
@@ -82,7 +83,7 @@
       0,
       16
      ],
-     "texture": "block/light_gray_stained_glass"
+     "texture": "#particle"
     },
     "east": {
      "uv": [
@@ -91,7 +92,7 @@
       7,
       16
      ],
-     "texture": "block/light_gray_stained_glass"
+     "texture": "#particle"
     }
    }
   },
@@ -114,7 +115,7 @@
       7,
       16
      ],
-     "texture": "block/light_gray_stained_glass"
+     "texture": "#particle"
     }
    }
   },
@@ -137,7 +138,7 @@
       9,
       16
      ],
-     "texture": "block/light_gray_stained_glass"
+     "texture": "#particle"
     }
    }
   },
@@ -160,7 +161,7 @@
       7,
       16
      ],
-     "texture": "block/light_gray_stained_glass"
+     "texture": "#particle"
     }
    }
   }

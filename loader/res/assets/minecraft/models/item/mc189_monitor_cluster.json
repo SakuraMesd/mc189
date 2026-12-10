@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/monitor_cluster"
+ "parent": "block/bb/monitor_cluster",
+ "textures": {}
 }

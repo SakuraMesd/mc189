@@ -22,7 +22,7 @@ import java.util.Map;
 public final class Blocks {
     static final class Def {
         int id, light, tint = 0xFFFFFF;
-        String name, title, kind = "cube", layer = "solid", mat, boxes;
+        String name, title, kind = "cube", layer = "solid", mat, boxes, snd = "";
         boolean metal;
         Object block;
     }
@@ -54,6 +54,7 @@ public final class Blocks {
                 d.mat = p[8];
             }
             if (p.length >= 10 && !p[9].isEmpty()) d.boxes = p[9];
+            if (p.length >= 11) d.snd = p[10]; // группа звуков свежей версии (make_modern_sounds.py)
             defs.add(d);
         }
         r.close();
@@ -88,6 +89,28 @@ public final class Blocks {
     static final java.util.Set<String> DECO = new java.util.HashSet<String>(java.util.Arrays.asList(
             "plant", "model", "fence", "wall", "pane", "gate", "trapdoor", "door", "button", "plate", "carpet",
             "torch", "dir", "dirh", "lantern", "fan", "chain", "decor", "tall"));
+
+    /** Звук блока: своя группа свежей версии (Mc189Sound) или ванильный по материалу. */
+    static Object sound(Def d, Object vanilla) {
+        if (d.snd == null || d.snd.isEmpty()) return vanilla;
+        try {
+            return mc("Mc189Sound").getConstructor(String.class).newInstance(d.snd);
+        } catch (Throwable t) {
+            return vanilla;
+        }
+    }
+
+    static Object soundPack;
+
+    /** Подключить Mc189ModernPack (звуки 26.3) к defaultResourcePacks — из Items.beforeRefresh. */
+    static void addSoundPack(List<Object> packs) {
+        try {
+            if (soundPack == null) soundPack = mc("Mc189ModernPack").getConstructor().newInstance();
+            if (packs != null && !packs.contains(soundPack)) packs.add(soundPack);
+        } catch (Throwable t) {
+            System.err.println("[blocks] пак звуков 26.3 не подключён: " + t);
+        }
+    }
 
     static Class<?> mc(String name) throws Exception {
         return Class.forName(name, true, cl());
@@ -169,7 +192,7 @@ public final class Blocks {
                         boolean old = d.id <= 216; // свои космические — как раньше
                         hard.invoke(b, old ? (d.metal ? 5f : 3f) : (Float) mat[2]);
                         resist.invoke(b, old ? 10f : Math.max(1f, (Float) mat[2] * 5f));
-                        step.invoke(b, f(block, (String) mat[1]));
+                        step.invoke(b, sound(d, f(block, (String) mat[1])));
                     }
                     uname.invoke(b, d.name);
                     tab.invoke(b, tabOwn != null && d.name.startsWith("mc189_") ? tabOwn : DECO.contains(d.kind) ? tabDeco : tabBlock);

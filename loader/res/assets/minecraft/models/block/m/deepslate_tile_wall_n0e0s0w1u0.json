@@ -17,20 +17,20 @@
    "faces": {
     "down": {
      "cullface": "down",
-     "texture": "block/deepslate_tiles"
+     "texture": "#particle"
     },
     "up": {
-     "texture": "block/deepslate_tiles"
+     "texture": "#particle"
     },
     "west": {
      "cullface": "west",
-     "texture": "block/deepslate_tiles"
+     "texture": "#particle"
     },
     "south": {
-     "texture": "block/deepslate_tiles"
+     "texture": "#particle"
     },
     "north": {
-     "texture": "block/deepslate_tiles"
+     "texture": "#particle"
     }
    }
   }

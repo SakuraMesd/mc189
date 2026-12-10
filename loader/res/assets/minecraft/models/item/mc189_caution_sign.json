@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/caution_sign"
+ "parent": "block/bb/caution_sign",
+ "textures": {}
 }

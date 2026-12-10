@@ -1,3 +1,4 @@
 {
- "parent": "block/bb/funny_tv"
+ "parent": "block/bb/funny_tv",
+ "textures": {}
 }
