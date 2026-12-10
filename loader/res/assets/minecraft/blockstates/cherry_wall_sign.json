@@ -1,0 +1,27 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/cherry_wall_sign",
+   "y": 180
+  },
+  "facing=up": {
+   "model": "m/cherry_wall_sign",
+   "y": 180
+  },
+  "facing=north": {
+   "model": "m/cherry_wall_sign",
+   "y": 180
+  },
+  "facing=south": {
+   "model": "m/cherry_wall_sign"
+  },
+  "facing=west": {
+   "model": "m/cherry_wall_sign",
+   "y": 90
+  },
+  "facing=east": {
+   "model": "m/cherry_wall_sign",
+   "y": 270
+  }
+ }
+}

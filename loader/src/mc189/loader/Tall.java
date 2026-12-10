@@ -225,6 +225,7 @@ public final class Tall {
                 Offhand.reset(handler);
                 NpcModels.reset(); // модели НПС: привязки прошлого подключения (docs/LOBBY.md §7)
                 Holo.reset(); // голограммы-панели прошлого подключения (docs/HOLO.md)
+                SignHooks.reset(); // тексты табличек 26.3
                 Assets.reset();
             } else if (ch.equals("MC189|Holo")) {
                 Holo.onPayload(d);
@@ -285,6 +286,7 @@ public final class Tall {
                 Zone.onWorld(i32(d, 0));
                 SkyLight.onWorld(d); // второе поле (необязательное): флаги, бит 0 — настоящий свет неба (режим sao)
                 Holo.reset(); // голограммы прошлого мира; сервер покажет нужные заново
+                SignHooks.reset();
                 Drill.beams.clear(); // лучи прошлого мира; горящие в космосе сервер пришлёт заново (BEAM при входе)
             } else if (ch.equals("MC189|Zone")) {
                 Zone.onPayload(d); // заражённые зоны башен ИИ (docs/TOWERS-DRILL-5G.md §6)

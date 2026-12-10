@@ -17,6 +17,7 @@ mod drill;
 mod drops;
 mod furnace;
 mod chest;
+mod signs;
 mod repair;
 mod inventory;
 mod items;
@@ -282,6 +283,8 @@ struct Shared {
     furn: Mutex<furnace::Furnaces>,
     /// сундуки (chest.rs): содержимое по координатам
     chests: Mutex<chest::Chests>,
+    /// тексты табличек 26.3 (signs.rs)
+    signs: Mutex<signs::Signs>,
     /// башни ИИ (towers.rs): места миров планет, зоны, прочность. Под этим замком — никаких других
     towers: Mutex<towers::Towers>,
 }
@@ -357,6 +360,11 @@ pub fn world_name(wid: usize) -> &'static str {
 }
 
 impl Shared {
+    /// Где игроки: (eid, мир, низ окна клиента, x, z, канал) — для рассылок по месту (таблички).
+    fn player_eyes(&self) -> Vec<(i32, usize, i32, f64, f64, UnboundedSender<Out>)> {
+        self.players.lock().unwrap().iter().map(|(id, p)| (*id, p.wid, p.wy, p.x, p.z, p.tx.clone())).collect()
+    }
+
     fn save_profiles(&self) {
         let ps: Vec<(String, accounts::Profile)> =
             self.players.lock().unwrap().values().filter(|p| !is_test_bot(&p.name)).map(|p| (p.name.clone(), profile_of(p))).collect();
@@ -661,6 +669,7 @@ async fn main() -> Result<()> {
         placed: Mutex::new(skills::Placed::load(world_dirs(&dir))),
         furn: Mutex::new(furnace::Furnaces::load(world_dirs(&dir))),
         chests: Mutex::new(chest::Chests::load(world_dirs(&dir))),
+        signs: Mutex::new(signs::Signs::load(world_dirs(&dir))),
         towers: Mutex::new(towers::Towers::default()),
     });
     // башни ИИ: места из towers.json (новые — сверкой с миром), генератор узнаёт их до первого куба мира планеты
@@ -705,6 +714,7 @@ async fn main() -> Result<()> {
                 sh.broadcast_with(None, |p| Some(if space_sky(p.wid) { space.clone() } else { earth.clone() }));
                 n += 1;
                 sh.expire_drops();
+                signs::tick(&sh, n);
                 if n % 30 == 0 {
                     // башни раньше миров (docs/TOWERS-DRILL-5G.md §4)
                     if !mode::sao() {
@@ -776,6 +786,7 @@ fn stop(sh: &Shared) -> ! {
         towers::save(sh, true);
     }
     chest::save_shared(&sh.chests, true);
+    signs::save_now(sh);
     sh.save_profiles();
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
     // sao: кораблей нет, а save_all создал бы папки всех миров
@@ -904,6 +915,9 @@ fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState
                 None
             }
         });
+    }
+    if old >> 4 != b >> 4 && signs::kind(old >> 4).is_some() {
+        signs::removed(sh, (wid, x, y, z));
     }
     if chest::is_container(old >> 4) && !chest::is_container(b >> 4) {
         chest::removed(sh, (wid, x, y, z));
@@ -1176,6 +1190,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         table: None,
         furnace: None,
         chest: None,
+        sign_edit: None,
         repair: None,
         craft_x: 0,
         health: survival::MAX_HEALTH,
@@ -1239,6 +1254,8 @@ struct Conn {
     furnace: Option<furnace::Key>,
     /// открытый сундук (chest.rs)
     chest: Option<chest::View>,
+    /// табличка, которую игрок сейчас пишет (мировые координаты; signs.rs)
+    sign_edit: Option<(i32, i32, i32)>,
     /// открытая станция ремонта (repair.rs)
     repair: Option<repair::Repair>,
     craft_x: u64,
@@ -2513,6 +2530,28 @@ impl Conn {
             }
             return Ok(());
         }
+        // табличка 26.3: стоячая/висячая или настенная — по грани клика; потом редактор текста (signs.rs)
+        if let Some((sid, _, _, _)) = item.filter(|it| signs::kind(it.0 as u16).is_some()) {
+            let free = {
+                let w = self.sh.worlds[self.wid].lock().unwrap();
+                matches!(w.get(tx, ty, tz) >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78)
+            };
+            match signs::place(sid as u16, face, yaw).filter(|_| free && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty)) {
+                Some((bid, meta)) => {
+                    self.place_counted(tx, ty, tz, block(bid, meta));
+                    self.resync_block(tx, ty, tz); // клиент нарисовал стоячую и там, где нужна настенная
+                    if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) == block(bid, meta) {
+                        self.sign_edit = Some((tx, ty, tz));
+                        self.send(Buf::packet(0x36).position(tx, ty - self.client_wy, tz).take());
+                    }
+                }
+                None => {
+                    self.resync_block(tx, ty, tz);
+                    self.resync_block(x, y, z);
+                }
+            }
+            return Ok(());
+        }
         // полублок на такую же половинку — двойной (кликнули по верху нижней или по низу верхней)
         let joins = own.is_some_and(|d| d.kind == blocks::Kind::Slab)
             && item.is_some_and(|(id, _, _, _)| clicked >> 4 == id as u16)
@@ -3070,6 +3109,15 @@ impl Conn {
             0x0D => {
                 let w = r.u8()?;
                 self.on_close(w);
+            }
+            0x12 => {
+                // текст таблички: только той, что игрок только что поставил (редактор открыл сервер)
+                let (x, y, z) = r.position()?;
+                let y = y + self.client_wy;
+                let lines = [r.string(1024)?, r.string(1024)?, r.string(1024)?, r.string(1024)?];
+                if self.sign_edit.take() == Some((x, y, z)) {
+                    signs::set(&self.sh, (self.wid, x, y, z), lines);
+                }
             }
             0x0E => {
                 let (window, slot, button, action, mode) = (r.u8()?, r.i16()?, r.u8()?, r.i16()?, r.u8()?);

@@ -1,0 +1,27 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/bamboo_wall_hanging_sign",
+   "y": 180
+  },
+  "facing=up": {
+   "model": "m/bamboo_wall_hanging_sign",
+   "y": 180
+  },
+  "facing=north": {
+   "model": "m/bamboo_wall_hanging_sign",
+   "y": 180
+  },
+  "facing=south": {
+   "model": "m/bamboo_wall_hanging_sign"
+  },
+  "facing=west": {
+   "model": "m/bamboo_wall_hanging_sign",
+   "y": 90
+  },
+  "facing=east": {
+   "model": "m/bamboo_wall_hanging_sign",
+   "y": 270
+  }
+ }
+}

@@ -1,0 +1,27 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/warped_wall_hanging_sign",
+   "y": 180
+  },
+  "facing=up": {
+   "model": "m/warped_wall_hanging_sign",
+   "y": 180
+  },
+  "facing=north": {
+   "model": "m/warped_wall_hanging_sign",
+   "y": 180
+  },
+  "facing=south": {
+   "model": "m/warped_wall_hanging_sign"
+  },
+  "facing=west": {
+   "model": "m/warped_wall_hanging_sign",
+   "y": 90
+  },
+  "facing=east": {
+   "model": "m/warped_wall_hanging_sign",
+   "y": 270
+  }
+ }
+}

@@ -61,6 +61,7 @@ pub fn drops(b: BlockState) -> Vec<Item> {
         3 | 5 | 6 | 12 | 19 | 24 | 35 | 38 | 97 | 98 | 139 | 159 | 168 | 171 | 179 => one(id, if id == 6 { meta & 7 } else { meta }),
         175 => one(175, meta & 7),
         1..=255 => one(id, 0), // остальные обычные — сами собой без поворота
+        _ if crate::signs::item_of(id as u16).is_some() => one(crate::signs::item_of(id as u16).unwrap() as i16, 0), // настенная → предмет таблички
         _ => match crate::blocks::get(id as u16) {
             // свои блоки: двойной полублок — два, двухэтажное растение и дверь — одна (вторую половинку ломаем без выпадения)
             Some(d) if d.kind == crate::blocks::Kind::Slab && meta == 2 => n(id, 2, 0),

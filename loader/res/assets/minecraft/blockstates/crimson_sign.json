@@ -1,0 +1,64 @@
+{
+ "variants": {
+  "rotation=0": {
+   "model": "m/crimson_sign_r0"
+  },
+  "rotation=1": {
+   "model": "m/crimson_sign_r1"
+  },
+  "rotation=2": {
+   "model": "m/crimson_sign_r2"
+  },
+  "rotation=3": {
+   "model": "m/crimson_sign_rm1",
+   "y": 90
+  },
+  "rotation=4": {
+   "model": "m/crimson_sign_r0",
+   "y": 90
+  },
+  "rotation=5": {
+   "model": "m/crimson_sign_r1",
+   "y": 90
+  },
+  "rotation=6": {
+   "model": "m/crimson_sign_r2",
+   "y": 90
+  },
+  "rotation=7": {
+   "model": "m/crimson_sign_rm1",
+   "y": 180
+  },
+  "rotation=8": {
+   "model": "m/crimson_sign_r0",
+   "y": 180
+  },
+  "rotation=9": {
+   "model": "m/crimson_sign_r1",
+   "y": 180
+  },
+  "rotation=10": {
+   "model": "m/crimson_sign_r2",
+   "y": 180
+  },
+  "rotation=11": {
+   "model": "m/crimson_sign_rm1",
+   "y": 270
+  },
+  "rotation=12": {
+   "model": "m/crimson_sign_r0",
+   "y": 270
+  },
+  "rotation=13": {
+   "model": "m/crimson_sign_r1",
+   "y": 270
+  },
+  "rotation=14": {
+   "model": "m/crimson_sign_r2",
+   "y": 270
+  },
+  "rotation=15": {
+   "model": "m/crimson_sign_rm1"
+  }
+ }
+}

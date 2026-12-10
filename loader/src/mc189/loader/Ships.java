@@ -717,6 +717,7 @@ public final class Ships {
         BuilderSelection.render(pt);
         Zone.render(pt); // луч-маяк над живыми ядрами башен ИИ
         Holo.renderGame(pt); // голограммы-панели (docs/HOLO.md)
+        SignHooks.render(pt); // текст табличек 26.3 (Mc189Sign)
         if (renderFailed || (ships.isEmpty() && pilot == null)) return;
         ensure();
         if (failed) return;

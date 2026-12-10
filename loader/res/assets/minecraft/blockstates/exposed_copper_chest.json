@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/exposed_copper_chest"
+  },
+  "facing=up": {
+   "model": "m/exposed_copper_chest"
+  },
+  "facing=north": {
+   "model": "m/exposed_copper_chest"
+  },
+  "facing=south": {
+   "model": "m/exposed_copper_chest",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/exposed_copper_chest",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/exposed_copper_chest",
+   "y": 90
+  }
+ }
+}
