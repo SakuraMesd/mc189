@@ -30,6 +30,10 @@ javac -nowarn -encoding UTF-8 --release 8 -cp "$mcjar;$guava;$out\classes;$lwjgl
 if ($LASTEXITCODE) { throw 'javac src-mc' }
 # текстуры, модели и список своих блоков — в тот же jar (игра берёт assets/minecraft/* с classpath)
 Copy-Item -Recurse -Force "$root\loader\res\*" "$out\classes"
+# метка выпуска загрузчика (docs/CLIENT-UPDATES.md): коммит (+ правки) и время сборки — сервер сверяет с client_build.txt
+$rev = (git -C "$root" rev-parse --short=10 HEAD).Trim()
+if (git -C "$root" status --porcelain -- loader) { $rev = "$rev+" }
+[IO.File]::WriteAllText("$out\classes\mc189_build.txt", "$rev-" + [DateTime]::UtcNow.ToString('yyyyMMddHHmm'))
 jar --create --file "$root\launcher\assets\mc189-loader.jar" -C "$out\classes" .
 if ($LASTEXITCODE) { throw 'jar loader' }
 

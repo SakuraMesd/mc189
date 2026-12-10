@@ -6,6 +6,7 @@
 mod auth;
 mod install;
 mod skin;
+mod update;
 
 use eframe::egui;
 use install::{LaunchOpts, Paths, Progress, Shared};

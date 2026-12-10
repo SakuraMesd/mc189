@@ -1,0 +1,13 @@
+[package]
+name = "cadance-sign"
+version = "0.1.0"
+edition = "2021"
+description = "Подпись обновлений клиента (ed25519): ключ, подпись списка файлов, проверка (docs/CLIENT-UPDATES.md)"
+
+[[bin]]
+name = "cadance-sign"
+path = "src/main.rs"
+
+[dependencies]
+ed25519-dalek = "2"
+getrandom = "0.2"

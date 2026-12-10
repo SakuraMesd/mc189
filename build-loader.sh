@@ -15,6 +15,9 @@ javac -nowarn -encoding UTF-8 --release 8 -cp "$CP" -d "$OUT/classes" $(find loa
 # src-mc — после загрузчика: видят mc189.loader.* (оружие)
 javac -nowarn -encoding UTF-8 --release 8 -cp "$MCJAR:$GUAVA:$OUT/classes:$LWJGL:$LIB/gson-2.2.4.jar" -d "$OUT/classes" loader/src-mc/*.java
 cp -R loader/res/. "$OUT/classes/"
+# метка выпуска загрузчика (docs/CLIENT-UPDATES.md): коммит (+ правки) и время сборки
+REV=$(git rev-parse --short=10 HEAD); [ -n "$(git status --porcelain -- loader)" ] && REV="$REV+"
+printf '%s' "$REV-$(date -u +%Y%m%d%H%M)" > "$OUT/classes/mc189_build.txt"
 jar --create --file launcher/assets/mc189-loader.jar -C "$OUT/classes" .
 javac -nowarn -encoding UTF-8 --release 8 -cp "launcher/assets/mc189-loader.jar:$LWJGL" -d "$OUT/example" $(find mods/example/src -name '*.java')
 cp mods/example/mod.json "$OUT/example/mod.json"
