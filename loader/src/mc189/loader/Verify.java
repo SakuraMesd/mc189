@@ -76,7 +76,7 @@ final class Verify {
         System.out.println("VERIFY: вызовы отрисовки подменены: " + HookTransformer.sites());
         // НПС с моделью Blockbench: вставка в RenderPlayer.doRender и разбор оснастки (docs/LOBBY.md §7)
         try {
-            Class.forName("bln", true, lcl);
+            Class.forName("bln", false, lcl); // загрузить (вставка), без статической инициализации — без окна она падает
             String rig = "{\"v\":1,\"tex\":[\"iVBORw0KGgo=\"],\"bones\":[{\"n\":\"head\",\"p\":-1,\"o\":[0,24,0],\"r\":[0,0,0]}],"
                     + "\"tris\":[[0,0,0,0,0,0,0,1,0,0,1,0,0,1,0,1,1,0,0,1]],\"anims\":[{\"n\":\"idle\",\"loop\":1,\"len\":2,"
                     + "\"ch\":[[0,0,[[0,0,0,0,0],[1,10,0,0,1]]]]}],\"lo\":[0,0,0],\"hi\":[1,1,0]}";
