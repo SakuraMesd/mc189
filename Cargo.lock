@@ -556,6 +556,7 @@ dependencies = [
 name = "cadance-launcher"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek",
  "md5",
  "pbkdf2",
  "rfd",

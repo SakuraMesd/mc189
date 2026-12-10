@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 static APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.z"));
 static WV2: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wv2.z"));
 const HASH: &str = env!("CADANCE_HASH");
+/// Номер выпуска вшитого лаунчера (CADANCE_BUILD при сборке; своя сборка — 0).
+const BUILD: &str = env!("CADANCE_BUILD");
 
 fn unpack(z: &[u8], to: &Path) -> std::io::Result<()> {
     let mut data = Vec::new();
@@ -25,9 +27,38 @@ fn unpack(z: &[u8], to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Скачанное самим лаунчером обновление (app\current: «<выпуск> b<выпуск>»), если оно новее вшитого и запускалось.
+/// Запуск помечается app\try-<N>; лаунчер, начав работу, пишет app\ok-<N>. Был запуск, а ok нет (выпуск не
+/// стартует) — выпуск в app\bad (самообновление его больше не берёт), играем на вшитом.
+fn updated(base: &Path) -> Option<String> {
+    let c = std::fs::read_to_string(base.join("current")).ok()?;
+    let mut it = c.split_whitespace();
+    let (b, name) = (it.next()?.parse::<u64>().ok()?, it.next()?.to_string());
+    let ours: u64 = BUILD.parse().unwrap_or(0);
+    if b <= ours || name != format!("b{b}") {
+        let _ = std::fs::remove_file(base.join("current")); // вшитый не старее — пометка не нужна
+        return None;
+    }
+    if !base.join(&name).join("CadanceApp.exe").is_file() {
+        return None;
+    }
+    let (tried, ok) = (base.join(format!("try-{b}")), base.join(format!("ok-{b}")));
+    if tried.exists() && !ok.exists() {
+        let _ = std::fs::write(base.join("bad"), b.to_string());
+        let _ = std::fs::remove_file(base.join("current"));
+        let _ = std::fs::remove_file(&tried);
+        return None;
+    }
+    if !ok.exists() {
+        let _ = std::fs::write(&tried, "");
+    }
+    Some(name)
+}
+
 fn prepare() -> std::io::Result<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Cadance").join("app");
-    let dir = base.join(HASH);
+    let keep = updated(&base).unwrap_or_else(|| HASH.to_string());
+    let dir = base.join(&keep);
     let exe = dir.join("CadanceApp.exe");
     let dll = dir.join("WebView2Loader.dll");
     std::fs::create_dir_all(&dir)?;
@@ -40,7 +71,8 @@ fn prepare() -> std::io::Result<PathBuf> {
     // старые версии — вон (занятые запущенным лаунчером просто останутся до следующего раза)
     if let Ok(rd) = std::fs::read_dir(&base) {
         for e in rd.flatten() {
-            if e.file_name() != HASH {
+            // только папки выпусков (пометки current/try/ok/bad — файлы, их не трогаем)
+            if e.file_name() != keep.as_str() && e.path().is_dir() {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }

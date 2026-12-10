@@ -9,6 +9,47 @@ mod auth;
 mod install;
 #[path = "../../launcher/src/skin.rs"]
 mod skin;
+#[path = "../../launcher/src/update.rs"]
+mod update;
+
+/// Номер выпуска этого Cadance (tools/publish_client.py собирает с CADANCE_BUILD = номер выпуска; своя сборка — 0).
+fn build() -> u64 {
+    option_env!("CADANCE_BUILD").and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// Самообновление (docs/CLIENT-UPDATES.md): в подписанном списке выпуск лаунчера новее нашего — скачать его
+/// (sha256 из списка) в %LOCALAPPDATA%\Cadancepp<выпуск>\ и записать app\current: Cadance.exe при следующем
+/// запуске возьмёт его вместо вшитого. Ошибки — молча (лаунчер работает как есть).
+fn self_update() {
+    let root = Paths::new().root.clone();
+    let Ok(m) = update::fetch(&root) else { return };
+    let Some(b) = m.json["app"]["build"].as_u64() else { return };
+    if b <= build() {
+        return;
+    }
+    let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return };
+    let base = base.join("Cadance").join("app");
+    // этот выпуск уже не запустился у игрока (Cadance.exe пометил) — не берём, ждём следующий
+    if std::fs::read_to_string(base.join("bad")).ok().and_then(|s| s.trim().parse::<u64>().ok()).is_some_and(|x| x >= b) {
+        return;
+    }
+    let name = format!("b{b}");
+    let dir = base.join(&name);
+    let exe = dir.join("CadanceApp.exe");
+    if std::fs::read_to_string(base.join("current")).ok().is_some_and(|c| c.trim() == format!("{b} {name}")) && exe.is_file() {
+        return; // уже скачан
+    }
+    let Ok(Some(bytes)) = update::file(&root, &m, "app_win") else { return };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let tmp = dir.join("CadanceApp.exe.part");
+    if std::fs::write(&tmp, &bytes).is_err() || std::fs::rename(&tmp, &exe).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    let _ = std::fs::write(base.join("current"), format!("{b} {name}"));
+}
 
 use install::{LaunchOpts, Paths, Progress, Shared};
 use serde::{Deserialize, Serialize};
@@ -384,10 +425,22 @@ fn main() {
     if !OPTIFINE_JAR.is_empty() {
         let _ = install::BUNDLED_OPTIFINE.set(OPTIFINE_JAR);
     }
+    // запустились: выпуск рабочий (Cadance.exe не сочтёт его сломанным — stub updated())
+    if build() > 0 {
+        if let Some(base) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            let _ = std::fs::write(base.join("Cadance").join("app").join(format!("ok-{}", build())), "");
+        }
+    }
     let argv: Vec<String> = std::env::args().collect();
     if argv.iter().any(|a| a == "--prepare-only") {
         prepare_only(&argv);
     }
+    // проверка самообновления без окна (tools/publish_client.py, docs/CLIENT-UPDATES.md)
+    if argv.iter().any(|a| a == "--self-update-only") {
+        self_update();
+        std::process::exit(0);
+    }
+    std::thread::spawn(self_update);
     tauri::Builder::default()
         .manage(St { prog: Arc::new(Mutex::new(Progress::default())), busy: Arc::new(Mutex::new(false)), wait: Default::default() })
         .invoke_handler(tauri::generate_handler![state, login, logout, save, play, progress, pick_skin, clear_skin, set_slim, skin_png, cape_png, open, win])

@@ -24,6 +24,8 @@ fn main() {
         std::fs::write(out.join(dst), z.finish().unwrap()).unwrap();
     }
     println!("cargo:rustc-env=CADANCE_HASH={hash:016x}");
+    println!("cargo:rustc-env=CADANCE_BUILD={}", std::env::var("CADANCE_BUILD").unwrap_or_else(|_| "0".into()));
+    println!("cargo:rerun-if-env-changed=CADANCE_BUILD");
     println!("cargo:rerun-if-changed=cadance.rc");
     println!("cargo:rerun-if-changed=../icons/icon.ico");
     println!("cargo:rerun-if-env-changed=CADANCE_APP_DIR");
