@@ -1,0 +1,187 @@
+{
+ "textures": {
+  "particle": "block/chiseled_bookshelf_top",
+  "t0": "block/chiseled_bookshelf_side",
+  "t1": "block/chiseled_bookshelf_occupied"
+ },
+ "elements": [
+  {
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    16,
+    16,
+    16
+   ],
+   "faces": {
+    "west": {
+     "cullface": "west",
+     "texture": "#t0"
+    },
+    "north": {
+     "cullface": "north",
+     "texture": "#t0"
+    },
+    "east": {
+     "cullface": "east",
+     "texture": "#t0"
+    },
+    "up": {
+     "cullface": "up",
+     "texture": "#particle"
+    },
+    "down": {
+     "cullface": "down",
+     "texture": "#particle"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    8,
+    16
+   ],
+   "to": [
+    6,
+    16,
+    16
+   ],
+   "faces": {
+    "south": {
+     "uv": [
+      0,
+      0,
+      6,
+      8
+     ],
+     "cullface": "south",
+     "texture": "#t1"
+    }
+   }
+  },
+  {
+   "from": [
+    6,
+    8,
+    16
+   ],
+   "to": [
+    11,
+    16,
+    16
+   ],
+   "faces": {
+    "south": {
+     "uv": [
+      6,
+      0,
+      11,
+      8
+     ],
+     "cullface": "south",
+     "texture": "#t1"
+    }
+   }
+  },
+  {
+   "from": [
+    11,
+    8,
+    16
+   ],
+   "to": [
+    16,
+    16,
+    16
+   ],
+   "faces": {
+    "south": {
+     "uv": [
+      11,
+      0,
+      16,
+      8
+     ],
+     "cullface": "south",
+     "texture": "#t1"
+    }
+   }
+  },
+  {
+   "from": [
+    0,
+    0,
+    16
+   ],
+   "to": [
+    6,
+    8,
+    16
+   ],
+   "faces": {
+    "south": {
+     "uv": [
+      0,
+      8,
+      6,
+      16
+     ],
+     "cullface": "south",
+     "texture": "#t1"
+    }
+   }
+  },
+  {
+   "from": [
+    6,
+    0,
+    16
+   ],
+   "to": [
+    11,
+    8,
+    16
+   ],
+   "faces": {
+    "south": {
+     "uv": [
+      6,
+      8,
+      11,
+      16
+     ],
+     "cullface": "south",
+     "texture": "#t1"
+    }
+   }
+  },
+  {
+   "from": [
+    11,
+    0,
+    16
+   ],
+   "to": [
+    16,
+    8,
+    16
+   ],
+   "faces": {
+    "south": {
+     "uv": [
+      11,
+      8,
+      16,
+      16
+     ],
+     "cullface": "south",
+     "texture": "#t1"
+    }
+   }
+  }
+ ]
+}

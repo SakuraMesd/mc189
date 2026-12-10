@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/jungle_shelf_down"
+  },
+  "facing=up": {
+   "model": "m/jungle_shelf_up"
+  },
+  "facing=north": {
+   "model": "m/jungle_shelf_north"
+  },
+  "facing=south": {
+   "model": "m/jungle_shelf_south"
+  },
+  "facing=west": {
+   "model": "m/jungle_shelf_west"
+  },
+  "facing=east": {
+   "model": "m/jungle_shelf_east"
+  }
+ }
+}

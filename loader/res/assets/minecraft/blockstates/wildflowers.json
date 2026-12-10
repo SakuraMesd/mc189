@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/wildflowers_down"
+  },
+  "facing=up": {
+   "model": "m/wildflowers_up"
+  },
+  "facing=north": {
+   "model": "m/wildflowers_north"
+  },
+  "facing=south": {
+   "model": "m/wildflowers_south"
+  },
+  "facing=west": {
+   "model": "m/wildflowers_west"
+  },
+  "facing=east": {
+   "model": "m/wildflowers_east"
+  }
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/grindstone"
+  },
+  "facing=up": {
+   "model": "m/grindstone"
+  },
+  "facing=north": {
+   "model": "m/grindstone"
+  },
+  "facing=south": {
+   "model": "m/grindstone",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/grindstone",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/grindstone",
+   "y": 90
+  }
+ }
+}

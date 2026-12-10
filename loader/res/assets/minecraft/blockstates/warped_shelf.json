@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/warped_shelf_down"
+  },
+  "facing=up": {
+   "model": "m/warped_shelf_up"
+  },
+  "facing=north": {
+   "model": "m/warped_shelf_north"
+  },
+  "facing=south": {
+   "model": "m/warped_shelf_south"
+  },
+  "facing=west": {
+   "model": "m/warped_shelf_west"
+  },
+  "facing=east": {
+   "model": "m/warped_shelf_east"
+  }
+ }
+}

@@ -1,0 +1,27 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/observer",
+   "x": 90
+  },
+  "facing=east": {
+   "model": "m/observer",
+   "y": 90
+  },
+  "facing=north": {
+   "model": "m/observer"
+  },
+  "facing=south": {
+   "model": "m/observer",
+   "y": 180
+  },
+  "facing=up": {
+   "model": "m/observer",
+   "x": 270
+  },
+  "facing=west": {
+   "model": "m/observer",
+   "y": 270
+  }
+ }
+}

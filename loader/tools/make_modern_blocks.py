@@ -74,23 +74,25 @@ LIGHT = {"ochre_froglight": 15, "verdant_froglight": 15, "pearlescent_froglight"
          "copper_lantern": 15, "exposed_copper_lantern": 12, "weathered_copper_lantern": 8, "oxidized_copper_lantern": 4,
          "copper_bulb": 15, "exposed_copper_bulb": 12, "weathered_copper_bulb": 8, "oxidized_copper_bulb": 4,
          "amethyst_cluster": 5, "large_amethyst_bud": 4, "medium_amethyst_bud": 2, "small_amethyst_bud": 1,
-         "cave_vines": 14, "cave_vines_plant": 14, "respawn_anchor": 15}
+         "cave_vines": 14, "cave_vines_plant": 14, "respawn_anchor": 15,
+         "glow_lichen": 7, "soul_fire": 10, "campfire": 15, "soul_campfire": 10, "sculk_catalyst": 6, "sculk_sensor": 1,
+         "calibrated_sculk_sensor": 1}
 
 WOOD = ("planks", "_log", "_wood", "_stem", "hyphae", "bamboo", "mangrove_roots")
 METAL = ("copper", "iron", "gold", "netherite", "raw_", "chain", "heavy_core", "lodestone")
 GROUND = ("mud", "dirt", "moss_block", "pale_moss_block", "clay", "farmland", "snow", "powder", "rooted", "concrete_powder",
           "suspicious", "dripstone_block", "sand")
 # серые текстуры, которые игра красит (как BlockColors новых версий); остальные с tintindex уже цветные
-TINT = {"mangrove_leaves": "92C648", "bush": "91BD59", "tall_grass": "91BD59", "large_fern": "91BD59"}
+TINT = {"mangrove_leaves": "92C648", "bush": "91BD59", "tall_grass": "91BD59", "large_fern": "91BD59",
+        "pink_petals": "91BD59", "wildflowers": "91BD59", "leaf_litter": "B08C56"}  # стебли — травой, опавшая листва — сухой листвой
 
 # в 1.8.9 эти блоки уже есть (двухэтажные растения — блок double_plant с meta) — переносить не надо
 EXISTED |= set("large_fern lilac peony rose_bush wall_torch redstone_wall_torch".split())
 # техника, жидкости, порталы и всё, что в 1.8.9 держится на tile entity или сущности — не переносим (видно в --report)
 SKIP |= set("""water lava bubble_column powder_snow moving_piston end_portal end_gateway conduit seagrass tall_seagrass lava_cauldron
 water_cauldron powder_snow_cauldron decorated_pot copper_golem_statue exposed_copper_golem_statue weathered_copper_golem_statue
-oxidized_copper_golem_statue chest shulker_box heavy_core frosted_ice sculk_sensor calibrated_sculk_sensor sculk_shrieker sculk_catalyst crafter bee_nest beehive
-suspicious_sand suspicious_gravel bell barrel lectern campfire soul_campfire blast_furnace smoker observer comparator repeater
-powered_rail glow_item_frame grindstone attached_melon_stem attached_pumpkin_stem big_dripleaf_stem shelf_mushroom nether_portal
+oxidized_copper_golem_statue chest shulker_box heavy_core crafter bell comparator repeater
+powered_rail glow_item_frame attached_melon_stem attached_pumpkin_stem big_dripleaf_stem shelf_mushroom nether_portal
 small_dripleaf""".split())
 SKIP_SUFFIX = ("_banner", "_shulker_box", "_head", "_skull", "_chest", "_bed", "_sign", "_hanging_sign", "candle_cake")
 # куски, которые вливаются в соседний блок (настенный факел и настенные веера кораллов — тот же блок с другой meta)
@@ -111,6 +113,32 @@ STATIC = {
     "pitcher_crop": ("tall", {"age": "4"}), "pitcher_plant": ("tall", {}),
     "big_dripleaf": ("dirh", {"tilt": "none"}), "stonecutter": ("dirh", {}), "dried_ghast": ("dirh", {"hydration": "0"}),
 }
+STATIC.update({
+    "campfire": ("dirh", {"lit": "true", "signal_fire": "false"}), "soul_campfire": ("dirh", {"lit": "true", "signal_fire": "false"}),
+    "lectern": ("dirh", {"has_book": "false"}), "grindstone": ("dirh", {"face": "floor"}),
+    "blast_furnace": ("dirh", {"lit": "false"}), "smoker": ("dirh", {"lit": "false"}),
+    "beehive": ("dirh", {"honey_level": "0"}), "bee_nest": ("dirh", {"honey_level": "0"}),
+    "barrel": ("dir", {"open": "false"}), "observer": ("dir", {"powered": "false"}),
+    "sculk_sensor": ("decor", {"sculk_sensor_phase": "inactive", "power": "0"}),
+    "calibrated_sculk_sensor": ("dirh", {"sculk_sensor_phase": "inactive", "power": "0"}),
+    "sculk_shrieker": ("decor", {"can_summon": "false", "shrieking": "false"}), "sculk_catalyst": ("cube", {"bloom": "false"}),
+    "suspicious_sand": ("cube", {"dusted": "0"}), "suspicious_gravel": ("cube", {"dusted": "0"}), "frosted_ice": ("cube", {"age": "0"}),
+})
+# multipart, кроме заборов/стен/панелей: одно «показательное» состояние. dirh — по модели на каждую сторону (facing),
+# decor — одна модель; значения остальных свойств — здесь
+MP_STATIC = {
+    "pink_petals": ("dirh", {"flower_amount": "4"}), "wildflowers": ("dirh", {"flower_amount": "4"}),
+    "leaf_litter": ("dirh", {"segment_amount": "4"}),
+    "chiseled_bookshelf": ("dirh", {"slot_%d_occupied" % i: "true" for i in range(6)}),
+    "glow_lichen": ("decor", {"down": "true", "up": "false", "north": "false", "south": "false", "west": "false", "east": "false"}),
+    "sculk_vein": ("decor", {"down": "true", "up": "false", "north": "false", "south": "false", "west": "false", "east": "false"}),
+    "resin_clump": ("decor", {"down": "true", "up": "false", "north": "false", "south": "false", "west": "false", "east": "false"}),
+    "pale_moss_carpet": ("decor", {"bottom": "true", "north": "none", "south": "none", "west": "none", "east": "none"}),
+    "composter": ("decor", {"level": "0"}), "bamboo": ("decor", {"age": "0", "leaves": "small"}), "soul_fire": ("decor", {}),
+}
+for _w in "acacia bamboo birch cherry crimson dark_oak jungle mangrove oak pale_oak poplar spruce warped".split():
+    MP_STATIC[_w + "_shelf"] = ("dirh", {"powered": "false", "side_chain": "unconnected"})
+
 for _n in "copper_bulb exposed_copper_bulb weathered_copper_bulb oxidized_copper_bulb".split():
     STATIC[_n] = ("cube", {"lit": "true", "powered": "false"})
 for _c in "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black".split():
@@ -372,12 +400,20 @@ def default_uv(face, f, t):
 
 
 def turn_y(els, angle, uvlock):
-    """Повернуть элементы вокруг центра блока на angle (0/90/180/270) по часовой (вид сверху), как blockstate "y"."""
+    """Повернуть элементы вокруг центра блока на angle (0/90/180/270) по часовой (вид сверху), как blockstate "y".
+    Повёрнутый элемент: точка поворота переезжает, ось x становится z (тот же угол), ось z — x (угол с обратным знаком)."""
     els = copy.deepcopy(els)
     for _ in range(angle // 90):
         for e in els:
             if "rotation" in e:
-                raise ValueError("поворот элемента в повёрнутой части")
+                r = dict(e["rotation"])
+                o = r["origin"]
+                r["origin"] = [16 - o[2], o[1], o[0]]
+                if r["axis"] == "x":
+                    r["axis"] = "z"
+                elif r["axis"] == "z":
+                    r["axis"], r["angle"] = "x", -r["angle"]
+                e["rotation"] = r
             f, t = e["from"], e["to"]
             old_f, old_t = list(f), list(t)
             # (x, z) → (16 − z, x)
@@ -395,6 +431,30 @@ def turn_y(els, angle, uvlock):
     return els
 
 
+TURN_X = {"up": "north", "north": "down", "down": "south", "south": "up", "east": "east", "west": "west"}
+
+
+def turn_x(els, angle):
+    """Повернуть элементы как blockstate "x" (90 — верх модели смотрит на север): y' = z, z' = 16 − y.
+    Только элементы без своего поворота (лишайник, жилы — плоские грани)."""
+    els = copy.deepcopy(els)
+    for _ in range((angle // 90) % 4):
+        for e in els:
+            if "rotation" in e:
+                raise ValueError("поворот элемента в части с x")
+            f, t = e["from"], e["to"]
+            e["from"] = [f[0], f[2], 16 - t[1]]
+            e["to"] = [t[0], t[2], 16 - f[1]]
+            faces = {}
+            for d, face in e["faces"].items():
+                face = dict(face)
+                if "cullface" in face:
+                    face["cullface"] = TURN_X[face["cullface"]]
+                faces[TURN_X[d]] = face
+            e["faces"] = faces
+    return els
+
+
 def when_ok(when, state):
     """Условие "when" части multipart: словарь свойство → "a|b", либо OR / AND."""
     if when is None:
@@ -406,9 +466,15 @@ def when_ok(when, state):
     return all(state.get(k) in str(v).split("|") for k, v in when.items())
 
 
-def multipart_states(kind):
+def multipart_states(kind, name=""):
     """Все сочетания свойств 1.8.9 → (состояние в свойствах 26.3, ключ варианта, код для имени модели).
-    Стена: сторона none/low (tall не берём — у 1.8.9 нет высоких боковин), плюс столб up."""
+    Стена: сторона none/low (tall не берём — у 1.8.9 нет высоких боковин), плюс столб up.
+    MP_STATIC: dirh — facing по всем 6 значениям 1.8.9 (вниз/вверх рисуются как север), decor — одно состояние."""
+    if kind == "dirh":
+        extra = MP_STATIC[name][1]
+        return [(dict(extra, facing=f if f in ("north", "south", "west", "east") else "north"), "facing=" + f, f) for f in FACES]
+    if kind == "decor":
+        return [(dict(MP_STATIC[name][1]), "normal", "s")]
     out = []
     for n in (0, 1):
         for e in (0, 1):
@@ -427,6 +493,8 @@ def multipart_states(kind):
 
 
 def multipart_kind(name):
+    if name in MP_STATIC:
+        return MP_STATIC[name][0]
     if name.endswith("_fence"):
         return "fence"
     if name.endswith("_wall"):
@@ -444,8 +512,8 @@ def build_multipart(conv, name, bs, kind):
     for p in parts:
         a = p["apply"]
         a = a[0] if isinstance(a, list) else a
-        if set(a) - {"model", "y", "uvlock"}:
-            return "multipart: %s" % sorted(set(a) - {"model", "y", "uvlock"})
+        if set(a) - {"model", "x", "y", "uvlock"}:
+            return "multipart: %s" % sorted(set(a) - {"model", "x", "y", "uvlock"})
         refs.append(a["model"])
     for r in set(refs):
         bad = conv.check(r)
@@ -453,7 +521,7 @@ def build_multipart(conv, name, bs, kind):
             return bad
     flats = {r: conv.flat(r) for r in set(refs)}
     variants, models = {}, {}
-    for st, key, code in multipart_states(kind):
+    for st, key, code in multipart_states(kind, name):
         els, ao, particle = [], True, ""
         if kind == "wall" and not any(when_ok(p.get("when"), st) for p in parts):
             st = dict(st, up="true")  # столб без боковин и без up в игре не бывает, но состояние в таблице 1.8.9 есть — рисуем столб
@@ -464,7 +532,7 @@ def build_multipart(conv, name, bs, kind):
             a = a[0] if isinstance(a, list) else a
             fe, fao, fpart = flats[a["model"]]
             try:
-                els += turn_y(fe, a.get("y", 0), a.get("uvlock", False))
+                els += turn_y(turn_x(fe, a.get("x", 0)), a.get("y", 0), a.get("uvlock", False))
             except ValueError as ex:
                 return str(ex)
             ao = ao and fao
@@ -602,7 +670,7 @@ def pick_states(variants, want):
     out = {}
     for k, v in variants.items():
         d = props(k)
-        if any(d.get(a) != b for a, b in want.items()):
+        if any(a in d and d[a] != b for a, b in want.items()):  # свойства, которых у блока нет, не мешают
             continue
         rest = ",".join("%s=%s" % (a, d[a]) for a in sorted(d) if a not in want and a != "waterlogged")
         out.setdefault(rest, v)
@@ -667,9 +735,15 @@ def boxes_field(conv, kind, variants):
     return "|".join("%d:%s" % (m, ",".join(("%.2f" % c).rstrip("0").rstrip(".") for c in b)) for m, b in sorted(got.items()))
 
 
+PLANTLIKE = {"pink_petals", "wildflowers", "leaf_litter", "glow_lichen", "sculk_vein", "resin_clump", "pale_moss_carpet", "bamboo"}
+WOODLIKE = {"barrel", "campfire", "soul_campfire", "lectern", "beehive", "bee_nest", "composter", "chiseled_bookshelf"}
+
+
 def material(name, kind, layer):
-    if kind in ("plant", "torch", "tall", "fan"):
+    if kind in ("plant", "torch", "tall", "fan") or name in PLANTLIKE:
         return "plant"
+    if name in WOODLIKE or name.endswith("_shelf"):
+        return "wood"
     if kind in ("fence", "gate", "trapdoor", "door", "button", "plate") and not any(w in name for w in METAL):
         return "rock" if kind in ("button", "plate") and "blackstone" in name else "wood"
     if kind == "carpet":
@@ -737,10 +811,33 @@ def main():
                 models[name + "_inventory"] = {"textures": {"particle": ipart or texs[0]}, "elements": inv}
                 item = {"parent": "block/m/" + name + "_inventory", "display": {"thirdperson": THIRD, "gui": FENCE_GUI}}
             else:
-                lay0 = conv.chain("item/" + name)[1].get("layer0", "").replace("minecraft:", "") or texs[0]
-                item = {"parent": "builtin/generated", "textures": {"layer0": lay0}, "display": ITEM_FLAT}
+                try:
+                    lay0 = conv.chain("item/" + name)[1].get("layer0", "").replace("minecraft:", "")
+                except KeyError:  # модели предмета нет (у полок и т. п. предмет — модель блока)
+                    lay0 = ""
+                if lay0 or mk == "pane":
+                    item = {"parent": "builtin/generated", "textures": {"layer0": lay0 or texs[0]}, "display": ITEM_FLAT}
+                else:  # своего плоского значка нет (полки, книжный шкаф, компостер) — модель блока, как у забора
+                    first = next(iter(models))
+                    item = {"parent": "block/m/" + first, "display": {"thirdperson": THIRD, "gui": FENCE_GUI}}
+            boxes = ""
+            if mk in ("dirh", "decor"):  # рамки — по склеенным моделям
+                got = {}
+                for key, v in variants.items():
+                    els = models[v["model"][2:]]["elements"]
+                    b = [min(e["from"][0] for e in els), min(e["from"][1] for e in els), min(e["from"][2] for e in els),
+                         max(e["to"][0] for e in els), max(e["to"][1] for e in els), max(e["to"][2] for e in els)]
+                    b = [max(0, c) for c in b[:3]] + [min(16, c) for c in b[3:]]
+                    for i in range(3):
+                        if b[i + 3] - b[i] < 2:
+                            lo = min(max(0, (b[i] + b[i + 3]) / 2 - 1), 14)
+                            b[i], b[i + 3] = lo, lo + 2
+                    got.setdefault(0 if mk == "decor" else FACES.index(props(key)["facing"]), b)
+                boxes = "|".join("%d:%s" % (m, ",".join(("%.2f" % c).rstrip("0").rstrip(".") for c in b)) for m, b in sorted(got.items()))
+            if name in PLANTLIKE and layer == "solid":
+                layer = "cutout"  # плоские кусочки с прозрачностью (листва, лишайник…) — не сплошной слой
             title = ru.get("block.minecraft." + name, name)
-            taken.append((name, mk, layer, "", material(name, mk, layer), title, variants, refs, {"models": models, "item": item}, ""))
+            taken.append((name, mk, layer, TINT.get(name, ""), material(name, mk, layer), title, variants, refs, {"models": models, "item": item}, boxes))
             continue
         variants = bs["variants"]
         spec = special(jar, path, name, variants)

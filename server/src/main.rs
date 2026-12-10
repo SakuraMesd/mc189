@@ -905,7 +905,7 @@ fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState
             }
         });
     }
-    if old >> 4 == chest::BLOCK && b >> 4 != chest::BLOCK {
+    if chest::is_container(old >> 4) && !chest::is_container(b >> 4) {
         chest::removed(sh, (wid, x, y, z));
     }
     if old >> 4 == 1036 {
@@ -2399,8 +2399,8 @@ impl Conn {
             self.open_repair();
             return Ok(());
         }
-        if !sneak && hit >> 4 == chest::BLOCK && self.gamemode < 3 && !self.dead {
-            self.open_chest(x, y, z);
+        if !sneak && chest::is_container(hit >> 4) && self.gamemode < 3 && !self.dead {
+            self.open_chest(x, y, z); // сундук или бочка
             return Ok(());
         }
         if !sneak && matches!(hit >> 4, 61 | 62) && self.gamemode < 3 && !self.dead {
@@ -2541,7 +2541,7 @@ impl Conn {
                 }
             }
             self.place_counted(tx, ty, tz, block(id as u16, meta));
-            if id as u16 == chest::BLOCK {
+            if chest::is_container(id as u16) {
                 // старая запись на этом месте (блок убрали мимо хука) — содержимое наружу, лут не раскрываем
                 let k = (self.wid, tx, ty, tz);
                 let pre = chest::prefetch(&self.sh.chests, k);

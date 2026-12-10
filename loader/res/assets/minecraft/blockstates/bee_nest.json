@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/bee_nest_empty"
+  },
+  "facing=up": {
+   "model": "m/bee_nest_empty"
+  },
+  "facing=north": {
+   "model": "m/bee_nest_empty"
+  },
+  "facing=south": {
+   "model": "m/bee_nest_empty",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/bee_nest_empty",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/bee_nest_empty",
+   "y": 90
+  }
+ }
+}

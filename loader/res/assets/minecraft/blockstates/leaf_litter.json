@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/leaf_litter_down"
+  },
+  "facing=up": {
+   "model": "m/leaf_litter_up"
+  },
+  "facing=north": {
+   "model": "m/leaf_litter_north"
+  },
+  "facing=south": {
+   "model": "m/leaf_litter_south"
+  },
+  "facing=west": {
+   "model": "m/leaf_litter_west"
+  },
+  "facing=east": {
+   "model": "m/leaf_litter_east"
+  }
+ }
+}

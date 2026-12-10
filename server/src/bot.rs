@@ -6089,6 +6089,17 @@ async fn sao_step(addr: &str) -> Result<()> {
 
 /// Команды администратора (server/src/admin.rs). BotA — оператор, BotB — цель; BotC — бан и разбан.
 /// Уборка: разбан BotC, ясно, день, режим BotB 0.
+/// id блока по имени из loader/res/mc189_blocks.txt (боту — без ядра сервера).
+fn blocks_id(name: &str) -> u16 {
+    include_str!("../../loader/res/mc189_blocks.txt")
+        .lines()
+        .find_map(|l| {
+            let p: Vec<&str> = l.split(';').collect();
+            (p.get(1) == Some(&name)).then(|| p[0].parse().ok()).flatten()
+        })
+        .unwrap_or(0)
+}
+
 /// Звук установки: медный блок (471, группа copper) → 0x29 «mc189s:block.copper.place»; блок убирается.
 async fn sounds_step(addr: &str) -> Result<()> {
     let mut a = Bot::login(addr, "BotA").await?;
@@ -6130,6 +6141,46 @@ async fn sounds_step(addr: &str) -> Result<()> {
         bail!("S) звук установки меди: «{got}» вместо mc189s:block.copper.place");
     }
     println!("S) звук установки меди: {got}");
+    // бочка 26.3 — хранилище с окном сундука
+    let barrel = blocks_id("barrel");
+    let mut bs = Buf::default();
+    bs.i16(barrel as i16).u8(1).i16(0).u8(0);
+    a.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.send(Buf::packet(0x10).i16(36).bytes(&bs.0).take()).await?;
+    a.send(Buf::packet(0x08).position(bx, gy, bz).u8(1).bytes(&bs.0).u8(8).u8(16).u8(8).take()).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    a.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let empty = Buf::packet(0x08).position(bx, gy + 1, bz).u8(1).i16(-1).u8(8).u8(8).u8(8).take();
+    a.send(empty).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(6);
+    let mut title = String::new();
+    while tokio::time::Instant::now() < end {
+        a.send(Buf::packet(0x03).u8(1).take()).await?;
+        let p = match tokio::time::timeout(Duration::from_millis(300), a.rd.packet(a.comp.is_some())).await {
+            Ok(p) => p?,
+            Err(_) => continue,
+        };
+        let mut r = Reader::new(&p);
+        if r.varint()? == 0x2D {
+            r.u8()?;
+            r.string(32)?;
+            title = r.string(256)?;
+            break;
+        }
+    }
+    a.send(Buf::packet(0x0D).u8(5).take()).await?;
+    a.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.send(Buf::packet(0x07).u8(0).position(bx, gy + 1, bz).u8(1).take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    if !title.contains("Бочка") {
+        bail!("S) бочка не открылась окном (заголовок «{title}»)");
+    }
+    println!("S) бочка открывается окном: {title}");
     Ok(())
 }
 

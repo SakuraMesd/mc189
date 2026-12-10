@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/crimson_shelf_down"
+  },
+  "facing=up": {
+   "model": "m/crimson_shelf_up"
+  },
+  "facing=north": {
+   "model": "m/crimson_shelf_north"
+  },
+  "facing=south": {
+   "model": "m/crimson_shelf_south"
+  },
+  "facing=west": {
+   "model": "m/crimson_shelf_west"
+  },
+  "facing=east": {
+   "model": "m/crimson_shelf_east"
+  }
+ }
+}

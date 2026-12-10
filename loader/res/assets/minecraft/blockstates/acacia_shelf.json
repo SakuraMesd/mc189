@@ -1,0 +1,22 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/acacia_shelf_down"
+  },
+  "facing=up": {
+   "model": "m/acacia_shelf_up"
+  },
+  "facing=north": {
+   "model": "m/acacia_shelf_north"
+  },
+  "facing=south": {
+   "model": "m/acacia_shelf_south"
+  },
+  "facing=west": {
+   "model": "m/acacia_shelf_west"
+  },
+  "facing=east": {
+   "model": "m/acacia_shelf_east"
+  }
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/smoker"
+  },
+  "facing=up": {
+   "model": "m/smoker"
+  },
+  "facing=north": {
+   "model": "m/smoker"
+  },
+  "facing=south": {
+   "model": "m/smoker",
+   "y": 180
+  },
+  "facing=west": {
+   "model": "m/smoker",
+   "y": 270
+  },
+  "facing=east": {
+   "model": "m/smoker",
+   "y": 90
+  }
+ }
+}

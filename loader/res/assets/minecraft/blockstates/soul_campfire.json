@@ -1,0 +1,27 @@
+{
+ "variants": {
+  "facing=down": {
+   "model": "m/soul_campfire",
+   "y": 180
+  },
+  "facing=up": {
+   "model": "m/soul_campfire",
+   "y": 180
+  },
+  "facing=north": {
+   "model": "m/soul_campfire",
+   "y": 180
+  },
+  "facing=south": {
+   "model": "m/soul_campfire"
+  },
+  "facing=west": {
+   "model": "m/soul_campfire",
+   "y": 90
+  },
+  "facing=east": {
+   "model": "m/soul_campfire",
+   "y": 270
+  }
+ }
+}
