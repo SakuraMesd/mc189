@@ -59,7 +59,8 @@ fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
-    if s.len() % 2 != 0 {
+    // только hex-цифры: иначе срез по байтам разрезал бы букву (не-ASCII от чужого хоста — паника вместо отказа)
+    if s.len() % 2 != 0 || !s.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()
@@ -81,6 +82,28 @@ fn dir(root: &Path) -> PathBuf {
     root.join("upd")
 }
 
+/// Нижний порог номера выпуска: выпуск, с которым собран этот лаунчер (CADANCE_BUILD — tools/publish_client.py
+/// --cadance). Список старее него не берём даже при первом запуске: вшитое в лаунчер не старее его.
+pub fn floor() -> u64 {
+    option_env!("CADANCE_BUILD").and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+fn seen(d: &Path) -> u64 {
+    let f: u64 = std::fs::read_to_string(d.join("seq")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    f.max(floor())
+}
+
+/// Запись файла целиком: во временный и переименование (оборванная запись не оставит полфайла).
+fn put(path: &Path, b: &[u8]) {
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    if std::fs::write(&tmp, b).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// Проверка обновлений из двух мест сразу (самообновление и «Играть») — по очереди.
+static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn parse(data: &[u8], sig: &str) -> Result<Manifest, String> {
     if !verify(data, sig) {
         return Err("подпись списка обновлений не сошлась — не беру".into());
@@ -92,10 +115,10 @@ fn parse(data: &[u8], sig: &str) -> Result<Manifest, String> {
 
 /// Последний принятый список (сохранён у игрока с подписью): без связи с хостом играем на нём, а не на вшитом.
 pub fn cached(root: &Path) -> Option<Manifest> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let d = dir(root);
     let m = parse(&std::fs::read(d.join("manifest.json")).ok()?, &std::fs::read_to_string(d.join("manifest.sig")).ok()?).ok()?;
-    let seen: u64 = std::fs::read_to_string(d.join("seq")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    (m.seq >= seen).then_some(m)
+    (m.seq >= seen(&d)).then_some(m)
 }
 
 /// Скачать и проверить список. Ошибка — строка для журнала (лаунчер играет на сохранённом или вшитом).
@@ -105,15 +128,17 @@ pub fn fetch(root: &Path) -> Result<Manifest, String> {
     let sig = get(&format!("{b}manifest.sig"), 4096)?;
     let sig = String::from_utf8_lossy(&sig).trim().to_string();
     let m = parse(&data, &sig)?;
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let d = dir(root);
-    let seen: u64 = std::fs::read_to_string(d.join("seq")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let seen = seen(&d);
     if m.seq < seen {
         return Err(format!("список обновлений старее принятого ({} < {seen}) — не беру", m.seq));
     }
     let _ = std::fs::create_dir_all(&d);
-    let _ = std::fs::write(d.join("seq"), m.seq.to_string());
-    let _ = std::fs::write(d.join("manifest.json"), &data);
-    let _ = std::fs::write(d.join("manifest.sig"), &sig);
+    // сначала список с подписью, потом номер: оборвалось посередине — номер старый, список читается заново
+    put(&d.join("manifest.json"), &data);
+    put(&d.join("manifest.sig"), sig.as_bytes());
+    put(&d.join("seq"), m.seq.to_string().as_bytes());
     Ok(m)
 }
 
@@ -160,6 +185,9 @@ mod tests {
         assert!(!verify(b"{}", "00"));
         assert!(!verify(b"{}", &"ab".repeat(64)));
         assert!(!verify(b"{}", "не hex"));
+        assert!(!verify(b"{}", "a\u{43d}a")); // не-ASCII чётной длины в байтах — отказ, не паника
+        assert_eq!(unhex("0aFf"), Some(vec![10, 255]));
+        assert_eq!(unhex("+1"), None);
     }
 
     #[test]

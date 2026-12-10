@@ -245,6 +245,19 @@ fn world_msg(wid: usize) -> Vec<u8> {
 }
 
 /// Команды космоса, выключенные в режиме sao (docs/SAO-MODE.md §4).
+/// Метка выпуска загрузчика в MC189|Hi после версии и дальности: i32 длина + UTF-8 (старый клиент её не шлёт).
+fn hi_build(r: &mut proto::Reader) -> Option<String> {
+    if r.remaining() < 4 {
+        return None;
+    }
+    let n = r.i32().ok()?;
+    if !(1..=64).contains(&n) || r.remaining() < n as usize {
+        return None;
+    }
+    let b = r.bytes(n as usize).ok()?;
+    String::from_utf8(b.to_vec()).ok().filter(|s| s.chars().all(|c| c.is_ascii_graphic()))
+}
+
 fn sao_off_command(c: &str) -> bool {
     matches!(c, "ship" | "nav" | "hangar" | "ruin" | "ruins" | "tower" | "towers" | "rock" | "planet" | "space" | "earth" | "build" | "bench")
 }
@@ -1561,6 +1574,7 @@ impl Conn {
         // 6–8 с под замком мира. Без Hi (ванильный и старый клиент) — прежний путь, но вид строится один раз, сразу с его
         // дальностью.
         let mut hi: Option<(i32, i32)> = None;
+        let mut build: Option<String> = None;
         early.retain(|body| {
             let mut r = Reader::new(body);
             match r.varint() {
@@ -1574,6 +1588,7 @@ impl Conn {
                 Ok(0x17) if hi.is_none() && r.string(20).ok().as_deref() == Some("MC189|Hi") => {
                     let ver = if r.remaining() >= 4 { r.i32().unwrap_or(1) } else { 1 };
                     let vrd = if r.remaining() >= 4 { r.i32().unwrap_or(0) } else { 0 };
+                    build = hi_build(&mut r);
                     if ver >= 2 {
                         hi = Some((ver, vrd));
                         false // обработан здесь
@@ -1653,6 +1668,15 @@ impl Conn {
             self.msg("§7Команды: /help");
         }
         modules::join(self.eid);
+        // выпуск загрузчика (docs/CLIENT-UPDATES.md): опубликован новее — пусть перезапустит лаунчер, он обновится сам
+        if hi.is_some() && !is_test_bot(&name) {
+            if let Some(want) = std::fs::read_to_string("client_build.txt").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+                if build.as_deref() != Some(want.as_str()) {
+                    println!("{name}: клиент {} (опубликован {want})", build.as_deref().unwrap_or("без метки"));
+                    self.msg("§eВышло обновление клиента. §fПерезапусти лаунчер Cadance — он обновится сам, перекачивать не нужно.");
+                }
+            }
+        }
         // свои предметы (5000+, docs/ITEMS-V1.md): старый лаунчер их не знает — игра у него упала бы на таком слоте.
         // Новый клиент присылает MC189|ItemsHave сразу после входа; кто не прислал за 20 с — просим обновить лаунчер.
         if !is_test_bot(&name) {
@@ -3470,4 +3494,32 @@ fn sections_packet(w: &World, cx: i32, cz: i32, base_cy: i32, idx: &[usize]) -> 
 fn kick(tx: &UnboundedSender<Out>, text: &str) {
     send(tx, disconnect_play(text));
     let _ = tx.send(Out::Close);
+}
+
+#[cfg(test)]
+mod hi_build_tests {
+    use super::*;
+
+    #[test]
+    fn build_label_in_hi() {
+        let mut b = Buf::default();
+        b.i32(3).i32(8).i32(23).bytes(b"abcdef0123-202612100937");
+        let mut r = proto::Reader::new(&b.0);
+        assert_eq!((r.i32().unwrap(), r.i32().unwrap()), (3, 8));
+        assert_eq!(hi_build(&mut r).as_deref(), Some("abcdef0123-202612100937"));
+        // старый клиент: только версия и дальность
+        let mut b = Buf::default();
+        b.i32(3).i32(8);
+        let mut r = proto::Reader::new(&b.0);
+        r.i32().unwrap();
+        r.i32().unwrap();
+        assert_eq!(hi_build(&mut r), None);
+        // мусор: длина больше данных / не печатные символы
+        let mut b = Buf::default();
+        b.i32(50).bytes(b"short");
+        assert_eq!(hi_build(&mut proto::Reader::new(&b.0)), None);
+        let mut b = Buf::default();
+        b.i32(3).bytes(b"a\nb");
+        assert_eq!(hi_build(&mut proto::Reader::new(&b.0)), None);
+    }
 }

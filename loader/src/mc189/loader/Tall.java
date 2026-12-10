@@ -361,11 +361,37 @@ public final class Tall {
         return (d[at] & 0xFF) << 24 | (d[at + 1] & 0xFF) << 16 | (d[at + 2] & 0xFF) << 8 | (d[at + 3] & 0xFF);
     }
 
+    static String build;
+
+    /** Метка выпуска этого загрузчика (mc189_build.txt, кладёт build-loader): «коммит-время»; нет — пусто. */
+    static String build() {
+        if (build != null) return build;
+        String s = "";
+        try {
+            java.io.InputStream in = Tall.class.getResourceAsStream("/mc189_build.txt");
+            if (in != null) {
+                java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+                byte[] t = new byte[256];
+                for (int n; (n = in.read(t)) > 0; ) o.write(t, 0, n);
+                in.close();
+                s = new String(o.toByteArray(), Nav.UTF8).trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        return build = s;
+    }
+
     /** Hi: версия протокола и дальность по вертикали из лаунчера (0 — как по горизонтали). */
     static void sendHi(Object handler) throws Exception {
         Object buf = mUnpooledBuffer.invoke(null);
         mBufWriteInt.invoke(buf, VERSION);
         mBufWriteInt.invoke(buf, TallView.VRD);
+        // метка выпуска загрузчика (docs/CLIENT-UPDATES.md): сервер скажет «перезапусти лаунчер», если вышел новее
+        byte[] b = build().getBytes(Nav.UTF8);
+        if (b.length > 0 && b.length <= 64) {
+            mBufWriteInt.invoke(buf, b.length);
+            buf.getClass().getMethod("writeBytes", byte[].class).invoke(buf, (Object) b);
+        }
         mSend.invoke(handler, kC17.newInstance("MC189|Hi", kPB.newInstance(buf)));
     }
 

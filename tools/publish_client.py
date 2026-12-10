@@ -3,9 +3,13 @@
 не перекачивая лаунчер.
 
     python tools/publish_client.py                  — собрать загрузчик, подписать, залить на хост
-    python tools/publish_client.py --app <CadanceApp.exe>  — то же + новый Cadance (лаунчер обновит сам себя)
+    python tools/publish_client.py --cadance        — то же + новый Cadance (собрать с номером выпуска; ветка
+                                                      pc/launcher-tauri): лаунчеры обновят сами себя, а по прямой
+                                                      ссылке /cadance/Cadance.exe новым игрокам — он же
+    python tools/publish_client.py --app <CadanceApp.exe>  — готовый CadanceApp (проверки)
     python tools/publish_client.py --dry <папка>    — только собрать папку обновления (проверка на своём HTTP)
     python tools/publish_client.py --no-build …     — не пересобирать загрузчик (взять launcher/assets/mc189-loader.jar)
+    --seq N                                         — номер выпуска вручную (проверки с --dry)
 
 Ключ подписи: ~/.mc189-sign.key (или MC189_SIGN_KEY). Подписывает tools/cadance-sign (cargo build -p cadance-sign).
 Публикуется закоммиченное: незакоммиченные правки загрузчика/лаунчера — отказ (как tools/deploy.sh).
@@ -49,13 +53,21 @@ def signer():
     return exe
 
 
+RECORD = os.path.expanduser("~/.mc189-upd-seq")
+
+
 def current_seq():
-    try:
-        with urllib.request.urlopen(URL + "manifest.json", timeout=10) as r:
-            return int(json.loads(r.read())["seq"])
-    except Exception as e:
-        print("на хосте списка нет или не прочитать (" + str(e) + ") — начинаю с 1")
-        return 0
+    """Номер последнего выпуска: с хоста по ssh (не через открытую ссылку) и из своей записи ~/.mc189-upd-seq.
+    Не прочитать хост — отказ: начать заново с 1 значило бы выпуск, который все лаунчеры отвергнут."""
+    r = subprocess.run(["ssh", HOST, "cat %s/manifest.json 2>/dev/null || echo NONE" % REMOTE], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit("не прочитать список на хосте по ssh (%s) — не публикую" % r.stderr.strip())
+    out = r.stdout.strip()
+    host = 0 if out == "NONE" else int(json.loads(out)["seq"])
+    rec = int(open(RECORD).read().strip()) if os.path.isfile(RECORD) else 0
+    if rec > host:
+        print("внимание: на хосте выпуск %d, а по записи %d — беру больший" % (host, rec))
+    return max(host, rec)
 
 
 def build_loader():
@@ -78,7 +90,8 @@ def main():
     dry = a[a.index("--dry") + 1] if "--dry" in a else None
     app = a[a.index("--app") + 1] if "--app" in a else None
     if not dry:
-        dirty = subprocess.run(["git", "status", "--porcelain", "--", "loader", "launcher", "launcher-jar"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        paths = ["loader", "launcher", "launcher-jar"] + (["launcher-tauri", "Cargo.toml", "Cargo.lock"] if "--cadance" in a or app else [])
+        dirty = subprocess.run(["git", "status", "--porcelain", "--"] + paths, cwd=ROOT, capture_output=True, text=True).stdout.strip()
         if dirty:
             sys.exit("Есть незакоммиченные правки клиента — закоммить, потом публикуй:\n" + dirty)
     if "--no-build" not in a:
@@ -87,7 +100,20 @@ def main():
     if not os.path.isfile(key):
         sys.exit("нет ключа подписи " + key + " (скопировать с ПК или с honoka-ru:/root/keys/mc189-sign.key)")
 
-    seq = current_seq() + 1
+    seq = int(a[a.index("--seq") + 1]) if "--seq" in a else (1 if dry else current_seq() + 1)
+    stub = None
+    if "--cadance" in a:
+        br = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        if not os.path.isdir(os.path.join(ROOT, "launcher-tauri", "stub")) or br != "pc/launcher-tauri":
+            sys.exit("--cadance — из ветки pc/launcher-tauri (сейчас %s): git checkout pc/launcher-tauri && git merge main" % br)
+        env = dict(os.environ, CADANCE_BUILD=str(seq))
+        run(["cargo", "build", "--release", "-q", "-p", "cadance-launcher"], cwd=ROOT, env=env)
+        env["CARGO_TARGET_DIR"] = os.path.join(ROOT, "target", "stub2")
+        run(["cargo", "build", "--release", "-q", "-p", "cadance-stub"], cwd=ROOT, env=env)
+        app = os.path.join(ROOT, "target", "release", "CadanceApp.exe")
+        stub = os.path.join(ROOT, "target", "stub2", "release", "Cadance.exe")
+        os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
+        shutil.copy(stub, os.path.join(ROOT, "dist", "Cadance.exe"))
     jar = os.path.join(ROOT, "launcher", "assets", "mc189-loader.jar")
     parts = {
         "loader": jar,
@@ -127,6 +153,10 @@ def main():
     for vol in VOLUMES.values():
         remote += " && (d=/var/lib/pterodactyl/volumes/%s; [ -d $d ] && printf %%s '%s' > $d/client_build.txt && chown pterodactyl:pterodactyl $d/client_build.txt || true)" % (vol, build)
     run(["ssh", HOST, remote])
+    open(RECORD, "w").write(str(seq))
+    if stub:  # прямая ссылка для новых игроков — тот же выпуск
+        run(["scp", "-q", stub, "%s:/opt/cadance/dist/launcher/Cadance.exe.new" % HOST])
+        run(["ssh", HOST, "cd /opt/cadance/dist/launcher && chmod 644 Cadance.exe.new && mv Cadance.exe.new Cadance.exe"])
     shutil.rmtree(out, ignore_errors=True)
     # проверка: что отдаёт хост
     with urllib.request.urlopen(URL + "manifest.json", timeout=10) as r:
