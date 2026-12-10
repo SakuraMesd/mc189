@@ -6132,6 +6132,30 @@ async fn lobby_step(addr: &str) -> Result<()> {
         a.send(Buf::packet(0x02).varint(neid).varint(0).take()).await?;
         until(&mut a, 8, 0x02, |d| has(d, "Привет, BotA"), "НПС: ПКМ → сообщение «Привет, BotA»").await?;
         println!("L) НПС: появился, ПКМ → действие");
+        // модель Blockbench (файл module/npc/models/<имя>.bbmodel на сервере): DEF → GET → DATA, хэш сходится, BIND
+        if let Ok(model) = std::env::var("MC189_BOT_NPC_MODEL") {
+            cmd(&mut a, &format!("/npc model lbnpc {model}")).await?;
+            let def = until(&mut a, 8, 0x3F, |d| has(d, "MC189|Model") && d.get(12) == Some(&1), "модель: DEF").await?;
+            let mut r = Reader::new(&def);
+            r.string(20)?;
+            r.u8()?;
+            let sha = r.string(64)?;
+            a.send(Buf::packet(0x17).string("MC189|ModelC").u8(1).string(&sha).take()).await?;
+            let data = until(&mut a, 8, 0x3F, |d| has(d, "MC189|Model") && d.get(12) == Some(&2), "модель: DATA").await?;
+            let mut r = Reader::new(&data);
+            r.string(20)?;
+            r.u8()?;
+            let got = r.string(64)?;
+            let mut json = Vec::new();
+            std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(r.rest()), &mut json)?;
+            use sha2::Digest;
+            let h: String = sha2::Sha256::digest(&json).iter().map(|b| format!("{b:02x}")).collect();
+            if got != sha || h != sha {
+                bail!("L) модель: хэш не сошёлся ({sha} / {got} / {h})");
+            }
+            let v: serde_json::Value = serde_json::from_slice(&json)?;
+            println!("L) модель {model}: DEF → GET → DATA {} КБ, хэш сходится, костей {}, треугольников {}", data.len() / 1024, v["bones"].as_array().map_or(0, |b| b.len()), v["tris"].as_array().map_or(0, |b| b.len()));
+        }
         // кейс
         cmd(&mut a, "/case give BotA common 1").await?;
         until(&mut a, 8, 0x02, |d| has(d, "Получено ключей"), "кейс: ключ выдан").await?;

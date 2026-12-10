@@ -74,6 +74,21 @@ final class Verify {
         System.out.println("VERIFY: отметки времени слушателей ресурсов вшиты: " + HookTransformer.injectedReload);
         if (HookTransformer.injectedReload < 2) fail++; // оба вызова слушателей в SimpleReloadableResourceManager (docs/FAST-START.md З4)
         System.out.println("VERIFY: вызовы отрисовки подменены: " + HookTransformer.sites());
+        // НПС с моделью Blockbench: вставка в RenderPlayer.doRender и разбор оснастки (docs/LOBBY.md §7)
+        try {
+            Class.forName("bln", true, lcl);
+            String rig = "{\"v\":1,\"tex\":[\"iVBORw0KGgo=\"],\"bones\":[{\"n\":\"head\",\"p\":-1,\"o\":[0,24,0],\"r\":[0,0,0]}],"
+                    + "\"tris\":[[0,0,0,0,0,0,0,1,0,0,1,0,0,1,0,1,1,0,0,1]],\"anims\":[{\"n\":\"idle\",\"loop\":1,\"len\":2,"
+                    + "\"ch\":[[0,0,[[0,0,0,0,0],[1,10,0,0,1]]]]}],\"lo\":[0,0,0],\"hi\":[1,1,0]}";
+            Rig r = Rig.parse(rig);
+            float rx = r.pose(r.anim("idle"), 1f)[0][0];
+            boolean good = HookTransformer.injectedNpc && r.triangles == 1 && r.bones.get(0).head && Math.abs(rx - 10f) < 1e-3;
+            System.out.println("VERIFY: НПС-модели: вставка в RenderPlayer " + HookTransformer.injectedNpc + ", оснастка и анимация — " + (good ? "верно" : "ОШИБКА rx=" + rx));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: НПС-модели — ОШИБКА " + t);
+            fail++;
+        }
         // проверка Mojang «запрещённых серверов» выключена: checkAddress сразу null, без DNS и скачивания списка
         try {
             Class<?> bs = Class.forName("io.netty.bootstrap.Bootstrap", true, lcl);

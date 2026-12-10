@@ -20,10 +20,10 @@ pub struct Mesh {
 }
 
 /// Порядок граней, в котором их пишет Blockbench (и обходит Python-версия по порядку ключей JSON).
-const FACE_ORDER: [&str; 6] = ["north", "east", "south", "west", "up", "down"];
+pub(crate) const FACE_ORDER: [&str; 6] = ["north", "east", "south", "west", "up", "down"];
 
 /// вершины грани в порядке игры (EnumFaceDirection 1.8)
-fn face_corners(f: &str) -> Option<[[u8; 3]; 4]> {
+pub(crate) fn face_corners(f: &str) -> Option<[[u8; 3]; 4]> {
     Some(match f {
         "down" => [[0, 0, 1], [0, 0, 0], [1, 0, 0], [1, 0, 1]],
         "up" => [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]],
@@ -48,10 +48,10 @@ fn axis(f: &str) -> Option<(usize, i32)> {
     })
 }
 
-type M3 = [[f64; 3]; 3];
+pub(crate) type M3 = [[f64; 3]; 3];
 
 /// Эйлер ZYX как в three.js/Blockbench: M = Rz·Ry·Rx.
-fn rot_matrix(r: [f64; 3]) -> M3 {
+pub(crate) fn rot_matrix(r: [f64; 3]) -> M3 {
     let (x, y, z) = (r[0].to_radians(), r[1].to_radians(), r[2].to_radians());
     let (cx, sx, cy, sy, cz, sz) = (x.cos(), x.sin(), y.cos(), y.sin(), z.cos(), z.sin());
     let rx = [[1.0, 0.0, 0.0], [0.0, cx, -sx], [0.0, sx, cx]];
@@ -70,7 +70,7 @@ fn mul(a: &M3, b: &M3) -> M3 {
     m
 }
 
-fn apply(m: &M3, o: [f64; 3], p: [f64; 3]) -> [f64; 3] {
+pub(crate) fn apply(m: &M3, o: [f64; 3], p: [f64; 3]) -> [f64; 3] {
     let d = [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
     let mut r = [0.0; 3];
     for i in 0..3 {
@@ -79,7 +79,7 @@ fn apply(m: &M3, o: [f64; 3], p: [f64; 3]) -> [f64; 3] {
     r
 }
 
-fn v3(v: &Value, def: f64) -> [f64; 3] {
+pub(crate) fn v3(v: &Value, def: f64) -> [f64; 3] {
     let a = |i: usize| v.get(i).and_then(Value::as_f64).unwrap_or(def);
     if v.is_array() {
         [a(0), a(1), a(2)]
@@ -88,7 +88,7 @@ fn v3(v: &Value, def: f64) -> [f64; 3] {
     }
 }
 
-fn nonzero(v: &Value) -> bool {
+pub(crate) fn nonzero(v: &Value) -> bool {
     v.as_array().is_some_and(|a| a.iter().any(|x| x.as_f64().is_some_and(|f| f != 0.0)))
 }
 
@@ -110,12 +110,12 @@ fn parents(outliner: &Value) -> HashMap<String, Vec<String>> {
     out
 }
 
-fn is_false(v: &Value) -> bool {
+pub(crate) fn is_false(v: &Value) -> bool {
     v == &Value::Bool(false)
 }
 
 /// номер текстуры грани (число или строка с числом); None — без текстуры
-fn tex_index(face: &Value) -> Option<usize> {
+pub(crate) fn tex_index(face: &Value) -> Option<usize> {
     match &face["texture"] {
         Value::Number(n) => n.as_u64().map(|v| v as usize).or_else(|| n.as_f64().map(|f| f as usize)),
         Value::String(s) => s.parse().ok(),
@@ -123,7 +123,7 @@ fn tex_index(face: &Value) -> Option<usize> {
     }
 }
 
-fn has_texture(face: &Value) -> bool {
+pub(crate) fn has_texture(face: &Value) -> bool {
     !face.get("texture").map_or(true, Value::is_null)
 }
 
@@ -252,7 +252,7 @@ fn opaque_uv(img: Option<&Alpha>, face: &Value, tw: f64, th: f64) -> bool {
     true
 }
 
-fn v4(v: &Value) -> [f64; 4] {
+pub(crate) fn v4(v: &Value) -> [f64; 4] {
     let a = |i: usize| v.get(i).and_then(Value::as_f64).unwrap_or(0.0);
     [a(0), a(1), a(2), a(3)]
 }

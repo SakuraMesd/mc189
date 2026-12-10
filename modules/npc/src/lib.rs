@@ -31,8 +31,13 @@ struct Npc {
     look: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hand: Option<Hand>,
+    /// модель Blockbench: module/npc/models/<model>.bbmodel (docs/LOBBY.md §7)
     #[serde(default, skip_serializing_if = "String::is_empty")]
     model: String,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    model_scale: f32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    model_anim: String,
     /// действия по ПКМ: "msg:<текст>", "cmd:<команда от игрока>", "console:<команда консоли>"; {player} — ник
     #[serde(default)]
     actions: Vec<String>,
@@ -47,6 +52,14 @@ struct Hand {
 
 fn yes() -> bool {
     true
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 #[derive(Default)]
@@ -93,6 +106,10 @@ fn spec(n: &Npc) -> String {
     }
     if !n.model.is_empty() {
         v["model"] = n.model.clone().into();
+        v["model_scale"] = n.model_scale.into();
+        if !n.model_anim.is_empty() {
+            v["model_anim"] = n.model_anim.clone().into();
+        }
     }
     v.to_string()
 }
@@ -175,7 +192,7 @@ const HELP: &[&str] = &[
     "§e/npc skin <id> <ник> §7— скин игрока (запоминается) | §e/npc skinfile <id> <файл.png> [slim]",
     "§e/npc look <id> on|off §7— смотреть на игрока | §e/npc hand <id> §7— твой предмет в руке ему (пусто — убрать)",
     "§e/npc action <id> add msg:|cmd:|console:<текст> §7| §e/npc action <id> list|clear",
-    "§e/npc model <id> <модель|-> §7— модель Blockbench вместо игрока (docs/LOBBY.md §7)",
+    "§e/npc model <id> <модель|-> [масштаб] [анимация] §7— модель Blockbench (module/npc/models/<модель>.bbmodel), анимация по умолчанию idle",
     "§7Цвета: &a … Подстановка в действиях: {player}",
 ];
 
@@ -316,9 +333,17 @@ impl Module for Npcs {
                 st.npcs.get_mut(*id).unwrap().hand = held.map(|it| Hand { id: it.id, damage: it.damage });
                 self.changed(s, p, &mut st, id, if held.is_some() { "Предмет в руке выдан" } else { "Рука пуста" });
             }
-            ["model", id, m] => {
-                st.npcs.get_mut(*id).unwrap().model = if *m == "-" { String::new() } else { m.to_string() };
-                self.changed(s, p, &mut st, id, "Модель задана");
+            ["model", id, m, more @ ..] => {
+                let n = st.npcs.get_mut(*id).unwrap();
+                if *m == "-" {
+                    n.model.clear();
+                } else {
+                    n.model = m.to_string();
+                    n.model_scale = more.first().and_then(|v| v.parse().ok()).filter(|v: &f32| *v > 0.04 && *v <= 16.0).unwrap_or(1.0);
+                    n.model_anim = more.get(1).map(|a| a.to_string()).unwrap_or_default();
+                }
+                let txt = if n.model.is_empty() { "Модель убрана".to_string() } else { format!("Модель {m} (файл module/npc/models/{m}.bbmodel; если не появилась — ошибка в журнале сервера)") };
+                self.changed(s, p, &mut st, id, &txt);
             }
             ["action", id, "add", ..] if a.len() >= 4 => {
                 let t = rest(3);

@@ -29,6 +29,7 @@ mod perms;
 mod planet_transit;
 mod planet_world;
 mod proto;
+mod rig;
 mod shipmods;
 mod ships;
 mod skills;
@@ -3126,6 +3127,16 @@ impl Conn {
                         }
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
+                    // модель НПС (lobby.rs, docs/LOBBY.md §7): 1 GET sha → оснастка
+                    "MC189|ModelC" => {
+                        let d = r.rest();
+                        let mut q = proto::Reader::new(d);
+                        if q.u8().ok() == Some(1) {
+                            if let Some(pkt) = q.string(64).ok().and_then(|sha| lobby::model_get(self.eid, &sha)) {
+                                self.send(pkt);
+                            }
+                        }
+                    }
                     "MC189|HoReset" => {}, // внутреннее событие ядра, не запрос клиента
                     // sao: кораблей и планет нет — молча игнорируем
                     "MC189|ShipC" | "MC189|PlanetC" if mode::sao() => {}

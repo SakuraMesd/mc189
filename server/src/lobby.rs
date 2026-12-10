@@ -36,9 +36,54 @@ enum Kind {
     /// строки текста (верхняя — первая) на невидимых маркерах-стойках
     Holo,
     /// игрок: имя скрыто командой, над головой — строки
-    Npc { uuid: [u8; 16], name: String, skin: Option<Vec<u8>>, look: bool, hand: Option<Item>, model: String },
+    Npc { uuid: [u8; 16], name: String, skin: Option<Vec<u8>>, look: bool, hand: Option<Item>, model: Option<ModelRef> },
     /// невидимая стойка с предметом на голове (кликабельна), вращается
     Show { item: Item, spin: f32 },
+}
+
+/// Модель Blockbench у НПС: хэш оснастки (rig.rs), масштаб, анимация.
+#[derive(Clone)]
+struct ModelRef {
+    sha: String,
+    scale: f32,
+    anim: String,
+}
+
+/// Оснастки моделей: sha256(JSON) → zlib(JSON). Клиент просит по хэшу (MC189|ModelC), хранит у себя.
+static MODELS: Mutex<Option<HashMap<String, Arc<Vec<u8>>>>> = Mutex::new(None);
+
+/// module/<владелец>/models/<id>.bbmodel → оснастка; кэш по времени изменения файла.
+fn model_of(owner: &str, id: &str) -> Result<String, String> {
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') {
+        return Err(format!("модель «{id}»: имя — буквы, цифры, _ - и пробел"));
+    }
+    let p = crate::modules::dir().join(owner).join("models").join(format!("{id}.bbmodel"));
+    let src = std::fs::read(&p).map_err(|e| format!("модель {}: {e}", p.display()))?;
+    let rig = crate::rig::convert(&src).map_err(|e| format!("модель {}: {e}", p.display()))?;
+    let json = rig.to_string();
+    use sha2::Digest;
+    let sha: String = sha2::Sha256::digest(json.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let mut g = MODELS.lock().unwrap();
+    let map = g.get_or_insert_with(HashMap::new);
+    if !map.contains_key(&sha) {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+        let z = z.finish().map_err(|e| e.to_string())?;
+        if z.len() > 1_000_000 {
+            return Err(format!("модель {}: оснастка {} КБ — больше 1 МБ (уменьшите текстуры/полигоны)", p.display(), z.len() / 1024));
+        }
+        println!("[{owner}] модель {id}: {} КБ (zlib), хэш {}", z.len() / 1024, &sha[..12]);
+        map.insert(sha.clone(), Arc::new(z));
+    }
+    Ok(sha)
+}
+
+/// MC189|ModelC 1 GET sha от игрока: пакет с оснасткой (каждую — игроку один раз).
+pub fn model_get(player: i32, sha: &str) -> Option<Vec<u8>> {
+    let z = MODELS.lock().unwrap().as_ref()?.get(sha)?.clone();
+    let first = with(|s| s.views.entry(player).or_default().sent.insert(sha.to_string()));
+    first.then(|| Buf::packet(0x3F).string("MC189|Model").u8(2).string(sha).bytes(&z).take())
 }
 
 #[derive(Clone)]
@@ -88,6 +133,8 @@ struct Viewer {
     wid: usize,
     wy: i32,
     seen: HashMap<u32, Seen>,
+    /// оснастки моделей, уже отправленные этому игроку
+    sent: std::collections::HashSet<String>,
 }
 
 struct Menu {
@@ -228,7 +275,14 @@ fn parse(sh: &Shared, owner: &str, handle: u32, spec: &str) -> Result<Ent, Strin
             let skin = skin_of(sh, owner, &v, &name)?;
             let look = v.get("look").and_then(Value::as_bool).unwrap_or(true);
             let hand = v.get("hand").and_then(item_of);
-            let model = v.get("model").and_then(Value::as_str).unwrap_or("").chars().take(64).collect();
+            let model = match v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+                Some(id) => Some(ModelRef {
+                    sha: model_of(owner, id)?,
+                    scale: f(&v, "model_scale").unwrap_or(1.0).clamp(0.05, 16.0) as f32,
+                    anim: v.get("model_anim").and_then(Value::as_str).unwrap_or("").chars().take(64).collect(),
+                }),
+                None => None,
+            };
             Kind::Npc { uuid, name, skin, look, hand, model }
         }
         "display" => {
@@ -356,7 +410,7 @@ fn spawn(e: &Ent, f: Frame) -> (Vec<Vec<u8>>, Option<String>, Option<[u8; 16]>) 
     let mut tab = None;
     match &e.kind {
         Kind::Holo => {}
-        Kind::Npc { uuid, name, skin, hand, .. } => {
+        Kind::Npc { uuid, name, skin, hand, model, .. } => {
             if let Some(s) = skin {
                 out.push(s.clone()); // до появления: загрузчик берёт скин по имени из списка игроков
             }
@@ -368,6 +422,11 @@ fn spawn(e: &Ent, f: Frame) -> (Vec<Vec<u8>>, Option<String>, Option<[u8; 16]>) 
             out.push(Buf::packet(0x19).varint(e.eids[0]).i8(angle(e.yaw)).take());
             if let Some(h) = hand {
                 out.push(equip(e.eids[0], 0, *h));
+            }
+            // модель Blockbench: клиент рисует её вместо игрока (нет в кэше — попросит по хэшу)
+            if let Some(m) = model {
+                out.push(Buf::packet(0x3F).string("MC189|Model").u8(1).string(&m.sha).take());
+                out.push(Buf::packet(0x3F).string("MC189|Model").u8(3).i32(e.eids[0]).string(&m.sha).f32(m.scale).string(&m.anim).take());
             }
             // имя над головой скрыто: команда с nameTagVisibility never; подпись — строки голограммы
             let t = format!("mc189n{}", e.eids[0]);
