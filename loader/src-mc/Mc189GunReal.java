@@ -96,6 +96,58 @@ public class Mc189GunReal {
     }
 
     /**
+     * Проверка раскраски «Хамелеона» (VerifyGun): свой игрок с текстурой-разметкой ids (цвет пикселя = его номер на
+     * развёртке), без света, как в игре — через RenderManager. Возвращает номер под точкой (−1 — не игрок) на сетке
+     * step пикселей (нижняя строка картинки — последняя, как экран).
+     */
+    public static int[] paintFrame(Object tmO, Object frO, java.awt.image.BufferedImage ids, int W, int H, float camYaw, float camPitch, float body, float headPitch, int step) throws Exception {
+        ave mc = ave.A();
+        self.bi.a[0] = null;
+        self.y = self.A = self.aI = self.aJ = body;
+        self.aK = self.aL = body + 20;
+        self.z = self.B = headPitch;
+        ((bmj) tmO).a(self.i(), (bmk) new blz(ids));
+        GL11.glViewport(0, 0, W, H);
+        GL11.glClearColor(0, 0, 0, 1);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glLoadIdentity();
+        double f = 1 / Math.tan(Math.toRadians(70) / 2), n = 0.02, ym = n / f, asp = W / (double) H;
+        GL11.glFrustum(-ym * asp, ym * asp, -ym, ym, n, 100);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glLoadIdentity();
+        GL11.glTranslatef(0, 0, -1.2f);
+        GL11.glRotatef(camPitch, 1, 0, 0);
+        GL11.glRotatef(camYaw + 180, 0, 1, 0);
+        GL11.glTranslatef(0, -0.31f, 0);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDepthMask(true);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_ALPHA_TEST);
+        GL11.glAlphaFunc(GL11.GL_GREATER, 0.1f);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glColor4f(1, 1, 1, 1);
+        rm.a(world, (avn) frO, self, null, mc.t, 1f);
+        rm.a((pk) self, 0, 0, 0, 0f, 1f);
+        java.nio.ByteBuffer b = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+        GL11.glReadPixels(0, 0, W, H, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, b);
+        int cw = W / step, ch = H / step;
+        int[] out = new int[cw * ch];
+        for (int y = 0; y < ch; y++)
+            for (int x = 0; x < cw; x++) {
+                int i = ((H - 1 - y * step) * W + x * step) * 4;
+                out[y * cw + x] = (b.get(i + 2) & 255) != 128 ? -1 : (b.get(i + 1) & 255) / 4 * 64 + (b.get(i) & 255) / 4;
+            }
+        return out;
+    }
+
+    /** Для проверки: свой игрок. */
+    public static Object self() {
+        return self;
+    }
+
+    /**
      * Кадр W×H (в текущем GL-контексте, область x0): камера на расстоянии 3.4 блока под углом camYaw вокруг игрока
      * (0 — спереди, 180 — сзади, 90 — сбоку), смотрит на грудь; рисуется свой (other=false) или чужой игрок.
      */

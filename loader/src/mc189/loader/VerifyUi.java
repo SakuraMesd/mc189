@@ -546,13 +546,13 @@ final class VerifyUi {
             // окно раскраски «Хамелеона»: модель и развёртка с пятнами краски
             Paint pa = Paint.INSTANCE;
             pa.canvas = Paint.base().clone();
-            pa.color = 0xFF2E7D32;
+            pa.setColor(0xFF2E7D32);
             pa.tool = "fill";
             pa.apply(12, 12);
             pa.apply(24, 26);
-            pa.color = 0xFFC62828;
+            pa.setColor(0xFFC62828);
             pa.apply(46, 26);
-            pa.color = 0xFF1565C0;
+            pa.setColor(0xFF1565C0);
             pa.apply(4, 26);
             pa.pending.clear();
             pa.texDirty = true;

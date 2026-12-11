@@ -106,6 +106,8 @@ public final class Skins {
 
     public static Object skin(Object info, Object orig) {
         Entry e = entry(info);
+        Object own = e == null ? null : Paint.liveSkin(e); // «Хамелеон»: себя в раскраске видно сразу, без сервера
+        if (own != null) return own;
         if (e == null || e.skin == null || e.skinBad) return orig;
         if (e.skinLoc == null) {
             e.skinLoc = texture(e.skin, true);

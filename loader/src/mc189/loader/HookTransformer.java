@@ -227,6 +227,13 @@ public class HookTransformer implements IClassTransformer {
             l.add(new VarInsnNode(Opcodes.FLOAD, 9));
             l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Npc", "render", "(Lbet;DDDFF)Z", false));
             // тень маленького игрока — тоже маленькая (Scale.shadow ставит размер тени перед отрисовкой)
+            // раскраска: после отрисовки — как стоят части тела (Mc189Cam.drawn)
+            InsnList dr = new InsnList();
+            dr.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            dr.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            dr.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Cam", "drawn", "(Lbln;Lbet;)V", false));
+            beforeReturns(m, Opcodes.RETURN, dr);
+            Scale.hookDrawn = true;
             InsnList sh = new InsnList();
             sh.add(new VarInsnNode(Opcodes.ALOAD, 0));
             sh.add(new VarInsnNode(Opcodes.ALOAD, 1));
@@ -562,10 +569,14 @@ public class HookTransformer implements IClassTransformer {
 
     /** Вставка «if (Ships.x(...)) return;» в начало метода; args — загрузки аргументов, desc — описание хука (boolean). */
     private static void guard(MethodNode m, String cls, String hook, String hookDesc, InsnList args, Object[] locals) {
+        guardIn(m, "mc189/loader/" + cls, hook, hookDesc, args, locals);
+    }
+
+    private static void guardIn(MethodNode m, String cls, String hook, String hookDesc, InsnList args, Object[] locals) {
         LabelNode go = new LabelNode();
         InsnList l = new InsnList();
         l.add(args);
-        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/" + cls, hook, hookDesc, false));
+        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, cls, hook, hookDesc, false));
         l.add(new JumpInsnNode(Opcodes.IFEQ, go));
         l.add(new InsnNode(Opcodes.RETURN));
         l.add(go);
@@ -573,12 +584,36 @@ public class HookTransformer implements IClassTransformer {
         m.instructions.insert(l);
     }
 
+    /** Маленький игрок: ближняя граница 0.05f перед каждым gluPerspective (bfk) → Scale.near; качание шага — выключить. */
+    private static boolean patchNear(ClassNode cn) {
+        int n = 0;
+        for (MethodNode m : cn.methods) {
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (!(in instanceof MethodInsnNode) || !((MethodInsnNode) in).name.equals("gluPerspective")) continue;
+                AbstractInsnNode p = in;
+                for (int k = 0; k < 12 && p != null; k++, p = p.getPrevious()) {
+                    if (!(p instanceof LdcInsnNode) || !Float.valueOf(0.05f).equals(((LdcInsnNode) p).cst)) continue;
+                    m.instructions.insert(p, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "near", "(F)F", false));
+                    n++;
+                    break;
+                }
+            }
+        }
+        for (MethodNode m : cn.methods)
+            if (m.name.equals("e") && m.desc.equals("(F)V") && (m.access & Opcodes.ACC_STATIC) == 0) { // setupViewBobbing
+                guard(m, "Scale", "noBob", "()Z", new InsnList(), new Object[] {cn.name, Opcodes.FLOAT});
+                Scale.hookBob = true;
+            }
+        Scale.hookNear = n;
+        return n > 0 || Scale.hookBob;
+    }
+
     /**
      * Корабли: RenderGlobal.renderEntities (в конце — Ships.render), EntityRenderer.orientCamera f(F)V / renderHand b(FI)V /
      * getMouseOver a(F)V, Entity.setAngles c(FF)V, EntityPlayerSP.onUpdate t_()V, GuiIngame.showCrosshair b()Z.
      */
     private boolean patchShips(ClassNode cn) {
-        boolean changed = false;
+        boolean changed = cn.name.equals("bfk") && patchNear(cn);
         for (MethodNode m : cn.methods) {
             if ((m.access & Opcodes.ACC_STATIC) != 0) continue;
             if (cn.name.equals("bfr") && m.name.equals("a") && m.desc.equals("(Lpk;Lbia;F)V")) {
@@ -594,6 +629,11 @@ public class HookTransformer implements IClassTransformer {
             } else if (cn.name.equals("bfk") && m.name.equals("f") && m.desc.equals("(F)V")) {
                 InsnList a = new InsnList();
                 a.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                // маленький игрок и раскраска — своя камера (под кораблём: guard вставляет в начало)
+                InsnList a2 = new InsnList();
+                a2.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                guardIn(m, "Mc189Cam", "orient", "(F)Z", a2, new Object[] {cn.name, Opcodes.FLOAT});
+                Scale.hookOrient = true;
                 guard(m, "Ships", "orient", "(F)Z", a, new Object[] {cn.name, Opcodes.FLOAT});
                 injectedShips.put("orient", true);
                 changed = true;

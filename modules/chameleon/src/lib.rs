@@ -42,7 +42,7 @@ pub struct Cfg {
     /// один охотник на столько прячущихся
     pub hunters_per: usize,
     pub caught_becomes_hunter: bool,
-    /// рост прячущегося в процентах от обычного (27 — 0,49 блока: пролезает в щель в полблока)
+    /// рост прячущегося в процентах от обычного (35 — 0,63 блока)
     pub scale_pct: u32,
 }
 
@@ -62,7 +62,7 @@ impl Default for Cfg {
             end: 10,
             hunters_per: 4,
             caught_becomes_hunter: false,
-            scale_pct: 27,
+            scale_pct: 35,
         }
     }
 }
@@ -296,7 +296,7 @@ impl Game {
                 a.push(Act::Tag(p, false));
                 a.push(Act::Scale(p, cfg.scale()));
                 a.push(Act::Paint(p, true, cfg.prep));
-                a.push(Act::To(p, format!("§a§lТы прячешься. §fТы маленький и белый, ника над тобой не видно. У тебя {} с: найди место и раскрась себя под него — §eP§f открывает раскраску.", cfg.prep)));
+                a.push(Act::To(p, format!("§a§lТы прячешься. §fТы маленький и белый, ника над тобой не видно. У тебя {} с: найди место и раскрась себя под него — §eZ§f открывает раскраску.", cfg.prep)));
             }
         }
         for &p in &watchers {
@@ -1358,11 +1358,11 @@ mod tests {
         let a = g.start(&c, &ps);
         let hider = *g.roles.iter().find(|(_, r)| **r == Role::Hider).unwrap().0;
         let hunter = *g.roles.iter().find(|(_, r)| **r == Role::Hunter).unwrap().0;
-        assert!(a.contains(&Act::Scale(hider, 0.27)) && a.contains(&Act::Paint(hider, true, c.prep)));
+        assert!(a.contains(&Act::Scale(hider, 0.35)) && a.contains(&Act::Paint(hider, true, c.prep)));
         assert!(g.can_paint(hider) && !g.can_paint(hunter));
         // зашедший посреди раунда видит прячущихся маленькими
         let a = g.join(&c, 77, "late");
-        assert!(a.contains(&Act::ScaleTo(77, hider, 0.27)));
+        assert!(a.contains(&Act::ScaleTo(77, hider, 0.35)));
         let mut a = Vec::new();
         for _ in 0..3 {
             a.extend(g.second(&c, &ps));

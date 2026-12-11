@@ -113,11 +113,12 @@ final class Verify {
             Class.forName("bln", false, Items.cl()); // загрузить (вставки), без запуска статики игры
             Class.forName("wn", false, Items.cl());
             Class.forName("bew", false, Items.cl());
+            Class.forName("bfk", false, Items.cl());
             Scale.onPayload("{\"name\":\"Hider\",\"scale\":0.28}".getBytes("UTF-8"));
-            boolean good = Scale.hookRender && Scale.hookEye && Scale.hookPush && Math.abs(Scale.byName.get("hider") - 0.28f) < 1e-6;
+            boolean good = Scale.hookRender && Scale.hookEye && Scale.hookPush && Scale.hookDrawn && Scale.hookOrient && Scale.hookBob && Scale.hookNear >= 5 && Math.abs(Scale.byName.get("hider") - 0.28f) < 1e-6;
             Scale.onPayload("{\"name\":\"Hider\",\"scale\":1}".getBytes("UTF-8"));
             good &= Scale.byName.isEmpty();
-            System.out.println("VERIFY: маленькие игроки (вставки модели и глаз) — " + (good ? "верно" : "ОШИБКА render=" + Scale.hookRender + " eye=" + Scale.hookEye + " push=" + Scale.hookPush));
+            System.out.println("VERIFY: маленькие игроки (вставки модели и глаз) — " + (good ? "верно" : "ОШИБКА render=" + Scale.hookRender + " eye=" + Scale.hookEye + " push=" + Scale.hookPush + " drawn=" + Scale.hookDrawn + " orient=" + Scale.hookOrient + " bob=" + Scale.hookBob + " near=" + Scale.hookNear));
             if (!good) fail++;
         } catch (Throwable t) {
             System.out.println("VERIFY: маленькие игроки — ОШИБКА " + t);
@@ -141,6 +142,13 @@ final class Verify {
             good &= p.canvas[8 * S + 8] == 0xFFFF0000 && p.canvas[7 * S + 8] != 0xFFFF0000 && p.canvas[9 * S + 7] != 0xFFFF0000;
             good &= !Paint.paintable(2 * S + 60) && p.pending.size() == 9; // кисть «3» — 5×5, в углу лица остаётся 3×3
             p.tool = "fill";
+            p.setColor(0xFF123456);
+            good &= p.color == 0xFF123456 && p.hex.equals("123456") && Paint.hexOnly("#ff8800 x").equals("FF8800");
+            p.hex = "F80";
+            p.hexTyped(); // коротко
+            good &= p.color == 0xFFFF8800;
+            p.setHsv(0, 1, 1);
+            good &= p.color == 0xFFFF0000;
             p.apply(20, 25); // грудь целиком
             good &= p.canvas[20 * S + 20] == 0xFFFF0000 && p.canvas[31 * S + 27] == 0xFFFF0000 && p.canvas[19 * S + 20] != 0xFFFF0000;
             System.out.println("VERIFY: раскраска (луч в модель, кисть, грань) — " + (good ? "верно" : "ОШИБКА"));

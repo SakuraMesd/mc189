@@ -285,6 +285,7 @@ final class VerifyGun {
                         + (ok ? " — руки подняты, АК в обеих руках" : " — НЕВЕРНО"));
                 if (!ok) fail++;
             }
+            fail += paint(t, res, r, fr, of);
             Guns.model.resetLists(); // списки остались в этом контексте — дальше картинки в другом
             return fail;
         } catch (Throwable e) {
@@ -294,6 +295,49 @@ final class VerifyGun {
             if (Guns.model != null) Guns.model.resetLists();
             c.printStackTrace(System.out);
             return 1;
+        }
+    }
+
+    /**
+     * Раскраска «Хамелеона» по своему персонажу в мире: настоящий RenderPlayer рисует маленького игрока с текстурой-
+     * разметкой; номер пикселя, который виден на экране, должен совпасть с тем, что выбирает мышь (Cam.pickBody).
+     */
+    static int paint(Class<?> t, Object res, Object[] r, Object fr, boolean of) {
+        try {
+            t.getMethod("setup", Object.class, Object.class, Object.class, Object.class, boolean.class).invoke(null, res, r[2], r[0], fr, false);
+            java.awt.image.BufferedImage ids = new java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            for (int i = 0; i < 4096; i++) if (Paint.paintable(i)) ids.setRGB(i % 64, i / 64, 0xFF000000 | (i % 64 * 4 + 2) << 16 | (i / 64 * 4 + 2) << 8 | 128);
+            Scale.local = t.getMethod("self").invoke(null);
+            Scale.byName.put("guntest", 0.35f);
+            Cam.paint = true;
+            float[][] v = {{180, 12, 0, 0}, {0, 0, 0, 0}, {120, 30, 40, 25}, {250, -20, 300, -40}, {90, 60, 10, 10}, {200, -60, 0, 60}};
+            int all = 0, good = 0, seen = 0, W2 = 480, H2 = 360;
+            for (float[] q : v) {
+                int[] out = (int[]) t.getMethod("paintFrame", Object.class, Object.class, java.awt.image.BufferedImage.class, int.class, int.class, float.class,
+                        float.class, float.class, float.class, int.class).invoke(null, r[2], fr, ids, W2, H2, q[0], q[1], q[2], q[3], 2);
+                int cw = W2 / 2, ch = H2 / 2;
+                for (int y = 1; y < ch - 1; y++)
+                    for (int x = 1; x < cw - 1; x++) {
+                        int real = out[y * cw + x], mine = Cam.pickBody(x * 2, y * 2, W2, H2);
+                        if (real < 0 && mine < 0) continue;
+                        all++;
+                        if (real >= 0) seen++;
+                        if (real == mine) good++;
+                    }
+            }
+            boolean ok = seen > 5000 && good > all * 0.98;
+            p("раскраска по персонажу в мире" + (of ? " (OptiFine)" : "") + ": точек " + all + ", попали в свой пиксель " + good + (ok ? " — верно" : " — НЕВЕРНО"));
+            return ok ? 0 : 1;
+        } catch (Throwable e) {
+            Throwable c = e;
+            while (c.getCause() != null) c = c.getCause();
+            p("раскраска по персонажу в мире — ОШИБКА " + c);
+            c.printStackTrace(System.out);
+            return 1;
+        } finally {
+            Cam.paint = false;
+            Scale.local = null;
+            Scale.byName.remove("guntest");
         }
     }
 

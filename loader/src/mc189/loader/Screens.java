@@ -139,7 +139,7 @@ final class Screens {
                 if (ev.equals("closed")) {
                     win = null;
                     if (current == w) current = null;
-                    mWas = hWas = kWas = true; // клавиша, закрывшая окно, ещё зажата — не открыть снова
+                    mWas = hWas = kWas = zWas = true; // клавиша, закрывшая окно, ещё зажата — не открыть снова
                     w.close();
                     return null;
                 }
@@ -171,7 +171,7 @@ final class Screens {
         Ships.begin2d(dw, dh);
         try {
             Ui.flat();
-            if (!(w instanceof HoloEditor) && !(w instanceof NpcEditor)) Ui.rect(0, 0, dw, dh, 0x66060810); // редакторы голограмм и НПС — мир не затемняем
+            if (!(w instanceof HoloEditor) && !(w instanceof NpcEditor) && !(w instanceof Paint)) Ui.rect(0, 0, dw, dh, 0x66060810); // редакторы голограмм, НПС и раскраска — мир не затемняем
             w.draw(mx, my, pt);
         } finally {
             Ships.end2d();
@@ -196,12 +196,12 @@ final class Screens {
 
     // ---------- клавиши M / H (из тика игрока, когда нет открытого экрана) ----------
 
-    static boolean mWas = true, hWas = true, kWas = true, pWas = true;
+    static boolean mWas = true, hWas = true, kWas = true, zWas = true;
 
     static void tick() {
         try {
             boolean m = Keyboard.isKeyDown(Keyboard.KEY_M), hk = Keyboard.isKeyDown(Keyboard.KEY_H), kk = Keyboard.isKeyDown(Keyboard.KEY_K);
-            boolean pk = Keyboard.isKeyDown(Keyboard.KEY_P);
+            boolean zk = Keyboard.isKeyDown(Keyboard.KEY_Z);
             boolean f3 = Keyboard.isKeyDown(Keyboard.KEY_F3); // F3+H — подсказки игры
             Ships.ensure();
             boolean free = Ships.ready && Ships.fScreen.get(Ships.mc()) == null;
@@ -209,9 +209,9 @@ final class Screens {
                 if (m && !mWas && Space.active) open(new Navigator());
                 else if (hk && !hWas) send(C_OPEN, "hangar");
                 else if (kk && !kWas) send(C_OPEN, "skills"); // навыки (docs/SKILLS.md §7)
-                else if (pk && !pWas) Paint.openByKey(); // раскраска «Хамелеона» (docs/CHAMELEON-MODE.md §2)
+                else if (zk && !zWas) Paint.openByKey(); // раскраска «Хамелеона» (docs/CHAMELEON-MODE.md §2)
             }
-            pWas = pk;
+            zWas = zk;
             mWas = m;
             hWas = hk;
             kWas = kk;

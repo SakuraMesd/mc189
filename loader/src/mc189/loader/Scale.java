@@ -26,7 +26,10 @@ public final class Scale {
     static Field fPlayer;
     static Method mMc;
     static boolean broken;
-    public static volatile boolean hookRender, hookEye, hookPush, hookShadow;
+    public static volatile boolean hookRender, hookEye, hookPush, hookShadow, hookDrawn;
+    /** сколько раз вшита ближняя граница обзора; камера; качание */
+    public static volatile int hookNear;
+    public static volatile boolean hookOrient, hookBob;
     static Field fShadow, fX, fY, fZ, fWorld;
     static Method mSetPos, mColliding;
     static java.lang.reflect.Constructor<?> kBox;
@@ -59,10 +62,27 @@ public final class Scale {
 
     /** Вшито в начало RenderPlayer.preRenderCallback: уменьшить модель (вокруг ног — сюда уже перенесено). */
     public static void pre(Object player) {
-        if (byName.isEmpty()) return;
-        String n = name(player);
-        Float s = n == null ? null : byName.get(n);
-        if (s != null) GL11.glScalef(s, s, s);
+        if (!byName.isEmpty()) {
+            String n = name(player);
+            Float s = n == null ? null : byName.get(n);
+            if (s != null) GL11.glScalef(s, s, s);
+        }
+        if (Cam.paint && player == local) Cam.body(); // раскраска: где на экране свой игрок
+    }
+
+    /** Рост своего игрока (камера — Mc189Cam). */
+    public static float localScale() {
+        return localScale;
+    }
+
+    /** Вшито перед gluPerspective: ближняя граница обзора 0,05 — у маленького игрока меньше (видел сквозь блоки). */
+    public static float near(float v) {
+        return localScale < 1f ? v * Math.max(0.2f, localScale) : v;
+    }
+
+    /** Вшито в EntityRenderer.setupViewBobbing: качание шага уводит камеру маленького в соседний блок — не качать. */
+    public static boolean noBob() {
+        return localScale < 1f || Cam.paint;
     }
 
     /** Вшито в начало EntityPlayerSP.pushOutOfBlocks: маленького не выталкивать из щелей ниже обычного роста. */
