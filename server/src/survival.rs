@@ -249,6 +249,22 @@ impl Conn {
     }
 
     pub fn throw_items(&mut self, items: Vec<Item>) {
+        // модуль может не дать выбросить (автомат охотника «Хамелеона») — вернуть в рюкзак
+        let mut kept = false;
+        let items: Vec<Item> = items
+            .into_iter()
+            .filter_map(|it| {
+                if !crate::modules::use_item(self.eid, mc189_module_api::use_kind::DROP, crate::inventory::HOTBAR + self.held, it) {
+                    return Some(it);
+                }
+                kept = true;
+                let left = self.inv.add(it);
+                (left > 0).then_some((it.0, left, it.2, it.3))
+            })
+            .collect();
+        if kept {
+            self.inv_changed();
+        }
         if items.is_empty() {
             return;
         }
@@ -491,7 +507,9 @@ impl Conn {
         } else {
             self.mirror_inv(false);
             // выносливость: пережитый урон — 4 опыта за единицу (предел 200 в минуту — skills.rs)
-            self.sh.add_xp(self.eid, "endurance", (amount * 4.0).round() as u64);
+            if !crate::modules::hits_claimed() && !self.immortal() { // не в мини-режиме
+                self.sh.add_xp(self.eid, "endurance", (amount * 4.0).round() as u64);
+            }
         }
     }
 

@@ -233,6 +233,16 @@ public class HookTransformer implements IClassTransformer {
     public static volatile boolean injectedNpc;
     static boolean patchNpc(ClassNode cn) {
         for (MethodNode m : cn.methods) {
+            if ((m.name.equals("b") || m.name.equals("c")) && m.desc.equals("(Lbet;)V")) { // рука от первого лица — не в позе
+                InsnList off = new InsnList();
+                off.add(new InsnNode(Opcodes.ICONST_0));
+                off.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Pose", "hand", "(Z)V", false));
+                beforeReturns(m, Opcodes.RETURN, off);
+                InsnList on = new InsnList();
+                on.add(new InsnNode(Opcodes.ICONST_1));
+                on.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Pose", "hand", "(Z)V", false));
+                m.instructions.insert(on);
+            }
             if (!m.name.equals("a") || !m.desc.equals("(Lbet;DDDFF)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
             LabelNode go = new LabelNode();
             InsnList l = new InsnList();

@@ -1674,7 +1674,10 @@ impl Conn {
         self.sh.skill_effects(self.eid); // максимум здоровья (до 0x06) и спешка
         self.send_health();
         self.send_drops();
-        if mode::sao() {
+        if modules::hits_claimed() {
+            // мини-режим («Хамелеон») — здоровается сам, своим оповещением
+            self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
+        } else if mode::sao() {
             // название режима для игроков (docs/SAO-MODE.md §7)
             self.send(Buf::packet(0x45).varint(2).i32(10).i32(60).i32(20).take());
             self.send(Buf::packet(0x45).varint(1).string(&chat_json("§fРПГ с огнестрельным оружием")).take());
@@ -2915,7 +2918,12 @@ impl Conn {
                 }
                 _ => self.msg("§c/gm <0|1|2|3>"),
             },
-            "spawn" => self.go_hub(),
+            // модуль может не пустить (раунд «Хамелеона»)
+            "spawn" => {
+                if !modules::command(self.eid, "spawn", "") {
+                    self.go_hub();
+                }
+            }
             // переход между режимами через прокси (docs/BRIDGE.md)
             "hub" | "lobby" | "l" => {
                 if bridge::is_hub() {

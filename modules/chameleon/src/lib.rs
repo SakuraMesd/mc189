@@ -646,6 +646,8 @@ struct St {
     hits: HashMap<i32, u32>,
     missed: HashMap<i32, u32>,
     jam: HashMap<i32, u64>,
+    /// охотник без автомата (сколько проверок подряд)
+    unarmed: HashMap<i32, u32>,
     health: HashMap<i32, (u64, f32)>,
 }
 
@@ -775,7 +777,7 @@ struct Chameleon {
 impl Default for Chameleon {
     fn default() -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
-        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), rooms: [Game::new(seed), Game::new(seed ^ 0x5bd1e995), Game::new(seed ^ 0x27d4eb2f)], member: HashMap::new(), menu_at: HashMap::new(), ticks: 0, build: None, hits: HashMap::new(), missed: HashMap::new(), jam: HashMap::new(), health: HashMap::new() }) }
+        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), rooms: [Game::new(seed), Game::new(seed ^ 0x5bd1e995), Game::new(seed ^ 0x27d4eb2f)], member: HashMap::new(), menu_at: HashMap::new(), ticks: 0, build: None, hits: HashMap::new(), missed: HashMap::new(), jam: HashMap::new(), unarmed: HashMap::new(), health: HashMap::new() }) }
     }
 }
 
@@ -963,6 +965,10 @@ fn run(s: &Server, acts: Vec<Act>) {
             }
             Act::Clear(p) => {
                 pose_reset(s, p); // начало раунда и лобби
+                if let Some(n) = s.player_name(p) {
+                    // наблюдатель мог выбрать позу у себя — о ней сервер не знает
+                    s.send_plugin(p, "MC189|Pose", &pose_msg(&n, &Pose::default()));
+                }
                 s.clear_inventory(p);
             }
             Act::HealBy(p, n) => {
@@ -1383,6 +1389,16 @@ impl Module for Chameleon {
     }
 
     fn command(&self, s: &Server, p: Player, name: &str, args: &str) -> bool {
+        if name == "spawn" && p >= 0 {
+            // в раунде с карты не уйти
+            let st = self.st.lock().unwrap();
+            let busy = st.cfg.enabled && matches!(st.role(p), Some(Role::Hider | Role::Hunter));
+            drop(st);
+            if busy {
+                run(s, vec![Act::To(p, note("warn", "Идёт раунд", "Выйти из него: /cham leave"))]);
+            }
+            return busy;
+        }
         if name != "cham" {
             return false;
         }
@@ -1645,6 +1661,15 @@ impl Chameleon {
         st.hits.retain(|p, _| roles.contains_key(p));
         st.missed.retain(|p, _| roles.contains_key(p));
         st.jam.retain(|p, _| roles.contains_key(p));
+        st.unarmed.retain(|p, _| hunting.contains(p));
+        // осечка: автомат, спрятанный во вторую руку, тоже не стреляет
+        for &p in st.jam.keys() {
+            for slot in 0..45 {
+                if s.get_slot(p, slot).is_some_and(|i| i.id == GUN) {
+                    s.set_slot(p, slot, Some(GUN), Item::EMPTY);
+                }
+            }
+        }
         st.health.retain(|p, _| roles.contains_key(p));
         if roles.is_empty() {
             return a;
@@ -1663,6 +1688,17 @@ impl Chameleon {
         // патроны у охотника не кончаются
         if now % 40 == 0 {
             for &p in &hunting {
+                // автомат пропал — дать новый (две проверки подряд: он мог быть в руке мыши)
+                if !st.jam.contains_key(&p) && !(0..45).any(|k| s.get_slot(p, k).is_some_and(|i| i.id == GUN)) {
+                    let n = st.unarmed.entry(p).or_default();
+                    *n += 1;
+                    if *n >= 2 {
+                        st.unarmed.remove(&p);
+                        a.push(Act::Arm(p));
+                    }
+                } else {
+                    st.unarmed.remove(&p);
+                }
                 if s.get_slot(p, AMMO_SLOT).is_some_and(|i| i.is_empty() || (i.id == AMMO && i.count < 64)) {
                     s.set_slot(p, AMMO_SLOT, None, Item::new(AMMO, 64, 0));
                 }

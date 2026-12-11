@@ -131,6 +131,10 @@ public final class Mc189Pose {
         boolean curl = q != null && q.pose == Pose.CURL;
         m.e.k = m.f.k = curl; // калачик: голова внутри — не рисовать (модель одна на всех — у прочих рисовать)
         restore(m);
+        if (hand) {
+            m.e.k = m.f.k = false;
+            return; // рука от первого лица — как обычно
+        }
         if (q == null) return;
         float[][] a = Pose.ANGLES[q.pose], at = Pose.place(q.pose, q.front);
         bct[] b = {m.e, m.g, m.h, m.i, m.j, m.k};
@@ -152,6 +156,13 @@ public final class Mc189Pose {
         m.f.g = m.e.g;
         m.f.h = m.e.h;
         m.f.d = m.e.d;
+    }
+
+    /** рисуется рука от первого лица (RenderPlayer.renderRightArm, renderLeftArm) */
+    static boolean hand;
+
+    public static void hand(boolean on) {
+        hand = on;
     }
 
     static void place(bct b, float x, float y, float z) {

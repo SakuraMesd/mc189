@@ -133,6 +133,11 @@ fn load(file: &Path) -> Result<String, String> {
 static CLAIM: Mutex<Option<String>> = Mutex::new(None);
 static HITS: Mutex<Vec<(i32, Hit)>> = Mutex::new(Vec::new());
 
+/// Попадания пуль сейчас разбирает модуль — на сервере идёт мини-режим.
+pub fn hits_claimed() -> bool {
+    CLAIM.lock().unwrap().is_some()
+}
+
 fn unload_one(m: Loaded) {
     (m.vt.disable)(m.vt.state);
     {
@@ -713,6 +718,95 @@ pub fn bullet_passes(b: u16) -> bool {
     matches!(crate::blocks::get(id).map(|d| d.kind), Some(Kind::Plant | Kind::Flat | Kind::Torch | Kind::Button))
 }
 
+/// Форма неполного блока для пуль — коробки [x0, y0, z0, x1, y1, z1] в клетке; None — целый куб. at — сосед.
+fn shapes(b: u16, at: impl Fn(i32, i32, i32) -> u16) -> Option<Vec<[f64; 6]>> {
+    const T: f64 = 0.1875;
+    let (id, m) = (b >> 4, b & 15);
+    let slab = |top: bool| if top { [0.0, 0.5, 0.0, 1.0, 1.0, 1.0] } else { [0.0, 0.0, 0.0, 1.0, 0.5, 1.0] };
+    // плита толщиной T у стороны: 0 — запад (x=0), 1 — север (z=0), 2 — восток, 3 — юг
+    let side = |s: u16| match s & 3 {
+        0 => [0.0, 0.0, 0.0, T, 1.0, 1.0],
+        1 => [0.0, 0.0, 0.0, 1.0, 1.0, T],
+        2 => [1.0 - T, 0.0, 0.0, 1.0, 1.0, 1.0],
+        _ => [0.0, 0.0, 1.0 - T, 1.0, 1.0, 1.0],
+    };
+    let fence = |id: u16| matches!(id, 85 | 113 | 188..=192);
+    let gate = |id: u16| matches!(id, 107 | 183..=187);
+    let pane = |id: u16| matches!(id, 101 | 102 | 160);
+    // столб и перекладины к соседям; r — полтолщины
+    let post = |r: f64, joins: &dyn Fn(u16) -> bool, alone: bool| {
+        let full = |n: u16| n >> 4 != 0 && !bullet_passes(n) && shapes_full(n);
+        let j = |dx, dz| {
+            let n = at(dx, 0, dz);
+            joins(n >> 4) || full(n)
+        };
+        let (a, c) = (0.5 - r, 0.5 + r);
+        let mut v = vec![[a, 0.0, a, c, 1.0, c]];
+        let (w, e, n, s) = (j(-1, 0), j(1, 0), j(0, -1), j(0, 1));
+        let all = alone && !w && !e && !n && !s; // стекло без соседей — крест
+        if w || all {
+            v.push([0.0, 0.0, a, c, 1.0, c]);
+        }
+        if e || all {
+            v.push([a, 0.0, a, 1.0, 1.0, c]);
+        }
+        if n || all {
+            v.push([a, 0.0, 0.0, c, 1.0, c]);
+        }
+        if s || all {
+            v.push([a, 0.0, a, c, 1.0, 1.0]);
+        }
+        v
+    };
+    Some(match id {
+        44 | 126 | 182 => vec![slab(m & 8 != 0)],
+        x if pane(x) => post(0.0625, &pane, true),
+        x if fence(x) => post(0.125, &|n| fence(n) || gate(n), false),
+        139 => post(0.25, &|n| n == 139 || gate(n), false),
+        x if gate(x) => match m {
+            m if m & 4 != 0 => vec![],
+            m if m & 1 == 0 => vec![[0.0, 0.0, 0.375, 1.0, 1.0, 0.625]],
+            _ => vec![[0.375, 0.0, 0.0, 0.625, 1.0, 1.0]],
+        },
+        118 => vec![[0.0, 0.0, 0.0, 1.0, 0.3125, 1.0], [0.0, 0.0, 0.0, 0.125, 1.0, 1.0], [0.875, 0.0, 0.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 1.0, 1.0, 0.125], [0.0, 0.0, 0.875, 1.0, 1.0, 1.0]],
+        // ступени: половина снизу (сверху) и половина клетки с той стороны, куда подъём
+        53 | 67 | 108 | 109 | 114 | 128 | 134..=136 | 156 | 163 | 164 | 180 => vec![
+            slab(m & 4 != 0),
+            match m & 3 {
+                0 => [0.5, 0.0, 0.0, 1.0, 1.0, 1.0],
+                1 => [0.0, 0.0, 0.0, 0.5, 1.0, 1.0],
+                2 => [0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+                _ => [0.0, 0.0, 0.0, 1.0, 1.0, 0.5],
+            },
+        ],
+        // дверь: направление и «открыта» — в нижней половине, петли — в верхней
+        64 | 71 | 193..=197 => {
+            let (low, up) = if m & 8 != 0 { (at(0, -1, 0) & 15, m) } else { (m, at(0, 1, 0) & 15) };
+            let dir = low & 3;
+            let s = if low & 4 == 0 { dir } else if up & 1 == 0 { dir + 1 } else { dir + 3 };
+            vec![side(s)]
+        }
+        // люк
+        96 | 167 => vec![if m & 4 != 0 {
+            side([3, 1, 2, 0][(m & 3) as usize])
+        } else if m & 8 != 0 {
+            [0.0, 1.0 - T, 0.0, 1.0, 1.0, 1.0]
+        } else {
+            [0.0, 0.0, 0.0, 1.0, T, 1.0]
+        }],
+        26 => vec![[0.0, 0.0, 0.0, 1.0, 0.5625, 1.0]],
+        54 | 130 | 146 => vec![[0.0625, 0.0, 0.0625, 0.9375, 0.875, 0.9375]],
+        60 => vec![[0.0, 0.0, 0.0, 1.0, 0.9375, 1.0]],
+        78 => vec![[0.0, 0.0, 0.0, 1.0, ((m & 7) + 1) as f64 / 8.0, 1.0]],
+        _ => return None,
+    })
+}
+
+/// Целый ли куб (к нему тянутся заборы и стёкла).
+fn shapes_full(b: u16) -> bool {
+    !matches!(b >> 4, 26 | 44 | 53 | 54 | 60 | 64 | 67 | 71 | 78 | 85 | 96 | 101 | 102 | 107..=109 | 113 | 114 | 118 | 126 | 128 | 130 | 134..=136 | 139 | 146 | 156 | 160 | 163 | 164 | 167 | 180 | 182..=197)
+}
+
 /// Пересечение луча o + t·d (t ≥ 0) с коробкой: вход t или None.
 fn ray_box(o: [f64; 3], d: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
     let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
@@ -796,7 +890,22 @@ pub fn raycast(sh: &Shared, w: usize, o: [f64; 3], d: [f64; 3], max: f64, except
         let (x, y, z) = (c[0] as i32, c[1] as i32, c[2] as i32);
         if (crate::MIN_Y..=crate::MAX_Y).contains(&y) {
             let b = world.get(x, y, z);
-            if !bullet_passes(b) {
+            let solid = if bullet_passes(b) {
+                false
+            } else if let Some(bs) = shapes(b, |dx, dy, dz| world.get(x + dx, y + dy, z + dz)) {
+                // полублок, забор, стекло…: пуля задевает только то, что в клетке на самом деле есть
+                let (x, y, z) = (x as f64, y as f64, z as f64);
+                let near = bs.iter().filter_map(|s| ray_box(o, d, [x + s[0], y + s[1], z + s[2]], [x + s[3], y + s[4], z + s[5]])).fold(f64::INFINITY, f64::min);
+                if near <= best {
+                    t = t.max(near);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                true
+            };
+            if solid {
                 return Hit { kind: Hit::BLOCK, x: o[0] + d[0] * t, y: o[1] + d[1] * t, z: o[2] + d[2] * t, dist: t, bx: x, by: y, bz: z, block: b as u32, ..Hit::default() };
             }
         }
@@ -813,4 +922,37 @@ extern "C" fn h_raycast(_c: *mut c_void, w: u32, x: f64, y: f64, z: f64, dx: f64
     let h = raycast(sh(), w as usize, [x, y, z], [dx, dy, dz], max, except);
     unsafe { *out = h };
     h.kind
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    /// Задевает ли луч блок b (в клетке 0,0,0) раньше, чем уйдёт из клетки.
+    fn hits(b: u16, o: [f64; 3], d: [f64; 3], at: impl Fn(i32, i32, i32) -> u16) -> bool {
+        match shapes(b, at) {
+            None => true,
+            Some(v) => v.iter().any(|s| ray_box(o, d, [s[0], s[1], s[2]], [s[3], s[4], s[5]]).is_some()),
+        }
+    }
+
+    #[test]
+    fn bullets_see_real_shapes() {
+        let air = |_: i32, _: i32, _: i32| 0u16;
+        let east = [1.0, 0.0, 0.0];
+        // над нижним полублоком пуля летит, в сам — нет; верхний — наоборот
+        assert!(!hits(44 << 4, [-1.0, 0.7, 0.5], east, air) && hits(44 << 4, [-1.0, 0.3, 0.5], east, air));
+        assert!(hits(44 << 4 | 8, [-1.0, 0.7, 0.5], east, air) && !hits(44 << 4 | 8, [-1.0, 0.3, 0.5], east, air));
+        // забор: мимо столба — пролетает; с соседом на востоке и западе — перекладины
+        assert!(!hits(85 << 4, [0.5, 0.5, -1.0], [0.2, 0.0, 1.0], air) || hits(85 << 4, [0.5, 0.5, -1.0], [0.0, 0.0, 1.0], air));
+        assert!(!hits(85 << 4, [0.1, 0.5, -1.0], [0.0, 0.0, 1.0], air));
+        assert!(hits(85 << 4, [0.1, 0.5, -1.0], [0.0, 0.0, 1.0], |x, _, _| if x < 0 { 85 << 4 } else { 0 }));
+        // окно между двумя стенами — не насквозь
+        let wall = |x: i32, _: i32, _: i32| if x != 0 { 1 << 4 } else { 0 };
+        assert!(hits(102 << 4, [0.2, 0.5, -1.0], [0.0, 0.0, 1.0], wall) && !hits(102 << 4, [0.1, 0.5, 0.2], [1.0, 0.0, 0.1], wall));
+        // котёл: в середину сверху — дно, сбоку — стенка
+        assert!(hits(118 << 4, [-1.0, 0.8, 0.5], east, air));
+        // камень — целый
+        assert!(hits(1 << 4, [-1.0, 0.9, 0.9], east, air));
+    }
 }
