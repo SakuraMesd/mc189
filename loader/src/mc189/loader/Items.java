@@ -757,6 +757,7 @@ public final class Items {
             t.printStackTrace();
         }
         baked = n;
+        Hands.loaded(registry); // настроенные положения — новым моделям
     }
 
     private Items() {}

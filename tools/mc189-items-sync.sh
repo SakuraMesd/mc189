@@ -9,6 +9,10 @@ mkdir -p "$FROM" && chown pterodactyl:pterodactyl "$FROM"
 while sleep 1; do
   for t in $TO; do
     # папки лобби нет (не смонтирована) — не стирать копии
-    [ -d "$FROM" ] && rsync -rt --delete --delay-updates --exclude='*.tmp' --chown=pterodactyl:pterodactyl "$FROM/" "$t/"
+    [ -d "$FROM" ] || continue
+    rsync -rt --delete --delay-updates --exclude='*.tmp' --exclude=poses.json --chown=pterodactyl:pterodactyl "$FROM/" "$t/"
+    # положение предметов (/hand) настраивают на любом сервере: более новое — другому
+    [ -f "$t/poses.json" ] && rsync -tu --chown=pterodactyl:pterodactyl "$t/poses.json" "$FROM/"
+    [ -f "$FROM/poses.json" ] && rsync -tu --chown=pterodactyl:pterodactyl "$FROM/poses.json" "$t/"
   done
 done

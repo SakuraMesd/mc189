@@ -7287,6 +7287,26 @@ async fn drops_step(addr: &str) -> Result<()> {
     }
     let mut a = enter(addr, "BotA").await?;
     let mut b = enter(addr, "BotB").await?;
+    // положение предмета в руке: правит оператор, видят все; чужому без права — отказ
+    for q in [&mut a, &mut b] {
+        q.send(Buf::packet(0x17).string("MC189|ItemsHave").bytes(&[0; 32]).take()).await?;
+    }
+    async fn hands(b: &mut Bot, want: &str) -> Result<()> {
+        for _ in 0..4 {
+            let d = wait_payload(b, &mut Stats::default(), "MC189|Hands").await.context("D) нет MC189|Hands")?;
+            if String::from_utf8_lossy(&d).contains(want) {
+                return Ok(());
+            }
+        }
+        bail!("D) в MC189|Hands нет {want}")
+    }
+    hands(&mut b, "{").await?;
+    let edit = |p: &str| Buf::packet(0x17).string("MC189|HandC").bytes(format!(r#"{{"loc":"minecraft:bot_test#inventory","pose":{p}}}"#).as_bytes()).take();
+    a.send(edit(r#"{"first":[1,2,3,4,5,6,0.5,0.5,0.5]}"#)).await?;
+    hands(&mut b, "bot_test").await?;
+    a.send(edit("{}")).await?;
+    hands(&mut b, "{}").await?;
+    println!("D) положение предмета: сохранил оператор — пришло другому, сброс — тоже");
     a.send(Buf::packet(0x01).string("/gm 1").take()).await?;
     a.send(Buf::packet(0x01).string("/tp 30 4 30").take()).await?;
     let (ax, ay, az) = go(&mut a).await?;

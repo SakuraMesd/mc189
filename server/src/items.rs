@@ -300,6 +300,7 @@ pub fn watch(sh: Arc<crate::Shared>) {
                 continue;
             }
             seen = now;
+            crate::hands::refresh(&sh);
             let old = get();
             let reg = reload();
             if reg.hash == old.hash {
@@ -793,6 +794,7 @@ impl crate::Conn {
         if !first {
             return;
         }
+        self.send(crate::hands::current()); // положение предметов в руке
         let reg = get();
         if d.len() >= 32 && d[..32] == reg.hash {
             return;

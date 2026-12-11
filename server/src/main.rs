@@ -20,6 +20,7 @@ mod chest;
 mod signs;
 mod bridge;
 mod repair;
+mod hands;
 mod inventory;
 mod items;
 mod lobby;
@@ -2901,6 +2902,7 @@ impl Conn {
             "op" | "deop" | "ops" => Some("op"),
             "group" | "perm" => Some("group"),
             "item" | "items" => items::item_perm(&args[1..]),
+            "hand" | "рука" => Some("item.admin"),
             "ruin" | "ruins" => ruins::ruin_perm(&args[1..]),
             "tower" | "towers" => towers::tower_perm(&args[1..]),
             "planet" => Some("planet.admin"),
@@ -2924,6 +2926,7 @@ impl Conn {
             "skills" => self.skills_command(&args[1..]),
             "builder" => self.builder_open(),
             "item" | "items" => self.item_command(&args[1..]),
+            "hand" | "рука" => self.hand_open(),
             "ruin" | "ruins" => self.ruin_command(&args[1..]),
             "tower" | "towers" => self.tower_command(&args[1..]),
             "rock" => self.rock_command(&args[1..]),
@@ -3472,6 +3475,7 @@ impl Conn {
                         }
                     }
                     "MC189|ItemsHave" => self.on_items_have(r.rest()),
+                    "MC189|HandC" => self.on_hand(r.rest()),
                     "MC189|OffHand" => {
                         // 0 — запрос состояния, 1 — обмен с активной ячейкой.
                         // Никакие данные о предметах от клиента не принимаются.

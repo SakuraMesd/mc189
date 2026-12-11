@@ -171,7 +171,7 @@ final class Screens {
         Ships.begin2d(dw, dh);
         try {
             Ui.flat();
-            if (!(w instanceof HoloEditor) && !(w instanceof NpcEditor) && !(w instanceof Paint) && !(w instanceof PoseWheel)) Ui.rect(0, 0, dw, dh, 0x66060810); // редакторы голограмм, НПС, раскраска и позы — мир не затемняем
+            if (!(w instanceof HoloEditor) && !(w instanceof NpcEditor) && !(w instanceof Paint) && !(w instanceof PoseWheel) && !(w instanceof HandEditor)) Ui.rect(0, 0, dw, dh, 0x66060810); // редакторы голограмм, НПС, раскраска и позы — мир не затемняем
             w.draw(mx, my, pt);
         } finally {
             Ships.end2d();

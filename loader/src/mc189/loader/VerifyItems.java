@@ -572,6 +572,32 @@ final class VerifyItems {
             log.append(step == 0 ? "" : ", ").append(new String[] {"новый красный ", "зелёный ", "красный 40×40 ", "убран "}[step]).append(px[0]).append("/").append(px[1]).append(good ? "" : " (НЕ ТО)");
             ok &= good;
         }
+        // положение предмета (Hands): слот у модели — вдвое меньше, потом обратно
+        Object mm = r[1];
+        java.lang.reflect.Field fReg = mm.getClass().getDeclaredField("a");
+        fReg.setAccessible(true);
+        Hands.testRegistry = fReg.get(mm);
+        String loc = "minecraft:mc189_item_" + TOOL + "#inventory";
+        int[] seen = new int[3];
+        float[][] was = Hands.get(loc, false);
+        for (int step = 0; step < 3; step++) {
+            if (step == 1) Hands.onPayload(("{\"" + loc + "\":{\"gui\":[0,0,0,0,0,0,0.5,0.5,0.5]}}").getBytes("UTF-8"));
+            if (step == 2) Hands.onPayload("{}".getBytes("UTF-8"));
+            org.lwjgl.opengl.GL11.glDepthMask(true);
+            org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
+            Object st = plain.invoke(null, TOOL, 1, 0);
+            Object one = java.lang.reflect.Array.newInstance(st.getClass(), n);
+            java.lang.reflect.Array.set(one, 0, st);
+            t.getMethod("draw", Object.class, Object.class, arr.getClass(), int[].class, int[].class).invoke(null, r[0], fr, one, xs, ys);
+            java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+            int bg = buf.getInt(0);
+            for (int k = 0; k < W * H; k++) if (buf.getInt(k * 4) != bg) seen[step]++;
+        }
+        boolean hands = seen[1] > 0 && seen[1] < seen[0] / 2 && seen[2] == seen[0] && java.util.Arrays.deepEquals(was, Hands.get(loc, false));
+        Hands.testRegistry = null;
+        p("положение предмета на ходу: точек " + seen[0] + " → меньше " + seen[1] + " → обратно " + seen[2] + (hands ? " — верно" : " — НЕВЕРНО"));
+        ok &= hands;
         p("модель на ходу, без перезагрузки ресурсов: " + log + (ok ? " — верно" : " — НЕВЕРНО"));
         return ok;
     }

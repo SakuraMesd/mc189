@@ -145,6 +145,7 @@ final class LiveItems {
                 mesher.getClass().getMethod("b").invoke(mesher);
             }
             updated++;
+            Hands.loaded(null);
             System.out.println("[items] на ходу: моделей " + models + ", текстур " + tex + ", " + (System.nanoTime() - t0) / 1000000 + " мс");
             return true;
         } catch (Throwable t) {

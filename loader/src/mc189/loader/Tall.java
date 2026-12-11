@@ -238,6 +238,7 @@ public final class Tall {
                 Arena.reset();
                 Pose.reset();
                 Notices.reset();
+                Hands.reset(); // положение предметов прошлого сервера
             } else if (ch.equals("MC189|Holo")) {
                 Holo.onPayload(d);
             } else if (ch.equals("MC189|Asset")) {
@@ -260,6 +261,10 @@ public final class Tall {
                 Paint.onPayload(handler, d); // окно раскраски («Хамелеон», docs/CHAMELEON-MODE.md §2)
             } else if (ch.equals("MC189|Transfer")) {
                 Transfer.onPayload(handler, d); // переход в другой режим через прокси (docs/BRIDGE.md)
+            } else if (ch.equals("MC189|Hands")) {
+                Hands.onPayload(d); // положение предметов в руке
+            } else if (ch.equals("MC189|HandEd")) {
+                HandEditor.open();
             } else if (ch.equals("MC189|SwitchNo")) {
                 Transfer.onNo();
             } else if (ch.equals("MC189|TpSoon")) {
