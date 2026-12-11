@@ -312,9 +312,9 @@ final class VerifyGun {
             Cam.paint = true;
             float[][] v = {{180, 12, 0, 0}, {0, 0, 0, 0}, {120, 30, 40, 25}, {250, -20, 300, -40}, {90, 60, 10, 10}, {200, -60, 0, 60}};
             int all = 0, good = 0, seen = 0, W2 = 480, H2 = 360;
-            for (int vi = 0; vi < v.length * 5; vi++) {
+            for (int vi = 0; vi < v.length * 6; vi++) { // последние — снова обычная, после калачика
                 float[] q = v[vi % v.length];
-                Pose.set("guntest", vi / v.length, q[2]); // обычная и четыре позы
+                Pose.set("guntest", vi / v.length % 5, q[2]); // обычная и четыре позы
                 int[] out = (int[]) t.getMethod("paintFrame", Object.class, Object.class, java.awt.image.BufferedImage.class, int.class, int.class, float.class,
                         float.class, float.class, float.class, int.class).invoke(null, r[2], fr, ids, W2, H2, q[0], q[1], q[2], q[3], 2);
                 if (vi % v.length == 2 && !of) {

@@ -129,7 +129,7 @@ public final class Cam {
         double[] dir = eyeRay(bodyP, sx, sy, w, h);
         double[] best = {Double.MAX_VALUE};
         int hit = -1;
-        for (int i = 0; i < 6; i++) {
+        for (int i = Pose.local() == Pose.CURL ? 1 : 0; i < 6; i++) { // у калачика головы не видно
             double[] inv = inverse(partMatrix(parts[i]));
             if (inv == null) continue;
             double[] o = apply(inv, 0, 0, 0, 1), d = apply(inv, dir[0], dir[1], dir[2], 0);

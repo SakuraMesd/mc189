@@ -28,12 +28,21 @@ public final class Pose {
         {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
         {{0, 0, 0}, {0, 0, 0}, {0, 0, 2.2f}, {0, 0, -2.2f}, {0, 0, 0.35f}, {0, 0, -0.35f}},
         {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
-        {{0.45f, 0, 0}, {0, 0, 0}, {-1.1f, 0, -0.25f}, {-1.1f, 0, 0.25f}, {-1.95f, 0, 0.08f}, {-1.95f, 0, -0.08f}},
+        {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
     };
+    static final float[][] STAND = {{0, 0, 0}, {0, 0, 0}, {-5, 2, 0}, {5, 2, 0}, {-1.9f, 12, 0}, {1.9f, 12, 0}};
+    /** калачик — сплошной брусок 8×12×12 (растянут в куб): спереди ноги, в середине туловище, сзади руки */
+    static final float[][] CUBE = {{0, 22, 0}, {0, 12, 0}, {-1, 14, 4}, {1, 14, 4}, {-2, 12, -4}, {2, 12, -4}};
+    public static final int CURL = 4;
+
+    /** Точки поворота частей (пиксели модели). */
+    public static float[][] place(int pose) {
+        return pose == CURL ? CUBE : STAND;
+    }
     /** всё тело: сдвиг x, y (вниз), z (к спине) в блоках обычного роста и наклон вокруг x, градусы */
-    static final float[][] BODY = {null, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, -0.2f, -0.94f, -90}, {0, 0.58f, 0, 0}};
+    static final float[][] BODY = {null, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, -0.2f, -0.94f, -90}, {0, 0, 0, 0}};
     /** какая часть роста остаётся (глаза, рамка тела) */
-    static final float[] TALL = {1, 1, 1, 0.35f, 0.7f};
+    static final float[] TALL = {1, 1, 1, 0.35f, 0.45f};
     static final Charset UTF8 = Charset.forName("UTF-8");
 
     public static final class P {
@@ -90,6 +99,7 @@ public final class Pose {
         if (b == null) return;
         GL11.glTranslatef(b[0], b[1], b[2]);
         GL11.glRotatef(b[3], 1, 0, 0);
+        if (pose == CURL) GL11.glScalef(1.8f, 1.2f, 1.2f); // брусок 8×12×12 → куб
     }
 
     // ---------- свой игрок ----------
@@ -187,8 +197,8 @@ public final class Pose {
         GL11.glDepthMask(true);
         GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
         GL11.glDisable(GL11.GL_CULL_FACE);
-        float[][] at = {{0, 0, 0}, {0, 0, 0}, {-5, 2, 0}, {5, 2, 0}, {-1.9f, 12, 0}, {1.9f, 12, 0}};
-        for (int i = 0; i < 6; i++) {
+        float[][] at = place(pose);
+        for (int i = pose == CURL ? 1 : 0; i < 6; i++) { // у калачика голова внутри
             float[] a = ANGLES[pose][i];
             GL11.glPushMatrix();
             GL11.glTranslatef(at[i][0], at[i][1], at[i][2]);
@@ -284,7 +294,7 @@ final class PoseWheel implements Window {
             }
             for (int i = 1; i <= 4; i++) {
                 double a = Math.toRadians((i - 1) * 90), x = cx + Math.sin(a) * mid, y = cy - Math.cos(a) * mid;
-                double k = (R - r) * 0.4, foot = i == 3 ? k * 0.1 : i == 4 ? k * 0.55 : k * 0.85;
+                double k = (R - r) * 0.4, foot = i == 3 ? k * 0.1 : i == 4 ? k * 0.5 : k * 0.85;
                 Pose.figure(x, y + foot - 4, k, i, p.tex);
                 Ui.flat();
                 String t = Pose.NAMES[i];
