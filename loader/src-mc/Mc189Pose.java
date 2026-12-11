@@ -32,6 +32,8 @@ public final class Mc189Pose {
     /** поза, в которой уже встал, и где */
     static Pose.P settled;
     static double atX, atY, atZ;
+    /** рамка тела сейчас по фигуре (шире обычной) */
+    static boolean boxed;
 
     /**
      * Каждый кадр, свой игрок в позе: остановился — у стены повернуть тело по сетке блоков и придвинуть (отодвинуть),
@@ -42,19 +44,22 @@ public final class Mc189Pose {
         Pose.P q = p == null ? null : Pose.of(((wn) p).e_());
         if (q == null || p.o == null) {
             settled = null;
+            if (boxed && p != null) p.b(p.s, p.t, p.u); // встал обычно — и рамка обычная
+            boxed = false;
             return;
         }
         // жмёт клавиши движения — рамка сразу обычная: широкая фигура не пустила бы в проход, куда сам игрок пролезает
-        boolean go = p.b != null && (p.b.a != 0 || p.b.b != 0);
+        boolean go = !Mc189Move.stuck && p.b != null && (p.b.a != 0 || p.b.b != 0);
         if (!go && settled == q && Math.abs(p.s - atX) < 0.01 && Math.abs(p.u - atZ) < 0.01 && Math.abs(p.t - atY) < 0.05) return;
         if (settled != null) {
             settled = null;
-            p.b(p.s, p.t, p.u); // рамка — снова квадрат вокруг ног (не больше фигуры: в стену не попадёт)
+            if (boxed) p.b(p.s, p.t, p.u); // рамка — снова квадрат вокруг ног (тоньше фигуры: в стену не попадёт)
+            boxed = false;
         }
         q.x = Double.NaN;
         double dx = p.s - p.p, dz = p.u - p.r;
         if (dx * dx + dz * dz > 1e-4) q.yaw = p.y;
-        if (go || !p.C || dx * dx + dz * dz > 1e-8) return; // ещё идёт или в воздухе
+        if (go || !p.C && !Mc189Move.stuck || dx * dx + dz * dz > 1e-8) return; // ещё идёт или в воздухе
         double k = Pose.PX * Scale.localScale(), a = Pose.HALF[q.pose][0] * k, b = Pose.HALF[q.pose][1] * k, h = Pose.HIGH[q.pose] * k;
         double r = Math.max(a, b) + 0.6, x = p.s, y = p.t, z = p.u;
         java.util.List<double[]> walls = new java.util.ArrayList<double[]>();
@@ -76,6 +81,7 @@ public final class Mc189Pose {
                 front = (touch & face) != 0 && (touch & back) == 0 && q.pose <= 2;
                 p.b(x, y, z);
                 ((pk) p).a(new aug(x - hx, y, z - hz, x + hx, y + p.K, z + hz));
+                boxed = true;
                 break;
             }
         }

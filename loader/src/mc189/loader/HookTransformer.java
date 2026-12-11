@@ -130,6 +130,22 @@ public class HookTransformer implements IClassTransformer {
                         break;
                     }
                 }
+                // «Хамелеон»: прилипание к стене и двойной прыжок (Mc189Move)
+                InsnList end = new InsnList();
+                end.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                end.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Move", "after", "(Lpk;)V", false));
+                beforeReturns(m, Opcodes.RETURN, end);
+                LabelNode walk = new LabelNode();
+                InsnList start = new InsnList();
+                start.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                start.add(new VarInsnNode(Opcodes.DLOAD, 3));
+                start.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Move", "before", "(Lpk;D)Z", false));
+                start.add(new JumpInsnNode(Opcodes.IFEQ, walk));
+                start.add(new InsnNode(Opcodes.RETURN));
+                start.add(walk);
+                start.add(new FrameNode(Opcodes.F_NEW, 4, new Object[] {"pk", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE}, 0, new Object[0]));
+                m.instructions.insert(start);
+                changed = true;
             } else if (cn.name.equals("bew") && m.name.equals("j") && m.desc.equals("(DDD)Z")) {
                 // маленький игрок («Хамелеон»): игра не выталкивает его из щелей ниже своего роста
                 LabelNode go = new LabelNode();

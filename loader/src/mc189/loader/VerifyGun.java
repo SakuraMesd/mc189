@@ -354,9 +354,10 @@ final class VerifyGun {
             p("тени игрока как у блоков" + (of ? " (OptiFine)" : "") + ": верх " + top + ", перед " + front + ", бок " + side + " точек" + (shade ? " — верно" : " — НЕВЕРНО"));
             boolean ok = seen > 5000 && good > all * 0.98;
             p("раскраска по персонажу в мире" + (of ? " (OptiFine)" : "") + ": точек " + all + ", попали в свой пиксель " + good + (ok ? " — верно" : " — НЕВЕРНО"));
+            boolean moves = moves(t);
             boolean fits = flush == 4 && fits();
             p("позы вплотную к полу и стенам: " + flush + " из 4" + (fits ? " — верно" : " — НЕВЕРНО"));
-            return ok && shade && fits ? 0 : 1;
+            return ok && shade && fits && moves ? 0 : 1;
         } catch (Throwable e) {
             Throwable c = e;
             while (c.getCause() != null) c = c.getCause();
@@ -391,6 +392,25 @@ final class VerifyGun {
                 && Math.abs(lo[2] + hz) < e && Math.abs(hi[2] - hz) < e;
         if (!ok) p("поза " + pose + ": x " + lo[0] + ".." + hi[0] + " (ждали ±" + hx + "), y " + lo[1] + ".." + hi[1] + ", z " + lo[2] + ".." + hi[2] + " (ждали ±" + hz + ")");
         return ok ? 1 : 0;
+    }
+
+    /** Настоящая физика игры (Entity.moveEntity): от стены, к которой прижался, в неё не пройти; прилипание; двойной прыжок. */
+    static boolean moves(Class<?> t) throws Exception {
+        try {
+            Cam.paint = false;
+            Arena.on = Paint.allowed = true;
+            String r = (String) t.getMethod("moves", Runnable.class, java.util.function.IntConsumer.class).invoke(null, new Runnable() {
+                public void run() {
+                    Scale.pump();
+                    Pose.pump();
+                }
+            }, (java.util.function.IntConsumer) pose -> Pose.set("guntest", pose % 10, pose / 10 * 37f));
+            p("стены, прилипание, двойной прыжок: " + r);
+            return r.endsWith("верно");
+        } finally {
+            Arena.on = Paint.allowed = false;
+            Pose.reset();
+        }
     }
 
     /** Pose.fit: к стене, от стены, угол, щель, далеко. */

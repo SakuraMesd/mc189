@@ -7000,7 +7000,7 @@ async fn chameleon_step(addr: &str) -> Result<()> {
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
         let hit_at = |h: &Hand| h.saw("пойман");
-        let (yaw, pitch) = aim(0.08);
+        let (yaw, pitch) = aim(0.05); // лежащий — ниже 0,1 блока
         let mut best = low;
         for _ in 0..12 {
             if hit_at(&a) {

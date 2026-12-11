@@ -711,13 +711,15 @@ fn arena(s: &Server, p: Player, on: bool) {
     s.send_plugin(p, "MC189|Arena", &[on as u8]);
 }
 
-/// Вечный ясный полдень, пока режим включён.
+/// Вечный ясный полдень и никакого урона от падений, пока режим включён.
 fn always_day(s: &Server, on: bool) {
     if on {
         s.run_command(None, "weather clear");
         s.run_command(None, "time freeze noon");
+        s.run_command(None, "falldamage off");
     } else {
         s.run_command(None, "time run");
+        s.run_command(None, "falldamage on");
     }
 }
 

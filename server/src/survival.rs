@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 pub const MAX_HEALTH: f32 = 20.0;
 /// Восстановление: +1 (полсердца) раз в 4 с.
+/// есть ли урон от падений (/falldamage on|off)
+pub static FALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 const REGEN_EVERY: Duration = Duration::from_secs(4);
 
 /// Слот предмета; у своих предметов (5000..5999) — NBT с именем, описанием и mc189 (items.rs).
@@ -616,7 +618,7 @@ impl Conn {
 
     /// Падение: высшая точка в воздухе → при касании земли урон (высота − 3).
     pub fn fall(&mut self, y: f64, on_ground: bool) {
-        if !self.survival() || self.dead || self.ship.is_some() {
+        if !self.survival() || self.dead || self.ship.is_some() || !FALL.load(std::sync::atomic::Ordering::Relaxed) {
             self.air_top = None;
             return;
         }

@@ -260,6 +260,16 @@ pub fn on_player(sh: &Shared, cmd: &str, args: &[&str], by: &str) -> Option<Stri
             set_time(sh, t);
             Ok(format!("§aВремя: {}", match cmd { "day" => "день", "night" => "ночь", "noon" => "полдень", _ => "полночь" }))
         }
+        // урон от падений (мини-игры); без аргумента — сказать, как сейчас
+        "falldamage" => {
+            match args.first().copied() {
+                Some("on") => crate::survival::FALL.store(true, Ordering::Relaxed),
+                Some("off") => crate::survival::FALL.store(false, Ordering::Relaxed),
+                None => {}
+                _ => return Err("§c/falldamage on|off".into()),
+            }
+            Ok(format!("§aУрон от падений: {}", if crate::survival::FALL.load(Ordering::Relaxed) { "есть" } else { "нет" }))
+        }
         "weather" => {
             let on = match args.first().copied() {
                 Some("rain" | "дождь" | "storm" | "thunder") => true,
@@ -288,6 +298,7 @@ pub fn perm(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "day" | "night" | "noon" | "midnight" | "time" => "time",
         "weather" => "weather",
+        "falldamage" => "falldamage",
         "heal" => "heal",
         "kill" => "kill",
         "clear" => "clear",

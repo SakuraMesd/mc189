@@ -66,6 +66,11 @@ public final class Pose {
 
     static final Map<String, P> byName = new ConcurrentHashMap<String, P>();
 
+    /** Свой игрок сейчас прячется (идёт раунд). */
+    public static boolean hider() {
+        return Paint.allowed;
+    }
+
     /** Поза игрока; null — обычная. */
     public static P of(String name) {
         return byName.isEmpty() || name == null ? null : byName.get(name.toLowerCase(Locale.ROOT));

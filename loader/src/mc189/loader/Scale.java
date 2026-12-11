@@ -149,13 +149,16 @@ public final class Scale {
             float want = s == null ? 1f : s;
             localScale = want;
             float tall = Pose.tall();
-            // в позе тело уже: половина — как голова, самая тонкая сторона фигуры (вширь до частей тела — Mc189Pose.settle)
-            float wide = Pose.local() == 0 ? 0.6f : 0.46875f;
+            // в позе тело уже: чуть тоньше самой тонкой стороны фигуры (головы) — тогда, пойдя, никогда не окажется в стене (вширь до частей тела — Mc189Pose.settle)
+            float wide = Pose.local() == 0 ? 0.6f : 0.46f;
             if (p != appliedTo || want != applied || tall != appliedTall || wide != appliedWide) {
                 float w = wide * want, h = 1.8f * want * tall;
                 double x = fX.getDouble(p), y = fY.getDouble(p), z = fZ.getDouble(p);
-                if (p == appliedTo && (want > applied || tall > appliedTall || wide > appliedWide)) {
+                if (p == appliedTo) {
+                    boolean grow = want > applied || tall > appliedTall || wide > appliedWide;
                     // вырасти — только если есть место (иначе застрянет в потолке или стене); ждём, пока выйдет
+                    // рамку игра строит заново от середины: у самой стены из-за округления она заходила в неё на
+                    // миллиардную долю — а такую стену игра уже не держит, проходишь насквозь
                     // у самой стены — отступить от неё на то, на сколько раздался
                     double d = Math.max(0, w - appliedWide * applied) / 2 + 0.002;
                     boolean room = false;
@@ -167,7 +170,7 @@ public final class Scale {
                         x = bx;
                         z = bz;
                     }
-                    if (!room) return;
+                    if (!room && grow) return;
                 }
                 mSetSize.invoke(p, w, h);
                 mSetPos.invoke(p, x, y, z); // рамка — вокруг ног (setSize двигает её от угла)
