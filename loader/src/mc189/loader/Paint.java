@@ -683,7 +683,7 @@ final class Paint implements Window {
         final int x = RX + 8, iw = RW - 16;
         Ui.header(fr, "Краски", x, 8, Ui.TEXT);
         long left = Math.max(0, until - System.currentTimeMillis()) / 1000;
-        Ui.text(fr, allowed ? "Осталось " + left + " с" : "Красить нельзя", x, 22, allowed ? 0xFFD060 : Ui.OFF);
+        Ui.text(fr, allowed ? "До конца раунда " + left + " с" : "Красить нельзя", x, 22, allowed ? 0xFFD060 : Ui.OFF);
         int bw = (iw - 2) / 2, y = 34;
         toolBtn(x, y, bw, "brush", "Кисть");
         toolBtn(x + bw + 2, y, bw, "fill", "Заливка");

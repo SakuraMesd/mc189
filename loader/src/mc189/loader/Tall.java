@@ -229,6 +229,7 @@ public final class Tall {
                 Assets.reset();
                 Scale.reset(); // рост игроков прошлого сервера
                 Paint.reset();
+                Arena.reset();
             } else if (ch.equals("MC189|Holo")) {
                 Holo.onPayload(d);
             } else if (ch.equals("MC189|Asset")) {
@@ -237,6 +238,8 @@ public final class Tall {
                 HoloEditor.onPayload(d);
             } else if (ch.equals("MC189|NpcEd")) {
                 NpcEditor.onPayload(d); // редактор НПС (docs/LOBBY.md §5)
+            } else if (ch.equals("MC189|Arena")) {
+                Arena.onPayload(d); // правила мини-игры «Хамелеон»
             } else if (ch.equals("MC189|Scale")) {
                 Scale.onPayload(d); // рост игроков («Хамелеон»)
             } else if (ch.equals("MC189|Paint")) {
@@ -537,11 +540,21 @@ public final class Tall {
     /** пока открыт экран загрузки и 3 с после входа (docs/FAST-START.md Б5): кадры всё равно пустые */
     static final long BUDGET_JOIN_NS = 8_000_000L;
 
+    /** Мир игры сейчас; null — меню. */
+    static Object mcWorld() {
+        try {
+            return fMcWorld.get(fMcInst.get(null));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** Вызывается каждый кадр (Perf.beforeSwap). */
     static void pump() {
         Join.tick();
         Transfer.pump();
         Scale.pump();
+        Arena.pump();
         if (queue.isEmpty() && ready && (!lightQueue.isEmpty() || SkyLight.enabled)) {
             try {
                 Object w = fMcWorld.get(fMcInst.get(null));

@@ -124,6 +124,27 @@ final class Verify {
             System.out.println("VERIFY: маленькие игроки — ОШИБКА " + t);
             fail++;
         }
+        // правила мини-игры: вставки (яркость, мягкий свет, паки, пыль; с OptiFine — ещё его свет)
+        try {
+            for (String c : new String[] {"ave", "bfk", "pk", "bnm"}) Class.forName(c, false, Items.cl());
+            boolean of = true;
+            try {
+                Class.forName("Config", false, Items.cl());
+            } catch (ClassNotFoundException e) {
+                of = false;
+            }
+            Arena.onPayload(new byte[] {1});
+            boolean good = Arena.hooks.containsAll(java.util.Arrays.asList("gamma", "ao", "packs", "dust")) && (!of || Arena.hooks.contains("aoLevel") && Arena.hooks.contains("dynamic"))
+                    && Arena.gamma(0.2f) == 1f && Arena.ao(false) && Arena.noDust() && Arena.packs(new java.util.ArrayList<Object>(java.util.Arrays.asList("x"))).isEmpty() && !Arena.dynamic(true);
+            Arena.onPayload(new byte[] {0});
+            good &= Arena.gamma(0.2f) == 0.2f && !Arena.ao(false) && !Arena.noDust() && Arena.dynamic(true);
+            Class.forName("Mc189Arena", false, Items.cl()).getMethod("apply", boolean.class);
+            System.out.println("VERIFY: правила мини-игры (свет, паки, пыль) — " + (good ? "верно" : "ОШИБКА " + Arena.hooks));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: правила мини-игры — ОШИБКА " + t);
+            fail++;
+        }
         // раскраска «Хамелеона» (docs/CHAMELEON-MODE.md §2): луч в модель попадает в нужный пиксель развёртки,
         // кисть не вылезает за грань, второй слой не красится
         try {

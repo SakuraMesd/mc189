@@ -62,7 +62,7 @@ public class HookTransformer implements IClassTransformer {
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc && !eyeCls) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc && !eyeCls && !ARENA.contains(transformedName)) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -90,6 +90,7 @@ public class HookTransformer implements IClassTransformer {
             if (npc) changed |= patchNpc(cn);
             if (npc) changed |= patchScaleRender(cn);
             if (eyeCls) changed |= patchEye(cn);
+            if (ARENA.contains(transformedName)) changed |= patchArena(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -248,6 +249,51 @@ public class HookTransformer implements IClassTransformer {
             return true;
         }
         return false;
+    }
+
+    static final java.util.Set<String> ARENA = new java.util.HashSet<String>(java.util.Arrays.asList("ave", "bfk", "pk", "bnm", "Config"));
+
+    /** Правила мини-игры (Arena): яркость, мягкий и динамический свет, ресурс-паки, пыль под ногами. */
+    private static boolean patchArena(ClassNode cn) {
+        int n = 0;
+        for (MethodNode m : cn.methods) {
+            String k = m.name + m.desc;
+            if (cn.name.equals("bfk")) { // яркость avh.aJ
+                for (AbstractInsnNode in : m.instructions.toArray()) {
+                    if (in.getOpcode() != Opcodes.GETFIELD || !((FieldInsnNode) in).owner.equals("avh") || !((FieldInsnNode) in).name.equals("aJ")) continue;
+                    m.instructions.insert(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Arena", "gamma", "(F)F", false));
+                    Arena.hooks.add("gamma");
+                    n++;
+                }
+            } else if (cn.name.equals("ave") && k.equals("x()Z")) {
+                n += arenaReturn(m, Opcodes.IRETURN, "ao", "(Z)Z");
+            } else if (cn.name.equals("Config") && k.equals("getAmbientOcclusionLevel()F")) {
+                n += arenaReturn(m, Opcodes.FRETURN, "aoLevel", "(F)F");
+            } else if (cn.name.equals("Config") && (k.equals("isDynamicLights()Z") || k.equals("isDynamicLightsFast()Z"))) {
+                n += arenaReturn(m, Opcodes.IRETURN, "dynamic", "(Z)Z");
+            } else if (cn.name.equals("pk") && k.equals("Z()V")) {
+                guard(m, "Arena", "noDust", "()Z", new InsnList(), new Object[] {cn.name});
+                Arena.hooks.add("dust");
+                n++;
+            } else if (cn.name.equals("bnm") && k.equals("a(Ljava/util/List;)V")) {
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Arena", "packs", "(Ljava/util/List;)Ljava/util/List;", false));
+                l.add(new VarInsnNode(Opcodes.ASTORE, 1));
+                m.instructions.insert(l);
+                Arena.hooks.add("packs");
+                n++;
+            }
+        }
+        return n > 0;
+    }
+
+    private static int arenaReturn(MethodNode m, int op, String hook, String desc) {
+        InsnList l = new InsnList();
+        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Arena", hook, desc, false));
+        beforeReturns(m, op, l);
+        Arena.hooks.add(hook);
+        return 1;
     }
 
     /** «Scale.pre(игрок)» в начало RenderPlayer.preRenderCallback (bln.a(bet,F)): маленькие игроки («Хамелеон»). */

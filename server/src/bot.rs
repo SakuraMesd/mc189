@@ -6726,6 +6726,8 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         tags: Vec<(u8, String)>,
         /// MC189|Paint (JSON) и MC189|Scale (ник, рост)
         paint: Vec<String>,
+        /// MC189|Arena: правила мини-игры включены
+        arena: bool,
         scales: Vec<(String, f32)>,
     }
     struct Hand {
@@ -6764,6 +6766,7 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                                     }
                                 }
                                 Some("MC189|Paint") => vv.lock().unwrap().paint.push(String::from_utf8_lossy(r.rest()).to_string()),
+                                Some("MC189|Arena") => vv.lock().unwrap().arena = r.u8().unwrap_or(0) == 1,
                                 Some("MC189|Scale") => {
                                     if let Ok(v) = serde_json::from_slice::<serde_json::Value>(r.rest()) {
                                         vv.lock().unwrap().scales.push((v["name"].as_str().unwrap_or("").to_string(), v["scale"].as_f64().unwrap_or(0.0) as f32));
@@ -6886,19 +6889,23 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         if after <= before {
             bail!("C) раскраска {} не дошла до охотника ({before} → {after})", hiders[0].name);
         }
+        if ![&a, &b, &c].iter().all(|h| h.v.lock().unwrap().arena) {
+            bail!("C) не всем пришли правила мини-игры (MC189|Arena)");
+        }
         println!("C) прячущиеся маленькие (MC189|Scale), раскраска открылась, краска дошла до охотника");
         hunter.wait("Охота началась", 8).await?;
-        // в охоту красить нельзя: окно закрыто, правки не принимаются
+        // красить можно и в охоту
         tokio::time::sleep(Duration::from_millis(300)).await;
-        if !hiders[0].v.lock().unwrap().paint.iter().any(|j| j.contains("close")) {
-            bail!("C) в охоту раскраска не закрылась");
+        if hiders[0].v.lock().unwrap().paint.iter().rev().next().is_none_or(|j| !j.contains("open")) {
+            bail!("C) в охоту раскраска закрылась");
         }
         let before = hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count();
         let _ = hiders[0].tx.send(Buf::packet(0x17).string("MC189|PaintC").bytes(&[1, 0, 1, 3, 12, 0, 255, 0]).take());
         tokio::time::sleep(Duration::from_millis(500)).await;
-        if hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count() != before {
-            bail!("C) в охоту раскраска принята");
+        if hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count() == before {
+            bail!("C) в охоту раскраска не принята");
         }
+        println!("C) в охоту прячущийся тоже красит");
         tokio::time::sleep(Duration::from_millis(500)).await;
         // охотник подходит к первому прячущемуся на 2 блока, смотрит на него и бросает сеть
         let (tx, ty, tz) = hiders[0].pos();

@@ -188,9 +188,9 @@ impl Game {
         }
     }
 
-    /// Можно ли сейчас красить: прячущийся в подготовку.
+    /// Можно ли сейчас красить: прячущийся, весь раунд.
     pub fn can_paint(&self, p: i32) -> bool {
-        matches!(self.phase, Phase::Prep(_)) && self.roles.get(&p) == Some(&Role::Hider)
+        self.running() && self.roles.get(&p) == Some(&Role::Hider)
     }
 
     pub fn join(&mut self, cfg: &Cfg, p: i32, name: &str) -> Vec<Act> {
@@ -295,8 +295,8 @@ impl Game {
                 a.push(Act::Skin(p, true));
                 a.push(Act::Tag(p, false));
                 a.push(Act::Scale(p, cfg.scale()));
-                a.push(Act::Paint(p, true, cfg.prep));
-                a.push(Act::To(p, format!("§a§lТы прячешься. §fТы маленький и белый, ника над тобой не видно. У тебя {} с: найди место и раскрась себя под него — §eZ§f открывает раскраску.", cfg.prep)));
+                a.push(Act::Paint(p, true, cfg.prep + cfg.hunt));
+                a.push(Act::To(p, format!("§a§lТы прячешься. §fТы маленький и белый, ника над тобой не видно. У тебя {} с: найди место и раскрась себя под него — §eZ§f открывает раскраску (красить можно весь раунд).", cfg.prep)));
             }
         }
         for &p in &watchers {
@@ -314,11 +314,6 @@ impl Game {
     fn begin_hunt(&mut self, cfg: &Cfg) -> Vec<Act> {
         let mut a = Vec::new();
         self.phase = Phase::Hunt(cfg.hunt);
-        for (&p, r) in &self.roles {
-            if *r == Role::Hider {
-                a.push(Act::Paint(p, false, 0));
-            }
-        }
         let hunters: Vec<i32> = self.roles.iter().filter(|(_, r)| **r == Role::Hunter).map(|(p, _)| *p).collect();
         for p in hunters {
             if let Some(c) = cfg.center.or_else(|| cfg.spawns.first().copied()) {
@@ -333,6 +328,11 @@ impl Game {
 
     pub fn finish(&mut self, cfg: &Cfg, hunters_won: bool) -> Vec<Act> {
         let mut a = Vec::new();
+        for (&p, r) in &self.roles {
+            if *r == Role::Hider {
+                a.push(Act::Paint(p, false, 0));
+            }
+        }
         let alive: Vec<String> = self.roles.iter().filter(|(_, r)| **r == Role::Hider).map(|(p, _)| self.name(*p)).collect();
         if hunters_won {
             a.push(Act::All("§c§lОхотники победили! §fВсе прячущиеся пойманы.".into()));
@@ -359,6 +359,7 @@ impl Game {
         a.push(Act::Skin(p, false));
         a.push(Act::Tag(p, true));
         a.push(Act::Scale(p, 1.0));
+        a.push(Act::Paint(p, false, 0));
         match by {
             Some(h) => {
                 *self.catches.entry(h).or_default() += 1;
@@ -584,6 +585,11 @@ fn base() -> &'static Vec<u8> {
 /// правок раскраски в секунду с одного игрока (больше — отбрасываются)
 const PAINT_RATE: u32 = 24; // клиент шлёт не чаще 8 раз в секунду — запас втрое
 
+/// Правила мини-игры у клиента (MC189|Arena): без теней и пыли, один свет, без ресурс-паков и шейдеров.
+fn arena(s: &Server, p: Player, on: bool) {
+    s.send_plugin(p, "MC189|Arena", &[on as u8]);
+}
+
 fn scale_msg(name: &str, v: f32) -> Vec<u8> {
     serde_json::json!({ "name": name, "scale": v }).to_string().into_bytes()
 }
@@ -765,6 +771,7 @@ impl Module for Chameleon {
                 let name = s.player_name(p).unwrap_or_default();
                 let cfg = st.cfg.clone();
                 let acts = st.game.join(&cfg, p, &name);
+                arena(s, p, true);
                 run(s, acts);
             }
         }
@@ -789,6 +796,7 @@ impl Module for Chameleon {
         let cfg = st.cfg.clone();
         let acts = st.game.join(&cfg, p, &name);
         drop(st);
+        arena(s, p, true);
         run(s, acts);
     }
 
@@ -1107,6 +1115,11 @@ impl Module for Chameleon {
             _ => "§7/cham [start|stop|on|off|build|setlobby|sethunters|setcenter|addspawn|clearspawns|set …|info|reload]".into(),
         };
         let saved = if changed { save(&st.cfg).err() } else { None };
+        if matches!(sub, "on" | "off" | "reload") {
+            for q in s.players() {
+                arena(s, q, st.cfg.enabled);
+            }
+        }
         drop(st);
         if p < 0 {
             s.log(&reply);
@@ -1358,7 +1371,7 @@ mod tests {
         let a = g.start(&c, &ps);
         let hider = *g.roles.iter().find(|(_, r)| **r == Role::Hider).unwrap().0;
         let hunter = *g.roles.iter().find(|(_, r)| **r == Role::Hunter).unwrap().0;
-        assert!(a.contains(&Act::Scale(hider, 0.35)) && a.contains(&Act::Paint(hider, true, c.prep)));
+        assert!(a.contains(&Act::Scale(hider, 0.35)) && a.contains(&Act::Paint(hider, true, c.prep + c.hunt)));
         assert!(g.can_paint(hider) && !g.can_paint(hunter));
         // зашедший посреди раунда видит прячущихся маленькими
         let a = g.join(&c, 77, "late");
@@ -1367,10 +1380,10 @@ mod tests {
         for _ in 0..3 {
             a.extend(g.second(&c, &ps));
         }
-        assert!(a.contains(&Act::Paint(hider, false, 0)), "охота — окно закрыто");
-        assert!(!g.can_paint(hider));
+        assert!(!a.contains(&Act::Paint(hider, false, 0)), "в охоту красить можно");
+        assert!(matches!(g.phase, Phase::Hunt(_)) && g.can_paint(hider));
         let a = g.caught(&c, hider, Some(hunter));
-        assert!(a.contains(&Act::Scale(hider, 1.0)));
+        assert!(a.contains(&Act::Scale(hider, 1.0)) && a.contains(&Act::Paint(hider, false, 0)) && !g.can_paint(hider));
         // прячущийся вышел посреди раунда — у остальных снова обычный
         let other = *g.roles.iter().find(|(p, r)| **r == Role::Hider && **p != hider).unwrap().0;
         let a = g.quit(&c, other);

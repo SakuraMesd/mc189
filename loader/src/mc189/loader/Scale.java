@@ -99,7 +99,7 @@ public final class Scale {
                 hookShadow = true;
             }
             Float s = byName.isEmpty() ? null : byName.get(name(player));
-            fShadow.setFloat(renderer, s == null ? 0.5f : 0.5f * s);
+            fShadow.setFloat(renderer, Arena.on ? 0f : s == null ? 0.5f : 0.5f * s); // в мини-игре тени выдают — без них
         } catch (Throwable t) {
             // нет поля — тень как есть
         }
