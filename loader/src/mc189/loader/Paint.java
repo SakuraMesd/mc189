@@ -73,6 +73,7 @@ final class Paint implements Window {
     // где модель, развёртка и поле цвета (единицы интерфейса)
     int vx, vy, vw, vh, ux, uy, uk = 2, svX, svY, svW, svH, huY;
     boolean strokeStarted;
+    int dragBtn;
     /** ждём кадра, чтобы взять цвет с экрана в этой точке */
     int pickX = -1, pickY;
     /** цвет под пипеткой сейчас; -1 — нет */
@@ -601,6 +602,8 @@ final class Paint implements Window {
         GL11.glPushMatrix();
         try {
             ensureCanvas();
+            // кнопку уже отпустили, а игра скажет об этом только в тике — лишнего не тянуть
+            if (dragging != null && !Screens.headless && org.lwjgl.input.Mouse.isButtonDown(dragBtn)) dragTo(pmx, pmy);
             flush();
             mx = pmx / sc;
             my = pmy / sc;
@@ -824,6 +827,7 @@ final class Paint implements Window {
         pxX = lastX = px;
         pxY = lastY = py;
         dragging = null;
+        dragBtn = btn;
         strokeStarted = false;
         if (btn == 2) { // средняя — пипетка сразу
             pickX = px;
@@ -859,13 +863,16 @@ final class Paint implements Window {
         paintAt(px, py);
     }
 
-    public void drag(int px, int py) {
+    /** Движения мыши игра отдаёт окнам раз в тик (20 в секунду) — рывками; тянем сами, каждый кадр (draw). */
+    public void drag(int px, int py) {}
+
+    void dragTo(int px, int py) {
         int dx = px - lastX, dy = py - lastY;
         mx = px / sc;
         my = py / sc;
         pxX = px;
         pxY = py;
-        if (dragging == null) return;
+        if (dragging == null || dx == 0 && dy == 0) return;
         if (dragging.equals("orbit")) {
             Cam.yaw += dx * 0.4f;
             Cam.pitch = Math.max(-85, Math.min(85, Cam.pitch + dy * 0.4f));
@@ -884,6 +891,7 @@ final class Paint implements Window {
     }
 
     public void release(int px, int py) {
+        dragTo(px, py);
         dragging = null;
         strokeStarted = false;
     }

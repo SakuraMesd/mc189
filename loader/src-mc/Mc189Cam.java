@@ -10,6 +10,7 @@ import mc189.loader.Scale;
  */
 public final class Mc189Cam {
     static int oldView = -1;
+    static float seenYaw = Float.NaN, seenPitch;
 
     static void turn(float a, float x, float y, float z) {
         bfl.b(a, x, y, z);
@@ -39,6 +40,12 @@ public final class Mc189Cam {
                 cp = Cam.pitch;
                 ty = 0.9f * s * Pose.tall(); // в середину тела
                 want = Cam.dist;
+                if (cy != seenYaw || cp != seenPitch) {
+                    // какие куски мира видно, игра пересчитывает по повороту игрока, а он стоит — сказать самим
+                    seenYaw = cy;
+                    seenPitch = cp;
+                    mc.g.m();
+                }
             } else if (mc.t.aB == 2) {
                 cy = yaw + 180f;
                 cp = -pitch;
@@ -97,6 +104,8 @@ public final class Mc189Cam {
     public static void end() {
         ave mc = ave.A();
         if (oldView >= 0 && mc != null && mc.t != null) mc.t.aB = oldView;
+        seenYaw = Float.NaN;
+        if (mc != null && mc.g != null) mc.g.m(); // снова вид от игрока
         oldView = -1;
     }
 
