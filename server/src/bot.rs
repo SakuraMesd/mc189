@@ -6728,6 +6728,8 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         paint: Vec<String>,
         /// MC189|Arena: правила мини-игры включены
         arena: bool,
+        /// время суток из 0x03 (отрицательное — солнце стоит)
+        tod: i64,
         scales: Vec<(String, f32)>,
     }
     struct Hand {
@@ -6757,6 +6759,11 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                             0x02 => {
                                 if let Ok(s) = r.string(32767) {
                                     vv.lock().unwrap().chat.push(s);
+                                }
+                            }
+                            0x03 => {
+                                if let (Ok(_), Ok(t)) = (r.i64(), r.i64()) {
+                                    vv.lock().unwrap().tod = t;
                                 }
                             }
                             0x3F => match r.string(20).ok().as_deref() {
@@ -6892,6 +6899,11 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         if ![&a, &b, &c].iter().all(|h| h.v.lock().unwrap().arena) {
             bail!("C) не всем пришли правила мини-игры (MC189|Arena)");
         }
+        let tod = hunter.v.lock().unwrap().tod;
+        if tod != -6000 {
+            bail!("C) нет вечного дня: время {tod} (ждали −6000 — полдень стоит)");
+        }
+        println!("C) вечный полдень и правила мини-игры у всех");
         println!("C) прячущиеся маленькие (MC189|Scale), раскраска открылась, краска дошла до охотника");
         hunter.wait("Охота началась", 8).await?;
         // красить можно и в охоту
@@ -6959,7 +6971,10 @@ async fn chameleon_step(addr: &str) -> Result<()> {
     }
     .await;
     a.cmd("/cham off");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    if res.is_ok() && a.v.lock().unwrap().tod < 0 {
+        bail!("C) после /cham off время не пошло");
+    }
     res
 }
 

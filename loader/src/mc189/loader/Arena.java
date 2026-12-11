@@ -9,7 +9,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Правила мини-игры «Хамелеон» у всех одинаковые (docs/CHAMELEON-MODE.md): сервер шлёт MC189|Arena (1 байт: 1 — да,
- * 0 — нет). Пока да: без теней под игроками, яркость и мягкий свет одни у всех, без шейдеров и динамического света
+ * 0 — нет). Пока да: без теней под игроками, игрок затенён как блоки (ArenaShade), яркость одна у всех и без мягкого света
+ * (он темнит углы у блоков, а на игроке его нет — выдавал бы), без шейдеров и динамического света
  * OptiFine, без своих ресурс-паков (выключаются, поставить нельзя) и без пыли под ногами. Настройки игрока не
  * меняются: вставки подменяют их только на время (игровая часть — Mc189Arena); вышел — всё как было.
  */
@@ -62,14 +63,14 @@ public final class Arena {
         return on ? 1f : v;
     }
 
-    /** Мягкое освещение (Minecraft.isAmbientOcclusionEnabled). */
+    /** Мягкое освещение (Minecraft.isAmbientOcclusionEnabled): выключено у всех. */
     public static boolean ao(boolean v) {
-        return on || v;
+        return !on && v;
     }
 
     /** Сила мягкого света OptiFine. */
     public static float aoLevel(float v) {
-        return on ? 1f : v;
+        return on ? 0f : v;
     }
 
     /** Динамический свет OptiFine. */

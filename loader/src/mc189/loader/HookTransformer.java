@@ -233,6 +233,7 @@ public class HookTransformer implements IClassTransformer {
             dr.add(new VarInsnNode(Opcodes.ALOAD, 0));
             dr.add(new VarInsnNode(Opcodes.ALOAD, 1));
             dr.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Cam", "drawn", "(Lbln;Lbet;)V", false));
+            dr.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/ArenaShade", "end", "()V", false));
             beforeReturns(m, Opcodes.RETURN, dr);
             Scale.hookDrawn = true;
             InsnList sh = new InsnList();
@@ -244,7 +245,14 @@ public class HookTransformer implements IClassTransformer {
             l.add(new InsnNode(Opcodes.RETURN));
             l.add(go);
             l.add(new FrameNode(Opcodes.F_NEW, 7, new Object[] {cn.name, "bet", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.FLOAT, Opcodes.FLOAT}, 0, new Object[0]));
+            // мини-игра: игрок затенён, как блоки (ArenaShade); ник — уже без этого
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/ArenaShade", "begin", "()V", false));
             m.instructions.insert(l);
+            for (MethodNode nm : cn.methods)
+                if (nm.name.equals("a") && nm.desc.equals("(Lbet;DDDLjava/lang/String;FD)V")) {
+                    nm.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/ArenaShade", "end", "()V", false));
+                    ArenaShade.hooked = true;
+                }
             injectedNpc = true;
             return true;
         }

@@ -22,6 +22,16 @@ pub enum Op {
 
 static OPS: OnceLock<Mutex<HashMap<i32, Vec<Op>>>> = OnceLock::new();
 static RAIN: AtomicBool = AtomicBool::new(false);
+/// остановленное время суток (/time freeze): −1 — идёт
+static FROZEN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+/// Время суток для пакета 0x03: отрицательное — у клиента солнце стоит.
+pub fn tod(ticks: i64) -> i64 {
+    match FROZEN.load(Ordering::Relaxed) {
+        f if f >= 0 => -f.max(1),
+        _ => ticks % 24000,
+    }
+}
 
 fn ops() -> &'static Mutex<HashMap<i32, Vec<Op>>> {
     OPS.get_or_init(Default::default)
@@ -60,7 +70,7 @@ pub fn add_time(sh: &Shared, d: i64) -> i64 {
 }
 
 fn broadcast_time(sh: &Shared, t: i64) {
-    let earth = Buf::packet(0x03).i64(t).i64(t % 24000).take();
+    let earth = Buf::packet(0x03).i64(t).i64(tod(t)).take();
     sh.broadcast_with(None, |p| (!space_sky(p.wid)).then(|| earth.clone()));
 }
 
@@ -220,6 +230,21 @@ pub fn on_player(sh: &Shared, cmd: &str, args: &[&str], by: &str) -> Option<Stri
                     let d = args.get(1).and_then(|s| s.parse::<i64>().ok()).filter(|d| *d > 0).ok_or("§c/time add <тики>")?;
                     let now = add_time(sh, d);
                     Ok(format!("§aВремя: {}", now % 24000))
+                }
+                // остановить солнце (вечный день) / снова пустить
+                "freeze" => {
+                    let t = match args.get(1) {
+                        Some(s) => parse_time(s).ok_or("§c/time freeze <day|noon|…|тики>, /time run")?,
+                        None => sh.ticks.load(Ordering::Relaxed) % 24000,
+                    };
+                    FROZEN.store(t, Ordering::Relaxed);
+                    broadcast_time(sh, sh.ticks.load(Ordering::Relaxed));
+                    Ok(format!("§aВремя остановлено: {t}"))
+                }
+                "run" => {
+                    FROZEN.store(-1, Ordering::Relaxed);
+                    broadcast_time(sh, sh.ticks.load(Ordering::Relaxed));
+                    Ok("§aВремя идёт".into())
                 }
                 "" | "query" => Ok(format!("§7Время суток: {} (день мира {})", sh.ticks.load(Ordering::Relaxed) % 24000, sh.ticks.load(Ordering::Relaxed) / 24000)),
                 s => {

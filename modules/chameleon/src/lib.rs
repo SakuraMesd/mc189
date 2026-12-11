@@ -590,6 +590,16 @@ fn arena(s: &Server, p: Player, on: bool) {
     s.send_plugin(p, "MC189|Arena", &[on as u8]);
 }
 
+/// Вечный ясный полдень, пока режим включён.
+fn always_day(s: &Server, on: bool) {
+    if on {
+        s.run_command(None, "weather clear");
+        s.run_command(None, "time freeze noon");
+    } else {
+        s.run_command(None, "time run");
+    }
+}
+
 fn scale_msg(name: &str, v: f32) -> Vec<u8> {
     serde_json::json!({ "name": name, "scale": v }).to_string().into_bytes()
 }
@@ -767,6 +777,7 @@ impl Module for Chameleon {
         }
         if st.cfg.enabled {
             s.log("режим «Хамелеон» включён");
+            always_day(s, true);
             for p in s.players() {
                 let name = s.player_name(p).unwrap_or_default();
                 let cfg = st.cfg.clone();
@@ -1116,6 +1127,7 @@ impl Module for Chameleon {
         };
         let saved = if changed { save(&st.cfg).err() } else { None };
         if matches!(sub, "on" | "off" | "reload") {
+            always_day(s, st.cfg.enabled);
             for q in s.players() {
                 arena(s, q, st.cfg.enabled);
             }

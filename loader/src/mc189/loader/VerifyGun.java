@@ -325,9 +325,27 @@ final class VerifyGun {
                         if (real == mine) good++;
                     }
             }
+            // мини-игра: белый игрок затенён, как блоки: верх 255, перед 204 (юг), бок 153 (восток/запад)
+            java.awt.image.BufferedImage white = new java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+            for (int i = 0; i < 4096; i++) if (Paint.paintable(i)) white.setRGB(i % 64, i / 64, 0xFFFFFFFF);
+            Arena.on = true;
+            t.getMethod("paintFrame", Object.class, Object.class, java.awt.image.BufferedImage.class, int.class, int.class, float.class,
+                    float.class, float.class, float.class, int.class).invoke(null, r[2], fr, white, W2, H2, 140f, 30f, 0f, 0f, 2);
+            Arena.on = false;
+            java.nio.ByteBuffer sb = org.lwjgl.BufferUtils.createByteBuffer(W2 * H2 * 4);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, W2, H2, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, sb);
+            int top = 0, front = 0, side = 0, prog = org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
+            for (int i = 0; i < W2 * H2; i++) {
+                int c = sb.get(i * 4 + 1) & 255;
+                if (c > 252) top++;
+                else if (Math.abs(c - 204) < 3) front++;
+                else if (Math.abs(c - 153) < 3) side++;
+            }
+            boolean shade = ArenaShade.prog > 0 && prog == 0 && top > 300 && front > 1000 && side > 300;
+            p("тени игрока как у блоков" + (of ? " (OptiFine)" : "") + ": верх " + top + ", перед " + front + ", бок " + side + " точек" + (shade ? " — верно" : " — НЕВЕРНО"));
             boolean ok = seen > 5000 && good > all * 0.98;
             p("раскраска по персонажу в мире" + (of ? " (OptiFine)" : "") + ": точек " + all + ", попали в свой пиксель " + good + (ok ? " — верно" : " — НЕВЕРНО"));
-            return ok ? 0 : 1;
+            return ok && shade ? 0 : 1;
         } catch (Throwable e) {
             Throwable c = e;
             while (c.getCause() != null) c = c.getCause();
@@ -335,7 +353,7 @@ final class VerifyGun {
             c.printStackTrace(System.out);
             return 1;
         } finally {
-            Cam.paint = false;
+            Cam.paint = Arena.on = false;
             Scale.local = null;
             Scale.byName.remove("guntest");
         }

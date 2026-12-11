@@ -728,7 +728,7 @@ async fn main() -> Result<()> {
                 t.tick().await;
                 let ticks = sh.ticks.fetch_add(20, Ordering::Relaxed) + 20;
                 // в космосе время стоит (отрицательное — без смены суток), на земле идёт
-                let earth = Buf::packet(0x03).i64(ticks).i64(ticks % 24000).take();
+                let earth = Buf::packet(0x03).i64(ticks).i64(admin::tod(ticks)).take();
                 let space = Buf::packet(0x03).i64(ticks).i64(-6000).take();
                 sh.broadcast_with(None, |p| Some(if space_sky(p.wid) { space.clone() } else { earth.clone() }));
                 n += 1;
@@ -1611,7 +1611,7 @@ impl Conn {
         self.send(Buf::packet(0x05).position(sx as i32, sy as i32 - self.wy, sz as i32).take());
         self.send(abilities(self.gamemode));
         let t = self.sh.ticks.load(Ordering::Relaxed);
-        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(wid) { -6000 } else { t % 24000 }).take());
+        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(wid) { -6000 } else { admin::tod(t) }).take());
         if let Some(w) = admin::weather_packet(wid) {
             self.send(w);
         }
@@ -2367,7 +2367,7 @@ impl Conn {
             self.send_env(nw);
         }
         let t = self.sh.ticks.load(Ordering::Relaxed);
-        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(nw) { -6000 } else { t % 24000 }).take());
+        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(nw) { -6000 } else { admin::tod(t) }).take());
         // погода (admin.rs): в космосе дождя нет — выключить, на земле — как у всех
         self.send(admin::weather_packet(nw).unwrap_or_else(|| Buf::packet(0x2B).u8(1).f32(0.0).take()));
         for m in pre {

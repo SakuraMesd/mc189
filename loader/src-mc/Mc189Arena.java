@@ -18,7 +18,7 @@ public final class Mc189Arena {
         if (mc == null || mc.t == null) return;
         boolean first = on != was;
         was = on;
-        boolean rebuild = first && (mc.t.j == 0 || option(mc.t, "ofAoLevel", 1f) != 1f || option(mc.t, "ofDynamicLights", 3f) != 3f);
+        boolean rebuild = first && (mc.t.j != 0 || option(mc.t, "ofDynamicLights", 3f) != 3f);
         if (on) {
             String s = shaderName();
             if (s != null) {

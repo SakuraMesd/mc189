@@ -135,9 +135,9 @@ final class Verify {
             }
             Arena.onPayload(new byte[] {1});
             boolean good = Arena.hooks.containsAll(java.util.Arrays.asList("gamma", "ao", "packs", "dust")) && (!of || Arena.hooks.contains("aoLevel") && Arena.hooks.contains("dynamic"))
-                    && Arena.gamma(0.2f) == 1f && Arena.ao(false) && Arena.noDust() && Arena.packs(new java.util.ArrayList<Object>(java.util.Arrays.asList("x"))).isEmpty() && !Arena.dynamic(true);
+                    && ArenaShade.hooked && Arena.gamma(0.2f) == 1f && !Arena.ao(true) && Arena.noDust() && Arena.packs(new java.util.ArrayList<Object>(java.util.Arrays.asList("x"))).isEmpty() && !Arena.dynamic(true);
             Arena.onPayload(new byte[] {0});
-            good &= Arena.gamma(0.2f) == 0.2f && !Arena.ao(false) && !Arena.noDust() && Arena.dynamic(true);
+            good &= Arena.gamma(0.2f) == 0.2f && Arena.ao(true) && !Arena.noDust() && Arena.dynamic(true);
             Class.forName("Mc189Arena", false, Items.cl()).getMethod("apply", boolean.class);
             System.out.println("VERIFY: правила мини-игры (свет, паки, пыль) — " + (good ? "верно" : "ОШИБКА " + Arena.hooks));
             if (!good) fail++;
