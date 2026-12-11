@@ -243,12 +243,12 @@ fn space_sky(wid: usize) -> bool {
 }
 
 /// Тело MC189|World: в space — ровно `i32 мир` (4 байта, как раньше); в sao — ещё `i32 флаги`
-/// (бит 0 — «настоящий свет неба», клиент считает тени сам; docs/SAO-MODE.md §5).
+/// (бит 0 — «настоящий свет неба», клиент считает тени сам; docs/SAO-MODE.md §5; бит 1 — лобби: без теней от блоков).
 fn world_msg(wid: usize) -> Vec<u8> {
     let mut b = Buf::packet(0x3F);
     b.string("MC189|World").i32(client_world(wid));
     if mode::sao() {
-        b.i32(1);
+        b.i32(if bridge::is_lobby() { 1 | 2 } else { 1 });
     }
     b.take()
 }
@@ -722,6 +722,9 @@ async fn main() -> Result<()> {
     // эту строку ждёт панель, чтобы показать «запущен»
     println!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
 
+    if bridge::is_lobby() {
+        admin::set_frozen(6000); // лобби: всегда полдень
+    }
     // предметы на земле: полёт и падение
     {
         let sh = sh.clone();

@@ -23,6 +23,8 @@ import java.util.List;
 public final class SkyLight {
     /** флаг сервера «настоящий свет неба»; false — как раньше (заливка 15) */
     static volatile boolean enabled;
+    /** лобби (бит 1): без теней от блоков — всё освещено полностью, углы не темнеют; тени игроков остаются */
+    static volatile boolean flat;
     /** флаг только что включился: столбцы, пришедшие раньше, пересчитать */
     static boolean redoAll;
 
@@ -40,6 +42,7 @@ public final class SkyLight {
     /** MC189|World: i32 мир [, i32 флаги]. Бит 0 флагов — настоящий свет неба. */
     static void onWorld(byte[] d) {
         boolean on = d.length >= 8 && (Tall.i32(d, 4) & 1) != 0;
+        flat = d.length >= 8 && (Tall.i32(d, 4) & 2) != 0;
         if (on && !enabled) redoAll = true;
         enabled = on;
         if (!on) {
@@ -51,6 +54,7 @@ public final class SkyLight {
     /** Новое подключение или выход с нашего сервера. */
     static void reset() {
         enabled = false;
+        flat = false;
         redoAll = false;
         redo.clear();
         queue.clear();
@@ -141,6 +145,10 @@ public final class SkyLight {
      * и залить столбец светом 15, как в режиме космоса: светло без теней лучше, чем чёрный мир.
      */
     static void column(Object prov, Object blank, Object ch, int cx, int cz) throws Exception {
+        if (flat) {
+            fillFull(ch);
+            return;
+        }
         try {
             compute(prov, blank, ch, cx, cz);
         } catch (Throwable t) {
@@ -149,6 +157,28 @@ public final class SkyLight {
             queue.clear();
             System.err.println("[skylight] выключен, свет неба — полный: " + t);
             fillFull(ch);
+        }
+    }
+
+    static java.lang.reflect.Field fProvider;
+    static Method mTable;
+
+    /**
+     * Лобби: таблица яркости мира (WorldProvider.lightBrightnessTable) — вся полная. Тогда не видно и теней, которые игра
+     * считает сама, когда ставят и ломают блоки. У нового мира таблица своя — обратно возвращать не надо. Каждый кадр.
+     */
+    static void bright(Object world) {
+        if (!flat || world == null) return;
+        try {
+            if (mTable == null) {
+                fProvider = Class.forName("adm", false, Launch.classLoader).getField("t");
+                mTable = Class.forName("anm", false, Launch.classLoader).getMethod("p");
+            }
+            float[] t = (float[]) mTable.invoke(fProvider.get(world));
+            if (t[0] != 1f) Arrays.fill(t, 1f);
+        } catch (Throwable e) {
+            flat = false;
+            System.err.println("[skylight] без теней не вышло: " + e);
         }
     }
 

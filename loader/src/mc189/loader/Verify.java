@@ -470,7 +470,13 @@ final class Verify {
             boolean f3 = SkyLight.enabled;
             SkyLight.onWorld(new byte[] {0, 0, 0, 0, 0, 0, 0, 1});
             SkyLight.reset();
-            boolean okFlag = !f1 && f2 && !f3 && !SkyLight.enabled;
+            // лобби: бит 1 — без теней от блоков (углы не темнеют), имена таблицы яркости на месте
+            SkyLight.onWorld(new byte[] {0, 0, 0, 0, 0, 0, 0, 3});
+            boolean lobby = SkyLight.flat && SkyLight.enabled && !Arena.ao(true) && Arena.aoLevel(1f) == 0f
+                    && Class.forName("anm", false, Items.cl()).getMethod("p").getReturnType() == float[].class
+                    && Class.forName("adm", false, Items.cl()).getField("t") != null;
+            SkyLight.reset();
+            boolean okFlag = !f1 && f2 && !f3 && !SkyLight.enabled && lobby && !SkyLight.flat;
             System.out.println("VERIFY: свет неба — флаг MC189|World: 4 байта " + f1 + ", флаги 1 " + f2 + ", флаги 2 " + f3 + ", после сброса "
                     + SkyLight.enabled + (okFlag ? " — верно" : " — НЕВЕРНО"));
             if (!okFlag) fail++;

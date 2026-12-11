@@ -36,6 +36,11 @@ pub fn tod(ticks: i64) -> i64 {
     }
 }
 
+/// Остановить солнце на времени t.
+pub fn set_frozen(t: i64) {
+    FROZEN.store(t, Ordering::Relaxed);
+}
+
 fn ops() -> &'static Mutex<HashMap<i32, Vec<Op>>> {
     OPS.get_or_init(Default::default)
 }

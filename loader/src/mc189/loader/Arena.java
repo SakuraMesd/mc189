@@ -65,12 +65,12 @@ public final class Arena {
 
     /** Мягкое освещение (Minecraft.isAmbientOcclusionEnabled): выключено у всех. */
     public static boolean ao(boolean v) {
-        return !on && v;
+        return !on && !SkyLight.flat && v;
     }
 
     /** Сила мягкого света OptiFine. */
     public static float aoLevel(float v) {
-        return on ? 0f : v;
+        return on || SkyLight.flat ? 0f : v;
     }
 
     /** Динамический свет OptiFine. */

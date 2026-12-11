@@ -614,6 +614,7 @@ public final class Tall {
         Scale.pump();
         Arena.pump();
         Pose.pump();
+        if (SkyLight.flat) SkyLight.bright(mcWorld());
         if (queue.isEmpty() && ready && (!lightQueue.isEmpty() || SkyLight.enabled)) {
             try {
                 Object w = fMcWorld.get(fMcInst.get(null));

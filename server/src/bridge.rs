@@ -23,6 +23,11 @@ pub fn is_hub() -> bool {
     server_id().is_none_or(|id| id == hub_id())
 }
 
+/// Лобби сети: главный сервер за прокси (имя задано явно). Там вечный день и нет теней от блоков.
+pub fn is_lobby() -> bool {
+    server_id().is_some_and(|id| id == hub_id())
+}
+
 /// Известные режимы (MC189_SERVERS="sao,cham"); не задано — любой (решает прокси).
 pub fn known(id: &str) -> bool {
     match std::env::var("MC189_SERVERS") {
