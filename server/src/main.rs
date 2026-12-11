@@ -725,6 +725,7 @@ async fn main() -> Result<()> {
     if bridge::is_lobby() {
         admin::set_frozen(6000); // лобби: всегда полдень
     }
+    items::watch(sh.clone()); // новые модели предметов — без перезапуска
     // предметы на земле: полёт и падение
     {
         let sh = sh.clone();

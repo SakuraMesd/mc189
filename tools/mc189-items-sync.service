@@ -1,0 +1,12 @@
+[Unit]
+Description=MC189: models of items, lobby -> other servers
+After=local-fs.target
+
+[Service]
+ExecStart=/opt/mc189-proxy/mc189-items-sync.sh
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

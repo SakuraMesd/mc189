@@ -303,7 +303,8 @@ public final class Items {
         }
         System.out.println("[items] пакет с сервера: " + defs.size() + " предметов, текстур " + tex.size() + ", hash " + shortHash()
                 + (hashOk ? "" : " (хэш НЕ сошёлся)"));
-        if (hash != null && !hash.equals(old)) refresh();
+        // новые модели — сразу, на ходу; не вышло — перезагрузка ресурсов
+        if (hash != null && !hash.equals(old) && !noRefresh && !LiveItems.update()) refresh();
     }
 
     /** Хэш по правилу сервера: убрать {"hash":"<64 hex>", и вернуть «{» — sha256 этих байт. */
@@ -359,7 +360,7 @@ public final class Items {
             if (!e.isJsonObject()) continue;
             JsonObject it = e.getAsJsonObject();
             int id = it.has("id") ? it.get("id").getAsInt() : -1;
-            if (id < FIRST || id >= FIRST + COUNT) continue;
+            if (id < FIRST || id >= FIRST + COUNT - 1) continue;
             nd.put(id, it);
         }
         defs.clear();
@@ -446,12 +447,29 @@ public final class Items {
         Map<String, byte[]> files = new HashMap<String, byte[]>();
         for (Map.Entry<String, byte[]> e : textures.entrySet()) files.put("textures/" + e.getKey() + ".png", e.getValue());
         files.put("textures/items/mc189_unknown.png", unknownPng());
+        files.put("textures/" + LiveItems.LIVE + ".png", livePng());
         byte[] unknown = unknownModel().toString().getBytes(UTF8);
         for (int id = FIRST; id < FIRST + COUNT; id++) {
             JsonObject m = mesh(id);
             files.put("models/item/mc189_item_" + id + ".json", m == null ? unknown : itemModel(m, isTool(id)).toString().getBytes(UTF8));
         }
+        // последний id — не предмет: его модель держит в атласе запас места под модели на ходу (LiveItems)
+        JsonObject live = new JsonObject();
+        JsonArray lt = new JsonArray();
+        lt.add(new JsonPrimitive(LiveItems.LIVE));
+        live.add("tex", lt);
+        files.put("models/item/mc189_item_" + (FIRST + COUNT - 1) + ".json", itemModel(live, false).toString().getBytes(UTF8));
         Class.forName("Mc189ItemPack", true, cl()).getField("files").set(null, files);
+    }
+
+    static byte[] livePng;
+
+    /** Пустая прозрачная картинка — запас места в атласе. */
+    static byte[] livePng() throws Exception {
+        if (livePng != null) return livePng;
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(LiveItems.SIZE, LiveItems.SIZE, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", o);
+        return livePng = o.toByteArray();
     }
 
     static byte[] unknownPng;
@@ -665,7 +683,41 @@ public final class Items {
 
     // ---------- модели из сетки (вызов из BBModels.inject, конец ModelBakery.setupModelRegistry) ----------
 
+    private static Method sprU, sprV;
+    private static Constructor<?> kQuad, kModel;
+    private static Object[] facings;
+
+    /** Готовая модель предмета из сетки mesh, его спрайтов и поворотов. */
+    static Object bake(JsonObject m, Object[] sprites, Object transforms) throws Exception {
+        if (kModel == null) {
+            ClassLoader cl = cl();
+            Class<?> cSprite = Class.forName("bmi", false, cl), cFacing = Class.forName("cq", false, cl);
+            sprU = cSprite.getMethod("a", double.class);
+            sprV = cSprite.getMethod("b", double.class);
+            kQuad = Class.forName("bgg", false, cl).getConstructor(int[].class, int.class, cFacing);
+            facings = cFacing.getEnumConstants();
+            for (Constructor<?> k : Class.forName("Mc189BakedModel", true, cl).getConstructors())
+                if (k.getParameterTypes().length == 3) kModel = k;
+        }
+        float[] fit = null;
+        JsonElement disp = m.get("display");
+        if ((disp == null || !disp.isJsonObject()) && m.has("bounds")) {
+            JsonArray b = m.getAsJsonArray("bounds");
+            float[] lo = new float[3], hi = new float[3];
+            for (int i = 0; i < 3; i++) {
+                lo[i] = b.get(0).getAsJsonArray().get(i).getAsFloat();
+                hi[i] = b.get(1).getAsJsonArray().get(i).getAsFloat();
+            }
+            float size = Math.max(hi[0] - lo[0], Math.max(hi[1] - lo[1], hi[2] - lo[2]));
+            float s = size > 1e-4f ? 1f / size : 1f;
+            fit = new float[] {s, 0.5f - (lo[0] + hi[0]) / 2 * s, 0.5f - (lo[1] + hi[1]) / 2 * s, 0.5f - (lo[2] + hi[2]) / 2 * s};
+        }
+        List<Object> quads = BBModels.build(m.getAsJsonArray("quads"), sprites, 0, fit, sprU, sprV, kQuad, facings);
+        return kModel.newInstance(quads, sprites[0], transforms);
+    }
+
     static void inject(Object registry, Object bakery) {
+        LiveItems.loaded();
         int n = 0;
         try {
             if (pool == null || defs.isEmpty()) {
@@ -674,19 +726,13 @@ public final class Items {
             }
             ClassLoader cl = cl();
             Class<?> cBakery = Class.forName("bot", false, cl), cTexMap = Class.forName("bmh", false, cl);
-            Class<?> cSprite = Class.forName("bmi", false, cl), cFacing = Class.forName("cq", false, cl);
-            Class<?> cQuad = Class.forName("bgg", false, cl), cMrl = Class.forName("bov", false, cl), cReg = Class.forName("db", false, cl);
+            Class<?> cMrl = Class.forName("bov", false, cl), cReg = Class.forName("db", false, cl);
             Field fTex = cBakery.getDeclaredField("j");
             fTex.setAccessible(true);
             Object texMap = fTex.get(bakery);
-            Method getSprite = cTexMap.getMethod("a", String.class), u = cSprite.getMethod("a", double.class), v = cSprite.getMethod("b", double.class);
-            Constructor<?> kQuad = cQuad.getConstructor(int[].class, int.class, cFacing);
+            Method getSprite = cTexMap.getMethod("a", String.class);
             Constructor<?> kMrl = cMrl.getConstructor(String.class, String.class);
             Method get = cReg.getMethod("a", Object.class), put = cReg.getMethod("a", Object.class, Object.class);
-            Object[] faces = cFacing.getEnumConstants();
-            Constructor<?> kModel = null;
-            for (Constructor<?> k : Class.forName("Mc189BakedModel", true, cl).getConstructors())
-                if (k.getParameterTypes().length == 3) kModel = k;
             Object defaultTransforms = Class.forName("bgr", true, cl).getField("a").get(null);
             for (int id = FIRST; id < FIRST + COUNT; id++) {
                 JsonObject m = mesh(id);
@@ -698,21 +744,7 @@ public final class Items {
                     JsonArray tex = m.getAsJsonArray("tex");
                     Object[] sprites = new Object[tex.size()];
                     for (int i = 0; i < sprites.length; i++) sprites[i] = getSprite.invoke(texMap, "minecraft:" + tex.get(i).getAsString());
-                    float[] fit = null;
-                    JsonElement disp = m.get("display");
-                    if ((disp == null || !disp.isJsonObject()) && m.has("bounds")) {
-                        JsonArray b = m.getAsJsonArray("bounds");
-                        float[] lo = new float[3], hi = new float[3];
-                        for (int i = 0; i < 3; i++) {
-                            lo[i] = b.get(0).getAsJsonArray().get(i).getAsFloat();
-                            hi[i] = b.get(1).getAsJsonArray().get(i).getAsFloat();
-                        }
-                        float size = Math.max(hi[0] - lo[0], Math.max(hi[1] - lo[1], hi[2] - lo[2]));
-                        float s = size > 1e-4f ? 1f / size : 1f;
-                        fit = new float[] {s, 0.5f - (lo[0] + hi[0]) / 2 * s, 0.5f - (lo[1] + hi[1]) / 2 * s, 0.5f - (lo[2] + hi[2]) / 2 * s};
-                    }
-                    List<Object> quads = BBModels.build(m.getAsJsonArray("quads"), sprites, 0, fit, u, v, kQuad, faces);
-                    put.invoke(registry, loc, kModel.newInstance(quads, sprites[0], transforms));
+                    put.invoke(registry, loc, bake(m, sprites, transforms));
                     n++;
                 } catch (Throwable t) {
                     System.err.println("[items] модель " + id + ": " + t);

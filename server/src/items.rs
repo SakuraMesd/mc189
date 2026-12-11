@@ -152,12 +152,178 @@ pub fn load() -> Registry {
             }
         }
     }
+    // модели без записи в items.json — предметы сами собой (§12)
+    let ids_file = dir().join("auto_ids.json");
+    let mut ids: std::collections::BTreeMap<String, i16> = std::fs::read(&ids_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let before = ids.clone();
+    // номера раздаёт главный сервер (остальным папку items/ копирует служба на хосте — tools/mc189-items-sync)
+    auto(&mut list, &mut over, &mut ids, crate::bridge::is_hub(), &|b| bbmesh::convert(b).map(|_| ()), &mut errors);
+    if ids != before {
+        let tmp = dir().join("auto_ids.json.tmp");
+        if let Err(e) = std::fs::write(&tmp, serde_json::to_vec_pretty(&ids).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &ids_file)) {
+            errors.push(format!("items/auto_ids.json не записан: {e}"));
+        }
+    }
     files.extend(over);
     let mut reg = build(&list, &files, errors);
     let mut rerr = Vec::new();
     reg.recipes = crate::craft::build(&rj, &reg, &mut rerr);
     reg.errors.extend(rerr);
     reg
+}
+
+/// Номера предметов, которые появились просто из файла модели.
+const AUTO: std::ops::RangeInclusive<i16> = 5300..=5998;
+
+/// Имя файла модели → ключ предмета: латиница, цифры, «_»; русские буквы — латиницей.
+pub fn auto_key(stem: &str) -> String {
+    const RU: [(char, &str); 33] = [
+        ('а', "a"), ('б', "b"), ('в', "v"), ('г', "g"), ('д', "d"), ('е', "e"), ('ё', "e"), ('ж', "zh"), ('з', "z"), ('и', "i"), ('й', "y"),
+        ('к', "k"), ('л', "l"), ('м', "m"), ('н', "n"), ('о', "o"), ('п', "p"), ('р', "r"), ('с', "s"), ('т', "t"), ('у', "u"), ('ф', "f"),
+        ('х', "h"), ('ц', "c"), ('ч', "ch"), ('ш', "sh"), ('щ', "sch"), ('ъ', ""), ('ы', "y"), ('ь', ""), ('э', "e"), ('ю', "yu"), ('я', "ya"),
+    ];
+    let mut out = String::new();
+    for c in stem.trim().chars().flat_map(char::to_lowercase) {
+        match c {
+            'a'..='z' | '0'..='9' => out.push(c),
+            _ => match RU.iter().find(|r| r.0 == c) {
+                Some(r) => out += r.1,
+                None if !out.ends_with('_') => out.push('_'),
+                None => {}
+            },
+        }
+    }
+    out.trim_matches('_').to_string()
+}
+
+/// Модели с тома (items/*.bbmodel или items/models/*.bbmodel), которых нет в items.json, — в список предметов.
+/// ids — выданные номера (ключ → id), они не меняются и не переиспользуются; assign — можно выдавать новые.
+fn auto(list: &mut Value, over: &mut HashMap<String, Vec<u8>>, ids: &mut std::collections::BTreeMap<String, i16>, assign: bool, check: &dyn Fn(&[u8]) -> Result<(), String>, errors: &mut Vec<String>) {
+    let mut names: Vec<String> = over.keys().filter(|k| k.to_lowercase().ends_with(".bbmodel")).cloned().collect();
+    names.sort();
+    let have: Vec<Value> = list["items"].as_array().cloned().unwrap_or_default();
+    let mut keys: std::collections::HashSet<String> = have.iter().filter_map(|i| i["key"].as_str().map(String::from)).collect();
+    let mut used: std::collections::HashSet<i64> = have.iter().filter_map(|i| i["id"].as_i64()).chain(ids.values().map(|v| *v as i64)).collect();
+    let mut add = Vec::new();
+    for path in names {
+        let file = path.strip_prefix("models/").unwrap_or(&path).to_string();
+        if file.contains('/') || have.iter().any(|i| i["model"].as_str() == Some(&file)) {
+            continue; // есть запись в items.json (своё имя, номер) — по ней
+        }
+        let stem = &file[..file.len() - ".bbmodel".len()];
+        let key = auto_key(stem);
+        if key.is_empty() || !keys.insert(key.clone()) {
+            errors.push(format!("модель {file}: предмет с ключом «{key}» уже есть — переименуй файл"));
+            continue;
+        }
+        // испорченная модель — не предмет (и номер не тратит)
+        if let Err(e) = check(&over[&path]) {
+            errors.push(format!("модель {file}: {e}"));
+            continue;
+        }
+        let id = match ids.get(&key) {
+            Some(&id) => id,
+            None if !assign => continue,
+            None => {
+                let Some(id) = AUTO.clone().find(|i| !used.contains(&(*i as i64))) else {
+                    errors.push(format!("модель {file}: свободных номеров больше нет"));
+                    continue;
+                };
+                used.insert(id as i64);
+                ids.insert(key.clone(), id);
+                id
+            }
+        };
+        if path == file {
+            if let Some(b) = over.remove(&path) {
+                over.insert(format!("models/{file}"), b);
+            }
+        }
+        add.push(json!({"key": key, "id": id, "name": stem.replace('_', " "), "kind": "material", "stack": 64, "model": file, "desc": ""}));
+    }
+    if !add.is_empty() {
+        merge(list, json!({"items": add, "ores": {}}));
+    }
+}
+
+/// Разослать предметы всем, кто их понимает (после reload). Сколько игроков получили.
+pub fn broadcast(sh: &crate::Shared, reg: &Registry) -> usize {
+    let msgs = messages(reg);
+    let ps = sh.players.lock().unwrap();
+    let mut n = 0;
+    for p in ps.values().filter(|p| p.items) {
+        for m in &msgs {
+            crate::send(&p.tx, m.clone());
+        }
+        // имена и описания в слотах — по новым данным (копия инвентаря в Player)
+        crate::send(&p.tx, crate::survival::window_items(&p.inv));
+        n += 1;
+    }
+    n
+}
+
+/// Что лежит в папке items/: (путь, размер, время) — заметить новую или изменённую модель.
+fn signature(d: &std::path::Path, depth: u32, out: &mut Vec<(PathBuf, u64, Option<std::time::SystemTime>)>) {
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if depth < 4 {
+                signature(&p, depth + 1, out);
+            }
+        } else if let Ok(m) = e.metadata() {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if (n.ends_with(".bbmodel") || n.ends_with(".json")) && !(n == "auto_ids.json" && crate::bridge::is_hub()) {
+                out.push((p, m.len(), m.modified().ok()));
+            }
+        }
+    }
+}
+
+/// Следить за папкой items/: положили или поменяли модель — предметы перечитываются и уходят игрокам сами.
+pub fn watch(sh: Arc<crate::Shared>) {
+    let look = || {
+        let mut v = Vec::new();
+        signature(&dir(), 0, &mut v);
+        v.sort();
+        v
+    };
+    let mut seen = look();
+    std::thread::spawn(move || {
+        let mut last = seen.clone();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let now = look();
+            // файл ещё заливается — подождать, пока перестанет меняться
+            let settled = now == last;
+            last = now.clone();
+            if !settled || now == seen {
+                continue;
+            }
+            seen = now;
+            let old = get();
+            let reg = reload();
+            if reg.hash == old.hash {
+                continue;
+            }
+            let n = broadcast(&sh, &reg);
+            let fresh: Vec<String> = reg.defs.iter().filter(|d| old.by_key(&d.key).is_none()).map(|d| format!("{} (/item give {})", d.name, d.key)).collect();
+            let text = if fresh.is_empty() { "§aМодели предметов обновлены".to_string() } else { format!("§aНовые предметы: §f{}", fresh.join(", ")) };
+            println!("{} — разослано игрокам: {n}", crate::strip_colors(&text));
+            let mut lines = vec![text];
+            for e in reg.errors.iter().filter(|e| !old.errors.contains(e)) {
+                println!("  предметы: {e}");
+                lines.push(format!("§e{e}"));
+            }
+            let who: Vec<String> = sh.players.lock().unwrap().values().map(|p| p.name.clone()).collect();
+            for w in who {
+                if sh.perms.lock().unwrap().has(&w, "item.admin") {
+                    for l in &lines {
+                        sh.tell(&w, l);
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Реестр из списка (формат items.json) и файлов моделей ("models/<файл>").
@@ -656,20 +822,7 @@ impl crate::Conn {
             ["reload", ..] => {
                 let reg = reload();
                 let rt = crate::ruins::reload();
-                let msgs = messages(&reg);
-                let n = {
-                    let ps = self.sh.players.lock().unwrap();
-                    let mut n = 0;
-                    for p in ps.values().filter(|p| p.items) {
-                        for m in &msgs {
-                            crate::send(&p.tx, m.clone());
-                        }
-                        // имена и описания в слотах — по новым данным (копия инвентаря в Player)
-                        crate::send(&p.tx, crate::survival::window_items(&p.inv));
-                        n += 1;
-                    }
-                    n
-                };
+                let n = broadcast(&self.sh, &reg);
                 self.msg(&format!("§aПредметы перечитаны: {}, хэш {}; разослано игрокам: {n}", reg.defs.len(), &reg.hash_hex()[..12]));
                 for e in reg.errors.iter().chain(rt.errors.iter()) {
                     self.msg(&format!("§e{e}"));
@@ -723,6 +876,26 @@ impl crate::Conn {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// Файл модели без записи в items.json — предмет сам собой: ключ, имя, постоянный номер.
+    #[test]
+    fn auto_items_from_files() {
+        assert_eq!(auto_key("Золотой Меч 2"), "zolotoy_mech_2");
+        assert_eq!(auto_key("  big-Sword.v2 "), "big_sword_v2");
+        let mut list = json!({"items": [{"key": "a", "id": 5300, "model": "listed.bbmodel"}], "ores": {}});
+        let mut over: HashMap<String, Vec<u8>> = ["listed.bbmodel", "Меч.bbmodel", "models/axe.bbmodel", "sub/x.bbmodel"].iter().map(|k| (k.to_string(), vec![1])).collect();
+        let (mut ids, mut err) = (Default::default(), vec![]);
+        auto(&mut list, &mut over, &mut ids, true, &|b| if b == [1] { Ok(()) } else { Err("битая".into()) }, &mut err);
+        let items = list["items"].as_array().unwrap();
+        assert!(err.is_empty() && items.len() == 3, "{err:?} {items:?}");
+        assert_eq!((ids["axe"], ids["mech"]), (5301, 5302)); // 5300 занят
+        assert!(over.contains_key("models/Меч.bbmodel") && items.iter().any(|i| i["key"] == "mech" && i["name"] == "Меч" && i["id"] == 5302));
+        // номер остаётся за ключом; без права выдавать новый предмет не появляется
+        let mut list = json!({"items": [], "ores": {}});
+        let mut over: HashMap<String, Vec<u8>> = ["axe.bbmodel", "new.bbmodel"].iter().map(|k| (k.to_string(), vec![1])).collect();
+        auto(&mut list, &mut over, &mut ids, false, &|_| Ok(()), &mut err);
+        assert!(list["items"].as_array().unwrap().len() == 1 && list["items"][0]["id"] == 5301);
+    }
 
     #[test]
     fn pack_roundtrip() {
