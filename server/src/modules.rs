@@ -117,6 +117,9 @@ fn load(file: &Path) -> Result<String, String> {
         run_command: h_run_command,
         set_skin: h_set_skin,
         set_nametag: h_set_nametag,
+        claim_hits: h_claim_hits,
+        report_hit: h_report_hit,
+        set_hitbox: h_set_hitbox,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -124,8 +127,19 @@ fn load(file: &Path) -> Result<String, String> {
     Ok(id)
 }
 
+/// Кто разбирает попадания пуль (ABI 6, claim_hits) и сами попадания — до ближайшего тика: оружие стреляет из своего
+/// потока, звать другой модуль прямо оттуда нельзя (замки).
+static CLAIM: Mutex<Option<String>> = Mutex::new(None);
+static HITS: Mutex<Vec<(i32, Hit)>> = Mutex::new(Vec::new());
+
 fn unload_one(m: Loaded) {
     (m.vt.disable)(m.vt.state);
+    {
+        let mut c = CLAIM.lock().unwrap();
+        if c.as_ref() == Some(&m.id) {
+            *c = None;
+        }
+    }
     crate::lobby::drop_owner(sh(), &m.id); // его голограммы, НПС и меню
     if m.ctx.skins.load(std::sync::atomic::Ordering::Relaxed) {
         crate::clear_overrides(sh()); // его белые скины и скрытые ники, если сам не вернул
@@ -278,6 +292,15 @@ pub fn menu_closed(owner: &str, p: i32, menu: &str) {
 
 /// Тик модулей ABI 4 (поток lobby-tick, 20 раз в секунду).
 pub fn tick() {
+    let hits = std::mem::take(&mut *HITS.lock().unwrap());
+    if !hits.is_empty() {
+        let owner = CLAIM.lock().unwrap().clone();
+        for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 6 && Some(&m.id) == owner.as_ref()) {
+            for (p, h) in &hits {
+                (m.vt.bullet_hit)(m.vt.state, *p, h);
+            }
+        }
+    }
     for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4) {
         (m.vt.tick)(m.vt.state);
     }
@@ -374,6 +397,39 @@ extern "C" fn h_set_skin(c: *mut c_void, p: i32, d: *const u8, n: usize) -> bool
 extern "C" fn h_set_nametag(c: *mut c_void, p: i32, visible: bool) -> bool {
     unsafe { &*(c as *const Ctx) }.skins.store(true, std::sync::atomic::Ordering::Relaxed);
     crate::nametag(sh(), p, visible)
+}
+
+extern "C" fn h_claim_hits(c: *mut c_void, on: bool) {
+    let id = ctx_id(c);
+    let mut cl = CLAIM.lock().unwrap();
+    if on {
+        *cl = Some(id);
+    } else if cl.as_ref() == Some(&id) {
+        *cl = None;
+    }
+}
+
+extern "C" fn h_report_hit(_c: *mut c_void, p: i32, h: *const Hit) -> bool {
+    if h.is_null() || CLAIM.lock().unwrap().is_none() {
+        return false;
+    }
+    let mut q = HITS.lock().unwrap();
+    if q.len() < 2000 {
+        q.push((p, unsafe { *h }));
+    }
+    true
+}
+
+extern "C" fn h_set_hitbox(c: *mut c_void, p: i32, d: *const f64, n: usize) -> bool {
+    let v: Vec<[f64; 6]> = if d.is_null() || n == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(d as *const [f64; 6], n.min(64)) }.to_vec() };
+    if v.iter().flatten().any(|x| !x.is_finite()) {
+        return false;
+    }
+    unsafe { &*(c as *const Ctx) }.skins.store(true, std::sync::atomic::Ordering::Relaxed); // вернуть при выгрузке
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    pl.hitbox = v;
+    true
 }
 
 extern "C" fn h_log(c: *mut c_void, s: Str) {
@@ -676,6 +732,15 @@ pub fn raycast(sh: &Shared, w: usize, o: [f64; 3], d: [f64; 3], max: f64, except
             let h = if p.sneaking { 1.5 } else { 1.8 };
             // замкнутый мир планеты: игрок — в образе, ближайшем к началу луча (луч через шов)
             let (px, pz) = (crate::wrap::near(w, o[0], p.x), crate::wrap::near(w, o[2], p.z));
+            // своя рамка (модуль, ABI 6): маленький прячущийся «Хамелеона» в позе
+            let own = p.hitbox.iter().filter_map(|b| ray_box(o, d, [px + b[0], p.y + b[1], pz + b[2]], [px + b[3], p.y + b[4], pz + b[5]])).fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.min(t))));
+            if !p.hitbox.is_empty() {
+                if let Some(t) = own.filter(|t| *t <= best) {
+                    best = t;
+                    hit = Hit { kind: Hit::PLAYER, player: *id, x: o[0] + d[0] * t, y: o[1] + d[1] * t, z: o[2] + d[2] * t, dist: t, ..Hit::default() };
+                }
+                continue;
+            }
             if let Some(t) = ray_box(o, d, [px - 0.3, p.y, pz - 0.3], [px + 0.3, p.y + h, pz + 0.3]) {
                 if t <= best {
                     best = t;

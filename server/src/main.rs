@@ -148,6 +148,8 @@ struct Player {
     skin_override: Option<Vec<u8>>,
     /// ник над головой скрыт (модуль, ABI 5): игрок в команде NAMETAG_TEAM у всех
     nametag_hidden: bool,
+    /// своя рамка для пуль от модуля (ABI 6): коробки от ног; пусто — обычная
+    hitbox: Vec<[f64; 6]>,
     /// кредиты (валюта)
     credits: i64,
     /// копия инвентаря, ячейка в руке и здоровье (сохранение профиля, что видно на игроке другим)
@@ -1534,6 +1536,7 @@ impl Conn {
             skin: None,
             skin_override: None,
             nametag_hidden: false,
+            hitbox: Vec::new(),
             parts: 0x7F,
             vd: self.vd,
             skills: prof.as_ref().map_or_else(skills::Data::default, |p| skills::Data::new(p.skills.clone(), p.visited.clone())),
@@ -3457,6 +3460,9 @@ fn skin_override(sh: &Shared, p: i32, data: &[u8]) -> bool {
 
 /// Выгружен модуль: вернуть всем свои скины и ники (временные ставят только модули).
 pub fn clear_overrides(sh: &Shared) {
+    for p in sh.players.lock().unwrap().values_mut() {
+        p.hitbox.clear();
+    }
     let ids: Vec<i32> = sh.players.lock().unwrap().iter().filter(|(_, p)| p.skin_override.is_some() || p.nametag_hidden).map(|(id, _)| *id).collect();
     for id in ids {
         skin_override(sh, id, &[]);

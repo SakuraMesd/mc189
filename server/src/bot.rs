@@ -6720,6 +6720,9 @@ async fn chameleon_step(addr: &str) -> Result<()> {
     struct View {
         chat: Vec<String>,
         pos: (f64, f64, f64),
+        /// здоровье (0x06) и ячейки окна 0, где сейчас автомат 5200
+        health: f32,
+        guns: std::collections::HashSet<i16>,
         /// MC189|Skin: ник и длина PNG скина (0 — обычный)
         skins: Vec<(String, usize)>,
         /// команда скрытых ников mc189hide: (режим 3 — скрыт / 4 — снова виден, ник)
@@ -6761,6 +6764,21 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                             0x02 => {
                                 if let Ok(s) = r.string(32767) {
                                     vv.lock().unwrap().chat.push(s);
+                                }
+                            }
+                            0x06 => {
+                                if let Ok(h) = r.f32() {
+                                    vv.lock().unwrap().health = h;
+                                }
+                            }
+                            0x2F => {
+                                if let (Ok(0), Ok(slot), Ok(it)) = (r.i8(), r.i16(), r.slot()) {
+                                    let g = &mut vv.lock().unwrap().guns;
+                                    if it.is_some_and(|i| i.0 == 5200) {
+                                        g.insert(slot);
+                                    } else {
+                                        g.remove(&slot);
+                                    }
                                 }
                             }
                             0x03 => {
@@ -6843,7 +6861,7 @@ async fn chameleon_step(addr: &str) -> Result<()> {
     let c = spawn(addr, "BotC").await?;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     // настройка: включить, короткие фазы, арена под BotA
-    for t in ["/cham on", "/cham set min 3", "/cham set wait 2", "/cham set prep 3", "/cham set hunt 12", "/cham set end 2", "/cham build", "/cham setlobby", "/cham stop"] {
+    for t in ["/cham on", "/cham set min 3", "/cham set wait 2", "/cham set prep 3", "/cham set hits 3", "/cham set miss 2", "/cham set hunt 25", "/cham set end 2", "/cham build", "/cham setlobby", "/cham stop"] {
         a.cmd(t);
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -6936,26 +6954,70 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         }
         println!("C) в охоту прячущийся тоже красит");
         tokio::time::sleep(Duration::from_millis(500)).await;
-        // охотник подходит к первому прячущемуся на 2 блока, смотрит на него и бросает сеть
+        // ячейки сервер шлёт в ответ на пакеты игрока
+        for h in hiders.iter() {
+            let _ = h.tx.send(Buf::packet(0x03).bool(true).take());
+        }
+        let _ = hunter.tx.send(Buf::packet(0x09).i16(0).take());
+        tokio::time::sleep(Duration::from_millis(700)).await; // доставание
+        // автомат выдан: ячейка 36; у прячущихся его нет
+        if !hunter.v.lock().unwrap().guns.contains(&36) || hiders.iter().any(|h| !h.v.lock().unwrap().guns.is_empty()) {
+            bail!("C) автомат: у охотника ячейки {:?}", hunter.v.lock().unwrap().guns);
+        }
+        let fire = || {
+            let mut slot = Buf::default();
+            slot.i16(5200).u8(1).i16(30).u8(0);
+            let _ = hunter.tx.send(Buf::packet(0x08).position(-1, -1, -1).u8(255).bytes(&slot.0).u8(0).u8(0).u8(0).take());
+        };
+        let look = |x: f64, y: f64, z: f64, yaw: f32, pitch: f32| {
+            let _ = hunter.tx.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(yaw).f32(pitch).bool(true).take());
+        };
+        // в пол — минус сердце за пулю
+        let (cx, cy, cz) = hunter.pos();
+        look(cx, cy, cz, 0.0, 90.0);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        fire();
+        for _ in 0..6 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            look(cx, cy, cz, 0.0, 90.0);
+        }
+        let low = hunter.v.lock().unwrap().health;
+        if !(1.0..=18.5).contains(&low) {
+            bail!("C) стрельба в пол: здоровье охотника {low}");
+        }
+        println!("C) охотник с автоматом; очередь в пол — здоровье 20 → {low}");
+        // подходит к первому прячущемуся (лежит головой на восток), стреляет в тело; пуля над ним — мимо
         let (tx, ty, tz) = hiders[0].pos();
-        let (hx, hy, hz) = (tx + 2.0, ty, tz);
-        let (dx, dy, dz) = (tx - hx, ty + 0.25 - (hy + 1.62), tz - hz); // прячущийся маленький — целимся в него
-        let yaw = (-dx).atan2(dz).to_degrees() as f32;
-        let pitch = (-(dy.atan2((dx * dx + dz * dz).sqrt()))).to_degrees() as f32;
+        let (hx, hy, hz) = (tx, ty, tz + 1.5);
+        let aim = |dy: f64| {
+            let (dy, dz) = (ty + dy - (hy + 1.62), -1.5f64);
+            (180.0f32, (-(dy.atan2(-dz))).to_degrees() as f32)
+        };
         for k in 1..=4 {
             // шагами: сервер не любит прыжков на десятки блоков за пакет
-            let (cx, cy, cz) = hunter.pos();
             let f = k as f64 / 4.0;
-            let _ = hunter.tx.send(Buf::packet(0x06).f64(cx + (hx - cx) * f).f64(cy + (hy - cy) * f).f64(cz + (hz - cz) * f).f32(yaw).f32(pitch).bool(true).take());
+            look(cx + (hx - cx) * f, cy + (hy - cy) * f, cz + (hz - cz) * f, 180.0, 0.0);
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
-        let _ = hunter.tx.send(Buf::packet(0x06).f64(hx).f64(hy).f64(hz).f32(yaw).f32(pitch).bool(true).take());
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let mut slot = Buf::default();
-        slot.i16(369).u8(1).i16(0).u8(0);
-        let _ = hunter.tx.send(Buf::packet(0x08).position(-1, -1, -1).u8(255).bytes(&slot.0).u8(0).u8(0).u8(0).take());
-        a.wait(&format!("{} §fпойман", hiders[0].name), 4).await?;
-        println!("C) охотник поймал {} сетью (ПКМ вплотную)", hiders[0].name);
+        let hit_at = |h: &Hand| h.saw("пойман");
+        let (yaw, pitch) = aim(0.08);
+        let mut best = low;
+        for _ in 0..12 {
+            if hit_at(&a) {
+                break;
+            }
+            fire();
+            for _ in 0..4 {
+                look(hx, hy, hz, yaw, pitch);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                best = best.max(hunter.v.lock().unwrap().health);
+            }
+        }
+        a.wait(&format!("{} §fпойман", hiders[0].name), 2).await?;
+        if best <= low {
+            bail!("C) попадание не вернуло здоровье: было {low}, стало {best}");
+        }
+        println!("C) охотник застрелил лежащего {}; здоровье {low} → {best}", hiders[0].name);
         tokio::time::sleep(Duration::from_millis(400)).await;
         {
             let v = hunter.v.lock().unwrap();
@@ -6964,7 +7026,7 @@ async fn chameleon_step(addr: &str) -> Result<()> {
             }
         }
         println!("C) пойманному вернули свой скин и ник");
-        a.wait("Прячущиеся победили", 16).await?;
+        a.wait("Прячущиеся победили", 30).await?;
         if !a.saw(&format!("Дожили: §a{}", hiders[1].name)) {
             bail!("C) в итоге нет выжившего {}", hiders[1].name);
         }

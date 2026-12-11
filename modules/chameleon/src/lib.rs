@@ -14,11 +14,16 @@ mod village;
 const DIR: &str = "module/chameleon";
 const FILE: &str = "module/chameleon/config.json";
 const ADMIN: &str = "chameleon.admin";
-/// «сеть» охотника на этапе 0 — огненный стержень
-const NET: i16 = 369;
-/// дальность сети, блоков
-const NET_REACH: f64 = 4.5;
+/// автомат охотника (модуль tacz189) и патроны к нему
+const GUN: i16 = 5200;
+const AMMO: i16 = 5201;
+const MAGAZINE: i16 = 30;
+/// сколько тиков автомата нет после осечки
+const JAM: u64 = 120;
+/// здоровье охотнику за попадание: 2 сердца
+const HIT_HEAL: u32 = 4;
 const HOTBAR: i32 = 36;
+const AMMO_SLOT: i32 = 9;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -42,6 +47,9 @@ pub struct Cfg {
     /// один охотник на столько прячущихся
     pub hunters_per: usize,
     pub caught_becomes_hunter: bool,
+    /// сколько попаданий — пойман; сколько здоровья охотник теряет за пулю в блок (0 — ничего)
+    pub hits: u32,
+    pub miss: u32,
     /// рост прячущегося в процентах от обычного (35 — 0,63 блока)
     pub scale_pct: u32,
 }
@@ -62,6 +70,8 @@ impl Default for Cfg {
             end: 10,
             hunters_per: 4,
             caught_becomes_hunter: false,
+            hits: 3,
+            miss: 2,
             scale_pct: 35,
         }
     }
@@ -96,7 +106,10 @@ pub enum Act {
     Gm(i32, u8),
     Clear(i32),
     Heal(i32),
-    Give(i32, i16),
+    /// вернуть часть здоровья (2 — сердце)
+    HealBy(i32, u32),
+    /// выдать автомат и патроны
+    Arm(i32),
     Log(String),
     /// белый скин прячущегося (true) или вернуть свой (false)
     Skin(i32, bool),
@@ -319,8 +332,8 @@ impl Game {
             if let Some(c) = cfg.center.or_else(|| cfg.spawns.first().copied()) {
                 a.push(Act::Tp(p, c));
             }
-            a.push(Act::Give(p, NET));
-            a.push(Act::To(p, "§cОхота! §fПКМ сетью (огненный стержень) по прячущемуся вплотную — пойман.".into()));
+            a.push(Act::Arm(p));
+            a.push(Act::To(p, "§cОхота! §fЛКМ — огонь, ПКМ — прицел, R — перезарядка. Мимо, в блок, — теряешь здоровье, попал — +2 сердца.".into()));
         }
         a.push(Act::All(format!("§c§lОхота началась! §fУ охотников {}.", mmss(cfg.hunt))));
         a
@@ -371,7 +384,7 @@ impl Game {
             self.roles.insert(p, Role::Hunter);
             a.push(Act::Gm(p, 2));
             a.push(Act::Heal(p));
-            a.push(Act::Give(p, NET));
+            a.push(Act::Arm(p));
             a.push(Act::To(p, "§cТеперь ты охотник!".into()));
         } else {
             self.roles.insert(p, Role::Caught);
@@ -493,7 +506,7 @@ impl Game {
             Some(Role::Caught | Role::Watcher) => a.push(Act::Gm(p, 3)),
             Some(Role::Hunter) if matches!(self.phase, Phase::Hunt(_)) => {
                 a.push(Act::Heal(p));
-                a.push(Act::Give(p, NET));
+                a.push(Act::Arm(p));
             }
             Some(_) => a.push(Act::Heal(p)),
             None => {}
@@ -521,6 +534,12 @@ struct St {
     ticks: u64,
     /// идёт постройка деревни (/cham village): ставится по частям в тиках
     build: Option<Build>,
+    /// охота: сколько раз попали в прячущегося; пули мимо за этот тик; у кого осечка (до какого тика);
+    /// здоровье охотника с учётом ещё не применённого урона (когда, сколько)
+    hits: HashMap<i32, u32>,
+    missed: HashMap<i32, u32>,
+    jam: HashMap<i32, u64>,
+    health: HashMap<i32, (u64, f32)>,
 }
 
 /// Постройка по плану: мир, начало плана в мире (x, y земли, z), где остановились.
@@ -546,7 +565,7 @@ struct Chameleon {
 impl Default for Chameleon {
     fn default() -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
-        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), game: Game::new(seed), ticks: 0, build: None }) }
+        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), game: Game::new(seed), ticks: 0, build: None, hits: HashMap::new(), missed: HashMap::new(), jam: HashMap::new(), health: HashMap::new() }) }
     }
 }
 
@@ -600,6 +619,61 @@ fn pose_reset(s: &Server, p: i32) {
 fn pose_parse(d: &[u8]) -> Option<(u8, f32)> {
     let yaw = f32::from_be_bytes(d.get(1..5)?.try_into().ok()?);
     (d.len() == 5 && d[0] <= 4 && yaw.is_finite()).then_some((d[0], yaw.rem_euclid(360.0)))
+}
+
+/// Рамка прячущегося для пуль: кубики вдоль частей тела (как на экране — рост, поза, куда повёрнут), от ног.
+fn hitbox(scale: f64, pose: u8, yaw: f32) -> Vec<[f64; 6]> {
+    // в пикселях модели (32 — весь рост): вправо x, вверх от y0 до y1, вперёд z, полширины
+    let mut c: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
+    match pose {
+        3 => {
+            // лёжа на спине: ноги вперёд на 16, голова назад на 16
+            for k in 0..4 {
+                let z = 14.0 - k as f64 * 3.5;
+                c.extend([(-2.0, 1.0, 5.5, z, 2.2), (2.0, 1.0, 5.5, z, 2.2)]);
+            }
+            for k in 0..4 {
+                let z = 1.0 - k as f64 * 3.0;
+                c.extend([(-6.0, 1.0, 5.5, z, 2.2), (-2.0, 1.0, 5.5, z, 2.2), (2.0, 1.0, 5.5, z, 2.2), (6.0, 1.0, 5.5, z, 2.2)]);
+            }
+            c.push((0.0, 0.0, 7.5, -12.0, 4.2));
+        }
+        4 => {
+            // кубик 14,4 пикселя
+            for x in [-4.8, 0.0, 4.8] {
+                for z in [-4.8, 0.0, 4.8] {
+                    c.push((x, 0.0, 14.4, z, 2.6));
+                }
+            }
+        }
+        _ => {
+            c.push((0.0, 24.0, 32.0, 0.0, 4.2)); // голова
+            c.extend([(-2.0, 12.0, 24.0, 0.0, 2.2), (2.0, 12.0, 24.0, 0.0, 2.2)]); // туловище
+            if pose == 2 {
+                for side in [-1.0, 1.0] {
+                    for t in [1.0, 4.0, 7.5] {
+                        let y = 22.0 + 0.59 * t;
+                        c.push((side * (5.0 + 0.81 * t), y - 2.2, y + 2.2, 0.0, 2.2)); // руки вверх в стороны
+                    }
+                    for t in [2.0, 6.0, 10.0] {
+                        let y = 12.0 - 0.94 * t;
+                        c.push((side * (1.9 + 0.34 * t), y - 2.2, y + 2.2, 0.0, 2.2)); // ноги врозь
+                    }
+                }
+            } else {
+                c.extend([(-2.0, 0.0, 12.0, 0.0, 2.2), (2.0, 0.0, 12.0, 0.0, 2.2), (-6.0, 12.0, 24.0, 0.0, 2.2), (6.0, 12.0, 24.0, 0.0, 2.2)]);
+            }
+        }
+    }
+    let u = 0.0586 * scale;
+    let (sn, cs) = (yaw as f64).to_radians().sin_cos();
+    c.iter()
+        .map(|&(x, y0, y1, z, h)| {
+            // вправо у игрока — (−cos, −sin), вперёд — (−sin, cos)
+            let (wx, wz) = (-cs * x - sn * z, -sn * x + cs * z);
+            [(wx - h) * u, y0 * u, (wz - h) * u, (wx + h) * u, y1 * u, (wz + h) * u]
+        })
+        .collect()
 }
 
 fn base() -> &'static Vec<u8> {
@@ -659,13 +733,19 @@ fn run(s: &Server, acts: Vec<Act>) {
                     s.run_command(None, &format!("clear {n}"));
                 }
             }
+            Act::HealBy(p, n) => {
+                if let Some(name) = s.player_name(p) {
+                    s.run_command(None, &format!("heal {name} {n}"));
+                }
+            }
             Act::Heal(p) => {
                 if let Some(n) = s.player_name(p) {
                     s.run_command(None, &format!("heal {n}"));
                 }
             }
-            Act::Give(p, id) => {
-                s.set_slot(p, HOTBAR, None, Item::new(id, 1, 0));
+            Act::Arm(p) => {
+                s.set_slot(p, HOTBAR, None, Item::new(GUN, 1, MAGAZINE));
+                s.set_slot(p, AMMO_SLOT, None, Item::new(AMMO, 64, 0));
             }
             Act::Skin(p, white) => {
                 if white {
@@ -682,6 +762,9 @@ fn run(s: &Server, acts: Vec<Act>) {
                 s.send_plugin(p, "MC189|Paint", j.to_string().as_bytes());
             }
             Act::Scale(p, v) => {
+                if v >= 1.0 {
+                    s.set_hitbox(p, &[]);
+                }
                 if let Some(n) = s.player_name(p) {
                     let m = scale_msg(&n, v);
                     for q in s.players() {
@@ -705,11 +788,6 @@ fn run(s: &Server, acts: Vec<Act>) {
             }
         }
     }
-}
-
-fn look_dir(yaw: f32, pitch: f32) -> [f64; 3] {
-    let (y, p) = ((yaw as f64).to_radians(), (pitch as f64).to_radians());
-    [-y.sin() * p.cos(), -p.sin(), y.cos() * p.cos()]
 }
 
 /// Блоки арены (id << 4 | мета): разные по цвету пятна, под которые можно маскироваться.
@@ -807,6 +885,7 @@ impl Module for Chameleon {
         if st.cfg.enabled {
             s.log("режим «Хамелеон» включён");
             always_day(s, true);
+            s.claim_hits(true);
             for p in s.players() {
                 let name = s.player_name(p).unwrap_or_default();
                 let cfg = st.cfg.clone();
@@ -892,6 +971,7 @@ impl Module for Chameleon {
                 }
             }
         }
+        acts.extend(Self::hunt_tick(s, &mut st, &cfg));
         // раскраска: изменённые холсты — всем, не чаще 4 раз в секунду
         if st.ticks % 5 == 0 {
             let mut out = Vec::new();
@@ -970,27 +1050,51 @@ impl Module for Chameleon {
         true
     }
 
-    fn use_item(&self, s: &Server, p: Player, kind: u32, _slot: i32, item: Item) -> bool {
-        if kind != use_kind::RIGHT || item.id != NET {
+    /// Автомат в раунде не выбросить.
+    fn use_item(&self, _s: &Server, p: Player, kind: u32, _slot: i32, item: Item) -> bool {
+        if kind != use_kind::DROP || (item.id != GUN && item.id != AMMO) {
             return false;
         }
+        let st = self.st.lock().unwrap();
+        st.cfg.enabled && st.game.roles.get(&p) == Some(&Role::Hunter)
+    }
+
+    /// Пуля: в прячущегося — ранен или пойман, в блок — промах (разбирает тик).
+    fn bullet_hit(&self, s: &Server, shooter: Player, hit: &Hit) {
         let mut st = self.st.lock().unwrap();
-        if !st.cfg.enabled || st.game.roles.get(&p) != Some(&Role::Hunter) || !matches!(st.game.phase, Phase::Hunt(_)) {
-            return false;
+        if !st.cfg.enabled || !matches!(st.game.phase, Phase::Hunt(_)) || st.game.roles.get(&shooter) != Some(&Role::Hunter) {
+            return;
         }
-        let Some(pos) = s.player_pos(p) else { return true };
-        let hit = s.raycast(pos.world, [pos.x, pos.y + 1.62, pos.z], look_dir(pos.yaw, pos.pitch), NET_REACH, Some(p));
-        let cfg = st.cfg.clone();
-        // у ядра у всех игроков рамка 0,6×1,8: прячущийся маленький — попадание выше его роста не в счёт
-        let tall_enough = s.player_pos(hit.player).is_some_and(|hp| hit.y <= hp.y + 1.8 * cfg.scale() as f64 + 0.15);
-        let acts = if hit.kind == Hit::PLAYER && st.game.roles.get(&hit.player) == Some(&Role::Hider) && tall_enough {
-            st.game.caught(&cfg, hit.player, Some(p))
+        if hit.kind == Hit::BLOCK {
+            *st.missed.entry(shooter).or_default() += 1;
+            return;
+        }
+        if hit.kind != Hit::PLAYER || st.game.roles.get(&hit.player) != Some(&Role::Hider) {
+            return;
+        }
+        let n = st.hits.entry(hit.player).or_default();
+        *n += 1;
+        let (n, need) = (*n, st.cfg.hits.max(1));
+        if let Some((_, h)) = st.health.get_mut(&shooter) {
+            *h += HIT_HEAL as f32;
+        }
+        let mut acts = Vec::new();
+        if n >= need {
+            let cfg = st.cfg.clone();
+            acts = st.game.caught(&cfg, hit.player, Some(shooter));
         } else {
-            vec![Act::Bar(p, "§7Мимо".into())]
-        };
+            acts.push(Act::Bar(hit.player, format!("§cВ тебя попали! §f{n}/{need}")));
+            acts.push(Act::Bar(shooter, format!("§aПопал! §f{n}/{need}")));
+        }
+        acts.push(Act::HealBy(shooter, HIT_HEAL));
         drop(st);
+        if n < need {
+            // видно и слышно, что ранен; не до смерти — поимку считает счёт попаданий
+            if s.player_info(hit.player).is_some_and(|i| i.health > 8.0) {
+                s.damage_player(hit.player, 2.0, "ранен");
+            }
+        }
         run(s, acts);
-        true
     }
 
     fn block_break(&self, s: &Server, p: Player, _w: u32, _x: i32, _y: i32, _z: i32, _old: u32) -> bool {
@@ -1145,7 +1249,7 @@ impl Module for Chameleon {
             "set" => {
                 let v = a.get(2).and_then(|v| v.parse::<u32>().ok());
                 match (a.get(1).copied(), v) {
-                    (Some(k), Some(v)) if ["min", "max", "wait", "prep", "hunt", "end", "per", "scale"].contains(&k) => {
+                    (Some(k), Some(v)) if ["min", "max", "wait", "prep", "hunt", "end", "per", "scale", "hits", "miss"].contains(&k) => {
                         match k {
                             "min" => st.cfg.min_players = v.max(2) as usize,
                             "max" => st.cfg.max_players = v.max(2) as usize,
@@ -1153,6 +1257,8 @@ impl Module for Chameleon {
                             "prep" => st.cfg.prep = v,
                             "hunt" => st.cfg.hunt = v.max(10),
                             "end" => st.cfg.end = v,
+                            "hits" => st.cfg.hits = v.clamp(1, 20),
+                            "miss" => st.cfg.miss = v.min(10),
                             "scale" => st.cfg.scale_pct = v.clamp(10, 100),
                             _ => st.cfg.hunters_per = v.max(1) as usize,
                         }
@@ -1164,7 +1270,7 @@ impl Module for Chameleon {
                         changed = true;
                         format!("§aПойманный становится охотником: {}", st.cfg.caught_becomes_hunter)
                     }
-                    _ => "§c/cham set <min|max|wait|prep|hunt|end|per|scale> <число> | /cham set becomehunter".into(),
+                    _ => "§c/cham set <min|max|wait|prep|hunt|end|per|scale|hits|miss> <число> | /cham set becomehunter".into(),
                 }
             }
             "info" => {
@@ -1180,6 +1286,7 @@ impl Module for Chameleon {
         let saved = if changed { save(&st.cfg).err() } else { None };
         if matches!(sub, "on" | "off" | "reload") {
             always_day(s, st.cfg.enabled);
+            s.claim_hits(st.cfg.enabled);
             for q in s.players() {
                 arena(s, q, st.cfg.enabled);
             }
@@ -1198,6 +1305,70 @@ impl Module for Chameleon {
 }
 
 impl Chameleon {
+    /// Охота: рамки прячущихся для пуль, расплата за промахи, осечки.
+    fn hunt_tick(s: &Server, st: &mut St, cfg: &Cfg) -> Vec<Act> {
+        let mut a = Vec::new();
+        if !st.game.running() {
+            st.hits.clear();
+            st.missed.clear();
+            st.jam.clear();
+            st.health.clear();
+            return a;
+        }
+        let now = st.ticks;
+        if now % 2 == 0 {
+            for (&p, r) in &st.game.roles {
+                if *r != Role::Hider {
+                    continue;
+                }
+                let Some(pos) = s.player_pos(p) else { continue };
+                let (pose, yaw) = poses().lock().unwrap().get(&p).map_or((0, pos.yaw), |x| (x.1, x.2));
+                s.set_hitbox(p, &hitbox(cfg.scale() as f64, pose, yaw));
+            }
+        }
+        // патроны у охотника не кончаются
+        if now % 40 == 0 && matches!(st.game.phase, Phase::Hunt(_)) {
+            for (&p, _) in st.game.roles.iter().filter(|(_, r)| **r == Role::Hunter) {
+                if s.get_slot(p, AMMO_SLOT).is_some_and(|i| i.is_empty() || (i.id == AMMO && i.count < 64)) {
+                    s.set_slot(p, AMMO_SLOT, None, Item::new(AMMO, 64, 0));
+                }
+            }
+        }
+        for (p, n) in std::mem::take(&mut st.missed) {
+            if cfg.miss == 0 || st.game.roles.get(&p) != Some(&Role::Hunter) || st.jam.contains_key(&p) {
+                continue;
+            }
+            let Some(seen) = s.player_info(p).map(|i| i.health) else { continue };
+            // урон применяется чуть позже: до полсекунды верим своему счёту, а не показанному здоровью
+            let have = st.health.get(&p).filter(|(t, _)| now - t < 10).map_or(seen, |(_, h)| h.min(seen));
+            let left = have - (n * cfg.miss) as f32;
+            if left >= 1.0 {
+                st.health.insert(p, (now, left));
+                s.damage_player(p, (n * cfg.miss) as f32, "слишком много мимо");
+                continue;
+            }
+            // вместо смерти — осечка: автомат пропадает на время
+            st.health.remove(&p);
+            st.jam.insert(p, now + JAM);
+            for slot in 0..45 {
+                if s.get_slot(p, slot).is_some_and(|i| i.id == GUN) {
+                    s.set_slot(p, slot, Some(GUN), Item::EMPTY);
+                }
+            }
+            a.push(Act::Heal(p));
+            a.push(Act::To(p, format!("§cОсечка! §fСлишком много мимо — автомат вернётся через {} с.", JAM / 20)));
+        }
+        let back: Vec<i32> = st.jam.iter().filter(|(_, t)| now >= **t).map(|(p, _)| *p).collect();
+        for p in back {
+            st.jam.remove(&p);
+            if matches!(st.game.phase, Phase::Hunt(_)) && st.game.roles.get(&p) == Some(&Role::Hunter) {
+                a.push(Act::Arm(p));
+                a.push(Act::To(p, "§aАвтомат снова в порядке.".into()));
+            }
+        }
+        a
+    }
+
     /// Часть постройки деревни за тик; Some(итог) — готово (точки уже в настройках).
     fn build_step(s: &Server, st: &mut St) -> Option<String> {
         let b = st.build.as_mut()?;
@@ -1371,7 +1542,7 @@ mod tests {
         let hider = *g.roles.iter().find(|(_, r)| **r == Role::Hider).unwrap().0;
         let a = g.caught(&c, hider, Some(hunter));
         assert_eq!(g.roles[&hider], Role::Hunter);
-        assert!(a.contains(&Act::Give(hider, NET)));
+        assert!(a.contains(&Act::Arm(hider)));
     }
 
     #[test]
@@ -1455,6 +1626,25 @@ mod tests {
     }
 
     #[test]
+    fn hitbox_follows_the_model() {
+        let span = |pose, yaw: f32| {
+            let b = hitbox(0.35, pose, yaw);
+            let f = |i: usize, lo: bool| b.iter().map(|x| x[i]).fold(if lo { f64::MAX } else { f64::MIN }, |m, v| if lo { m.min(v) } else { m.max(v) });
+            [f(0, true), f(1, true), f(2, true), f(3, false), f(4, false), f(5, false)]
+        };
+        let stand = span(0, 0.0);
+        assert!((stand[4] - 0.656).abs() < 0.01 && stand[3] < 0.2 && stand[5] < 0.1, "{stand:?}");
+        // лёжа: низко и длинно вдоль взгляда; повернулся на 90° — длинно поперёк
+        let lie = span(3, 0.0);
+        assert!(lie[4] < 0.17 && lie[5] - lie[2] > 0.6 && lie[3] - lie[0] < 0.4, "{lie:?}");
+        let lie = span(3, 90.0);
+        assert!(lie[3] - lie[0] > 0.6 && lie[5] - lie[2] < 0.4, "{lie:?}");
+        let cube = span(4, 0.0);
+        assert!((cube[4] - 0.295).abs() < 0.01 && (cube[3] - 0.152).abs() < 0.01, "{cube:?}");
+        assert!(span(2, 0.0)[3] > 0.24, "звезда шире");
+    }
+
+    #[test]
     fn pose_packet() {
         let mut d = vec![3u8];
         d.extend_from_slice(&(-90f32).to_be_bytes());
@@ -1463,15 +1653,5 @@ mod tests {
         assert_eq!(pose_parse(&d), None);
         assert_eq!(pose_parse(&[1, 0]), None);
         assert_eq!(pose_parse(&[1, 0x7F, 0xC0, 0, 0]), None);
-    }
-
-    #[test]
-    fn look_direction() {
-        let d = look_dir(0.0, 0.0);
-        assert!((d[2] - 1.0).abs() < 1e-9);
-        let d = look_dir(90.0, 0.0);
-        assert!((d[0] + 1.0).abs() < 1e-9);
-        let d = look_dir(0.0, 90.0);
-        assert!((d[1] + 1.0).abs() < 1e-9);
     }
 }

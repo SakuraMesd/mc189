@@ -32,7 +32,7 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 5;
+pub const ABI: u32 = 6;
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -203,6 +203,13 @@ pub struct Host {
     pub set_skin: extern "C" fn(*mut c_void, i32, *const u8, usize) -> bool,
     /// ник над головой игрока виден другим (false — скрыт у всех)
     pub set_nametag: extern "C" fn(*mut c_void, i32, bool) -> bool,
+    // ---------- ABI 6 ----------
+    /// попадания пуль разбирает этот модуль (bullet_hit), урона от них нет; false — как обычно
+    pub claim_hits: extern "C" fn(*mut c_void, bool),
+    /// оружие докладывает попадание: стрелок, куда; true — разбирает другой модуль, урон не наносить
+    pub report_hit: extern "C" fn(*mut c_void, i32, *const Hit) -> bool,
+    /// рамка игрока для лучей и пуль: n коробок по 6 чисел (x0, y0, z0, x1, y1, z1 от ног); 0 — обычная
+    pub set_hitbox: extern "C" fn(*mut c_void, i32, *const f64, usize) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -236,6 +243,9 @@ pub struct ModuleVTable {
     pub menu_closed: extern "C" fn(*mut c_void, i32, Str),
     /// раз в тик (50 мс), из потока сервера
     pub tick: extern "C" fn(*mut c_void),
+    // ---------- ABI 6 ----------
+    /// попадание пули (в тике, после claim_hits): стрелок, куда
+    pub bullet_hit: extern "C" fn(*mut c_void, i32, *const Hit),
 }
 
 /// Действие клика по сущности (entity_click, ABI 4).
@@ -418,6 +428,20 @@ impl Server {
     pub fn reset_skin(&self, p: Player) -> bool {
         self.h().abi >= 5 && (self.h().set_skin)(self.h().ctx, p, std::ptr::null(), 0)
     }
+    /// ABI 6: попадания пуль разбирает этот модуль (см. Module::bullet_hit); урона от пуль тогда нет.
+    pub fn claim_hits(&self, on: bool) {
+        if self.h().abi >= 6 {
+            (self.h().claim_hits)(self.h().ctx, on)
+        }
+    }
+    /// ABI 6 (оружие): пуля попала; true — попадание разбирает другой модуль, урон не наносить.
+    pub fn report_hit(&self, shooter: Player, hit: &Hit) -> bool {
+        self.h().abi >= 6 && (self.h().report_hit)(self.h().ctx, shooter, hit)
+    }
+    /// ABI 6: рамка игрока для лучей и пуль — коробки [x0, y0, z0, x1, y1, z1] от его ног; пусто — обычная.
+    pub fn set_hitbox(&self, p: Player, boxes: &[[f64; 6]]) -> bool {
+        self.h().abi >= 6 && (self.h().set_hitbox)(self.h().ctx, p, boxes.as_ptr() as *const f64, boxes.len())
+    }
     /// ABI 5: показать или скрыть ник над головой игрока у всех.
     pub fn set_nametag(&self, p: Player, visible: bool) -> bool {
         self.h().abi >= 5 && (self.h().set_nametag)(self.h().ctx, p, visible)
@@ -467,6 +491,8 @@ pub trait Module: Send + Sync + 'static {
     fn menu_closed(&self, s: &Server, player: Player, menu: &str) {}
     /// ABI 4: раз в 50 мс. Свои потоки в модуле не заводить — модуль могут выгрузить, а поток останется.
     fn tick(&self, s: &Server) {}
+    /// ABI 6: пуля попала (hit.kind — блок или игрок); приходит в тике тому, кто звал claim_hits.
+    fn bullet_hit(&self, s: &Server, shooter: Player, hit: &Hit) {}
 }
 
 #[doc(hidden)]
@@ -539,6 +565,9 @@ pub mod glue {
     pub extern "C" fn tick<M: Module>(st: *mut c_void) {
         with::<M, ()>(st, (), |m, s| m.tick(s))
     }
+    pub extern "C" fn bullet_hit<M: Module>(st: *mut c_void, p: i32, h: *const Hit) {
+        with::<M, ()>(st, (), |m, s| m.bullet_hit(s, p, unsafe { &*h }))
+    }
     pub fn vtable<M: Module>(m: M, id: &'static str, version: &'static str) -> ModuleVTable {
         let st = Box::into_raw(Box::new(Holder { m, server: std::sync::OnceLock::new() })) as *mut c_void;
         ModuleVTable {
@@ -557,6 +586,7 @@ pub mod glue {
             block_place: block_place::<M>,
             use_item: use_item::<M>,
             plugin_message: plugin_message::<M>,
+            bullet_hit: bullet_hit::<M>,
             entity_click: entity_click::<M>,
             menu_click: menu_click::<M>,
             menu_closed: menu_closed::<M>,

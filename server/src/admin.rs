@@ -14,7 +14,8 @@ use std::sync::{Mutex, OnceLock};
 pub enum Op {
     /// мир, x, y, z
     Tp(usize, f64, f64, f64),
-    Heal,
+    /// сколько здоровья вернуть; 0 — всё (и сказать игроку)
+    Heal(f32),
     Kill,
     Gm(u8),
     Clear,
@@ -161,7 +162,7 @@ pub fn on_player(sh: &Shared, cmd: &str, args: &[&str], by: &str) -> Option<Stri
         "heal" | "kill" | "clear" => {
             need(1, &format!("/{cmd} <ник>"))?;
             let (eid, n, ..) = find(sh, args[0]).ok_or("§cНет такого игрока в сети")?;
-            push(eid, match cmd { "heal" => Op::Heal, "kill" => Op::Kill, _ => Op::Clear });
+            push(eid, match cmd { "heal" => Op::Heal(args.get(1).and_then(|a| a.parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0)), "kill" => Op::Kill, _ => Op::Clear });
             Ok(format!("§a{n}: {}", match cmd { "heal" => "вылечен", "kill" => "убит", _ => "инвентарь очищен" }))
         }
         "gm" | "gamemode" => {
@@ -356,14 +357,16 @@ impl Conn {
                         self.teleport_world(x, y, z, 0.0, 0.0);
                     }
                 }
-                Op::Heal => {
+                Op::Heal(n) => {
                     if self.dead {
                         continue;
                     }
-                    self.health = self.max_health();
+                    self.health = if n > 0.0 { (self.health + n).min(self.max_health()) } else { self.max_health() };
                     self.send_health();
                     self.mirror_inv(false);
-                    self.msg("§aТебя вылечили");
+                    if n <= 0.0 {
+                        self.msg("§aТебя вылечили");
+                    }
                 }
                 Op::Kill => {
                     if self.dead {
