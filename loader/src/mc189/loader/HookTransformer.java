@@ -72,6 +72,7 @@ public class HookTransformer implements IClassTransformer {
             if (gl) changed |= patchGl(cn, transformedName);
             if (payload) changed |= patchPayload(cn);
             if (payload) changed |= patchSign(cn);
+            if (payload) changed |= patchPlaced(cn);
             if (clouds) changed |= patchClouds(cn);
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
@@ -202,6 +203,20 @@ public class HookTransformer implements IClassTransformer {
             System.err.println("[loader] Bootstrap.checkAddress не изменён: " + t);
         }
         return bytes;
+    }
+
+    /** handlePlayerPosLook (bcy.a(fi)): в конце — Mc189Tp.placed() (телепорт без пролёта камеры). */
+    public static volatile boolean injectedPlaced;
+    static boolean patchPlaced(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lfi;)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            InsnList l = new InsnList();
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Tp", "placed", "()V", false));
+            beforeReturns(m, Opcodes.RETURN, l);
+            injectedPlaced = true;
+            return true;
+        }
+        return false;
     }
 
     /** handleUpdateSign (bcy.a(hw)): после проверки потока — «if (Mc189Sign.update(пакет)) return;» (таблички 26.3). */

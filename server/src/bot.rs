@@ -347,6 +347,11 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     // переход между серверами через прокси (docs/BRIDGE.md): адрес — прокси
+    if std::env::args().nth(2).as_deref() == Some("--drops") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), drops_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     if std::env::args().nth(2).as_deref() == Some("--bridge") {
         tokio::time::timeout(std::time::Duration::from_secs(60), bridge_step(&addr)).await??;
         println!("ВСЁ ОК");
@@ -7246,6 +7251,85 @@ async fn bridge_step(addr: &str) -> Result<()> {
     a.send(Buf::packet(0x17).string("MC189|Switch").bytes(b"nope").take()).await?;
     until(&mut a, 5, |ch, _| ch == "MC189|SwitchNo").await?;
     println!("B) неизвестный режим → MC189|SwitchNo, остались");
+    Ok(())
+}
+
+/// Выброшенное: летит, падает; подбирает тот, кто подошёл к нему, а не тот, кто стоит, откуда бросил. Телепорт: видят
+/// заново на новом месте. Нужны права (op BotA).
+async fn drops_step(addr: &str) -> Result<()> {
+    async fn enter(addr: &str, n: &str) -> Result<Bot> {
+        let mut b = Bot::login(addr, n).await?;
+        go(&mut b).await?;
+        Ok(b)
+    }
+    /// принять телепорт
+    async fn go(b: &mut Bot) -> Result<(f64, f64, f64)> {
+        let pl = b.wait_for(0x08, &mut Stats::default()).await?;
+        let mut r = Reader::new(&pl);
+        let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+        b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+        Ok((x, y, z))
+    }
+    /// пакет id за secs секунд (первый varint = eid)
+    async fn got(b: &mut Bot, id: i32, eid: Option<i32>, secs: u64) -> Result<Option<Vec<u8>>> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        while let Ok(p) = tokio::time::timeout_at(end, b.rd.packet(b.comp.is_some())).await {
+            let p = p?;
+            let mut r = Reader::new(&p);
+            if r.varint()? == id {
+                let rest = r.rest().to_vec();
+                if eid.is_none() || Reader::new(&rest).varint().ok() == eid {
+                    return Ok(Some(rest));
+                }
+            }
+        }
+        Ok(None)
+    }
+    let mut a = enter(addr, "BotA").await?;
+    let mut b = enter(addr, "BotB").await?;
+    a.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    a.send(Buf::packet(0x01).string("/tp 30 4 30").take()).await?;
+    let (ax, ay, az) = go(&mut a).await?;
+    a.send(Buf::packet(0x10).i16(36).i16(264).u8(1).i16(0).u8(0).take()).await?;
+    a.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    a.send(Buf::packet(0x09).i16(0).take()).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    a.send(Buf::packet(0x06).f64(ax).f64(ay).f64(az).f32(0.0).f32(-20.0).bool(true).take()).await?;
+    a.send(Buf::packet(0x07).i8(4).position(0, 0, 0).i8(0).take()).await?;
+    let sp = got(&mut b, 0x0E, None, 5).await?.context("D) предмет не появился")?;
+    let eid = Reader::new(&sp).varint()?;
+    let t = got(&mut b, 0x18, Some(eid), 6).await?.context("D) предмет не упал")?;
+    let mut r = Reader::new(&t);
+    r.varint()?;
+    let (x, y, z) = (r.i32()? as f64 / 32.0, r.i32()? as f64 / 32.0, r.i32()? as f64 / 32.0);
+    println!("D) брошен у {az:.1}, упал {x:.2} {y:.2} {z:.2}");
+    if z - az < 2.0 {
+        bail!("D) не улетел");
+    }
+    // хозяин стоит, откуда бросил: не должен притянуть
+    for _ in 0..25 {
+        a.send(Buf::packet(0x03).bool(true).take()).await?;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if got(&mut b, 0x0D, Some(eid), 1).await?.is_some() {
+        bail!("D) притянулся к хозяину издалека");
+    }
+    a.send(Buf::packet(0x01).string(&format!("/tp BotB {x} 4 {z}")).take()).await?;
+    for _ in 0..10 {
+        b.send(Buf::packet(0x03).bool(true).take()).await?;
+    }
+    go(&mut b).await?;
+    for _ in 0..5 {
+        b.send(Buf::packet(0x03).bool(true).take()).await?;
+    }
+    got(&mut b, 0x0D, Some(eid), 4).await?.context("D) BotB подошёл и не подобрал")?;
+    println!("D) хозяин издалека не притянул, BotB подошёл и подобрал");
+    // появление на новом месте у других
+    a.send(Buf::packet(0x01).string("/tp 400 4 400").take()).await?;
+    go(&mut a).await?;
+    got(&mut b, 0x13, None, 3).await?.context("D) после телепорта не исчез на старом месте")?;
+    got(&mut b, 0x0C, None, 3).await?.context("D) после телепорта не появился на новом месте")?;
+    println!("D) телепорт: у других исчез и появился на новом месте");
     Ok(())
 }
 

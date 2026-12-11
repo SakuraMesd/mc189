@@ -722,6 +722,16 @@ async fn main() -> Result<()> {
     // эту строку ждёт панель, чтобы показать «запущен»
     println!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
 
+    // предметы на земле: полёт и падение
+    {
+        let sh = sh.clone();
+        std::thread::spawn(move || {
+            for n in 0u64.. {
+                std::thread::sleep(Duration::from_millis(50));
+                sh.move_drops(n);
+            }
+        });
+    }
     // время суток + автосохранение
     {
         let sh = sh.clone();
@@ -878,6 +888,17 @@ fn console(sh: &Arc<Shared>, line: &str) {
             let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
             println!("сохранено кубов: {c}");
         }
+        // точка появления от модуля режима (лобби «Хамелеона»): x y z
+        "sethub" => match args[1..].iter().map(|s| s.parse::<f64>().ok().filter(|v| v.is_finite())).collect::<Option<Vec<_>>>().as_deref() {
+            Some(&[x, y, z]) => {
+                let h = hub();
+                if (h.1 - x).abs() + (h.2 - y).abs() + (h.3 - z).abs() > 0.01 {
+                    accounts::set_hub(h.0, x, y, z, 0.0);
+                    println!("точка появления: {x} {y} {z}");
+                }
+            }
+            _ => println!("sethub <x> <y> <z>"),
+        },
         "module" | "modules" => modules::console(&args[1..]),
         c => match admin::on_player(sh, c, &args[1..], "Сервер") {
             Some(t) => println!("{}", strip_colors(&t)),
@@ -2174,7 +2195,11 @@ impl Conn {
         if self.tall {
             // сперва земля вокруг цели, потом перенос (stream.rs); MC189|Tp — клиенту: разобрать её немедленно
             let tp = Buf::packet(0x3F).string("MC189|Tp").i32((x.floor() as i32) >> 4).i32((z.floor() as i32) >> 4).take();
-            self.stream.lock().hold_tp(vec![tp, position_look(x, cy, z, yaw, pitch)]);
+            let st = &mut self.stream.lock();
+            if far {
+                st.send(Buf::packet(0x3F).string("MC189|TpSoon").take()); // снимок экрана для плавного перехода
+            }
+            st.hold_tp(vec![tp, position_look(x, cy, z, yaw, pitch)]);
         } else {
             self.send(position_look(x, cy, z, yaw, pitch));
         }
@@ -2233,13 +2258,13 @@ impl Conn {
     fn height_bar(&mut self, _y: f64, _force: bool) {}
 
     /// Пакет движения со старого места (телепорт ещё не подтверждён) — не верить. Клиент подтверждает ровно той
-    /// точкой, что послана; не подтвердил за 3 с — послать ещё раз.
+    /// точкой, что послана; не подтвердил за 10 с — послать ещё раз.
     fn stale_move(&mut self, x: f64, cy: f64, z: f64, is_poslook: bool) -> bool {
         let (Some((px, pz)), Some(py)) = (self.pending_xz, self.pending_y) else { return false };
         if is_poslook && (x - px).abs() < 0.01 && (z - pz).abs() < 0.01 && (cy - py).abs() < 0.01 {
             return false;
         }
-        if self.pending_at.elapsed() > Duration::from_secs(3) {
+        if self.pending_at.elapsed() > Duration::from_secs(10) {
             self.pending_at = std::time::Instant::now();
             let (yaw, pitch) = self.look();
             self.send(position_look(px, py, pz, yaw, pitch));
@@ -3012,6 +3037,7 @@ impl Conn {
                 let (x, y, z) = self.cur_pos();
                 let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
                 accounts::set_hub(self.wid, x, y, z, yaw);
+                modules::command(self.eid, "setspawn", ""); // модуль режима — его лобби теперь тоже здесь
                 self.msg(&format!("§aТочка появления (станция-хаб): {} {x:.1} {y:.1} {z:.1}", world_name(self.wid)));
             }
             "list" => {
@@ -3126,6 +3152,7 @@ impl Conn {
                 let og = r.bool().unwrap_or(true);
                 let y = self.cur_pos().1;
                 self.fall(y, og);
+                self.pickup(); // стоит на месте
             }
             0x04 => {
                 let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);

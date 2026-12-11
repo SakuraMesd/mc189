@@ -718,6 +718,18 @@ pub fn bullet_passes(b: u16) -> bool {
     matches!(crate::blocks::get(id).map(|d| d.kind), Some(Kind::Plant | Kind::Flat | Kind::Torch | Kind::Button))
 }
 
+/// Коробки столкновений блока для предметов на земле (в клетке).
+pub fn block_boxes(b: u16, at: impl Fn(i32, i32, i32) -> u16, mut push: impl FnMut([f64; 6])) {
+    // сквозь листву и стекло пуля может пройти, а предмет — нет: проходимо только то, у чего нет тела
+    if bullet_passes(b) && !matches!(b >> 4, 111 | 171) {
+        return;
+    }
+    match shapes(b, at) {
+        Some(v) => v.into_iter().for_each(push),
+        None => push([0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
+    }
+}
+
 /// Форма неполного блока для пуль — коробки [x0, y0, z0, x1, y1, z1] в клетке; None — целый куб. at — сосед.
 fn shapes(b: u16, at: impl Fn(i32, i32, i32) -> u16) -> Option<Vec<[f64; 6]>> {
     const T: f64 = 0.1875;

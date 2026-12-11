@@ -262,6 +262,8 @@ public final class Tall {
                 Transfer.onPayload(handler, d); // переход в другой режим через прокси (docs/BRIDGE.md)
             } else if (ch.equals("MC189|SwitchNo")) {
                 Transfer.onNo();
+            } else if (ch.equals("MC189|TpSoon")) {
+                Fade.soon();
             } else if (ch.equals("MC189|Tp")) {
                 teleport(i32(d, 0), i32(d, 4));
             } else if (ch.equals("MC189|Modes")) {
@@ -570,7 +572,9 @@ public final class Tall {
     /** до этого времени (нс) столбцы применять быстрее: только что был телепорт */
     static long boostUntil;
     /** сколько (нс) можно потратить на землю у цели телепорта разом — она уже пришла */
-    static final long BUDGET_TP_NS = 120_000_000L;
+    static final long BUDGET_TP_NS = 40_000_000L;
+    /** столько (нс) за кадр после телепорта: быстрее обычного, но без просадки */
+    static final long BUDGET_AFTER_NS = 2_500_000L;
 
     /** Сейчас придёт телепорт в столбец cx, cz (сервер уже прислал землю вокруг): применить её немедленно. */
     static void teleport(int cx, int cz) {
@@ -620,7 +624,7 @@ public final class Tall {
             } catch (Throwable ignored) {
             }
         }
-        columns(Join.boost() || System.nanoTime() < boostUntil ? BUDGET_JOIN_NS : BUDGET_NS);
+        columns(Join.boost() ? BUDGET_JOIN_NS : System.nanoTime() < boostUntil ? BUDGET_AFTER_NS : BUDGET_NS);
     }
 
     /** Применить столбцы из очереди, не дольше budget нс. */
@@ -642,17 +646,20 @@ public final class Tall {
                 Pending p = queue.poll();
                 int cx = i32(p.d, 0), cz = i32(p.d, 4);
                 if (p.type == Pending.UNL) {
+                    detach(prov, blank, cx, cz);
                     mPreChunk.invoke(world, cx, cz, false);
                     TallView.clearRange(cx, cz);
                     continue;
                 }
                 if (p.epoch != epoch) continue; // окно заменено — сервер пришлёт заново
                 Object ch = mProvide.invoke(prov, cx, cz);
-                if (ch == null || ch == blank) {
+                boolean fresh = ch == null || ch == blank;
+                if (fresh) {
                     if (p.type != Pending.COL) continue; // секции для незагруженного столбца
                     mPreChunk.invoke(world, cx, cz, true);
                     ch = mProvide.invoke(prov, cx, cz);
                     if (ch == null || ch == blank) continue;
+                    attach(world, ch, cx, cz);
                 }
                 Object[] st = (Object[]) fChStorage.get(ch);
                 if (p.type == Pending.COL) Arrays.fill(st, null);
@@ -684,8 +691,14 @@ public final class Tall {
                     Join.applied();
                     fChTerrain.setBoolean(ch, true);
                     fChLight.setBoolean(ch, true);
-                    lo = 0;
-                    hi = st.length - 1;
+                    // перестроить то, где есть или были блоки (и секцию вокруг); пустое небо перестраивать нечего —
+                    // раньше каждый столбец заставлял пересобрать всю высоту, и после телепорта просаживались кадры
+                    int[] was = fresh ? null : TallView.range(cx, cz);
+                    for (int i = 0; i < st.length; i++) if (st[i] != null) { lo = Math.min(lo, i); hi = Math.max(hi, i); }
+                    if (was != null) { lo = Math.min(lo, was[0]); hi = Math.max(hi, was[1]); }
+                    else if (!fresh) { lo = 0; hi = st.length - 1; }
+                    lo = Math.max(0, lo);
+                    hi = Math.min(st.length - 1, hi);
                 }
                 mHeight.invoke(ch);
                 // после Col и после секций, заменённых целиком, — весь столбец; правки по отличиям свет считает сама игра,
@@ -703,6 +716,7 @@ public final class Tall {
                 TallView.setRange(cx, cz, blo, bhi);
                 fRgDirty.setBoolean(rg, true);
             }
+            TallView.widen();
             relight(world);
             if (sky) SkyLight.pump(world, 0); // только очередь краёв: время кадра уже ушло на столбцы
         } catch (Throwable t) {
@@ -711,6 +725,32 @@ public final class Tall {
             t.printStackTrace();
         }
     }
+
+    static Method mAddEntity;
+
+    /** Столбец выгружается: существа из него остаются в мире (сервер их не убирал) — забыть о них только столбцу. */
+    static void detach(Object prov, Object blank, int cx, int cz) throws Exception {
+        Object ch = mProvide.invoke(prov, cx, cz);
+        if (ch == null || ch == blank) return;
+        Object[] lists = (Object[]) fChEntities.get(ch);
+        for (int i = 0; i < lists.length; i++) lists[i] = kMulti.newInstance(cEntity);
+    }
+
+    /**
+     * Столбец появился: кто уже стоит на его месте (игрок, предмет, пришедшие раньше земли) — в его списки. Сама игра
+     * добавляет существо, только когда оно переходит в другой столбец: стоящий на месте игрок был невидим.
+     */
+    static void attach(Object world, Object ch, int cx, int cz) throws Exception {
+        if (mAddEntity == null) {
+            mAddEntity = cChunk.getMethod("a", cEntity); // Chunk.addEntity
+            fPosX = cEntity.getField("s");
+            fPosZ = cEntity.getField("u");
+        }
+        for (Object e : (List<?>) fWorldEntities.get(world))
+            if ((int) Math.floor(fPosX.getDouble(e) / 16) == cx && (int) Math.floor(fPosZ.getDouble(e) / 16) == cz) mAddEntity.invoke(ch, e);
+    }
+
+    static Field fPosX, fPosZ;
 
     /** Отличий больше — секцию целиком (редактор, вставка схемы): по одному блоку дольше. */
     static final int DIFF_MAX = 384;

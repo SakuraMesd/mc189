@@ -313,7 +313,8 @@ impl Game {
             }
             a.push(Act::To(p, note("info", "Раунд уже идёт", "Посмотри со стороны — следующий начнётся сам.")));
         } else {
-            Self::to_lobby(cfg, p, &mut a);
+            // он уже в лобби (вход или выход из другого режима) — не переставлять
+            a.extend([Act::Gm(p, 2), Act::Clear(p), Act::Heal(p)]);
             a.push(Act::To(p, note("good", "Ты в очереди", format!("Начнём, когда наберётся {}. Компас — сменить режим.", igrokov(cfg.min_players.max(2))))));
         }
         a
@@ -781,6 +782,13 @@ impl Default for Chameleon {
     }
 }
 
+/// Точка появления сервера = лобби режима: игрок входит сразу туда, без второго переноса.
+fn sethub(s: &Server, c: &Cfg) {
+    if let Some(l) = c.lobby.filter(|_| c.enabled) {
+        s.run_command(None, &format!("sethub {} {} {}", l[0], l[1], l[2]));
+    }
+}
+
 fn load() -> Result<Cfg, String> {
     match std::fs::read_to_string(FILE) {
         Ok(t) => serde_json::from_str(&t).map_err(|e| format!("{FILE}: {e}")),
@@ -1113,6 +1121,7 @@ impl Module for Chameleon {
             Ok(c) => st.cfg = c,
             Err(e) => s.log(&format!("настройки не приняты: {e}")),
         }
+        sethub(s, &st.cfg);
         if st.cfg.enabled {
             s.log("режим «Хамелеон» включён");
             always_day(s, true);
@@ -1399,6 +1408,17 @@ impl Module for Chameleon {
             }
             return busy;
         }
+        if name == "setspawn" && p >= 0 {
+            // точка появления сервера — она же лобби
+            let mut st = self.st.lock().unwrap();
+            if let Some(n) = s.player_pos(p).filter(|_| st.cfg.enabled) {
+                st.cfg.lobby = Some([n.x, n.y, n.z]);
+                if let Err(e) = save(&st.cfg) {
+                    s.log(&format!("настройки не сохранились: {e}"));
+                }
+            }
+            return true;
+        }
         if name != "cham" {
             return false;
         }
@@ -1489,7 +1509,10 @@ impl Module for Chameleon {
                 Some(h) => {
                     changed = true;
                     match sub {
-                        "setlobby" => st.cfg.lobby = Some(h),
+                        "setlobby" => {
+                            st.cfg.lobby = Some(h);
+                            sethub(s, &st.cfg);
+                        }
                         "sethunters" => st.cfg.hunters_room = Some(h),
                         "setcenter" => st.cfg.center = Some(h),
                         _ => st.cfg.spawns.push(h),

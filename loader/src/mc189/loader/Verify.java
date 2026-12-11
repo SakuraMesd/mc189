@@ -195,6 +195,14 @@ final class Verify {
             Transfer.gone = 5000;
             good &= Transfer.cover(5000) == 1 && Transfer.cover(6000) == 0;
             Transfer.gone = 0;
+            // телепорт: вставка после 0x08 и растворение прошлого кадра
+            Class.forName("bcy", true, Items.cl());
+            good &= HookTransformer.injectedPlaced && Class.forName("Mc189Tp", true, Items.cl()).getMethod("placed") != null;
+            Fade.have = true;
+            Fade.shotAt = System.currentTimeMillis();
+            Fade.placed();
+            good &= Fade.alpha(Fade.start) == 1 && Fade.alpha(Fade.start + 160) < 0.9 && Fade.alpha(Fade.start + 400) == 0;
+            Fade.start = 0;
             System.out.println("VERIFY: переход между режимами (Transfer) — " + (good ? "верно" : "ОШИБКА"));
             if (!good) fail++;
         } catch (Throwable t) {

@@ -114,13 +114,61 @@ impl Shared {
         }
         let eid = self.next_eid.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // в замкнутом мире предмет хранится канонически, каждому зрителю — ближайший образ
-        let d = Drop { wid, x: crate::wrap::canon(wid, pos.0), y: pos.1, z: crate::wrap::canon(wid, pos.2), item, born: Instant::now(), thrower };
+        let d = Drop { wid, x: crate::wrap::canon(wid, pos.0), y: pos.1, z: crate::wrap::canon(wid, pos.2), item, born: Instant::now(), thrower, vel: [vel.0, vel.1, vel.2], rest: false };
         for p in self.players.lock().unwrap().values().filter(|p| p.wid == wid) {
             for b in drop_spawn(eid, &d, p.view(d.x, d.z), vel) {
                 send(&p.tx, b);
             }
         }
         self.drops.lock().unwrap().insert(eid, d);
+    }
+
+    /// 20 раз в секунду: полёт и падение предметов (сервер знает, где предмет на самом деле — там его и подбирают).
+    /// Лежащие раз в секунду проверяются снова (из-под них могли выкопать), раз в 3 с место напоминается клиентам.
+    pub fn move_drops(&self, n: u64) {
+        let (check, remind) = (n % 20 == 0, n % 60 == 0);
+        let mut go: Vec<(i32, usize, [f64; 3], [f64; 3])> =
+            self.drops.lock().unwrap().iter().filter(|(_, d)| !d.rest || check).map(|(e, d)| (*e, d.wid, [d.x, d.y, d.z], d.vel)).collect();
+        if go.is_empty() {
+            return;
+        }
+        let mut done: Vec<(i32, [f64; 3], [f64; 3], bool)> = Vec::new();
+        for (wid, wm) in self.worlds.iter().enumerate() {
+            if !go.iter().any(|g| g.1 == wid) {
+                continue;
+            }
+            let w = wm.lock().unwrap();
+            for g in go.iter_mut().filter(|g| g.1 == wid) {
+                let ground = drops::step(&mut g.2, &mut g.3, &|a| drops::solids(&w, a));
+                done.push((g.0, g.2, g.3, ground && g.3[0].abs() < 0.003 && g.3[2].abs() < 0.003));
+            }
+        }
+        let mut tell: Vec<(i32, usize, [f64; 3])> = Vec::new();
+        {
+            let mut ds = self.drops.lock().unwrap();
+            for (e, p, v, rest) in done {
+                let Some(d) = ds.get_mut(&e) else { continue };
+                if rest && (!d.rest || remind) {
+                    tell.push((e, d.wid, p));
+                }
+                (d.x, d.y, d.z) = (crate::wrap::canon(d.wid, p[0]), p[1], crate::wrap::canon(d.wid, p[2]));
+                d.vel = v;
+                d.rest = rest;
+            }
+            if check {
+                ds.retain(|_, d| d.y > (crate::world::MIN_Y - 64) as f64 && !(crate::mode::sao() && d.y < -64.0));
+            }
+        }
+        let ps = self.players.lock().unwrap();
+        for (e, wid, p) in tell {
+            for v in ps.values().filter(|v| v.wid == wid) {
+                let f = v.view(p[0], p[2]);
+                let (x, z) = (f.x(p[0]), f.z(p[2]));
+                if (x - v.x).abs() < 300.0 && (z - v.z).abs() < 300.0 {
+                    send(&v.tx, Buf::packet(0x18).varint(e).i32(fixed(x)).i32(fixed(f.y(p[1]))).i32(fixed(z)).i8(0).i8(0).bool(true).take());
+                }
+            }
+        }
     }
 
     /// Раз в секунду: убрать пролежавшие 5 минут.
@@ -415,35 +463,38 @@ impl Conn {
             .iter()
             .filter(|(_, d)| d.pickable(me, self.wid, x, y, z))
             .map(|(e, d)| (*e, d.item))
-            .take(8)
             .collect();
         if near.is_empty() {
             return;
         }
         let mut got = false;
         for (e, it) in near {
-            let left = self.inv.add(it);
+            // место в инвентаре есть? (пробуем на копии: сначала забрать с земли — вдруг успел другой игрок)
+            let mut inv = self.inv.clone();
+            let left = inv.add(it);
             if left == it.1 {
                 continue; // некуда
             }
+            {
+                let mut ds = self.sh.drops.lock().unwrap();
+                match ds.get_mut(&e) {
+                    Some(d) if d.item == it && left > 0 => d.item.1 = left,
+                    Some(d) if d.item == it => {
+                        ds.remove(&e);
+                    }
+                    _ => continue, // успел другой
+                }
+            }
+            self.inv = inv;
             got = true;
             if left > 0 {
                 // забрал часть: остаток лежит дальше
-                let d = {
-                    let mut ds = self.sh.drops.lock().unwrap();
-                    let Some(d) = ds.get_mut(&e) else { continue };
-                    d.item.1 = left;
-                    d.clone()
-                };
                 let mut m = Buf::packet(0x1C);
                 m.varint(e).u8((5 << 5) | 10);
-                write_slot(&mut m, Some(d.item));
+                write_slot(&mut m, Some((it.0, left, it.2, it.3)));
                 m.u8(0x7F);
                 self.sh.broadcast_world(self.wid, m.take(), None);
             } else {
-                if self.sh.drops.lock().unwrap().remove(&e).is_none() {
-                    continue; // успел другой
-                }
                 self.sh.broadcast_world(self.wid, Buf::packet(0x0D).varint(e).varint(me).take(), None);
                 self.sh.broadcast_world(self.wid, destroy(&[e]), None);
             }

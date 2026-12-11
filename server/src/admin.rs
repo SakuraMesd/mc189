@@ -372,6 +372,10 @@ impl Conn {
                         self.go_world(wid, (x, y, z, 0.0, 0.0));
                     } else {
                         let (x, z) = self.near_me(x, z);
+                        let (px, py, pz) = self.cur_pos();
+                        if (px - x).abs() + (py - y).abs() + (pz - z).abs() < 0.5 {
+                            continue; // уже там (вход сразу в лобби) — не дёргать
+                        }
                         let (yaw, pitch) = self.look();
                         self.teleport_world(x, y, z, yaw, pitch);
                     }
