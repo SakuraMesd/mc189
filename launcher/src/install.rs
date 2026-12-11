@@ -60,12 +60,72 @@ pub fn log(p: &Shared, s: impl Into<String>) {
     p.lock().unwrap().log.push(s.into());
 }
 
-fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(15)).build()
+/// Один на все запросы. Корневые сертификаты — вшитые и из Windows: антивирус с проверкой HTTPS подменяет сертификат
+/// своим, и знает его только Windows (с одними вшитыми у таких игроков не качалось ничего).
+pub fn agent() -> ureq::Agent {
+    static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    A.get_or_init(|| {
+        let sec = std::time::Duration::from_secs;
+        let b = ureq::AgentBuilder::new().timeout_connect(sec(15)).timeout_read(sec(60));
+        match tls() {
+            Ok(t) => b.tls_config(Arc::new(t)).build(),
+            Err(_) => b.build(),
+        }
+    })
+    .clone()
+}
+
+fn tls() -> Result<rustls::ClientConfig, rustls::Error> {
+    let mut roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
+/// Тот же файл на другом адресе Mojang: у части игроков один из них не открывается.
+fn mirror(url: &str) -> Option<String> {
+    const A: &str = "https://launchermeta.mojang.com/";
+    const B: &str = "https://piston-meta.mojang.com/";
+    url.strip_prefix(A).map(|r| format!("{B}{r}")).or_else(|| url.strip_prefix(B).map(|r| format!("{A}{r}")))
+}
+
+/// Ошибка сети словами: причина впереди (строка в окне короткая), адрес и подробности — следом, для журнала.
+fn net_error(url: &str, e: &str) -> String {
+    let l = e.to_lowercase();
+    let why = if l.contains("certificate") {
+        "проверь дату на ПК и антивирус"
+    } else if l.contains("dns") {
+        "сайт Mojang не найден (DNS)"
+    } else if l.contains("status code") {
+        "сервер не отдал файл"
+    } else {
+        "нет связи, попробуй VPN"
+    };
+    format!("{why} — {e} — {url}")
 }
 
 fn get_json(url: &str) -> Res<Value> {
-    agent().get(url).call().map_err(|e| format!("{url}: {e}"))?.into_json().map_err(|e| e.to_string())
+    get_json_from(&[Some(url.to_string()), mirror(url)].into_iter().flatten().collect::<Vec<_>>())
+}
+
+/// Адреса по очереди, три круга.
+fn get_json_from(urls: &[String]) -> Res<Value> {
+    let mut first = None;
+    for i in 0..3u64 {
+        std::thread::sleep(std::time::Duration::from_millis(700 * i));
+        for url in urls {
+            let r = agent().get(url).call().map_err(|e| e.to_string()).and_then(|r| r.into_json().map_err(|e| e.to_string()));
+            match r {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    first.get_or_insert(net_error(url, &e));
+                }
+            }
+        }
+    }
+    Err(first.unwrap_or_default())
 }
 
 fn sha1_file(path: &Path) -> Option<String> {
@@ -342,7 +402,7 @@ impl Job {
                 Err(e) => last = e.to_string(),
             }
         }
-        Err(format!("{}: {last}", self.url))
+        Err(net_error(&self.url, &last))
     }
 }
 
@@ -1114,6 +1174,22 @@ fn windowed(game: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn net_mirrors_and_words() {
+        assert_eq!(mirror("https://launchermeta.mojang.com/v1/a").as_deref(), Some("https://piston-meta.mojang.com/v1/a"));
+        assert_eq!(mirror("https://repo1.maven.org/x"), None);
+        assert!(net_error("u", "invalid peer certificate: UnknownIssuer").starts_with("проверь дату"));
+        assert!(net_error("u", "Dns Failed: x").contains("DNS"));
+        assert!(tls().is_ok());
+    }
+
+    /// Первый адрес мёртв — берётся второй (нужна сеть: cargo test -- --ignored).
+    #[test]
+    #[ignore]
+    fn net_second_address() {
+        assert!(get_json_from(&["https://127.0.0.1:9/x".into(), mirror(JAVA_ALL).unwrap()]).unwrap()["windows-x64"].is_object());
+    }
 
     #[test]
     fn stamp_fresh_rules() {

@@ -44,11 +44,11 @@ pub fn base() -> Option<String> {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout_read(Duration::from_secs(30)).build()
+    crate::install::agent()
 }
 
 fn get(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let r = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let r = agent().get(url).timeout(Duration::from_secs(if limit > 1 << 20 { 600 } else { 10 })).call().map_err(|e| format!("{url}: {e}"))?;
     let mut b = Vec::new();
     r.into_reader().take(limit + 1).read_to_end(&mut b).map_err(|e| format!("{url}: {e}"))?;
     if b.len() as u64 > limit {
