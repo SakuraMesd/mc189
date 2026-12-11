@@ -1229,6 +1229,8 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         gamemode: 1,
         wy: 0,
         pending_y: None,
+        pending_xz: None,
+        pending_at: std::time::Instant::now(),
         rocks_at: None,
         wrap_at: None,
         rocks_stale: std::cell::Cell::new(false),
@@ -1302,6 +1304,9 @@ struct Conn {
     wy: i32,
     /// после сдвига окна: ждём подтверждения позиции (клиентский Y), до него Y из пакетов не верим
     pending_y: Option<f64>,
+    /// после телепорта: куда (x, z) — до подтверждения клиентом его пакеты движения ещё со старого места, не верим им
+    pending_xz: Option<(f64, f64)>,
+    pending_at: std::time::Instant,
     /// где последний раз слали клиенту двойники глыб (космос)
     rocks_at: Option<(f64, f64, f64)>,
     /// замкнутый мир планеты: (x, z), от которых последний раз считались образы предметов, кораблей и меток
@@ -1409,8 +1414,7 @@ impl Conn {
             st.center = c;
             for k in gone {
                 self.view.remove(&k);
-                st.drop_col(k);
-                st.send(Buf::packet(0x3F).string("MC189|Unl").i32(k.0).i32(k.1).take());
+                st.unload_col(k);
             }
             need.retain(|k| force || !self.view.contains(k));
             let base = self.wy >> 4;
@@ -1452,7 +1456,8 @@ impl Conn {
         let mut prof = if test { None } else { accounts::load_profile(&name).filter(|p| p.wid < self.sh.worlds.len()) };
         // sao: единственный мир — 0; профиль из другого мира (скопированный accounts/players) — на точку появления
         if mode::sao() {
-            if let Some(p) = prof.as_mut().filter(|p| p.wid != EARTH) {
+            // режимы: каждый вход — на точку появления (/setspawn), а не где вышел (мог выйти на карте или в пустоте)
+            if let Some(p) = prof.as_mut() {
                 let (w, x, y, z, yaw) = hub();
                 (p.wid, p.x, p.y, p.z, p.yaw, p.pitch) = (w, x, y, z, yaw, 0.0);
                 p.back = None;
@@ -1886,7 +1891,8 @@ impl Conn {
             }
         }
         self.planet_maps(x, y, z);
-        if y < (MIN_Y - 64) as f64 {
+        // sao: под плоским миром (он от 0) — пустота на сотню тысяч блоков
+        if y < if mode::sao() { -20.0 } else { (MIN_Y - 64) as f64 } && self.pending_xz.is_none() {
             return self.go_hub();
         }
         if let Some(r) = planet_world::planet_of(self.wid).filter(|_| y < planet_world::FALL_Y as f64 && self.ship.is_none()) {
@@ -1969,6 +1975,7 @@ impl Conn {
         // X, Z и поворот — относительные (0), Y — абсолютный в новом окне
         self.send(Buf::packet(0x08).f64(0.0).f64(cy).f64(0.0).f32(0.0).f32(0.0).i8(0x1D).take());
         self.pending_y = Some(cy);
+        self.pending_xz = None;
         if self.seamless {
             self.send(Buf::packet(0x3F).string("MC189|Win").i32(nw).take());
         }
@@ -2129,6 +2136,8 @@ impl Conn {
     /// force — пересобрать окно, даже если его низ не изменился (вход в высокий режим).
     fn teleport_world_ex(&mut self, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, force: bool) {
         self.air_top = None; // телепорт — не падение
+        let (ox, oy, oz) = self.cur_pos();
+        let far = (x - ox).powi(2) + (y - oy).powi(2) + (z - oz).powi(2) > 16.0 * 16.0;
         let mut nw = window_for_h(y, self.ch);
         if self.tall && !force && nw != self.wy {
             // высокий клиент в том же мире: окно 2048 — если цель в нём с тем же запасом, что при ходьбе, окно не
@@ -2147,6 +2156,7 @@ impl Conn {
             // позиция — сразу: образы других игроков и предметов ниже считаются от нового места
             if x.is_finite() && y.is_finite() && z.is_finite() {
                 (p.x, p.y, p.z) = (x, y, z);
+                (p.yaw, p.pitch) = (yaw, pitch);
             }
         }
         let cy = y - nw as f64;
@@ -2161,8 +2171,16 @@ impl Conn {
         } else if self.seamless {
             self.send(Buf::packet(0x3F).string("MC189|Win").i32(nw).i32(self.ch).take());
         }
-        self.send(position_look(x, cy, z, yaw, pitch));
+        if self.tall {
+            // сперва земля вокруг цели, потом перенос (stream.rs); MC189|Tp — клиенту: разобрать её немедленно
+            let tp = Buf::packet(0x3F).string("MC189|Tp").i32((x.floor() as i32) >> 4).i32((z.floor() as i32) >> 4).take();
+            self.stream.lock().hold_tp(vec![tp, position_look(x, cy, z, yaw, pitch)]);
+        } else {
+            self.send(position_look(x, cy, z, yaw, pitch));
+        }
         self.pending_y = Some(cy);
+        self.pending_xz = Some((x, z));
+        self.pending_at = std::time::Instant::now();
         if moved_window {
             if self.tall {
                 let (lo, hi) = self.want_layers(cy);
@@ -2184,18 +2202,57 @@ impl Conn {
             }
             self.reposition_drops();
         }
+        if far && !force {
+            self.reappear(); // у других — сразу на новом месте, а не перелёт через карту
+        }
         self.moved(Some((x, y, z)), Some((yaw, pitch)));
+        if self.tall {
+            self.stream.lock().arm_tp();
+            self.stream.kick();
+        }
         self.height_bar(y, true);
+    }
+
+    /// Телепорт в том же мире: у других игроков убрать меня и показать заново уже на новом месте.
+    fn reappear(&self) {
+        let me = self.eid;
+        let ps = self.sh.players.lock().unwrap();
+        let Some(mep) = ps.get(&me) else { return };
+        for (_, p) in ps.iter().filter(|(id, p)| **id != me && p.wid == mep.wid) {
+            send(&p.tx, Buf::packet(0x13).varint(1).varint(me).take());
+            send(&p.tx, spawn_player(me, mep, p.view(mep.x, mep.z)));
+            send(&p.tx, head_look(me, mep.yaw));
+            for b in survival::equipment(me, mep) {
+                send(&p.tx, b);
+            }
+            send(&p.tx, survival::offhand_equipment(me, mep.inv.offhand));
+        }
     }
 
     /// Надпись высоты над хотбаром убрана по просьбе юзера (5 дек); вызовы оставлены — вернуть легко.
     fn height_bar(&mut self, _y: f64, _force: bool) {}
+
+    /// Пакет движения со старого места (телепорт ещё не подтверждён) — не верить. Клиент подтверждает ровно той
+    /// точкой, что послана; не подтвердил за 3 с — послать ещё раз.
+    fn stale_move(&mut self, x: f64, cy: f64, z: f64, is_poslook: bool) -> bool {
+        let (Some((px, pz)), Some(py)) = (self.pending_xz, self.pending_y) else { return false };
+        if is_poslook && (x - px).abs() < 0.01 && (z - pz).abs() < 0.01 && (cy - py).abs() < 0.01 {
+            return false;
+        }
+        if self.pending_at.elapsed() > Duration::from_secs(3) {
+            self.pending_at = std::time::Instant::now();
+            let (yaw, pitch) = self.look();
+            self.send(position_look(px, py, pz, yaw, pitch));
+        }
+        true
+    }
 
     /// Y из пакета клиента → мировой Y. None — не верить (ждём подтверждения сдвига окна).
     fn client_y(&mut self, cy: f64, is_poslook: bool) -> Option<f64> {
         if let Some(want) = self.pending_y {
             if is_poslook && (cy - want).abs() < 0.01 {
                 self.pending_y = None;
+                self.pending_xz = None;
                 self.client_wy = self.wy;
             } else {
                 return None;
@@ -2261,7 +2318,6 @@ impl Conn {
     /// Перейти на сервер режима id через прокси: клиент переподключится сам (docs/BRIDGE.md).
     fn transfer(&mut self, id: &str) {
         println!("{}: переход → {id}", self.name);
-        self.msg(&format!("§7Переход: §f{id}§7… Если ничего не происходит — перезапусти лаунчер Cadance (он обновится)"));
         self.send(bridge::transfer_packet(id));
     }
 
@@ -2973,7 +3029,8 @@ impl Conn {
                     if !(MIN_Y as f64..=MAX_Y as f64).contains(&y) {
                         return self.msg(&format!("§cВысота от {MIN_Y} до {MAX_Y}"));
                     }
-                    return self.teleport_world(x, y, z, 0.0, 0.0);
+                    let (yaw, pitch) = self.look();
+                    return self.teleport_world(x, y, z, yaw, pitch);
                 }
                 // /tp <точка навигации> — к ней; к планете — на поверхность верхней грани (место посадки)
                 // sao: только точки мира 0 (в чужом navpoints.json могли остаться космические)
@@ -3012,7 +3069,8 @@ impl Conn {
                             return;
                         }
                         let (x, z) = self.near_me(p.0, p.2); // замкнутый мир: к ближайшему образу игрока
-                        self.teleport_world(x, p.1, z, 0.0, 0.0)
+                        let (yaw, pitch) = self.look();
+                        self.teleport_world(x, p.1, z, yaw, pitch)
                     }
                     None => self.msg("§cНет такого игрока"),
                 }
@@ -3072,6 +3130,9 @@ impl Conn {
             0x04 => {
                 let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
                 let og = r.bool().unwrap_or(true);
+                if self.stale_move(x, y, z, false) {
+                    return Ok(());
+                }
                 let cy = self.client_y(y, false);
                 let wy = cy.unwrap_or(self.cur_pos().1);
                 self.moved(Some((x, wy, z)), None);
@@ -3088,6 +3149,9 @@ impl Conn {
                 let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
                 let (yaw, pitch) = (r.f32()?, r.f32()?);
                 let og = r.bool().unwrap_or(true);
+                if self.stale_move(x, y, z, true) {
+                    return Ok(());
+                }
                 let cy = self.client_y(y, true);
                 let wy = cy.unwrap_or(self.cur_pos().1);
                 self.moved(Some((x, wy, z)), Some((yaw, pitch)));

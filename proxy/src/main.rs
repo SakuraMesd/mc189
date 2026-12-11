@@ -1,10 +1,11 @@
 //! mc189-proxy — прокси MC189, как Velocity (docs/BRIDGE.md): игроки заходят на один адрес, прокси ведёт каждого на
-//! сервер режима (SAO, «Хамелеон»…). Переход между режимами — переподключением: сервер шлёт клиенту MC189|Transfer,
-//! клиент отвечает прокси MC189|Go <режим> и заходит заново на тот же адрес — прокси помнит, куда его вести (30 с).
+//! сервер режима (SAO, «Хамелеон»…). Переход между режимами: сервер шлёт клиенту MC189|Transfer, клиент отвечает прокси
+//! MC189|Switch <режим> — прокси сам входит за него на новый сервер, клиент не отключается. Старый клиент шлёт
+//! MC189|Go <режим> и заходит заново на тот же адрес — прокси помнит, куда его вести (30 с).
 //!
 //!   mc189-proxy [proxy.json]
 //!
-//! Пакеты игры прокси не разбирает: только рамки (длина) — чтобы поймать MC189|Go от клиента и сжатие при входе.
+//! Пакеты игры прокси не разбирает: только рамки (длина) — чтобы поймать MC189|Go и MC189|Switch от клиента и сжатие при входе.
 //! Серверам режимов передаёт настоящий адрес игрока строкой PROXY v1 (у них MC189_PROXY_PROTOCOL=1).
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -13,8 +14,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Listen {
@@ -192,13 +194,19 @@ fn login_kick(text: &str) -> Vec<u8> {
 }
 
 /// MC189|Go <режим> от клиента (play, 0x17): имя режима.
+#[cfg(test)]
 fn go_target(p: &[u8]) -> Option<String> {
+    target(p, "MC189|Go")
+}
+
+/// Сообщение клиента с именем режима в канале channel: MC189|Go — переподключится сам, MC189|Switch — переведёт прокси.
+fn target(p: &[u8], channel: &str) -> Option<String> {
     let (id, k) = varint(p)?;
     if id != 0x17 {
         return None;
     }
     let (ch, n) = string(&p[k..], 20)?;
-    if ch != "MC189|Go" {
+    if ch != channel {
         return None;
     }
     let s = std::str::from_utf8(&p[k + n..]).ok()?.trim().to_lowercase();
@@ -308,49 +316,26 @@ async fn client(mut c: TcpStream, peer: SocketAddr, local: SocketAddr, lis: List
     s.write_all(&ls).await?;
     st.online.lock().unwrap().insert(name.clone(), sid.clone());
 
-    let (cr, mut cw) = c.into_split();
+    let (cr, cw) = c.into_split();
+    let cw: ToClient = Arc::new(tokio::sync::Mutex::new(BufWriter::with_capacity(1 << 16, cw)));
     let (sr, mut sw) = s.into_split();
     // буфер: длину рамки читаем по байту — без него это был бы системный вызов на байт
-    let (mut cr, mut sr) = (BufReader::with_capacity(1 << 16, cr), BufReader::with_capacity(1 << 16, sr));
+    let mut cr = BufReader::with_capacity(1 << 16, cr);
     let comp = Arc::new(AtomicBool::new(false));
-    // вход принят сервером (успех входа): до этого MC189|Go не принимаем — ник ещё никем не подтверждён
+    // вход принят сервером (успех входа): до этого MC189|Go и MC189|Switch не принимаем — ник ещё никем не подтверждён
     let joined = Arc::new(AtomicBool::new(false));
-    // сервер → клиент: при входе разбираем рамки (сжатие, успех входа), потом просто копируем
-    let (comp2, joined2) = (comp.clone(), joined.clone());
-    let down = tokio::spawn(async move {
-        let r: Result<()> = async {
-            loop {
-                let Some((f, hl)) = read_frame(&mut sr, 2 << 20).await? else { return Ok(()) };
-                cw.write_all(&f).await?;
-                let compressed = comp2.load(Ordering::Relaxed);
-                let Some(p) = plain(&f[hl..], compressed) else { continue };
-                match varint(p) {
-                    Some((0x03, k)) if !compressed => {
-                        if varint(&p[k..]).is_some_and(|(th, _)| th >= 0) {
-                            comp2.store(true, Ordering::Relaxed);
-                        }
-                    }
-                    Some((0x02, _)) => {
-                        joined2.store(true, Ordering::Relaxed);
-                        break; // вход принят — дальше без разбора
-                    }
-                    Some((0x00, _)) => break, // отказ
-                    _ => {}
-                }
-            }
-            tokio::io::copy(&mut sr, &mut cw).await?;
-            Ok(())
-        }
-        .await;
-        let _ = cw.shutdown().await;
-        r
-    });
-    // клиент → сервер: ловим MC189|Go (не пересылаем), остальное — как есть
+    let mut sid = sid;
+    let (mut stop, rx) = oneshot::channel();
+    let mut down = tokio::spawn(down_pump(BufReader::with_capacity(1 << 16, sr), cw.clone(), rx, comp.clone(), joined.clone()));
+    // после перехода: пакеты клиента из прежнего мира новому серверу не нужны — до его MC189|Hi идут только настройки
+    let mut gate = false;
+    // клиент → сервер: ловим MC189|Go и MC189|Switch (не пересылаем), остальное — как есть
     let up: Result<()> = async {
         loop {
             let Some((f, hl)) = read_frame(&mut cr, 2 << 20).await? else { return Ok(()) };
-            let go = if joined.load(Ordering::Relaxed) { plain(&f[hl..], comp.load(Ordering::Relaxed)).and_then(go_target) } else { None };
-            if let Some(go) = go {
+            let compressed = comp.load(Ordering::Relaxed);
+            let p = if joined.load(Ordering::Relaxed) { plain(&f[hl..], compressed) } else { None };
+            if let Some(go) = p.and_then(|p| target(p, "MC189|Go")) {
                 if go == "hub" || cfg.servers.contains_key(&go) {
                     println!("{name}: переход {sid} → {go}");
                     st.go(&name, peer.ip(), &go);
@@ -358,6 +343,48 @@ async fn client(mut c: TcpStream, peer: SocketAddr, local: SocketAddr, lis: List
                     println!("{name}: переход в неизвестный режим «{go}» — пропущен");
                 }
                 continue;
+            }
+            if let Some(to) = p.and_then(|p| target(p, "MC189|Switch")) {
+                let new = match cfg.resolve(&to) {
+                    Some((id, addr)) if id != sid => login_to(&addr, &pl, &hs, &ls, compressed).await.map(|x| (id, x)),
+                    _ => Err(anyhow::anyhow!("нет такого режима или игрок уже там")),
+                };
+                match new {
+                    Ok((id, (sr2, sw2, join))) => {
+                        println!("{name}: переход {sid} → {id} без переподключения");
+                        let _ = stop.send(());
+                        let _ = (&mut down).await; // прежний сервер больше ничего не шлёт; рамки не порваны
+                        let _ = sw.shutdown().await;
+                        {
+                            let mut w = cw.lock().await;
+                            for b in world_reset(&join).context("JoinGame")? {
+                                w.write_all(&pack(&b, compressed)).await?;
+                            }
+                            w.flush().await?;
+                        }
+                        sw = sw2;
+                        let (tx, rx) = oneshot::channel();
+                        stop = tx;
+                        down = tokio::spawn(down_pump(sr2, cw.clone(), rx, comp.clone(), joined.clone()));
+                        st.online.lock().unwrap().insert(name.clone(), id.clone());
+                        sid = id;
+                        gate = true;
+                    }
+                    Err(e) => {
+                        println!("{name}: переход {sid} → {to} не удался: {e:#}");
+                        let mut w = cw.lock().await;
+                        w.write_all(&pack(&payload(0x3F, "MC189|SwitchNo", to.as_bytes()), compressed)).await?;
+                        w.flush().await?;
+                    }
+                }
+                continue;
+            }
+            if gate {
+                match p.and_then(varint) {
+                    Some((0x15, _)) => {}
+                    Some((0x17, k)) if p.and_then(|p| string(&p[k..], 20)).is_some_and(|(ch, _)| ch == "MC189|Hi") => gate = false,
+                    _ => continue,
+                }
             }
             sw.write_all(&f).await?;
         }
@@ -372,6 +399,99 @@ async fn client(mut c: TcpStream, peer: SocketAddr, local: SocketAddr, lis: List
         }
     }
     up
+}
+
+type ToClient = Arc<tokio::sync::Mutex<BufWriter<tokio::net::tcp::OwnedWriteHalf>>>;
+type FromServer = BufReader<tokio::net::tcp::OwnedReadHalf>;
+
+/// Сервер → клиент, целыми рамками (при переходе останавливается между ними). При входе замечает сжатие и успех входа.
+/// Сервер закрыл соединение — закрыть и клиенту; остановлен переходом — клиента не трогать.
+async fn down_pump(mut sr: FromServer, cw: ToClient, mut stop: oneshot::Receiver<()>, comp: Arc<AtomicBool>, joined: Arc<AtomicBool>) {
+    loop {
+        let f = tokio::select! {
+            biased;
+            _ = &mut stop => return,
+            f = read_frame(&mut sr, 2 << 20) => f,
+        };
+        let Ok(Some((f, hl))) = f else { break };
+        {
+            let mut w = cw.lock().await;
+            if w.write_all(&f).await.is_err() || (sr.buffer().is_empty() && w.flush().await.is_err()) {
+                break;
+            }
+        }
+        if !joined.load(Ordering::Relaxed) {
+            let compressed = comp.load(Ordering::Relaxed);
+            if let Some(p) = plain(&f[hl..], compressed) {
+                match varint(p) {
+                    Some((0x03, k)) if !compressed && varint(&p[k..]).is_some_and(|(th, _)| th >= 0) => comp.store(true, Ordering::Relaxed),
+                    Some((0x02, _)) => joined.store(true, Ordering::Relaxed),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let _ = cw.lock().await.shutdown().await;
+}
+
+/// Войти за игрока на другой сервер: его же рукопожатием и ником. Ответ — половинки соединения и тело JoinGame.
+async fn login_to(addr: &str, pl: &[u8], hs: &[u8], ls: &[u8], compressed: bool) -> Result<(FromServer, tokio::net::tcp::OwnedWriteHalf, Vec<u8>)> {
+    let mut s = connect(addr).await?;
+    for b in [pl, hs, ls] {
+        s.write_all(b).await?;
+    }
+    let (sr, sw) = s.into_split();
+    let mut sr = BufReader::with_capacity(1 << 16, sr);
+    let join = tokio::time::timeout(Duration::from_secs(5), async {
+        let (mut z, mut ok) = (false, false);
+        loop {
+            let Some((f, hl)) = read_frame(&mut sr, 2 << 20).await? else { bail!("сервер закрыл соединение") };
+            let Some(p) = plain(&f[hl..], z) else { bail!("сжатый пакет при входе") };
+            match (ok, varint(p)) {
+                (false, Some((0x03, k))) => z = varint(&p[k..]).is_some_and(|(th, _)| th >= 0),
+                (false, Some((0x02, _))) => ok = true,
+                (true, Some((0x01, _))) if z == compressed => return Ok(p.to_vec()),
+                _ => bail!("вход не принят"),
+            }
+        }
+    })
+    .await
+    .context("сервер не ответил")??;
+    Ok((sr, sw, join))
+}
+
+fn pack(body: &[u8], compressed: bool) -> Vec<u8> {
+    if !compressed {
+        return frame(body);
+    }
+    let mut b = Vec::with_capacity(body.len() + 1);
+    b.push(0);
+    b.extend_from_slice(body);
+    frame(&b)
+}
+
+fn payload(id: i32, ch: &str, data: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    put_varint(&mut b, id);
+    put_varint(&mut b, ch.len() as i32);
+    b.extend_from_slice(ch.as_bytes());
+    b.extend_from_slice(data);
+    b
+}
+
+/// Клиенту — начать с чистого мира: JoinGame нового сервера (номер сущности игрока — его), но в другом измерении, и
+/// Respawn в нужное — иначе клиент 1.8 оставит сущность игрока в прежнем мире (так же делает Velocity).
+fn world_reset(join: &[u8]) -> Option<[Vec<u8>; 2]> {
+    // 0x01, eid i32, режим u8, измерение i8, сложность u8, мест u8, тип мира (строка)…
+    let (_, n) = string(join.get(9..)?, 16)?;
+    let (gm, dim, diff) = (join[5], join[6] as i8, join[7]);
+    let mut a = join.to_vec();
+    a[6] = if dim == -1 { 0 } else { -1i8 as u8 };
+    let mut r = vec![0x07];
+    r.extend_from_slice(&(dim as i32).to_be_bytes());
+    r.extend_from_slice(&[diff, gm & 7]);
+    r.extend_from_slice(&join[9..9 + n]);
+    Some([a, r])
 }
 
 pub async fn run(cfg: Cfg) -> Result<()> {
@@ -492,6 +612,16 @@ mod tests {
         put_varint(&mut other, 9);
         other.extend_from_slice(b"MC189|Hi!");
         assert!(go_target(&pkt(0x17, &other)).is_none());
+    }
+
+    #[test]
+    fn world_reset_packets() {
+        let join = [1, 0, 0, 0, 9, 1, 0, 1, 20, 4, b'f', b'l', b'a', b't', 0];
+        let [a, r] = world_reset(&join).unwrap();
+        assert_eq!(a, [1, 0, 0, 0, 9, 1, 0xFF, 1, 20, 4, b'f', b'l', b'a', b't', 0]);
+        assert_eq!(r, [7, 0, 0, 0, 0, 1, 1, 4, b'f', b'l', b'a', b't']);
+        assert!(world_reset(&[1, 2]).is_none());
+        assert_eq!(target(&payload(0x17, "MC189|Switch", b"cham"), "MC189|Switch").as_deref(), Some("cham"));
     }
 
     #[test]

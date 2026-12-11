@@ -16,6 +16,12 @@ public final class Mc189Move {
     public static boolean before(pk e, double dy) {
         if (!(e instanceof bew) || ave.A() == null || e != ave.A().h) return false;
         bew p = (bew) e;
+        if (mc189.loader.Tall.hold(p.s, p.u)) {
+            // под ногами ещё не загрузилась земля (вход, телепорт): висеть на месте, а не проваливаться
+            p.v = p.w = p.x = 0;
+            p.O = 0;
+            return true;
+        }
         down = dy;
         if (!Arena.on || p.b == null || p.bA.c) {
             stuck = held = jumped = slid = false;

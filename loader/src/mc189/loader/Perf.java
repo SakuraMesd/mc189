@@ -110,6 +110,7 @@ public final class Perf {
         keys();
         Tall.pump(); // новые секции после сдвига окна — понемногу
         if (overlay) Overlay.draw(lines);
+        Transfer.draw(); // заставка перехода между серверами — поверх всего
     }
 
     static void keys() {

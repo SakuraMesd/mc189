@@ -7215,6 +7215,37 @@ async fn bridge_step(addr: &str) -> Result<()> {
         bail!("B) обычный вход без перехода — не на главном");
     }
     println!("B) обычный вход без заказа перехода → главный");
+    // без переподключения: MC189|Switch → чистый мир (JoinGame, Respawn) и вход на новый сервер тем же соединением
+    for want in ["cham", "sao"] {
+        a.send(Buf::packet(0x17).string("MC189|Switch").bytes(want.as_bytes()).take()).await?;
+        // как клиент на ходу: движение по прежнему миру — новому серверу оно дойти не должно
+        for _ in 0..5 {
+            a.send(Buf::packet(0x04).f64(5000.0).f64(90.0).f64(5000.0).bool(true).take()).await?;
+        }
+        let mut st = Stats::default();
+        let j = a.wait_for(0x01, &mut st).await.context("B) нет JoinGame после Switch")?;
+        let r = a.wait_for(0x07, &mut st).await.context("B) нет Respawn после Switch")?;
+        if j[5] != 0xFF || r[..4] != [0, 0, 0, 0] {
+            bail!("B) мир не пересоздан: {j:?} {r:?}");
+        }
+        let h = wait_payload(&mut a, &mut st, "MC189|Hello").await?;
+        a.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x7F).take()).await?;
+        a.send(Buf::packet(0x17).string("MC189|Hi").i32(3).i32(0).take()).await?;
+        let key = bot_key("BotA", &bot_pass());
+        let ans = if h[16] == 1 { accounts::answer(&key, &h[..16], "BotA") } else { key };
+        a.send(Buf::packet(0x17).string("MC189|Auth").bytes(&ans).take()).await?;
+        let pl = a.wait_for(0x08, &mut st).await?;
+        let mut r = Reader::new(&pl);
+        let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+        a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+        if !on(&mut a, want).await? {
+            bail!("B) после Switch — не на {want}");
+        }
+        println!("B) MC189|Switch {want} → тем же соединением");
+    }
+    a.send(Buf::packet(0x17).string("MC189|Switch").bytes(b"nope").take()).await?;
+    until(&mut a, 5, |ch, _| ch == "MC189|SwitchNo").await?;
+    println!("B) неизвестный режим → MC189|SwitchNo, остались");
     Ok(())
 }
 

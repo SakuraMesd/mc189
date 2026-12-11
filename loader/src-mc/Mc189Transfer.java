@@ -23,6 +23,13 @@ public final class Mc189Transfer {
         return new Object[] {host, i.getPort()};
     }
 
+    /** Переход без переподключения: список игроков (Tab) прежнего сервера — долой (соединение у игры то же). */
+    public static void clearPlayers(Object handler) throws Exception {
+        java.lang.reflect.Field f = bcy.class.getDeclaredField("i"); // playerInfoMap
+        f.setAccessible(true);
+        ((java.util.Map<?, ?>) f.get(handler)).clear();
+    }
+
     /** Выйти из мира и подключиться заново (вызывать на главном потоке, не изнутри обработки пакета). */
     public static void reconnect(String host, int port) {
         ave mc = ave.A();

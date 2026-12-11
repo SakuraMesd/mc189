@@ -185,6 +185,16 @@ final class Verify {
                     && Transfer.parse("мусор".getBytes("UTF-8")) == null;
             Class<?> k = Class.forName("Mc189Transfer", true, Items.cl());
             good &= k.getMethod("reconnect", String.class, int.class) != null && k.getMethod("address", Object.class) != null;
+            good &= java.util.Map.class.isAssignableFrom(Class.forName("bcy", false, Items.cl()).getDeclaredField("i").getType())
+                    && "Хамелеон".equals(Transfer.name("{\"server\":\"cham\",\"name\":\"Хамелеон\"}".getBytes("UTF-8"), "cham"));
+            // заставка: закрывает экран, держится до мира, потом тает
+            Transfer.target = "cham";
+            Transfer.start = 1000;
+            good &= Transfer.cover(1000) == 0 && Transfer.cover(1070) == 0.5 && Transfer.cover(5000) == 1;
+            Transfer.target = null;
+            Transfer.gone = 5000;
+            good &= Transfer.cover(5000) == 1 && Transfer.cover(6000) == 0;
+            Transfer.gone = 0;
             System.out.println("VERIFY: переход между режимами (Transfer) — " + (good ? "верно" : "ОШИБКА"));
             if (!good) fail++;
         } catch (Throwable t) {

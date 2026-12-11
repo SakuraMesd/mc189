@@ -38,7 +38,12 @@ pub fn valid_id(id: &str) -> bool {
 
 /// MC189|Transfer клиенту.
 pub fn transfer_packet(id: &str) -> Vec<u8> {
-    let j = serde_json::json!({ "server": id }).to_string();
+    let name = match id {
+        "sao" | "hub" => crate::mode::SAO_TITLE,
+        "cham" => "Хамелеон",
+        _ => id,
+    };
+    let j = serde_json::json!({ "server": id, "name": name }).to_string();
     Buf::packet(0x3F).string("MC189|Transfer").bytes(j.as_bytes()).take()
 }
 

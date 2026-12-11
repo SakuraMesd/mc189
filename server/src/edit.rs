@@ -287,7 +287,7 @@ impl Conn {
         (x.floor() as i32, y.floor() as i32, z.floor() as i32)
     }
 
-    fn look(&self) -> (f32, f32) {
+    pub fn look(&self) -> (f32, f32) {
         self.sh.players.lock().unwrap().get(&self.eid).map_or((0.0, 0.0), |p| (p.yaw, p.pitch))
     }
 

@@ -372,7 +372,8 @@ impl Conn {
                         self.go_world(wid, (x, y, z, 0.0, 0.0));
                     } else {
                         let (x, z) = self.near_me(x, z);
-                        self.teleport_world(x, y, z, 0.0, 0.0);
+                        let (yaw, pitch) = self.look();
+                        self.teleport_world(x, y, z, yaw, pitch);
                     }
                 }
                 Op::Heal(n) => {
