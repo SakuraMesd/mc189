@@ -57,6 +57,20 @@ pub struct Job {
     seq: u64,
 }
 
+/// Телепорт: сначала клиенту уходит земля вокруг цели, потом сам перенос, потом выгрузка прежнего места — игрок
+/// оказывается сразу на готовой земле, а не висит в пустоте.
+struct HeldTp {
+    body: Vec<Vec<u8>>,
+    unload: Vec<(i32, i32)>,
+    at: Instant,
+    /// вид у цели уже в очереди (до этого «ближних нет» ничего не значит)
+    armed: bool,
+}
+
+/// Столбцы ближе этого — до переноса; дольше TP_WAIT не ждать.
+const TP_NEAR: i32 = 2;
+const TP_WAIT: Duration = Duration::from_millis(1200);
+
 #[derive(Default)]
 pub struct State {
     /// меняется при смене окна или мира: всё, что посчитано раньше, не отправляется
@@ -79,6 +93,8 @@ pub struct State {
     /// какие слои (мировые номера кубов, отрезок lo..=hi; lo > hi — ничего) у столбца в обзоре уже в очереди или
     /// посланы: при спуске и подъёме слои не шлются второй раз (раньше «забытые» слои слались заново всему виду)
     held: HashMap<(i32, i32), (i32, i32)>,
+    /// телепорт ждёт ближних столбцов цели (hold_tp)
+    tp: Option<HeldTp>,
     tx: Option<UnboundedSender<Out>>,
     /// байт тел рельефа в канале (уменьшает писатель после записи)
     pending: Arc<AtomicUsize>,
@@ -100,6 +116,41 @@ impl State {
             if tx.send(Out::Body(body, self.pending.clone())).is_err() {
                 self.pending.fetch_sub(n, Ordering::Relaxed);
             }
+        }
+    }
+
+    /// Начать телепорт: body уйдёт, когда отправлены ближние столбцы цели (arm_tp — вид уже в очереди). Прежний,
+    /// ещё не отправленный, отменяется.
+    pub fn hold_tp(&mut self, body: Vec<Vec<u8>>) {
+        let unload = self.tp.take().map_or_else(Vec::new, |t| t.unload);
+        self.tp = Some(HeldTp { body, unload, at: Instant::now(), armed: false });
+    }
+
+    pub fn arm_tp(&mut self) {
+        if let Some(t) = &mut self.tp {
+            t.armed = true;
+        }
+        self.flush_tp();
+    }
+
+    fn flush_tp(&mut self) {
+        if self.tp.as_ref().is_some_and(|t| t.armed && (t.at.elapsed() > TP_WAIT || !self.near_pending(TP_NEAR))) {
+            let t = self.tp.take().unwrap();
+            for b in t.body {
+                self.send(b);
+            }
+            for c in t.unload {
+                self.send(unl(c));
+            }
+        }
+    }
+
+    /// Столбец ушёл из обзора: задания снять и выгрузить у клиента (во время телепорта — после переноса).
+    pub fn unload_col(&mut self, c: (i32, i32)) {
+        self.drop_col(c);
+        match &mut self.tp {
+            Some(t) => t.unload.push(c),
+            None => self.send(unl(c)),
         }
     }
 
@@ -145,6 +196,9 @@ impl State {
 
     /// Столбец целиком (вошёл в обзор или окно пересобрано).
     pub fn add_col(&mut self, c: (i32, i32), layers: Vec<i32>) {
+        if let Some(t) = &mut self.tp {
+            t.unload.retain(|u| *u != c);
+        }
         self.next_seq += 1;
         let seq = self.next_seq;
         self.seqs.insert(c, seq);
@@ -201,6 +255,7 @@ impl State {
     }
 
     fn flush_deferred(&mut self) {
+        self.flush_tp();
         let mut i = 0;
         while i < self.deferred.len() {
             if self.deferred[i].1.is_some_and(|w| w != self.wid) {
@@ -234,6 +289,10 @@ impl State {
         self.inflight = out.iter().map(|(c, _)| *c).collect();
         out
     }
+}
+
+fn unl(c: (i32, i32)) -> Vec<u8> {
+    crate::proto::Buf::packet(0x3F).string("MC189|Unl").i32(c.0).i32(c.1).take()
 }
 
 /// Очередь досылки одного соединения.
@@ -273,6 +332,7 @@ impl Stream {
                 }
                 // канал к игроку полон рельефа — ждать, пока писатель его отдаст (связь медленнее генерации)
                 if s.pending() > MAX_PENDING {
+                    s.lock().flush_tp();
                     tokio::time::sleep(Duration::from_millis(10)).await;
                     continue;
                 }
@@ -545,6 +605,36 @@ mod tests {
         s.inflight.clear();
         s.flush_deferred();
         assert!(rx.try_recv().is_ok());
+    }
+
+    /// Телепорт: ближние столбцы цели, перенос, потом выгрузка прежних; новый телепорт отменяет прежний.
+    #[test]
+    fn teleport_after_near() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut s = State { tx: Some(tx), ..Default::default() };
+        s.add_col((0, 0), vec![1]);
+        s.jobs.clear();
+        s.hold_tp(vec![vec![0x08, 1]]);
+        s.center = (50, 0);
+        s.unload_col((0, 0));
+        s.add_col((50, 0), vec![1]);
+        s.arm_tp();
+        assert!(rx.try_recv().is_err()); // земли ещё нет
+        s.hold_tp(vec![vec![0x08, 2]]);
+        s.add_col((0, 0), vec![1]); // снова в обзоре — не выгружать
+        s.unload_col((9, 9));
+        s.arm_tp();
+        s.jobs.clear();
+        s.flush_deferred();
+        let mut n = 0;
+        while let Ok(crate::Out::Pkt(b)) = rx.try_recv() {
+            n += 1;
+            if n == 1 {
+                assert_eq!(b.last(), Some(&2));
+            }
+        }
+        assert_eq!(n, 2); // перенос и одна выгрузка
+        assert!(s.tp.is_none());
     }
 
     /// Сообщение для мира: после смены мира (reset с другим wid) не уходит, в том же мире — уходит после ближних.

@@ -114,7 +114,7 @@ public final class HoloText {
         static final int PX = 64, W = 2048, H = 2048;
         final java.awt.Font font;
         final FontMetrics fm;
-        final BufferedImage atlas = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
+        final BufferedImage atlas = clearAtlas(new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB));
         final Map<Integer, Glyph> glyphs = new HashMap<Integer, Glyph>();
         final float line;
         int cx = 1, cy = 1, rowH, tex = -1, dirtyLo = Integer.MAX_VALUE, dirtyHi = -1;
@@ -141,7 +141,7 @@ public final class HoloText {
             int gw = Math.max(1, adv) + pad * 2 + PX / 4, gh = fm.getAscent() + fm.getDescent() + pad * 2;
             if (cx + gw >= W) {
                 cx = 1;
-                cy += rowH + 1;
+                cy += rowH + GUTTER;
                 rowH = 0;
             }
             if (cy + gh >= H) {
@@ -168,7 +168,7 @@ public final class HoloText {
             glyphs.put(cp, gl);
             dirtyLo = Math.min(dirtyLo, cy);
             dirtyHi = Math.max(dirtyHi, cy + gh);
-            cx += gw + 1;
+            cx += gw + GUTTER;
             rowH = Math.max(rowH, gh);
             return gl;
         }
@@ -198,8 +198,45 @@ public final class HoloText {
     }
 
     /** Картинка → GL-текстура (поток GL). smooth — линейный фильтр с мип-уровнями (GL 1.4), иначе «пиксели». */
+    /** Зазор между глифами в атласе: на мип-уровнях вдали соседние буквы не «наползают» (рябь текста). */
+    static final int GUTTER = 8;
+
+    /** Пустой атлас — прозрачный белый, не чёрный: усреднение на мип-уровнях не даёт тёмной каймы у букв. */
+    static BufferedImage clearAtlas(BufferedImage a) {
+        int[] row = new int[a.getWidth()];
+        java.util.Arrays.fill(row, 0x00FFFFFF);
+        for (int y = 0; y < a.getHeight(); y++) a.setRGB(0, y, a.getWidth(), 1, row, 0, a.getWidth());
+        return a;
+    }
+
+    /** Картинки больше этого по длинной стороне уменьшаются (видеокарта может не принять, фото выходило пустым). */
+    static final int MAX_SIDE = 2048;
+
     static int upload(BufferedImage img, boolean smooth) {
+        img = fit(img);
+        for (int i = 0; i < 16 && GL11.glGetError() != GL11.GL_NO_ERROR; i++) { } // чужие ошибки — не наши
         int t = GL11.glGenTextures();
+        return uploadInto(t, img, smooth);
+    }
+
+    /** Уменьшить до MAX_SIDE (и предела видеокарты) по длинной стороне; меньше — как есть. */
+    static BufferedImage fit(BufferedImage img) {
+        int max = Math.min(MAX_SIDE, Math.max(256, GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE)));
+        if (img.getWidth() > max || img.getHeight() > max) {
+            double k = (double) max / Math.max(img.getWidth(), img.getHeight());
+            int w = Math.max(1, (int) (img.getWidth() * k)), h = Math.max(1, (int) (img.getHeight() * k));
+            BufferedImage s = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+            java.awt.Graphics2D g = s.createGraphics();
+            g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(img, 0, 0, w, h, null);
+            g.dispose();
+            System.out.println("[holo] картинка " + img.getWidth() + "×" + img.getHeight() + " → " + w + "×" + h);
+            img = s;
+        }
+        return img;
+    }
+
+    static int uploadInto(int t, BufferedImage img, boolean smooth) {
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, t);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
@@ -211,7 +248,10 @@ public final class HoloText {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
         }
+        if (smooth) GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, 4); // дальние мип-уровни — каша из соседей
         GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, img.getWidth(), img.getHeight(), 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, rgba(img, 0, 0, img.getWidth(), img.getHeight()));
+        int err = GL11.glGetError();
+        if (err != GL11.GL_NO_ERROR) System.err.println("[holo] текстура " + img.getWidth() + "×" + img.getHeight() + ": ошибка GL " + err);
         return t;
     }
 

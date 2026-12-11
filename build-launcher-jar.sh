@@ -11,5 +11,8 @@ javac -nowarn -encoding UTF-8 --release 8 -cp "$GSON" -d "$OUT/classes" $(find l
 cp launcher/assets/mc189-loader.jar "$OUT/classes/mc189-loader.jar"
 cp launcher/assets/retexture.txt "$OUT/classes/retexture.txt"
 cp launcher/assets/modern_sounds.txt "$OUT/classes/modern_sounds.txt"
+# оформление (картинки и шрифты Cadance) и номер выпуска для самообновления (publish_client.py ставит MC189_LAUNCHER_SEQ)
+cp -r launcher-jar/res "$OUT/classes/res"
+[ -n "${MC189_LAUNCHER_SEQ:-}" ] && printf %s "$MC189_LAUNCHER_SEQ" > "$OUT/classes/launcher_seq.txt" || true
 jar --create --file dist/MC189-Launcher.jar --main-class mc189.launcher.Main -C "$OUT/classes" .
 echo "Лаунчер-jar: dist/MC189-Launcher.jar"

@@ -203,7 +203,13 @@ public final class Tall {
             byte[] d = new byte[(Integer) mBufReadable.invoke(buf)];
             mBufReadBytes.invoke(buf, (Object) d);
             if (ch.equals("MC189|Hello")) {
+                boolean same = Transfer.onHello(); // переход между серверами без переподключения
                 Join.hello();
+                queue.clear(); // столбцы и окно прошлого мира
+                lightQueue.clear();
+                epoch++;
+                TallView.clearRanges();
+                if (same) Class.forName("Mc189Transfer", true, Items.cl()).getMethod("clearPlayers", Object.class).invoke(null, handler);
                 HoBuild.reset();
                 // Hi — до пароля (docs/FAST-START.md Б1): новый сервер видит «высокий клиент» уже при проверке пароля и
                 // сразу строит наш вид — без 1,5 МБ ванильных столбцов перед первым 0x08. Старый сервер кладёт Hi в
@@ -227,6 +233,12 @@ public final class Tall {
                 Holo.reset(); // голограммы-панели прошлого подключения (docs/HOLO.md)
                 SignHooks.reset(); // тексты табличек 26.3
                 Assets.reset();
+                Scale.reset(); // рост игроков прошлого сервера
+                Paint.reset();
+                Arena.reset();
+                Pose.reset();
+                Notices.reset();
+                Hands.reset(); // положение предметов прошлого сервера
             } else if (ch.equals("MC189|Holo")) {
                 Holo.onPayload(d);
             } else if (ch.equals("MC189|Asset")) {
@@ -235,6 +247,30 @@ public final class Tall {
                 HoloEditor.onPayload(d);
             } else if (ch.equals("MC189|NpcEd")) {
                 NpcEditor.onPayload(d); // редактор НПС (docs/LOBBY.md §5)
+            } else if (ch.equals("MC189|Pose")) {
+                Pose.onPayload(d); // позы «Хамелеона»
+            } else if (ch.equals("MC189|Arena")) {
+                Arena.onPayload(d); // правила мини-игры «Хамелеон»
+            } else if (ch.equals("MC189|Toast")) {
+                Notices.onPayload(d); // оповещение справа сверху
+            } else if (ch.equals("MC189|Round")) {
+                Notices.onRound(d); // панель раунда «Хамелеона»
+            } else if (ch.equals("MC189|Scale")) {
+                Scale.onPayload(d); // рост игроков («Хамелеон»)
+            } else if (ch.equals("MC189|Paint")) {
+                Paint.onPayload(handler, d); // окно раскраски («Хамелеон», docs/CHAMELEON-MODE.md §2)
+            } else if (ch.equals("MC189|Transfer")) {
+                Transfer.onPayload(handler, d); // переход в другой режим через прокси (docs/BRIDGE.md)
+            } else if (ch.equals("MC189|Hands")) {
+                Hands.onPayload(d); // положение предметов в руке
+            } else if (ch.equals("MC189|HandEd")) {
+                HandEditor.open();
+            } else if (ch.equals("MC189|SwitchNo")) {
+                Transfer.onNo();
+            } else if (ch.equals("MC189|TpSoon")) {
+                Fade.soon();
+            } else if (ch.equals("MC189|Tp")) {
+                teleport(i32(d, 0), i32(d, 4));
             } else if (ch.equals("MC189|Modes")) {
                 ModeSelect.onPayload(d); // меню выбора режима (docs/MODES-MENU.md)
             } else if (ch.equals("MC189|Model")) {
@@ -529,9 +565,61 @@ public final class Tall {
     /** пока открыт экран загрузки и 3 с после входа (docs/FAST-START.md Б5): кадры всё равно пустые */
     static final long BUDGET_JOIN_NS = 8_000_000L;
 
+    /** Мир игры сейчас; null — меню. */
+    static Object mcWorld() {
+        try {
+            return fMcWorld.get(fMcInst.get(null));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** до этого времени (нс) столбцы применять быстрее: только что был телепорт */
+    static long boostUntil;
+    /** сколько (нс) можно потратить на землю у цели телепорта разом — она уже пришла */
+    static final long BUDGET_TP_NS = 40_000_000L;
+    /** столько (нс) за кадр после телепорта: быстрее обычного, но без просадки */
+    static final long BUDGET_AFTER_NS = 2_500_000L;
+
+    /** Сейчас придёт телепорт в столбец cx, cz (сервер уже прислал землю вокруг): применить её немедленно. */
+    static void teleport(int cx, int cz) {
+        ArrayDeque<Pending> near = new ArrayDeque<Pending>();
+        for (Iterator<Pending> it = queue.iterator(); it.hasNext(); ) {
+            Pending p = it.next();
+            if (Math.abs(i32(p.d, 0) - cx) <= 2 && Math.abs(i32(p.d, 4) - cz) <= 2) {
+                near.add(p);
+                it.remove();
+            }
+        }
+        long now = System.nanoTime();
+        boostUntil = now + 1_500_000_000L;
+        while (!near.isEmpty()) queue.addFirst(near.pollLast()); // порядок внутри столбца прежний
+        columns(BUDGET_TP_NS);
+    }
+
+    /** Столбец под точкой ещё не пришёл (наш сервер, высокий клиент). Каждый шаг своего игрока. */
+    public static boolean hold(double x, double z) {
+        java.lang.ref.WeakReference<Object> s = session;
+        if (!ready || s == null || s.get() == null || !TallView.cull) return false;
+        try {
+            Object world = fMcWorld.get(fMcInst.get(null));
+            if (world == null) return false;
+            Object prov = fWcProv.get(world);
+            Object ch = mProvide.invoke(prov, (int) Math.floor(x) >> 4, (int) Math.floor(z) >> 4);
+            return ch == null || ch == fProvBlank.get(prov);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** Вызывается каждый кадр (Perf.beforeSwap). */
     static void pump() {
         Join.tick();
+        Transfer.pump();
+        Scale.pump();
+        Arena.pump();
+        Pose.pump();
+        if (SkyLight.flat) SkyLight.bright(mcWorld());
         if (queue.isEmpty() && ready && (!lightQueue.isEmpty() || SkyLight.enabled)) {
             try {
                 Object w = fMcWorld.get(fMcInst.get(null));
@@ -542,6 +630,11 @@ public final class Tall {
             } catch (Throwable ignored) {
             }
         }
+        columns(Join.boost() ? BUDGET_JOIN_NS : System.nanoTime() < boostUntil ? BUDGET_AFTER_NS : BUDGET_NS);
+    }
+
+    /** Применить столбцы из очереди, не дольше budget нс. */
+    static void columns(long budget) {
         if (queue.isEmpty() || !ready) return;
         long t0 = System.nanoTime();
         try {
@@ -554,23 +647,25 @@ public final class Tall {
             Object prov = fWcProv.get(world);
             Object blank = fProvBlank.get(prov);
             Object rg = fMcRG.get(mc);
-            long budget = Join.boost() ? BUDGET_JOIN_NS : BUDGET_NS;
             boolean sky = SkyLight.enabled;
             while (!queue.isEmpty() && System.nanoTime() - t0 < budget) {
                 Pending p = queue.poll();
                 int cx = i32(p.d, 0), cz = i32(p.d, 4);
                 if (p.type == Pending.UNL) {
+                    detach(prov, blank, cx, cz);
                     mPreChunk.invoke(world, cx, cz, false);
                     TallView.clearRange(cx, cz);
                     continue;
                 }
                 if (p.epoch != epoch) continue; // окно заменено — сервер пришлёт заново
                 Object ch = mProvide.invoke(prov, cx, cz);
-                if (ch == null || ch == blank) {
+                boolean fresh = ch == null || ch == blank;
+                if (fresh) {
                     if (p.type != Pending.COL) continue; // секции для незагруженного столбца
                     mPreChunk.invoke(world, cx, cz, true);
                     ch = mProvide.invoke(prov, cx, cz);
                     if (ch == null || ch == blank) continue;
+                    attach(world, ch, cx, cz);
                 }
                 Object[] st = (Object[]) fChStorage.get(ch);
                 if (p.type == Pending.COL) Arrays.fill(st, null);
@@ -602,8 +697,14 @@ public final class Tall {
                     Join.applied();
                     fChTerrain.setBoolean(ch, true);
                     fChLight.setBoolean(ch, true);
-                    lo = 0;
-                    hi = st.length - 1;
+                    // перестроить то, где есть или были блоки (и секцию вокруг); пустое небо перестраивать нечего —
+                    // раньше каждый столбец заставлял пересобрать всю высоту, и после телепорта просаживались кадры
+                    int[] was = fresh ? null : TallView.range(cx, cz);
+                    for (int i = 0; i < st.length; i++) if (st[i] != null) { lo = Math.min(lo, i); hi = Math.max(hi, i); }
+                    if (was != null) { lo = Math.min(lo, was[0]); hi = Math.max(hi, was[1]); }
+                    else if (!fresh) { lo = 0; hi = st.length - 1; }
+                    lo = Math.max(0, lo);
+                    hi = Math.min(st.length - 1, hi);
                 }
                 mHeight.invoke(ch);
                 // после Col и после секций, заменённых целиком, — весь столбец; правки по отличиям свет считает сама игра,
@@ -629,6 +730,32 @@ public final class Tall {
             t.printStackTrace();
         }
     }
+
+    static Method mAddEntity;
+
+    /** Столбец выгружается: существа из него остаются в мире (сервер их не убирал) — забыть о них только столбцу. */
+    static void detach(Object prov, Object blank, int cx, int cz) throws Exception {
+        Object ch = mProvide.invoke(prov, cx, cz);
+        if (ch == null || ch == blank) return;
+        Object[] lists = (Object[]) fChEntities.get(ch);
+        for (int i = 0; i < lists.length; i++) lists[i] = kMulti.newInstance(cEntity);
+    }
+
+    /**
+     * Столбец появился: кто уже стоит на его месте (игрок, предмет, пришедшие раньше земли) — в его списки. Сама игра
+     * добавляет существо, только когда оно переходит в другой столбец: стоящий на месте игрок был невидим.
+     */
+    static void attach(Object world, Object ch, int cx, int cz) throws Exception {
+        if (mAddEntity == null) {
+            mAddEntity = cChunk.getMethod("a", cEntity); // Chunk.addEntity
+            fPosX = cEntity.getField("s");
+            fPosZ = cEntity.getField("u");
+        }
+        for (Object e : (List<?>) fWorldEntities.get(world))
+            if ((int) Math.floor(fPosX.getDouble(e) / 16) == cx && (int) Math.floor(fPosZ.getDouble(e) / 16) == cz) mAddEntity.invoke(ch, e);
+    }
+
+    static Field fPosX, fPosZ;
 
     /** Отличий больше — секцию целиком (редактор, вставка схемы): по одному блоку дольше. */
     static final int DIFF_MAX = 384;

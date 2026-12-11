@@ -32,7 +32,7 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 4;
+pub const ABI: u32 = 7;
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -198,6 +198,22 @@ pub struct Host {
     pub menu_close: extern "C" fn(*mut c_void, i32) -> bool,
     /// выполнить команду (без «/») от имени игрока или консоли (player −1): ядро и модули, как будто введена
     pub run_command: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    // ---------- ABI 5 ----------
+    /// временный скин игрока для всех (MC189|Skin: u8 модель, u16 + PNG скина, u16 + PNG плаща); пусто — вернуть свой
+    pub set_skin: extern "C" fn(*mut c_void, i32, *const u8, usize) -> bool,
+    /// ник над головой игрока виден другим (false — скрыт у всех)
+    pub set_nametag: extern "C" fn(*mut c_void, i32, bool) -> bool,
+    // ---------- ABI 6 ----------
+    /// попадания пуль разбирает этот модуль (bullet_hit), урона от них нет; false — как обычно
+    pub claim_hits: extern "C" fn(*mut c_void, bool),
+    /// оружие докладывает попадание: стрелок, куда; true — разбирает другой модуль, урон не наносить
+    pub report_hit: extern "C" fn(*mut c_void, i32, *const Hit) -> bool,
+    /// рамка игрока для лучей и пуль: n коробок по 6 чисел (x0, y0, z0, x1, y1, z1 от ног); 0 — обычная
+    pub set_hitbox: extern "C" fn(*mut c_void, i32, *const f64, usize) -> bool,
+    // ---------- ABI 7 ----------
+    /// молча сделать с игроком: 0 — вылечить (a — сколько, 0 — всё), 1 — очистить инвентарь, 2 — режим игры a,
+    /// 3 — в точку a b c его мира, 4 — бессмертие (a ≠ 0: здоровье не ниже 1)
+    pub player_op: extern "C" fn(*mut c_void, i32, u32, f64, f64, f64) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -231,6 +247,9 @@ pub struct ModuleVTable {
     pub menu_closed: extern "C" fn(*mut c_void, i32, Str),
     /// раз в тик (50 мс), из потока сервера
     pub tick: extern "C" fn(*mut c_void),
+    // ---------- ABI 6 ----------
+    /// попадание пули (в тике, после claim_hits): стрелок, куда
+    pub bullet_hit: extern "C" fn(*mut c_void, i32, *const Hit),
 }
 
 /// Действие клика по сущности (entity_click, ABI 4).
@@ -396,6 +415,64 @@ impl Server {
     pub fn run_command(&self, p: Option<Player>, line: &str) -> bool {
         (self.h().run_command)(self.h().ctx, p.unwrap_or(-1), Str::new(line))
     }
+    /// ABI 5: временный скин игрока для всех — PNG 64×64 (тонкие руки — slim), без плаща. false — сервер старше или
+    /// нет игрока.
+    pub fn set_skin(&self, p: Player, png: &[u8], slim: bool) -> bool {
+        if self.h().abi < 5 || png.len() > 30000 {
+            return false;
+        }
+        let mut d = Vec::with_capacity(png.len() + 5);
+        d.push(slim as u8);
+        d.extend_from_slice(&(png.len() as u16).to_be_bytes());
+        d.extend_from_slice(png);
+        d.extend_from_slice(&0u16.to_be_bytes());
+        (self.h().set_skin)(self.h().ctx, p, d.as_ptr(), d.len())
+    }
+    /// ABI 5: вернуть игроку его собственный скин.
+    pub fn reset_skin(&self, p: Player) -> bool {
+        self.h().abi >= 5 && (self.h().set_skin)(self.h().ctx, p, std::ptr::null(), 0)
+    }
+    fn op(&self, p: Player, op: u32, a: f64, b: f64, c: f64) -> bool {
+        self.h().abi >= 7 && (self.h().player_op)(self.h().ctx, p, op, a, b, c)
+    }
+    /// ABI 7: вылечить без сообщения в чат; 0 — полностью.
+    pub fn heal(&self, p: Player, amount: f32) -> bool {
+        self.op(p, 0, amount as f64, 0.0, 0.0)
+    }
+    /// ABI 7: очистить инвентарь без сообщения.
+    pub fn clear_inventory(&self, p: Player) -> bool {
+        self.op(p, 1, 0.0, 0.0, 0.0)
+    }
+    /// ABI 7: режим игры без сообщения.
+    pub fn set_gamemode(&self, p: Player, g: u8) -> bool {
+        self.op(p, 2, g as f64, 0.0, 0.0)
+    }
+    /// ABI 7: в точку того же мира без сообщения. Действия над игроком выполняются по порядку вызовов.
+    pub fn move_to(&self, p: Player, x: f64, y: f64, z: f64) -> bool {
+        self.op(p, 3, x, y, z)
+    }
+    /// ABI 7: бессмертие — никакой урон не опустит здоровье ниже 1.
+    pub fn set_immortal(&self, p: Player, on: bool) -> bool {
+        self.op(p, 4, on as u8 as f64, 0.0, 0.0)
+    }
+    /// ABI 6: попадания пуль разбирает этот модуль (см. Module::bullet_hit); урона от пуль тогда нет.
+    pub fn claim_hits(&self, on: bool) {
+        if self.h().abi >= 6 {
+            (self.h().claim_hits)(self.h().ctx, on)
+        }
+    }
+    /// ABI 6 (оружие): пуля попала; true — попадание разбирает другой модуль, урон не наносить.
+    pub fn report_hit(&self, shooter: Player, hit: &Hit) -> bool {
+        self.h().abi >= 6 && (self.h().report_hit)(self.h().ctx, shooter, hit)
+    }
+    /// ABI 6: рамка игрока для лучей и пуль — коробки [x0, y0, z0, x1, y1, z1] от его ног; пусто — обычная.
+    pub fn set_hitbox(&self, p: Player, boxes: &[[f64; 6]]) -> bool {
+        self.h().abi >= 6 && (self.h().set_hitbox)(self.h().ctx, p, boxes.as_ptr() as *const f64, boxes.len())
+    }
+    /// ABI 5: показать или скрыть ник над головой игрока у всех.
+    pub fn set_nametag(&self, p: Player, visible: bool) -> bool {
+        self.h().abi >= 5 && (self.h().set_nametag)(self.h().ctx, p, visible)
+    }
 }
 
 /// Модуль. Все методы необязательны.
@@ -441,6 +518,8 @@ pub trait Module: Send + Sync + 'static {
     fn menu_closed(&self, s: &Server, player: Player, menu: &str) {}
     /// ABI 4: раз в 50 мс. Свои потоки в модуле не заводить — модуль могут выгрузить, а поток останется.
     fn tick(&self, s: &Server) {}
+    /// ABI 6: пуля попала (hit.kind — блок или игрок); приходит в тике тому, кто звал claim_hits.
+    fn bullet_hit(&self, s: &Server, shooter: Player, hit: &Hit) {}
 }
 
 #[doc(hidden)]
@@ -513,6 +592,9 @@ pub mod glue {
     pub extern "C" fn tick<M: Module>(st: *mut c_void) {
         with::<M, ()>(st, (), |m, s| m.tick(s))
     }
+    pub extern "C" fn bullet_hit<M: Module>(st: *mut c_void, p: i32, h: *const Hit) {
+        with::<M, ()>(st, (), |m, s| m.bullet_hit(s, p, unsafe { &*h }))
+    }
     pub fn vtable<M: Module>(m: M, id: &'static str, version: &'static str) -> ModuleVTable {
         let st = Box::into_raw(Box::new(Holder { m, server: std::sync::OnceLock::new() })) as *mut c_void;
         ModuleVTable {
@@ -531,6 +613,7 @@ pub mod glue {
             block_place: block_place::<M>,
             use_item: use_item::<M>,
             plugin_message: plugin_message::<M>,
+            bullet_hit: bullet_hit::<M>,
             entity_click: entity_click::<M>,
             menu_click: menu_click::<M>,
             menu_closed: menu_closed::<M>,

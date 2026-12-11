@@ -54,7 +54,12 @@ struct ModelRef {
     owner: String,
     id: String,
     stamp: Option<(std::time::SystemTime, u64)>,
+    /// анимация по клику (один раз у всех, кто видит; потом снова обычная)
+    click_anim: String,
 }
+
+/// Анимация по клику: не чаще раза в секунду на НПС (повторные клики во время проигрывания не перезапускают).
+const CLICK_ANIM_GAP: Duration = Duration::from_secs(1);
 
 /// Отметка файла модели: время изменения и длина (None — файла нет).
 fn model_stamp(owner: &str, id: &str) -> Option<(std::time::SystemTime, u64)> {
@@ -195,6 +200,8 @@ struct Ent {
     ver: u64,
     /// описание, из которого сделана (то же ещё раз — ничего не меняем у игроков)
     spec: String,
+    /// когда последний раз проигрывали анимацию по клику
+    played: Option<Instant>,
 }
 
 impl Ent {
@@ -431,6 +438,7 @@ fn parse(sh: &Shared, owner: &str, handle: u32, spec: &str) -> Result<Ent, Strin
                     anim: v.get("model_anim").and_then(Value::as_str).unwrap_or("").chars().take(64).collect(),
                     owner: owner.to_string(),
                     id: id.to_string(),
+                    click_anim: v.get("model_click_anim").and_then(Value::as_str).unwrap_or("").chars().take(64).collect(),
                 }),
                 None => None,
             };
@@ -444,7 +452,7 @@ fn parse(sh: &Shared, owner: &str, handle: u32, spec: &str) -> Result<Ent, Strin
         "panel" => Kind::Panel { json: panel_json(owner, &v)? },
         t => return Err(format!("неизвестный type «{t}» (hologram, npc, display, panel)")),
     };
-    Ok(Ent { owner: owner.to_string(), world, x, y, z, yaw, pitch, lines, kind, eids: Vec::new(), ver: 0, spec: spec.to_string() })
+    Ok(Ent { owner: owner.to_string(), world, x, y, z, yaw, pitch, lines, kind, eids: Vec::new(), ver: 0, spec: spec.to_string(), played: None })
 }
 
 /// Создать (handle 0) или заменить сущность модуля owner. Ошибка — в журнал, вернёт 0.
@@ -755,7 +763,8 @@ pub fn tick(sh: &Shared, n: u64) {
 }
 
 /// 0x02 от игрока: клик по сущности. true — это сущность лобби (обработана или нет — ядру делать нечего).
-pub fn click(player: i32, target: i32, kind: i32) -> bool {
+pub fn click(sh: &Shared, player: i32, target: i32, kind: i32) -> bool {
+    let mut play: Option<(Vec<u8>, Vec<i32>)> = None;
     let hit = with(|s| {
         let (h, owner) = s.ents.iter().find(|(_, e)| e.eids.contains(&target)).map(|(h, e)| (*h, e.owner.clone()))?;
         let now = Instant::now();
@@ -766,8 +775,27 @@ pub fn click(player: i32, target: i32, kind: i32) -> bool {
             return Some(None);
         }
         s.clicks.insert(key, now);
+        // анимация по клику: всем, у кого НПС сейчас показан (MC189|Model 5 PLAY eid анимация)
+        if let Some(e) = s.ents.get_mut(&h) {
+            if let Kind::Npc { model: Some(m), .. } = &e.kind {
+                if !m.click_anim.is_empty() && e.played.map_or(true, |t| now.duration_since(t) >= CLICK_ANIM_GAP) && !e.eids.is_empty() {
+                    e.played = Some(now);
+                    let pkt = Buf::packet(0x3F).string("MC189|Model").u8(5).i32(e.eids[0]).string(&m.click_anim).take();
+                    let who: Vec<i32> = s.views.iter().filter(|(_, v)| v.seen.contains_key(&h)).map(|(p, _)| *p).collect();
+                    play = Some((pkt, who));
+                }
+            }
+        }
         Some(Some((owner, h, action)))
     });
+    if let Some((pkt, who)) = play {
+        let players = sh.players.lock().unwrap();
+        for p in who {
+            if let Some(pl) = players.get(&p) {
+                send(&pl.tx, pkt.clone());
+            }
+        }
+    }
     match hit {
         None => false,
         Some(None) => true,

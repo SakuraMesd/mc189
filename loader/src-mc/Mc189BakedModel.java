@@ -8,7 +8,7 @@ public class Mc189BakedModel implements boq {
     final java.util.List<bgg> quads;
     final java.util.List<bgg>[] sides;
     final bmi particle;
-    final bgr transforms;
+    bgr transforms; // меняет Mc189Hands
 
     public Mc189BakedModel(java.util.List<bgg> quads, bmi particle, bgr transforms) {
         this(quads, null, particle, transforms);

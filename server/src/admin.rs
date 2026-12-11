@@ -14,7 +14,10 @@ use std::sync::{Mutex, OnceLock};
 pub enum Op {
     /// мир, x, y, z
     Tp(usize, f64, f64, f64),
-    Heal,
+    /// сколько здоровья вернуть; 0 — всё (и сказать игроку)
+    Heal(f32),
+    /// то же, но без сообщения игроку (модули)
+    Quiet(Box<Op>),
     Kill,
     Gm(u8),
     Clear,
@@ -22,6 +25,21 @@ pub enum Op {
 
 static OPS: OnceLock<Mutex<HashMap<i32, Vec<Op>>>> = OnceLock::new();
 static RAIN: AtomicBool = AtomicBool::new(false);
+/// остановленное время суток (/time freeze): −1 — идёт
+static FROZEN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+/// Время суток для пакета 0x03: отрицательное — у клиента солнце стоит.
+pub fn tod(ticks: i64) -> i64 {
+    match FROZEN.load(Ordering::Relaxed) {
+        f if f >= 0 => -f.max(1),
+        _ => ticks % 24000,
+    }
+}
+
+/// Остановить солнце на времени t.
+pub fn set_frozen(t: i64) {
+    FROZEN.store(t, Ordering::Relaxed);
+}
 
 fn ops() -> &'static Mutex<HashMap<i32, Vec<Op>>> {
     OPS.get_or_init(Default::default)
@@ -60,7 +78,7 @@ pub fn add_time(sh: &Shared, d: i64) -> i64 {
 }
 
 fn broadcast_time(sh: &Shared, t: i64) {
-    let earth = Buf::packet(0x03).i64(t).i64(t % 24000).take();
+    let earth = Buf::packet(0x03).i64(t).i64(tod(t)).take();
     sh.broadcast_with(None, |p| (!space_sky(p.wid)).then(|| earth.clone()));
 }
 
@@ -151,7 +169,7 @@ pub fn on_player(sh: &Shared, cmd: &str, args: &[&str], by: &str) -> Option<Stri
         "heal" | "kill" | "clear" => {
             need(1, &format!("/{cmd} <ник>"))?;
             let (eid, n, ..) = find(sh, args[0]).ok_or("§cНет такого игрока в сети")?;
-            push(eid, match cmd { "heal" => Op::Heal, "kill" => Op::Kill, _ => Op::Clear });
+            push(eid, match cmd { "heal" => Op::Heal(args.get(1).and_then(|a| a.parse::<f32>().ok()).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(0.0)), "kill" => Op::Kill, _ => Op::Clear });
             Ok(format!("§a{n}: {}", match cmd { "heal" => "вылечен", "kill" => "убит", _ => "инвентарь очищен" }))
         }
         "gm" | "gamemode" => {
@@ -221,6 +239,21 @@ pub fn on_player(sh: &Shared, cmd: &str, args: &[&str], by: &str) -> Option<Stri
                     let now = add_time(sh, d);
                     Ok(format!("§aВремя: {}", now % 24000))
                 }
+                // остановить солнце (вечный день) / снова пустить
+                "freeze" => {
+                    let t = match args.get(1) {
+                        Some(s) => parse_time(s).ok_or("§c/time freeze <day|noon|…|тики>, /time run")?,
+                        None => sh.ticks.load(Ordering::Relaxed) % 24000,
+                    };
+                    FROZEN.store(t, Ordering::Relaxed);
+                    broadcast_time(sh, sh.ticks.load(Ordering::Relaxed));
+                    Ok(format!("§aВремя остановлено: {t}"))
+                }
+                "run" => {
+                    FROZEN.store(-1, Ordering::Relaxed);
+                    broadcast_time(sh, sh.ticks.load(Ordering::Relaxed));
+                    Ok("§aВремя идёт".into())
+                }
                 "" | "query" => Ok(format!("§7Время суток: {} (день мира {})", sh.ticks.load(Ordering::Relaxed) % 24000, sh.ticks.load(Ordering::Relaxed) / 24000)),
                 s => {
                     let t = parse_time(s).ok_or("§c/time [set|add] …, /day, /night")?;
@@ -233,6 +266,16 @@ pub fn on_player(sh: &Shared, cmd: &str, args: &[&str], by: &str) -> Option<Stri
             let t = parse_time(cmd).unwrap();
             set_time(sh, t);
             Ok(format!("§aВремя: {}", match cmd { "day" => "день", "night" => "ночь", "noon" => "полдень", _ => "полночь" }))
+        }
+        // урон от падений (мини-игры); без аргумента — сказать, как сейчас
+        "falldamage" => {
+            match args.first().copied() {
+                Some("on") => crate::survival::FALL.store(true, Ordering::Relaxed),
+                Some("off") => crate::survival::FALL.store(false, Ordering::Relaxed),
+                None => {}
+                _ => return Err("§c/falldamage on|off".into()),
+            }
+            Ok(format!("§aУрон от падений: {}", if crate::survival::FALL.load(Ordering::Relaxed) { "есть" } else { "нет" }))
         }
         "weather" => {
             let on = match args.first().copied() {
@@ -262,6 +305,7 @@ pub fn perm(cmd: &str) -> Option<&'static str> {
     Some(match cmd {
         "day" | "night" | "noon" | "midnight" | "time" => "time",
         "weather" => "weather",
+        "falldamage" => "falldamage",
         "heal" => "heal",
         "kill" => "kill",
         "clear" => "clear",
@@ -321,24 +365,36 @@ impl Conn {
             None => return,
         };
         for op in list {
+            let (op, quiet) = match op {
+                Op::Quiet(o) => (*o, true),
+                o => (o, false),
+            };
             match op {
+                Op::Quiet(_) => {}
                 Op::Tp(wid, x, y, z) => {
                     self.ship_drop();
                     if wid != self.wid {
                         self.go_world(wid, (x, y, z, 0.0, 0.0));
                     } else {
                         let (x, z) = self.near_me(x, z);
-                        self.teleport_world(x, y, z, 0.0, 0.0);
+                        let (px, py, pz) = self.cur_pos();
+                        if (px - x).abs() + (py - y).abs() + (pz - z).abs() < 0.5 {
+                            continue; // уже там (вход сразу в лобби) — не дёргать
+                        }
+                        let (yaw, pitch) = self.look();
+                        self.teleport_world(x, y, z, yaw, pitch);
                     }
                 }
-                Op::Heal => {
+                Op::Heal(n) => {
                     if self.dead {
                         continue;
                     }
-                    self.health = self.max_health();
+                    self.health = if n > 0.0 { (self.health + n).min(self.max_health()) } else { self.max_health() };
                     self.send_health();
                     self.mirror_inv(false);
-                    self.msg("§aТебя вылечили");
+                    if n <= 0.0 && !quiet {
+                        self.msg("§aТебя вылечили");
+                    }
                 }
                 Op::Kill => {
                     if self.dead {
@@ -351,12 +407,16 @@ impl Conn {
                 }
                 Op::Gm(g) => {
                     self.set_gamemode(g);
-                    self.msg(&format!("§aРежим игры: {g}"));
+                    if !quiet {
+                        self.msg(&format!("§aРежим игры: {g}"));
+                    }
                 }
                 Op::Clear => {
                     self.inv = crate::inventory::Inv::default();
                     self.inv_changed();
-                    self.msg("§eТвой инвентарь очищен");
+                    if !quiet {
+                        self.msg("§eТвой инвентарь очищен");
+                    }
                 }
             }
         }

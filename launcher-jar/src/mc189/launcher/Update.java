@@ -125,7 +125,8 @@ final class Update {
         }
     }
 
-    static Manifest fetch(File root) throws Exception {
+    /** Один поток за раз: обновление клиента и самого лаунчера пишут одни файлы upd/. */
+    static synchronized Manifest fetch(File root) throws Exception {
         String b = base();
         if (b == null) throw new IOException("обновления выключены (CADANCE_UPD=0)");
         byte[] data = get(b + "manifest.json", 1 << 20);
@@ -152,7 +153,7 @@ final class Update {
         }
     }
 
-    static byte[] file(File root, Manifest m, String name) throws IOException {
+    static synchronized byte[] file(File root, Manifest m, String name) throws IOException {
         String[] e = m.entry(name);
         if (e == null) return null;
         String sha = e[0];
@@ -182,6 +183,10 @@ final class Update {
     static void check(Install.Progress p, File root) {
         loader = null;
         retexture = modernSounds = null;
+        if (base() == null) { // выключены (CADANCE_UPD=0) — только вшитое
+            p.log("Обновления клиента выключены (CADANCE_UPD=0) — играю на вшитом");
+            return;
+        }
         Manifest m;
         try {
             m = fetch(root);

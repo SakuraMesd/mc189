@@ -18,7 +18,9 @@ mod drops;
 mod furnace;
 mod chest;
 mod signs;
+mod bridge;
 mod repair;
+mod hands;
 mod inventory;
 mod items;
 mod lobby;
@@ -143,6 +145,14 @@ struct Player {
     ch: i32,
     /// скин и плащ из лаунчера: готовое сообщение MC189|Skin для рассылки
     skin: Option<Vec<u8>>,
+    /// временный скин от модуля (ABI 5, «Хамелеон»): виден всем вместо своего, пока модуль не вернёт
+    skin_override: Option<Vec<u8>>,
+    /// ник над головой скрыт (модуль, ABI 5): игрок в команде NAMETAG_TEAM у всех
+    nametag_hidden: bool,
+    /// своя рамка для пуль от модуля (ABI 6): коробки от ног; пусто — обычная
+    hitbox: Vec<[f64; 6]>,
+    /// бессмертие от модуля (ABI 7): здоровье не опускается ниже 1
+    immortal: bool,
     /// кредиты (валюта)
     credits: i64,
     /// копия инвентаря, ячейка в руке и здоровье (сохранение профиля, что видно на игроке другим)
@@ -234,12 +244,12 @@ fn space_sky(wid: usize) -> bool {
 }
 
 /// Тело MC189|World: в space — ровно `i32 мир` (4 байта, как раньше); в sao — ещё `i32 флаги`
-/// (бит 0 — «настоящий свет неба», клиент считает тени сам; docs/SAO-MODE.md §5).
+/// (бит 0 — «настоящий свет неба», клиент считает тени сам; docs/SAO-MODE.md §5; бит 1 — лобби: без теней от блоков).
 fn world_msg(wid: usize) -> Vec<u8> {
     let mut b = Buf::packet(0x3F);
     b.string("MC189|World").i32(client_world(wid));
     if mode::sao() {
-        b.i32(1);
+        b.i32(if bridge::is_lobby() { 1 | 2 } else { 1 });
     }
     b.take()
 }
@@ -713,6 +723,20 @@ async fn main() -> Result<()> {
     // эту строку ждёт панель, чтобы показать «запущен»
     println!("Done ({:.3}s)! For help, type \"help\"", started.elapsed().as_secs_f64());
 
+    if bridge::is_lobby() {
+        admin::set_frozen(6000); // лобби: всегда полдень
+    }
+    items::watch(sh.clone()); // новые модели предметов — без перезапуска
+    // предметы на земле: полёт и падение
+    {
+        let sh = sh.clone();
+        std::thread::spawn(move || {
+            for n in 0u64.. {
+                std::thread::sleep(Duration::from_millis(50));
+                sh.move_drops(n);
+            }
+        });
+    }
     // время суток + автосохранение
     {
         let sh = sh.clone();
@@ -723,7 +747,7 @@ async fn main() -> Result<()> {
                 t.tick().await;
                 let ticks = sh.ticks.fetch_add(20, Ordering::Relaxed) + 20;
                 // в космосе время стоит (отрицательное — без смены суток), на земле идёт
-                let earth = Buf::packet(0x03).i64(ticks).i64(ticks % 24000).take();
+                let earth = Buf::packet(0x03).i64(ticks).i64(admin::tod(ticks)).take();
                 let space = Buf::packet(0x03).i64(ticks).i64(-6000).take();
                 sh.broadcast_with(None, |p| Some(if space_sky(p.wid) { space.clone() } else { earth.clone() }));
                 n += 1;
@@ -780,9 +804,11 @@ async fn main() -> Result<()> {
     }
 
     loop {
-        let (stream, peer) = listener.accept().await?;
+        let (mut stream, peer) = listener.accept().await?;
         let sh = sh.clone();
         tokio::spawn(async move {
+            // за прокси (docs/BRIDGE.md) — настоящий адрес игрока из строки PROXY
+            let peer = bridge::real_peer(&mut stream, peer).await;
             if let Err(e) = handle(stream, sh).await {
                 let msg = e.to_string();
                 if !msg.contains("early eof") {
@@ -867,6 +893,17 @@ fn console(sh: &Arc<Shared>, line: &str) {
             let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
             println!("сохранено кубов: {c}");
         }
+        // точка появления от модуля режима (лобби «Хамелеона»): x y z
+        "sethub" => match args[1..].iter().map(|s| s.parse::<f64>().ok().filter(|v| v.is_finite())).collect::<Option<Vec<_>>>().as_deref() {
+            Some(&[x, y, z]) => {
+                let h = hub();
+                if (h.1 - x).abs() + (h.2 - y).abs() + (h.3 - z).abs() > 0.01 {
+                    accounts::set_hub(h.0, x, y, z, 0.0);
+                    println!("точка появления: {x} {y} {z}");
+                }
+            }
+            _ => println!("sethub <x> <y> <z>"),
+        },
         "module" | "modules" => modules::console(&args[1..]),
         c => match admin::on_player(sh, c, &args[1..], "Сервер") {
             Some(t) => println!("{}", strip_colors(&t)),
@@ -1218,6 +1255,8 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         gamemode: 1,
         wy: 0,
         pending_y: None,
+        pending_xz: None,
+        pending_at: std::time::Instant::now(),
         rocks_at: None,
         wrap_at: None,
         rocks_stale: std::cell::Cell::new(false),
@@ -1291,6 +1330,9 @@ struct Conn {
     wy: i32,
     /// после сдвига окна: ждём подтверждения позиции (клиентский Y), до него Y из пакетов не верим
     pending_y: Option<f64>,
+    /// после телепорта: куда (x, z) — до подтверждения клиентом его пакеты движения ещё со старого места, не верим им
+    pending_xz: Option<(f64, f64)>,
+    pending_at: std::time::Instant,
     /// где последний раз слали клиенту двойники глыб (космос)
     rocks_at: Option<(f64, f64, f64)>,
     /// замкнутый мир планеты: (x, z), от которых последний раз считались образы предметов, кораблей и меток
@@ -1398,8 +1440,7 @@ impl Conn {
             st.center = c;
             for k in gone {
                 self.view.remove(&k);
-                st.drop_col(k);
-                st.send(Buf::packet(0x3F).string("MC189|Unl").i32(k.0).i32(k.1).take());
+                st.unload_col(k);
             }
             need.retain(|k| force || !self.view.contains(k));
             let base = self.wy >> 4;
@@ -1441,7 +1482,8 @@ impl Conn {
         let mut prof = if test { None } else { accounts::load_profile(&name).filter(|p| p.wid < self.sh.worlds.len()) };
         // sao: единственный мир — 0; профиль из другого мира (скопированный accounts/players) — на точку появления
         if mode::sao() {
-            if let Some(p) = prof.as_mut().filter(|p| p.wid != EARTH) {
+            // режимы: каждый вход — на точку появления (/setspawn), а не где вышел (мог выйти на карте или в пустоте)
+            if let Some(p) = prof.as_mut() {
                 let (w, x, y, z, yaw) = hub();
                 (p.wid, p.x, p.y, p.z, p.yaw, p.pitch) = (w, x, y, z, yaw, 0.0);
                 p.back = None;
@@ -1525,6 +1567,10 @@ impl Conn {
             held: 0,
             health: self.health,
             skin: None,
+            skin_override: None,
+            nametag_hidden: false,
+            hitbox: Vec::new(),
+            immortal: false,
             parts: 0x7F,
             vd: self.vd,
             skills: prof.as_ref().map_or_else(skills::Data::default, |p| skills::Data::new(p.skills.clone(), p.visited.clone())),
@@ -1602,7 +1648,7 @@ impl Conn {
         self.send(Buf::packet(0x05).position(sx as i32, sy as i32 - self.wy, sz as i32).take());
         self.send(abilities(self.gamemode));
         let t = self.sh.ticks.load(Ordering::Relaxed);
-        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(wid) { -6000 } else { t % 24000 }).take());
+        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(wid) { -6000 } else { admin::tod(t) }).take());
         if let Some(w) = admin::weather_packet(wid) {
             self.send(w);
         }
@@ -1616,11 +1662,14 @@ impl Conn {
         // другие игроки ↔ я
         {
             let mut ps = self.sh.players.lock().unwrap();
+            // скрытые ники (модуль, ABI 5): команда со всеми, у кого ник скрыт
+            let hidden: Vec<String> = ps.values().filter(|p| p.nametag_hidden).map(|p| p.name.clone()).collect();
+            self.send(nametag_team_create(&hidden));
             self.send(player_list_add(&me));
             for (id, p) in ps.iter() {
                 self.send(player_list_add(p));
                 send(&p.tx, player_list_add(&me));
-                if let Some(s) = &p.skin {
+                if let Some(s) = p.skin_override.as_ref().or(p.skin.as_ref()) {
                     self.send(s.clone());
                 }
                 if p.wid == me.wid {
@@ -1656,7 +1705,10 @@ impl Conn {
         self.sh.skill_effects(self.eid); // максимум здоровья (до 0x06) и спешка
         self.send_health();
         self.send_drops();
-        if mode::sao() {
+        if modules::hits_claimed() {
+            // мини-режим («Хамелеон») — здоровается сам, своим оповещением
+            self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
+        } else if mode::sao() {
             // название режима для игроков (docs/SAO-MODE.md §7)
             self.send(Buf::packet(0x45).varint(2).i32(10).i32(60).i32(20).take());
             self.send(Buf::packet(0x45).varint(1).string(&chat_json("§fРПГ с огнестрельным оружием")).take());
@@ -1796,6 +1848,9 @@ impl Conn {
             let Some(p) = ps.get_mut(&self.eid) else { return };
             let body = Buf::packet(0x3F).string("MC189|Skin").string(&p.name).bytes(d).take();
             p.skin = Some(body.clone());
+            if p.skin_override.is_some() {
+                return; // модуль держит временный скин — свой покажем, когда он его вернёт
+            }
             body
         };
         self.sh.broadcast(body, None);
@@ -1820,6 +1875,14 @@ impl Conn {
             modules::quit(self.eid);
             self.sh.broadcast(player_list_remove(uuid), None);
             self.sh.broadcast(Buf::packet(0x13).varint(1).varint(self.eid).take(), None);
+            // временный скин (модуль) — вернуть у всех свой, иначе он останется у них и после перезахода
+            if let Some(p) = gone.as_ref().filter(|p| p.skin_override.is_some()) {
+                self.sh.broadcast(p.skin.clone().unwrap_or_else(|| Buf::packet(0x3F).string("MC189|Skin").string(&p.name).u8(0).u16(0).u16(0).take()), None);
+            }
+            // скрытый ник — убрать из команды (иначе ник того, кто зайдёт под этим именем, останется скрыт)
+            if gone.as_ref().is_some_and(|p| p.nametag_hidden) {
+                self.sh.broadcast(Buf::packet(0x3E).string(NAMETAG_TEAM).u8(4).varint(1).string(name).take(), None);
+            }
             self.sh.broadcast_chat(&format!("§e{name} вышел"));
         }
     }
@@ -1854,7 +1917,8 @@ impl Conn {
             }
         }
         self.planet_maps(x, y, z);
-        if y < (MIN_Y - 64) as f64 {
+        // sao: под плоским миром (он от 0) — пустота на сотню тысяч блоков
+        if y < if mode::sao() { -20.0 } else { (MIN_Y - 64) as f64 } && self.pending_xz.is_none() {
             return self.go_hub();
         }
         if let Some(r) = planet_world::planet_of(self.wid).filter(|_| y < planet_world::FALL_Y as f64 && self.ship.is_none()) {
@@ -1937,6 +2001,7 @@ impl Conn {
         // X, Z и поворот — относительные (0), Y — абсолютный в новом окне
         self.send(Buf::packet(0x08).f64(0.0).f64(cy).f64(0.0).f32(0.0).f32(0.0).i8(0x1D).take());
         self.pending_y = Some(cy);
+        self.pending_xz = None;
         if self.seamless {
             self.send(Buf::packet(0x3F).string("MC189|Win").i32(nw).take());
         }
@@ -2097,6 +2162,8 @@ impl Conn {
     /// force — пересобрать окно, даже если его низ не изменился (вход в высокий режим).
     fn teleport_world_ex(&mut self, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, force: bool) {
         self.air_top = None; // телепорт — не падение
+        let (ox, oy, oz) = self.cur_pos();
+        let far = (x - ox).powi(2) + (y - oy).powi(2) + (z - oz).powi(2) > 16.0 * 16.0;
         let mut nw = window_for_h(y, self.ch);
         if self.tall && !force && nw != self.wy {
             // высокий клиент в том же мире: окно 2048 — если цель в нём с тем же запасом, что при ходьбе, окно не
@@ -2115,6 +2182,7 @@ impl Conn {
             // позиция — сразу: образы других игроков и предметов ниже считаются от нового места
             if x.is_finite() && y.is_finite() && z.is_finite() {
                 (p.x, p.y, p.z) = (x, y, z);
+                (p.yaw, p.pitch) = (yaw, pitch);
             }
         }
         let cy = y - nw as f64;
@@ -2129,8 +2197,20 @@ impl Conn {
         } else if self.seamless {
             self.send(Buf::packet(0x3F).string("MC189|Win").i32(nw).i32(self.ch).take());
         }
-        self.send(position_look(x, cy, z, yaw, pitch));
+        if self.tall {
+            // сперва земля вокруг цели, потом перенос (stream.rs); MC189|Tp — клиенту: разобрать её немедленно
+            let tp = Buf::packet(0x3F).string("MC189|Tp").i32((x.floor() as i32) >> 4).i32((z.floor() as i32) >> 4).take();
+            let st = &mut self.stream.lock();
+            if far {
+                st.send(Buf::packet(0x3F).string("MC189|TpSoon").take()); // снимок экрана для плавного перехода
+            }
+            st.hold_tp(vec![tp, position_look(x, cy, z, yaw, pitch)]);
+        } else {
+            self.send(position_look(x, cy, z, yaw, pitch));
+        }
         self.pending_y = Some(cy);
+        self.pending_xz = Some((x, z));
+        self.pending_at = std::time::Instant::now();
         if moved_window {
             if self.tall {
                 let (lo, hi) = self.want_layers(cy);
@@ -2152,18 +2232,57 @@ impl Conn {
             }
             self.reposition_drops();
         }
+        if far && !force {
+            self.reappear(); // у других — сразу на новом месте, а не перелёт через карту
+        }
         self.moved(Some((x, y, z)), Some((yaw, pitch)));
+        if self.tall {
+            self.stream.lock().arm_tp();
+            self.stream.kick();
+        }
         self.height_bar(y, true);
+    }
+
+    /// Телепорт в том же мире: у других игроков убрать меня и показать заново уже на новом месте.
+    fn reappear(&self) {
+        let me = self.eid;
+        let ps = self.sh.players.lock().unwrap();
+        let Some(mep) = ps.get(&me) else { return };
+        for (_, p) in ps.iter().filter(|(id, p)| **id != me && p.wid == mep.wid) {
+            send(&p.tx, Buf::packet(0x13).varint(1).varint(me).take());
+            send(&p.tx, spawn_player(me, mep, p.view(mep.x, mep.z)));
+            send(&p.tx, head_look(me, mep.yaw));
+            for b in survival::equipment(me, mep) {
+                send(&p.tx, b);
+            }
+            send(&p.tx, survival::offhand_equipment(me, mep.inv.offhand));
+        }
     }
 
     /// Надпись высоты над хотбаром убрана по просьбе юзера (5 дек); вызовы оставлены — вернуть легко.
     fn height_bar(&mut self, _y: f64, _force: bool) {}
+
+    /// Пакет движения со старого места (телепорт ещё не подтверждён) — не верить. Клиент подтверждает ровно той
+    /// точкой, что послана; не подтвердил за 10 с — послать ещё раз.
+    fn stale_move(&mut self, x: f64, cy: f64, z: f64, is_poslook: bool) -> bool {
+        let (Some((px, pz)), Some(py)) = (self.pending_xz, self.pending_y) else { return false };
+        if is_poslook && (x - px).abs() < 0.01 && (z - pz).abs() < 0.01 && (cy - py).abs() < 0.01 {
+            return false;
+        }
+        if self.pending_at.elapsed() > Duration::from_secs(10) {
+            self.pending_at = std::time::Instant::now();
+            let (yaw, pitch) = self.look();
+            self.send(position_look(px, py, pz, yaw, pitch));
+        }
+        true
+    }
 
     /// Y из пакета клиента → мировой Y. None — не верить (ждём подтверждения сдвига окна).
     fn client_y(&mut self, cy: f64, is_poslook: bool) -> Option<f64> {
         if let Some(want) = self.pending_y {
             if is_poslook && (cy - want).abs() < 0.01 {
                 self.pending_y = None;
+                self.pending_xz = None;
                 self.client_wy = self.wy;
             } else {
                 return None;
@@ -2226,6 +2345,12 @@ impl Conn {
     }
 
     /// На станцию-хаб (другой мир — переходом).
+    /// Перейти на сервер режима id через прокси: клиент переподключится сам (docs/BRIDGE.md).
+    fn transfer(&mut self, id: &str) {
+        println!("{}: переход → {id}", self.name);
+        self.send(bridge::transfer_packet(id));
+    }
+
     fn go_hub(&mut self) {
         let (w, x, y, z, yaw) = hub();
         if w != self.wid && w < self.sh.worlds.len() {
@@ -2337,7 +2462,7 @@ impl Conn {
             self.send_env(nw);
         }
         let t = self.sh.ticks.load(Ordering::Relaxed);
-        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(nw) { -6000 } else { t % 24000 }).take());
+        self.send(Buf::packet(0x03).i64(t).i64(if space_sky(nw) { -6000 } else { admin::tod(t) }).take());
         // погода (admin.rs): в космосе дождя нет — выключить, на земле — как у всех
         self.send(admin::weather_packet(nw).unwrap_or_else(|| Buf::packet(0x2B).u8(1).f32(0.0).take()));
         for m in pre {
@@ -2777,6 +2902,7 @@ impl Conn {
             "op" | "deop" | "ops" => Some("op"),
             "group" | "perm" => Some("group"),
             "item" | "items" => items::item_perm(&args[1..]),
+            "hand" | "рука" => Some("item.admin"),
             "ruin" | "ruins" => ruins::ruin_perm(&args[1..]),
             "tower" | "towers" => towers::tower_perm(&args[1..]),
             "planet" => Some("planet.admin"),
@@ -2800,6 +2926,7 @@ impl Conn {
             "skills" => self.skills_command(&args[1..]),
             "builder" => self.builder_open(),
             "item" | "items" => self.item_command(&args[1..]),
+            "hand" | "рука" => self.hand_open(),
             "ruin" | "ruins" => self.ruin_command(&args[1..]),
             "tower" | "towers" => self.tower_command(&args[1..]),
             "rock" => self.rock_command(&args[1..]),
@@ -2825,7 +2952,7 @@ impl Conn {
             }
             "help" => {
                 let sao = mode::sao();
-                let mut cmds = if sao { vec!["/spawn", "/modes", "/list", "/skills [top <навык>]", "/item list|info"] } else { vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"] };
+                let mut cmds = if sao { vec!["/spawn", "/hub", "/server <режим>", "/modes", "/list", "/skills [top <навык>]", "/item list|info"] } else { vec!["/spawn", "/list", "/hangar", "/ship call|store|info|list|utility", "/nav", "/skills [top <навык>]", "/item list|info"] };
                 for (p, c) in [("world", "/space"), ("earth", "/earth"), ("build", "/build — мир построек"), ("setspawn", "/setspawn"), ("gamemode", "/gm <0-3> [ник]"), ("tp", "/tp <ник>|<кого> <к кому>, /tphere <ник>, /y <высота>, /bench"), ("time", "/day, /night, /time set|add"), ("weather", "/weather clear|rain"), ("heal", "/heal [ник]"), ("kill", "/kill [ник]"), ("clear", "/clear [ник] — очистить инвентарь"), ("kick", "/kick <ник> [причина]"), ("ban", "/ban <ник> [причина], /unban, /banlist"), ("say", "/say <текст>"), ("save", "/save"), ("ship", "/ship spawn|remove|tp, /rock near|tp"), ("ship.admin", "/ship hurt|fit|give|list all"), ("navpoint", "/point add|remove|move|info|color|list"), ("item.admin", "/item give|reload"), ("ruins.admin", "/ruin near|tp|reset"), ("towers.admin", "/tower list|near|tp|hp|clear|reset"), ("planet.admin", "/planet list|tp <имя>"), ("skills.admin", "/skills <ник>|set|addxp|reset"),
                     ("op", "/op, /deop, /ops"), ("group", "/group"), ("edit", "//help — редактор мира")] {
                     // sao: без команд космоса (/space, /earth, /build, /bench, корабли, руины, башни, планеты)
@@ -2879,7 +3006,32 @@ impl Conn {
                 }
                 _ => self.msg("§c/gm <0|1|2|3>"),
             },
-            "spawn" => self.go_hub(),
+            // модуль может не пустить (раунд «Хамелеона»)
+            "spawn" => {
+                if !modules::command(self.eid, "spawn", "") {
+                    self.go_hub();
+                }
+            }
+            // переход между режимами через прокси (docs/BRIDGE.md)
+            "hub" | "lobby" | "l" => {
+                if bridge::is_hub() {
+                    self.ship_drop();
+                    self.go_hub();
+                } else {
+                    self.transfer(&bridge::hub_id());
+                }
+            }
+            "server" => match args.get(1).map(|s| s.to_lowercase()) {
+                Some(id) if bridge::valid_id(&id) && !bridge::known(&id) => self.msg(&format!("§cНет режима «{id}»")),
+                Some(id) if bridge::valid_id(&id) => {
+                    if bridge::server_id().as_deref() == Some(id.as_str()) || (id == "hub" && bridge::is_hub()) {
+                        self.msg("§7Ты уже здесь");
+                    } else {
+                        self.transfer(&id);
+                    }
+                }
+                _ => self.msg("§c/server <режим> §7(например /server cham), /hub — главный сервер"),
+            },
             "modes" | "menu" if args.get(1) == Some(&"reload") => match modes::reload() {
                 Ok(n) => self.msg(&format!("§aМеню режимов перечитано: режимов {n}")),
                 Err(e) => self.msg(&format!("§cmodes.json не принят: {e} (осталось прежнее меню)")),
@@ -2892,6 +3044,7 @@ impl Conn {
                 let (x, y, z) = self.cur_pos();
                 let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
                 accounts::set_hub(self.wid, x, y, z, yaw);
+                modules::command(self.eid, "setspawn", ""); // модуль режима — его лобби теперь тоже здесь
                 self.msg(&format!("§aТочка появления (станция-хаб): {} {x:.1} {y:.1} {z:.1}", world_name(self.wid)));
             }
             "list" => {
@@ -2909,7 +3062,8 @@ impl Conn {
                     if !(MIN_Y as f64..=MAX_Y as f64).contains(&y) {
                         return self.msg(&format!("§cВысота от {MIN_Y} до {MAX_Y}"));
                     }
-                    return self.teleport_world(x, y, z, 0.0, 0.0);
+                    let (yaw, pitch) = self.look();
+                    return self.teleport_world(x, y, z, yaw, pitch);
                 }
                 // /tp <точка навигации> — к ней; к планете — на поверхность верхней грани (место посадки)
                 // sao: только точки мира 0 (в чужом navpoints.json могли остаться космические)
@@ -2948,7 +3102,8 @@ impl Conn {
                             return;
                         }
                         let (x, z) = self.near_me(p.0, p.2); // замкнутый мир: к ближайшему образу игрока
-                        self.teleport_world(x, p.1, z, 0.0, 0.0)
+                        let (yaw, pitch) = self.look();
+                        self.teleport_world(x, p.1, z, yaw, pitch)
                     }
                     None => self.msg("§cНет такого игрока"),
                 }
@@ -3004,10 +3159,14 @@ impl Conn {
                 let og = r.bool().unwrap_or(true);
                 let y = self.cur_pos().1;
                 self.fall(y, og);
+                self.pickup(); // стоит на месте
             }
             0x04 => {
                 let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
                 let og = r.bool().unwrap_or(true);
+                if self.stale_move(x, y, z, false) {
+                    return Ok(());
+                }
                 let cy = self.client_y(y, false);
                 let wy = cy.unwrap_or(self.cur_pos().1);
                 self.moved(Some((x, wy, z)), None);
@@ -3024,6 +3183,9 @@ impl Conn {
                 let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
                 let (yaw, pitch) = (r.f32()?, r.f32()?);
                 let og = r.bool().unwrap_or(true);
+                if self.stale_move(x, y, z, true) {
+                    return Ok(());
+                }
                 let cy = self.client_y(y, true);
                 let wy = cy.unwrap_or(self.cur_pos().1);
                 self.moved(Some((x, wy, z)), Some((yaw, pitch)));
@@ -3178,7 +3340,7 @@ impl Conn {
                 let target = r.varint()?;
                 let kind = r.varint()?;
                 if self.gamemode != 3 {
-                    lobby::click(self.eid, target, kind);
+                    lobby::click(&self.sh, self.eid, target, kind);
                 }
             }
             0x0D => {
@@ -3299,7 +3461,10 @@ impl Conn {
                     // sao: окно ангара (клавиша H) — отказ; навыки (K) и прочие окна — как есть
                     "MC189|ModesC" => {
                         let id = String::from_utf8_lossy(r.rest()).trim().to_string();
-                        self.modes_click(&id);
+                        // «cham:…» и прочее своё — модулям, остальное — меню режимов сервера
+                        if !modules::plugin_message(self.eid, "MC189|ModesC", id.as_bytes()) {
+                            self.modes_click(&id);
+                        }
                     }
                     "MC189|UiC" => {
                         let d = r.rest();
@@ -3310,6 +3475,7 @@ impl Conn {
                         }
                     }
                     "MC189|ItemsHave" => self.on_items_have(r.rest()),
+                    "MC189|HandC" => self.on_hand(r.rest()),
                     "MC189|OffHand" => {
                         // 0 — запрос состояния, 1 — обмен с активной ячейкой.
                         // Никакие данные о предметах от клиента не принимаются.
@@ -3369,6 +3535,71 @@ fn ui_hangar(d: &[u8]) -> bool {
 }
 
 /// Проверка MC189|Skin: поля на месте, картинки — PNG.
+/// Команда для скрытых ников (модули, ABI 5).
+const NAMETAG_TEAM: &str = "mc189hide";
+
+fn nametag_team_create(names: &[String]) -> Vec<u8> {
+    let mut b = Buf::packet(0x3E);
+    b.string(NAMETAG_TEAM).u8(0).string("").string("").string("").u8(0).string("never").u8(15).varint(names.len() as i32);
+    for n in names {
+        b.string(n);
+    }
+    b.take()
+}
+
+/// Временный скин игрока от модуля: data — MC189|Skin без ника; пусто — вернуть свой (или обычный, если своего нет).
+fn skin_override(sh: &Shared, p: i32, data: &[u8]) -> bool {
+    if !data.is_empty() && !skin_ok(data) {
+        return false;
+    }
+    let body = {
+        let mut ps = sh.players.lock().unwrap();
+        let Some(pl) = ps.get_mut(&p) else { return false };
+        if data.is_empty() {
+            if pl.skin_override.take().is_none() {
+                return true;
+            }
+            // своего нет — «пустой» скин: у клиентов снова обычный
+            pl.skin.clone().unwrap_or_else(|| Buf::packet(0x3F).string("MC189|Skin").string(&pl.name).u8(0).u16(0).u16(0).take())
+        } else {
+            let b = Buf::packet(0x3F).string("MC189|Skin").string(&pl.name).bytes(data).take();
+            pl.skin_override = Some(b.clone());
+            b
+        }
+    };
+    sh.broadcast(body, None);
+    true
+}
+
+/// Выгружен модуль: вернуть всем свои скины и ники (временные ставят только модули).
+pub fn clear_overrides(sh: &Shared) {
+    for p in sh.players.lock().unwrap().values_mut() {
+        p.hitbox.clear();
+        p.immortal = false;
+    }
+    let ids: Vec<i32> = sh.players.lock().unwrap().iter().filter(|(_, p)| p.skin_override.is_some() || p.nametag_hidden).map(|(id, _)| *id).collect();
+    for id in ids {
+        skin_override(sh, id, &[]);
+        nametag(sh, id, true);
+    }
+}
+
+/// Ник над головой виден (true) или скрыт у всех (false).
+fn nametag(sh: &Shared, p: i32, visible: bool) -> bool {
+    let name = {
+        let mut ps = sh.players.lock().unwrap();
+        let Some(pl) = ps.get_mut(&p) else { return false };
+        if pl.nametag_hidden == !visible {
+            return true;
+        }
+        pl.nametag_hidden = !visible;
+        pl.name.clone()
+    };
+    // 3 — добавить в команду (скрыть), 4 — убрать
+    sh.broadcast(Buf::packet(0x3E).string(NAMETAG_TEAM).u8(if visible { 4 } else { 3 }).varint(1).string(&name).take(), None);
+    true
+}
+
 fn skin_ok(d: &[u8]) -> bool {
     const PNG: &[u8] = &[0x89, 0x50, 0x4E, 0x47];
     let mut r = Reader::new(d);

@@ -346,6 +346,35 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // переход между серверами через прокси (docs/BRIDGE.md): адрес — прокси
+    if std::env::args().nth(2).as_deref() == Some("--drops") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), drops_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
+    if std::env::args().nth(2).as_deref() == Some("--bridge") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), bridge_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
+    // побыть в игре с людьми: mc189-bot <адрес> --idle <ник> [минут]
+    if std::env::args().nth(2).as_deref() == Some("--idle") {
+        let name = std::env::args().nth(3).unwrap_or_else(|| "BotA".into());
+        let min = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(20);
+        let say = std::env::args().nth(5);
+        return idle_step(&addr, &name, min, say).await;
+    }
+    // задержка ответа сервера (диагностика лагов): mc189-bot <адрес> --rtt [N]
+    if std::env::args().nth(2).as_deref() == Some("--rtt") {
+        let n = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(20);
+        return rtt_step(&addr, n).await;
+    }
+    // только мини-режим «Хамелеон» (модуль chameleon; docs/CHAMELEON-MODE.md) — тестовый сервер, меняет мир
+    if std::env::args().nth(2).as_deref() == Some("--chameleon") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), chameleon_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только редактор НПС (модуль npc, MC189|NpcEd; docs/LOBBY.md)
     if std::env::args().nth(2).as_deref() == Some("--npced") {
         tokio::time::timeout(std::time::Duration::from_secs(60), npced_step(&addr)).await??;
@@ -6174,11 +6203,86 @@ async fn npced_step(addr: &str) -> Result<()> {
         if lines_of(&g) != serde_json::json!(["&eПривет"]) {
             bail!("E) /npc name: {}", lines_of(&g));
         }
+        // поворот: +45° из редактора, потом ровно 90° командой
+        let y0 = g["npc"]["yaw"].as_f64().unwrap_or(0.0);
+        a.send(op(serde_json::json!({"op": "turn", "id": id, "dyaw": 45}))).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        a.send(op(serde_json::json!({"op": "get", "id": id}))).await?;
+        let g2 = ed(&mut a, 5.0, |v| v["id"] == id.as_str() && v.get("npc").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) get после поворота: нет ответа"))?;
+        let y1 = g2["npc"]["yaw"].as_f64().unwrap_or(-1.0);
+        if ((y1 - (y0 + 45.0).rem_euclid(360.0)).abs()) > 0.01 {
+            bail!("E) поворот +45: было {y0}, стало {y1}");
+        }
+        a.send(Buf::packet(0x01).string(&format!("/npc rotate {id} 90")).take()).await?;
+        {
+            let end = tokio::time::Instant::now() + Duration::from_millis(800);
+            while tokio::time::Instant::now() < end {
+                let p = match tokio::time::timeout(Duration::from_millis(200), a.rd.packet(a.comp.is_some())).await {
+                    Ok(p) => p?,
+                    Err(_) => continue,
+                };
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x02 {
+                    if std::env::var("MC189_BOT_DEBUG").is_ok() {
+                        eprintln!("  E) чат: {}", r.string(32767).unwrap_or_default());
+                    }
+                }
+            }
+        }
+        a.send(op(serde_json::json!({"op": "get", "id": id}))).await?;
+        let g3 = ed(&mut a, 5.0, |v| v["id"] == id.as_str() && v.get("npc").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) get после /npc rotate: нет ответа"))?;
+        if (g3["npc"]["yaw"].as_f64().unwrap_or(-1.0) - 90.0).abs() > 0.01 {
+            bail!("E) /npc rotate 90: {}", g3["npc"]["yaw"]);
+        }
+        println!("E) поворот: +45° из редактора ({y0} → {y1}), /npc rotate 90");
         // плохая подпись (9 строк) — отказ, НПС прежний
         npc["lines"] = serde_json::json!(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
         a.send(op(serde_json::json!({"op": "save", "id": id, "npc": npc}))).await?;
         ed(&mut a, 5.0, |v| v.get("msg").is_some()).await?.ok_or_else(|| anyhow::anyhow!("E) 9 строк приняты без отказа"))?;
         println!("E) редактор НПС: open, create «{id}», подпись сменилась и убралась, /npc name, отказ на 9 строк");
+        // анимация по клику: модель lika, по клику walk → MC189|Model 5 PLAY eid walk
+        let has_lika = st["assets"]["models"].as_array().is_some_and(|m| m.iter().any(|x| x == "lika"));
+        if has_lika {
+            let mut npc2 = g["npc"].clone();
+            npc2["model"] = serde_json::json!("lika");
+            npc2["click_anim"] = serde_json::json!("walk");
+            a.send(op(serde_json::json!({"op": "save", "id": id, "npc": npc2}))).await?;
+            // BIND (MC189|Model 3): номер сущности НПС у бота
+            let end = tokio::time::Instant::now() + Duration::from_secs(6);
+            let mut eid = None;
+            while tokio::time::Instant::now() < end && eid.is_none() {
+                a.send(Buf::packet(0x03).u8(1).take()).await?;
+                let p = match tokio::time::timeout(Duration::from_millis(250), a.rd.packet(a.comp.is_some())).await {
+                    Ok(p) => p?,
+                    Err(_) => continue,
+                };
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x3F && r.string(20).ok().as_deref() == Some("MC189|Model") && r.u8()? == 3 {
+                    eid = Some(r.i32()?);
+                }
+            }
+            let eid = eid.ok_or_else(|| anyhow::anyhow!("E) нет привязки модели (BIND) у НПС с моделью"))?;
+            a.send(Buf::packet(0x02).varint(eid).varint(0).take()).await?;
+            let end = tokio::time::Instant::now() + Duration::from_secs(5);
+            let mut played = false;
+            while tokio::time::Instant::now() < end && !played {
+                a.send(Buf::packet(0x03).u8(1).take()).await?;
+                let p = match tokio::time::timeout(Duration::from_millis(250), a.rd.packet(a.comp.is_some())).await {
+                    Ok(p) => p?,
+                    Err(_) => continue,
+                };
+                let mut r = Reader::new(&p);
+                if r.varint()? == 0x3F && r.string(20).ok().as_deref() == Some("MC189|Model") && r.u8()? == 5 {
+                    played = r.i32()? == eid && r.string(64)? == "walk";
+                }
+            }
+            if !played {
+                bail!("E) клик по НПС: нет PLAY walk");
+            }
+            println!("E) клик по НПС с моделью → анимация «walk» у видящих (PLAY eid {eid})");
+        } else {
+            println!("E) модели lika нет на сервере — анимацию по клику не проверяю");
+        }
         Ok(())
     }
     .await;
@@ -6610,5 +6714,691 @@ async fn admin_step(addr: &str) -> Result<()> {
     let _ = until(&mut a, 0x03, |d| (1000..1200).contains(&tod(d)), "уборка: день").await;
     res?;
     println!("A) команды администратора — ок");
+    Ok(())
+}
+
+/// Мини-режим «Хамелеон» (модуль chameleon, docs/CHAMELEON-MODE.md): три бота играют раунд — арена /cham build,
+/// роли, подготовка, охота, охотник ловит сетью одного прячущегося, остальные доживают → «Прячущиеся победили».
+/// Только на тестовом сервере: /cham build меняет мир, /cham on|off — режим.
+async fn chameleon_step(addr: &str) -> Result<()> {
+    use std::sync::{Arc, Mutex};
+    #[derive(Default)]
+    struct View {
+        chat: Vec<String>,
+        pos: (f64, f64, f64),
+        /// MC189|Round (JSON): панель раунда
+        round: String,
+        /// здоровье (0x06) и ячейки окна 0, где сейчас автомат 5200
+        health: f32,
+        guns: std::collections::HashSet<i16>,
+        /// MC189|Skin: ник и длина PNG скина (0 — обычный)
+        skins: Vec<(String, usize)>,
+        /// команда скрытых ников mc189hide: (режим 3 — скрыт / 4 — снова виден, ник)
+        tags: Vec<(u8, String)>,
+        /// MC189|Paint (JSON) и MC189|Scale (ник, рост)
+        paint: Vec<String>,
+        /// MC189|Arena: правила мини-игры включены
+        arena: bool,
+        /// MC189|Pose: (ник, поза)
+        poses: Vec<(String, i64)>,
+        /// время суток из 0x03 (отрицательное — солнце стоит)
+        tod: i64,
+        scales: Vec<(String, f32)>,
+    }
+    struct Hand {
+        name: &'static str,
+        tx: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+        v: Arc<Mutex<View>>,
+    }
+    async fn spawn(addr: &str, name: &'static str) -> Result<Hand> {
+        let b = Bot::login(addr, name).await?;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let v = Arc::new(Mutex::new(View::default()));
+        let vv = v.clone();
+        let Bot { mut rd, mut wr, comp } = b;
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    p = rd.packet(comp.is_some()) => {
+                        let Ok(p) = p else { break };
+                        let mut r = Reader::new(&p);
+                        let Ok(id) = r.varint() else { continue };
+                        match id {
+                            0x00 => {
+                                if let Ok(k) = r.varint() {
+                                    let _ = wr.write_all(&frame(&Buf::packet(0x00).varint(k).take(), comp)).await;
+                                }
+                            }
+                            0x02 => {
+                                if let Ok(s) = r.string(32767) {
+                                    vv.lock().unwrap().chat.push(s);
+                                }
+                            }
+                            0x06 => {
+                                if let Ok(h) = r.f32() {
+                                    vv.lock().unwrap().health = h;
+                                }
+                            }
+                            0x2F => {
+                                if let (Ok(0), Ok(slot), Ok(it)) = (r.i8(), r.i16(), r.slot()) {
+                                    let g = &mut vv.lock().unwrap().guns;
+                                    if it.is_some_and(|i| i.0 == 5200) {
+                                        g.insert(slot);
+                                    } else {
+                                        g.remove(&slot);
+                                    }
+                                }
+                            }
+                            0x03 => {
+                                if let (Ok(_), Ok(t)) = (r.i64(), r.i64()) {
+                                    vv.lock().unwrap().tod = t;
+                                }
+                            }
+                            0x3F => match r.string(20).ok().as_deref() {
+                                Some("MC189|Skin") => {
+                                    if let (Ok(n), Ok(_), Ok(len)) = (r.string(32), r.u8(), r.u16()) {
+                                        vv.lock().unwrap().skins.push((n, len as usize));
+                                    }
+                                }
+                                Some("MC189|Toast") => vv.lock().unwrap().chat.push(String::from_utf8_lossy(r.rest()).to_string()),
+                                Some("MC189|Round") => vv.lock().unwrap().round = String::from_utf8_lossy(r.rest()).to_string(),
+                                Some("MC189|Paint") => vv.lock().unwrap().paint.push(String::from_utf8_lossy(r.rest()).to_string()),
+                                Some("MC189|Pose") => {
+                                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(r.rest()) {
+                                        vv.lock().unwrap().poses.push((v["name"].as_str().unwrap_or("").to_string(), v["pose"].as_i64().unwrap_or(-1)));
+                                    }
+                                }
+                                Some("MC189|Arena") => vv.lock().unwrap().arena = r.u8().unwrap_or(0) == 1,
+                                Some("MC189|Scale") => {
+                                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(r.rest()) {
+                                        vv.lock().unwrap().scales.push((v["name"].as_str().unwrap_or("").to_string(), v["scale"].as_f64().unwrap_or(0.0) as f32));
+                                    }
+                                }
+                                _ => {}
+                            },
+                            0x3E => {
+                                if r.string(16).ok().as_deref() == Some("mc189hide") {
+                                    if let Ok(m @ (3 | 4)) = r.u8() {
+                                        let k = r.varint().unwrap_or(0);
+                                        for _ in 0..k {
+                                            if let Ok(n) = r.string(16) {
+                                                vv.lock().unwrap().tags.push((m, n));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            0x08 => {
+                                let (Ok(x), Ok(y), Ok(z)) = (r.f64(), r.f64(), r.f64()) else { continue };
+                                vv.lock().unwrap().pos = (x, y, z);
+                                let _ = wr.write_all(&frame(&Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take(), comp)).await;
+                            }
+                            _ => {}
+                        }
+                    }
+                    o = rx.recv() => {
+                        let Some(o) = o else { break };
+                        if wr.write_all(&frame(&o, comp)).await.is_err() { break }
+                    }
+                }
+            }
+        });
+        Ok(Hand { name, tx, v })
+    }
+    impl Hand {
+        fn cmd(&self, t: &str) {
+            let _ = self.tx.send(Buf::packet(0x01).string(t).take());
+        }
+        fn saw(&self, s: &str) -> bool {
+            self.v.lock().unwrap().chat.iter().any(|c| c.contains(s))
+        }
+        fn pos(&self) -> (f64, f64, f64) {
+            self.v.lock().unwrap().pos
+        }
+        async fn wait(&self, s: &str, secs: u64) -> Result<()> {
+            let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+            while tokio::time::Instant::now() < end {
+                if self.saw(s) {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            bail!("C) {}: за {secs} с нет «{s}»", self.name)
+        }
+    }
+    let a = spawn(addr, "BotA").await?;
+    let b = spawn(addr, "BotB").await?;
+    let c = spawn(addr, "BotC").await?;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // настройка: включить, короткие фазы, арена под BotA
+    for t in ["/cham on", "/cham set min 3", "/cham set wait 2", "/cham set prep 3", "/cham set hits 3", "/cham set miss 2", "/cham set hunt 25", "/cham set end 2", "/cham build", "/cham setlobby", "/cham stop"] {
+        a.cmd(t);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    a.wait("Арена 48×48 построена", 5).await?;
+    println!("C) /cham on, /cham build: арена 48×48, точки запомнены");
+    for h in [&a, &b, &c] {
+        h.cmd("/cham play 4");
+    }
+    let res: Result<()> = async {
+        for h in [&a, &b, &c] {
+            h.wait("Раунд начался", 10).await?;
+        }
+        let bots = [&a, &b, &c];
+        let hunters: Vec<&&Hand> = bots.iter().filter(|h| h.saw("Ты — охотник")).collect();
+        let hiders: Vec<&&Hand> = bots.iter().filter(|h| h.saw("Ты прячешься")).collect();
+        if hunters.len() != 1 || hiders.len() != 2 {
+            bail!("C) роли: охотников {}, прячущихся {} (ждали 1 и 2)", hunters.len(), hiders.len());
+        }
+        let hunter = hunters[0];
+        println!("C) раунд начался: охотник {}, прячутся {} и {}", hunter.name, hiders[0].name, hiders[1].name);
+        // этап 1: охотник видит прячущихся белыми и без ников
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        {
+            let v = hunter.v.lock().unwrap();
+            for h in [hiders[0], hiders[1]] {
+                if !v.skins.iter().any(|(n, l)| n == h.name && *l > 100) {
+                    bail!("C) охотник не получил белый скин {}: {:?}", h.name, v.skins);
+                }
+                if !v.tags.iter().any(|(m, n)| *m == 3 && n == h.name) {
+                    bail!("C) ник {} не скрыт у охотника: {:?}", h.name, v.tags);
+                }
+            }
+            if !v.round.contains("\"role\":\"hunter\"") || !v.round.contains("\"hiders\":2") {
+                bail!("C) панель раунда у охотника: {}", v.round);
+            }
+            if v.skins.iter().any(|(n, l)| n == hunter.name && *l > 0) {
+                bail!("C) охотник стал белым");
+            }
+        }
+        println!("C) прячущиеся белые и без ников (у охотника — MC189|Skin и команда mc189hide)");
+        // этап 2: маленькие (MC189|Scale у охотника), окно раскраски у прячущегося, краска доходит до охотника
+        {
+            let v = hunter.v.lock().unwrap();
+            for h in [hiders[0], hiders[1]] {
+                if !v.scales.iter().any(|(n, s)| n == h.name && *s < 0.5) {
+                    bail!("C) охотник не получил рост {}: {:?}", h.name, v.scales);
+                }
+            }
+        }
+        if !hiders[0].v.lock().unwrap().paint.iter().any(|j| j.contains("open")) {
+            bail!("C) прячущемуся не открылась раскраска");
+        }
+        let before = hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count();
+        // лицо (12,12) и грудь (24,26) — красным
+        let mut d = vec![1u8, 0, 2];
+        for i in [12u16 * 64 + 12, 26 * 64 + 24] {
+            d.extend_from_slice(&i.to_be_bytes());
+            d.extend_from_slice(&[200, 30, 30]);
+        }
+        let _ = hiders[0].tx.send(Buf::packet(0x17).string("MC189|PaintC").bytes(&d).take());
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let after = hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count();
+        if after <= before {
+            bail!("C) раскраска {} не дошла до охотника ({before} → {after})", hiders[0].name);
+        }
+        if ![&a, &b, &c].iter().all(|h| h.v.lock().unwrap().arena) {
+            bail!("C) не всем пришли правила мини-игры (MC189|Arena)");
+        }
+        let tod = hunter.v.lock().unwrap().tod;
+        if tod != -6000 {
+            bail!("C) нет вечного дня: время {tod} (ждали −6000 — полдень стоит)");
+        }
+        // поза: прячущийся лёг — охотник видит; раунд кончится — встал
+        for (h, pose) in [(hiders[0], 3u8), (hiders[1], 4)] {
+            let mut d = vec![pose];
+            d.extend_from_slice(&90f32.to_be_bytes());
+            let _ = h.tx.send(Buf::packet(0x17).string("MC189|PoseC").bytes(&d).take());
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if !hunter.v.lock().unwrap().poses.contains(&(hiders[0].name.to_string(), 3)) {
+            bail!("C) поза {} не дошла до охотника: {:?}", hiders[0].name, hunter.v.lock().unwrap().poses);
+        }
+        println!("C) вечный полдень и правила мини-игры у всех");
+        println!("C) прячущиеся маленькие (MC189|Scale), раскраска открылась, краска дошла до охотника");
+        hunter.wait("Охота началась", 8).await?;
+        // красить можно и в охоту
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if hiders[0].v.lock().unwrap().paint.iter().rev().next().is_none_or(|j| !j.contains("open")) {
+            bail!("C) в охоту раскраска закрылась");
+        }
+        let before = hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count();
+        let _ = hiders[0].tx.send(Buf::packet(0x17).string("MC189|PaintC").bytes(&[1, 0, 1, 3, 12, 0, 255, 0]).take());
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if hunter.v.lock().unwrap().skins.iter().filter(|(n, _)| n == hiders[0].name).count() == before {
+            bail!("C) в охоту раскраска не принята");
+        }
+        println!("C) в охоту прячущийся тоже красит");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // ячейки сервер шлёт в ответ на пакеты игрока
+        for h in hiders.iter() {
+            let _ = h.tx.send(Buf::packet(0x03).bool(true).take());
+        }
+        let _ = hunter.tx.send(Buf::packet(0x09).i16(0).take());
+        tokio::time::sleep(Duration::from_millis(700)).await; // доставание
+        // автомат выдан: ячейка 36; у прячущихся его нет
+        if !hunter.v.lock().unwrap().guns.contains(&36) || hiders.iter().any(|h| !h.v.lock().unwrap().guns.is_empty()) {
+            bail!("C) автомат: у охотника ячейки {:?}", hunter.v.lock().unwrap().guns);
+        }
+        let fire = || {
+            let mut slot = Buf::default();
+            slot.i16(5200).u8(1).i16(30).u8(0);
+            let _ = hunter.tx.send(Buf::packet(0x08).position(-1, -1, -1).u8(255).bytes(&slot.0).u8(0).u8(0).u8(0).take());
+        };
+        let look = |x: f64, y: f64, z: f64, yaw: f32, pitch: f32| {
+            let _ = hunter.tx.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(yaw).f32(pitch).bool(true).take());
+        };
+        // в пол — минус сердце за пулю
+        let (cx, cy, cz) = hunter.pos();
+        look(cx, cy, cz, 0.0, 90.0);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        fire();
+        for _ in 0..6 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            look(cx, cy, cz, 0.0, 90.0);
+        }
+        let low = hunter.v.lock().unwrap().health;
+        if !(1.0..=18.5).contains(&low) {
+            bail!("C) стрельба в пол: здоровье охотника {low}");
+        }
+        println!("C) охотник с автоматом; очередь в пол — здоровье 20 → {low}");
+        // подходит к первому прячущемуся (лежит головой на восток), стреляет в тело; пуля над ним — мимо
+        let (tx, ty, tz) = hiders[0].pos();
+        let (hx, hy, hz) = (tx, ty, tz + 1.5);
+        let aim = |dy: f64| {
+            let (dy, dz) = (ty + dy - (hy + 1.62), -1.5f64);
+            (180.0f32, (-(dy.atan2(-dz))).to_degrees() as f32)
+        };
+        for k in 1..=4 {
+            // шагами: сервер не любит прыжков на десятки блоков за пакет
+            let f = k as f64 / 4.0;
+            look(cx + (hx - cx) * f, cy + (hy - cy) * f, cz + (hz - cz) * f, 180.0, 0.0);
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        let hit_at = |h: &Hand| h.saw("пойман");
+        let (yaw, pitch) = aim(0.05); // лежащий — ниже 0,1 блока
+        let mut best = low;
+        for _ in 0..12 {
+            if hit_at(&a) {
+                break;
+            }
+            fire();
+            for _ in 0..4 {
+                look(hx, hy, hz, yaw, pitch);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                best = best.max(hunter.v.lock().unwrap().health);
+            }
+        }
+        a.wait(&format!("{} пойман", hiders[0].name), 2).await?;
+        if best <= low {
+            bail!("C) попадание не вернуло здоровье: было {low}, стало {best}");
+        }
+        println!("C) охотник застрелил лежащего {}; здоровье {low} → {best}", hiders[0].name);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        {
+            let v = hunter.v.lock().unwrap();
+            if !v.skins.iter().any(|(n, l)| n == hiders[0].name && *l == 0) || !v.tags.iter().any(|(m, n)| *m == 4 && n == hiders[0].name) {
+                bail!("C) пойманному {} не вернули скин и ник: {:?} {:?}", hiders[0].name, v.skins, v.tags);
+            }
+        }
+        println!("C) пойманному вернули свой скин и ник");
+        a.wait("Прячущиеся победили", 30).await?;
+        if !a.saw(&format!("Дожили: {}", hiders[1].name)) {
+            bail!("C) в итоге нет выжившего {}", hiders[1].name);
+        }
+        println!("C) время вышло → «Прячущиеся победили», дожил {}", hiders[1].name);
+        // после итога (2 с) — всем своё
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        {
+            let v = hunter.v.lock().unwrap();
+            if !v.skins.iter().any(|(n, l)| n == hiders[1].name && *l == 0) || !v.tags.iter().any(|(m, n)| *m == 4 && n == hiders[1].name) {
+                bail!("C) после раунда {} не вернули скин и ник", hiders[1].name);
+            }
+        }
+        {
+            let v = hunter.v.lock().unwrap();
+            if !v.scales.iter().any(|(n, s)| n == hiders[1].name && (*s - 1.0).abs() < 1e-3) {
+                bail!("C) после раунда {} не вернули рост", hiders[1].name);
+            }
+        }
+        {
+            let v = hunter.v.lock().unwrap();
+            if ![hiders[0], hiders[1]].iter().all(|h| v.poses.iter().rev().find(|(n, _)| n == h.name).is_some_and(|x| x.1 == 0)) {
+                bail!("C) после раунда позы остались: {:?}", v.poses);
+            }
+        }
+        println!("C) после раунда — у всех свои скины, ники, рост и обычная поза");
+        Ok(())
+    }
+    .await;
+    a.cmd("/cham off");
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    if res.is_ok() && a.v.lock().unwrap().tod < 0 {
+        bail!("C) после /cham off время не пошло");
+    }
+    res
+}
+
+/// Задержка ответа сервера: N раз «/list» → время до ответа в чате, плюс паузы во входящем потоке (замирания).
+async fn rtt_step(addr: &str, n: usize) -> Result<()> {
+    let mut a = Bot::login(addr, "BotA").await?;
+    let mut st = Stats::default();
+    let pl = a.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut times = Vec::new();
+    let mut gap_max = 0u128;
+    // MC189_BOT_ASSET=<sha>: одновременно качать ресурс, как клиент (следующий кусок — по получении прошлого)
+    let asset = std::env::var("MC189_BOT_ASSET").ok();
+    let mut got = 0u64;
+    let t_all = std::time::Instant::now();
+    if let Some(sha) = &asset {
+        a.send(Buf::packet(0x17).string("MC189|AssetC").u8(1).string(sha).i32(0).take()).await?;
+    }
+    for _ in 0..n {
+        let t0 = std::time::Instant::now();
+        a.send(Buf::packet(0x01).string("/list").take()).await?;
+        let mut last = std::time::Instant::now();
+        loop {
+            let p = a.recv().await?;
+            gap_max = gap_max.max(last.elapsed().as_millis());
+            last = std::time::Instant::now();
+            let mut r = Reader::new(&p);
+            let id = r.varint()?;
+            if id == 0x00 {
+                let k = r.varint()?;
+                a.send(Buf::packet(0x00).varint(k).take()).await?;
+            }
+            if id == 0x3F && asset.is_some() && r.string(20).ok().as_deref() == Some("MC189|Asset") && r.u8()? == 2 {
+                let sha = r.string(64)?;
+                let off = r.i32()? as u32;
+                let total = r.i32()? as u32;
+                let len = r.rest().len() as u32;
+                got += len as u64;
+                if off + len < total {
+                    a.send(Buf::packet(0x17).string("MC189|AssetC").u8(1).string(&sha).i32((off + len) as i32).take()).await?;
+                }
+                continue;
+            }
+            if id == 0x02 && r.string(32767).is_ok_and(|s| s.contains("Онлайн")) {
+                break;
+            }
+        }
+        times.push(t0.elapsed().as_millis());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    times.sort();
+    if asset.is_some() {
+        println!("ресурс: получено {} КБ за {:.1} с ({:.0} КБ/с)", got / 1024, t_all.elapsed().as_secs_f64(), got as f64 / 1024.0 / t_all.elapsed().as_secs_f64());
+    }
+    println!("ответ на /list: мин {} мс, медиана {} мс, макс {} мс (из {n}); самая долгая пауза во входящем потоке {} мс", times[0], times[times.len() / 2], times[times.len() - 1], gap_max);
+    Ok(())
+}
+
+/// Переход между серверами через прокси (docs/BRIDGE.md): адрес — прокси, за ним серверы «sao» (главный) и «cham»
+/// с MC189_SERVER_ID. Вход → главный; /server cham → MC189|Transfer → MC189|Go + переподключение → «cham»;
+/// /hub → обратно; без MC189|Go — снова главный.
+async fn bridge_step(addr: &str) -> Result<()> {
+    async fn enter(addr: &str) -> Result<Bot> {
+        let mut b = Bot::login(addr, "BotA").await?;
+        let mut st = Stats::default();
+        let pl = b.wait_for(0x08, &mut st).await?;
+        let mut r = Reader::new(&pl);
+        let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+        b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+        Ok(b)
+    }
+    /// ждать пакет: чат с текстом или MC189|Transfer; вернуть текст / JSON
+    async fn until(b: &mut Bot, secs: u64, f: impl Fn(&str, &str) -> bool) -> Result<String> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        while tokio::time::Instant::now() < end {
+            let p = match tokio::time::timeout(Duration::from_millis(300), b.rd.packet(b.comp.is_some())).await {
+                Ok(p) => p?,
+                Err(_) => continue,
+            };
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x02 => {
+                    let s = r.string(32767)?;
+                    if f("chat", &s) {
+                        return Ok(s);
+                    }
+                }
+                0x3F => {
+                    let ch = r.string(20)?;
+                    let s = String::from_utf8_lossy(r.rest()).to_string();
+                    if f(&ch, &s) {
+                        return Ok(s);
+                    }
+                }
+                _ => {}
+            }
+        }
+        bail!("B) за {secs} с не дождались")
+    }
+    async fn on(b: &mut Bot, id: &str) -> Result<bool> {
+        b.send(Buf::packet(0x01).string(&format!("/server {id}")).take()).await?;
+        let s = until(b, 5, |ch, s| (ch == "chat" && s.contains("Ты уже здесь")) || ch == "MC189|Transfer").await?;
+        Ok(s.contains("Ты уже здесь"))
+    }
+    async fn hop(mut b: Bot, addr: &str, cmd: &str, want: &str) -> Result<Bot> {
+        b.send(Buf::packet(0x01).string(cmd).take()).await?;
+        let j = until(&mut b, 5, |ch, _| ch == "MC189|Transfer").await?;
+        let v: serde_json::Value = serde_json::from_str(&j)?;
+        if v["server"] != want {
+            bail!("B) {cmd}: переход не туда: {j}");
+        }
+        b.send(Buf::packet(0x17).string("MC189|Go").bytes(want.as_bytes()).take()).await?;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        drop(b); // как клиент: отключиться, потом зайти заново
+        enter(addr).await
+    }
+    let mut a = enter(addr).await?;
+    if !on(&mut a, "sao").await? {
+        bail!("B) вход через прокси — не на главном сервере");
+    }
+    println!("B) вход через прокси → главный (sao)");
+    let mut a = hop(a, addr, "/server cham", "cham").await?;
+    if !on(&mut a, "cham").await? {
+        bail!("B) после /server cham — не на cham");
+    }
+    println!("B) /server cham → MC189|Transfer, MC189|Go, переподключение → cham");
+    let mut a = hop(a, addr, "/hub", "sao").await?;
+    if !on(&mut a, "sao").await? {
+        bail!("B) после /hub — не на главном");
+    }
+    println!("B) /hub на cham → обратно на главный");
+    drop(a);
+    let mut a = enter(addr).await?;
+    if !on(&mut a, "sao").await? {
+        bail!("B) обычный вход без перехода — не на главном");
+    }
+    println!("B) обычный вход без заказа перехода → главный");
+    // без переподключения: MC189|Switch → чистый мир (JoinGame, Respawn) и вход на новый сервер тем же соединением
+    for want in ["cham", "sao"] {
+        a.send(Buf::packet(0x17).string("MC189|Switch").bytes(want.as_bytes()).take()).await?;
+        // как клиент на ходу: движение по прежнему миру — новому серверу оно дойти не должно
+        for _ in 0..5 {
+            a.send(Buf::packet(0x04).f64(5000.0).f64(90.0).f64(5000.0).bool(true).take()).await?;
+        }
+        let mut st = Stats::default();
+        let j = a.wait_for(0x01, &mut st).await.context("B) нет JoinGame после Switch")?;
+        let r = a.wait_for(0x07, &mut st).await.context("B) нет Respawn после Switch")?;
+        if j[5] != 0xFF || r[..4] != [0, 0, 0, 0] {
+            bail!("B) мир не пересоздан: {j:?} {r:?}");
+        }
+        let h = wait_payload(&mut a, &mut st, "MC189|Hello").await?;
+        a.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x7F).take()).await?;
+        a.send(Buf::packet(0x17).string("MC189|Hi").i32(3).i32(0).take()).await?;
+        let key = bot_key("BotA", &bot_pass());
+        let ans = if h[16] == 1 { accounts::answer(&key, &h[..16], "BotA") } else { key };
+        a.send(Buf::packet(0x17).string("MC189|Auth").bytes(&ans).take()).await?;
+        let pl = a.wait_for(0x08, &mut st).await?;
+        let mut r = Reader::new(&pl);
+        let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+        a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+        if !on(&mut a, want).await? {
+            bail!("B) после Switch — не на {want}");
+        }
+        println!("B) MC189|Switch {want} → тем же соединением");
+    }
+    a.send(Buf::packet(0x17).string("MC189|Switch").bytes(b"nope").take()).await?;
+    until(&mut a, 5, |ch, _| ch == "MC189|SwitchNo").await?;
+    println!("B) неизвестный режим → MC189|SwitchNo, остались");
+    Ok(())
+}
+
+/// Выброшенное: летит, падает; подбирает тот, кто подошёл к нему, а не тот, кто стоит, откуда бросил. Телепорт: видят
+/// заново на новом месте. Нужны права (op BotA).
+async fn drops_step(addr: &str) -> Result<()> {
+    async fn enter(addr: &str, n: &str) -> Result<Bot> {
+        let mut b = Bot::login(addr, n).await?;
+        go(&mut b).await?;
+        Ok(b)
+    }
+    /// принять телепорт
+    async fn go(b: &mut Bot) -> Result<(f64, f64, f64)> {
+        let pl = b.wait_for(0x08, &mut Stats::default()).await?;
+        let mut r = Reader::new(&pl);
+        let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+        b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+        Ok((x, y, z))
+    }
+    /// пакет id за secs секунд (первый varint = eid)
+    async fn got(b: &mut Bot, id: i32, eid: Option<i32>, secs: u64) -> Result<Option<Vec<u8>>> {
+        let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+        while let Ok(p) = tokio::time::timeout_at(end, b.rd.packet(b.comp.is_some())).await {
+            let p = p?;
+            let mut r = Reader::new(&p);
+            if r.varint()? == id {
+                let rest = r.rest().to_vec();
+                if eid.is_none() || Reader::new(&rest).varint().ok() == eid {
+                    return Ok(Some(rest));
+                }
+            }
+        }
+        Ok(None)
+    }
+    let mut a = enter(addr, "BotA").await?;
+    let mut b = enter(addr, "BotB").await?;
+    // положение предмета в руке: правит оператор, видят все; чужому без права — отказ
+    for q in [&mut a, &mut b] {
+        q.send(Buf::packet(0x17).string("MC189|ItemsHave").bytes(&[0; 32]).take()).await?;
+    }
+    async fn hands(b: &mut Bot, want: &str) -> Result<()> {
+        for _ in 0..4 {
+            let d = wait_payload(b, &mut Stats::default(), "MC189|Hands").await.context("D) нет MC189|Hands")?;
+            if String::from_utf8_lossy(&d).contains(want) {
+                return Ok(());
+            }
+        }
+        bail!("D) в MC189|Hands нет {want}")
+    }
+    hands(&mut b, "{").await?;
+    let edit = |p: &str| Buf::packet(0x17).string("MC189|HandC").bytes(format!(r#"{{"loc":"minecraft:bot_test#inventory","pose":{p}}}"#).as_bytes()).take();
+    a.send(edit(r#"{"first":[1,2,3,4,5,6,0.5,0.5,0.5]}"#)).await?;
+    hands(&mut b, "bot_test").await?;
+    a.send(edit("{}")).await?;
+    hands(&mut b, "{}").await?;
+    println!("D) положение предмета: сохранил оператор — пришло другому, сброс — тоже");
+    a.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    a.send(Buf::packet(0x01).string("/tp 30 4 30").take()).await?;
+    let (ax, ay, az) = go(&mut a).await?;
+    a.send(Buf::packet(0x10).i16(36).i16(264).u8(1).i16(0).u8(0).take()).await?;
+    a.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    a.send(Buf::packet(0x09).i16(0).take()).await?;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    a.send(Buf::packet(0x06).f64(ax).f64(ay).f64(az).f32(0.0).f32(-20.0).bool(true).take()).await?;
+    a.send(Buf::packet(0x07).i8(4).position(0, 0, 0).i8(0).take()).await?;
+    let sp = got(&mut b, 0x0E, None, 5).await?.context("D) предмет не появился")?;
+    let eid = Reader::new(&sp).varint()?;
+    let t = got(&mut b, 0x18, Some(eid), 6).await?.context("D) предмет не упал")?;
+    let mut r = Reader::new(&t);
+    r.varint()?;
+    let (x, y, z) = (r.i32()? as f64 / 32.0, r.i32()? as f64 / 32.0, r.i32()? as f64 / 32.0);
+    println!("D) брошен у {az:.1}, упал {x:.2} {y:.2} {z:.2}");
+    if z - az < 2.0 {
+        bail!("D) не улетел");
+    }
+    // хозяин стоит, откуда бросил: не должен притянуть
+    for _ in 0..25 {
+        a.send(Buf::packet(0x03).bool(true).take()).await?;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if got(&mut b, 0x0D, Some(eid), 1).await?.is_some() {
+        bail!("D) притянулся к хозяину издалека");
+    }
+    a.send(Buf::packet(0x01).string(&format!("/tp BotB {x} 4 {z}")).take()).await?;
+    for _ in 0..10 {
+        b.send(Buf::packet(0x03).bool(true).take()).await?;
+    }
+    go(&mut b).await?;
+    for _ in 0..5 {
+        b.send(Buf::packet(0x03).bool(true).take()).await?;
+    }
+    got(&mut b, 0x0D, Some(eid), 4).await?.context("D) BotB подошёл и не подобрал")?;
+    println!("D) хозяин издалека не притянул, BotB подошёл и подобрал");
+    // появление на новом месте у других
+    a.send(Buf::packet(0x01).string("/tp 400 4 400").take()).await?;
+    go(&mut a).await?;
+    got(&mut b, 0x13, None, 3).await?.context("D) после телепорта не исчез на старом месте")?;
+    got(&mut b, 0x0C, None, 3).await?.context("D) после телепорта не появился на новом месте")?;
+    println!("D) телепорт: у других исчез и появился на новом месте");
+    Ok(())
+}
+
+/// Побыть в игре (для ручной проверки с людьми): mc189-bot <адрес> --idle <ник> [минут]. Отвечает на keep-alive,
+/// принимает телепорты (стоит, где поставили), раз в секунду «я на месте», пишет в консоль чат.
+async fn idle_step(addr: &str, name: &str, minutes: u64, say: Option<String>) -> Result<()> {
+    let mut b = Bot::login(addr, name).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(minutes * 60);
+    let mut pos = (0.0f64, 0.0f64, 0.0f64);
+    let mut last = tokio::time::Instant::now();
+    println!("{name}: в игре на {minutes} мин");
+    // команда, как только вошёл (например «/cham play 4»)
+    let mut say = say.map(|t| (tokio::time::Instant::now() + Duration::from_secs(3), t));
+    while tokio::time::Instant::now() < end {
+        if say.as_ref().is_some_and(|(t, _)| tokio::time::Instant::now() >= *t) {
+            b.send(Buf::packet(0x01).string(&say.take().unwrap().1).take()).await?;
+        }
+        if last.elapsed() >= Duration::from_secs(1) {
+            b.send(Buf::packet(0x04).f64(pos.0).f64(pos.1).f64(pos.2).bool(true).take()).await?;
+            last = tokio::time::Instant::now();
+        }
+        let p = match tokio::time::timeout(Duration::from_millis(300), b.rd.packet(b.comp.is_some())).await {
+            Ok(p) => p?,
+            Err(_) => continue,
+        };
+        let mut r = Reader::new(&p);
+        match r.varint()? {
+            0x00 => {
+                let k = r.varint()?;
+                b.send(Buf::packet(0x00).varint(k).take()).await?;
+            }
+            0x08 => {
+                pos = (r.f64()?, r.f64()?, r.f64()?);
+                b.send(Buf::packet(0x06).f64(pos.0).f64(pos.1).f64(pos.2).f32(0.0).f32(0.0).bool(true).take()).await?;
+            }
+            0x02 => {
+                if let Ok(s) = r.string(32767) {
+                    if r.u8().unwrap_or(0) != 2 {
+                        println!("{name} чат: {}", s.chars().take(200).collect::<String>());
+                    }
+                }
+            }
+            0x40 => {
+                println!("{name}: выкинули: {}", r.string(32767).unwrap_or_default());
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    println!("{name}: время вышло, ухожу");
     Ok(())
 }

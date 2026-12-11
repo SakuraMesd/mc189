@@ -55,13 +55,14 @@ public class HookTransformer implements IClassTransformer {
         boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
         boolean container = "ayl".equals(transformedName);
         boolean npc = "bln".equals(transformedName); // RenderPlayer: модель Blockbench у НПС (docs/LOBBY.md §7)
+        boolean eyeCls = "wn".equals(transformedName); // EntityPlayer: высота глаз маленького игрока (Scale)
         boolean hoClass = "bda".equals(transformedName) || "pk".equals(transformedName) || "bew".equals(transformedName) || mc;
         boolean gunCls = GUN_CLASSES.contains(transformedName);
         boolean shipCls = "bfr".equals(transformedName) || "bfk".equals(transformedName) || "pk".equals(transformedName)
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc && !eyeCls && !ARENA.contains(transformedName)) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -71,6 +72,7 @@ public class HookTransformer implements IClassTransformer {
             if (gl) changed |= patchGl(cn, transformedName);
             if (payload) changed |= patchPayload(cn);
             if (payload) changed |= patchSign(cn);
+            if (payload) changed |= patchPlaced(cn);
             if (clouds) changed |= patchClouds(cn);
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
@@ -87,6 +89,9 @@ public class HookTransformer implements IClassTransformer {
             if (gunCls) changed |= patchGuns(cn); // после кораблей: свои вставки — в самое начало методов
             if (hoClass) changed |= patchHoBuild(cn);
             if (npc) changed |= patchNpc(cn);
+            if (npc) changed |= patchScaleRender(cn);
+            if (eyeCls) changed |= patchEye(cn);
+            if (ARENA.contains(transformedName)) changed |= patchArena(cn);
             if (!changed) return bytes;
             ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
             cn.accept(cw);
@@ -126,7 +131,35 @@ public class HookTransformer implements IClassTransformer {
                         break;
                     }
                 }
+                // «Хамелеон»: прилипание к стене и двойной прыжок (Mc189Move)
+                InsnList end = new InsnList();
+                end.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                end.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Move", "after", "(Lpk;)V", false));
+                beforeReturns(m, Opcodes.RETURN, end);
+                LabelNode walk = new LabelNode();
+                InsnList start = new InsnList();
+                start.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                start.add(new VarInsnNode(Opcodes.DLOAD, 3));
+                start.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Move", "before", "(Lpk;D)Z", false));
+                start.add(new JumpInsnNode(Opcodes.IFEQ, walk));
+                start.add(new InsnNode(Opcodes.RETURN));
+                start.add(walk);
+                start.add(new FrameNode(Opcodes.F_NEW, 4, new Object[] {"pk", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE}, 0, new Object[0]));
+                m.instructions.insert(start);
+                changed = true;
             } else if (cn.name.equals("bew") && m.name.equals("j") && m.desc.equals("(DDD)Z")) {
+                // маленький игрок («Хамелеон»): игра не выталкивает его из щелей ниже своего роста
+                LabelNode go = new LabelNode();
+                InsnList pre = new InsnList();
+                pre.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                pre.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "noPush", "(Ljava/lang/Object;)Z", false));
+                pre.add(new JumpInsnNode(Opcodes.IFEQ, go));
+                pre.add(new InsnNode(Opcodes.ICONST_0));
+                pre.add(new InsnNode(Opcodes.IRETURN));
+                pre.add(go);
+                pre.add(new FrameNode(Opcodes.F_NEW, 4, new Object[] {"bew", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE}, 0, new Object[0]));
+                m.instructions.insert(pre);
+                Scale.hookPush = true;
                 for (AbstractInsnNode n : m.instructions.toArray()) {
                     if (!(n instanceof FieldInsnNode)) continue;
                     FieldInsnNode f = (FieldInsnNode)n;
@@ -172,6 +205,20 @@ public class HookTransformer implements IClassTransformer {
         return bytes;
     }
 
+    /** handlePlayerPosLook (bcy.a(fi)): в конце — Mc189Tp.placed() (телепорт без пролёта камеры). */
+    public static volatile boolean injectedPlaced;
+    static boolean patchPlaced(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lfi;)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            InsnList l = new InsnList();
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Tp", "placed", "()V", false));
+            beforeReturns(m, Opcodes.RETURN, l);
+            injectedPlaced = true;
+            return true;
+        }
+        return false;
+    }
+
     /** handleUpdateSign (bcy.a(hw)): после проверки потока — «if (Mc189Sign.update(пакет)) return;» (таблички 26.3). */
     public static volatile boolean injectedSign;
     static boolean patchSign(ClassNode cn) {
@@ -201,6 +248,16 @@ public class HookTransformer implements IClassTransformer {
     public static volatile boolean injectedNpc;
     static boolean patchNpc(ClassNode cn) {
         for (MethodNode m : cn.methods) {
+            if ((m.name.equals("b") || m.name.equals("c")) && m.desc.equals("(Lbet;)V")) { // рука от первого лица — не в позе
+                InsnList off = new InsnList();
+                off.add(new InsnNode(Opcodes.ICONST_0));
+                off.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Pose", "hand", "(Z)V", false));
+                beforeReturns(m, Opcodes.RETURN, off);
+                InsnList on = new InsnList();
+                on.add(new InsnNode(Opcodes.ICONST_1));
+                on.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Pose", "hand", "(Z)V", false));
+                m.instructions.insert(on);
+            }
             if (!m.name.equals("a") || !m.desc.equals("(Lbet;DDDFF)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
             LabelNode go = new LabelNode();
             InsnList l = new InsnList();
@@ -211,13 +268,121 @@ public class HookTransformer implements IClassTransformer {
             l.add(new VarInsnNode(Opcodes.FLOAD, 8));
             l.add(new VarInsnNode(Opcodes.FLOAD, 9));
             l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Npc", "render", "(Lbet;DDDFF)Z", false));
+            // тень маленького игрока — тоже маленькая (Scale.shadow ставит размер тени перед отрисовкой)
+            // раскраска: после отрисовки — как стоят части тела (Mc189Cam.drawn)
+            InsnList dr = new InsnList();
+            dr.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            dr.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            dr.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Cam", "drawn", "(Lbln;Lbet;)V", false));
+            dr.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/ArenaShade", "end", "()V", false));
+            beforeReturns(m, Opcodes.RETURN, dr);
+            Scale.hookDrawn = true;
+            InsnList sh = new InsnList();
+            sh.add(new VarInsnNode(Opcodes.ALOAD, 0));
+            sh.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            sh.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "shadow", "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
+            l.insert(sh);
             l.add(new JumpInsnNode(Opcodes.IFEQ, go));
             l.add(new InsnNode(Opcodes.RETURN));
             l.add(go);
             l.add(new FrameNode(Opcodes.F_NEW, 7, new Object[] {cn.name, "bet", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.FLOAT, Opcodes.FLOAT}, 0, new Object[0]));
+            // мини-игра: игрок затенён, как блоки (ArenaShade); ник — уже без этого
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/ArenaShade", "begin", "()V", false));
+            // поза «Хамелеона»: тело не крутится за взглядом
+            l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Pose", "start", "(Lbet;)V", false));
             m.instructions.insert(l);
+            for (MethodNode nm : cn.methods)
+                if (nm.name.equals("a") && nm.desc.equals("(Lbet;DDDLjava/lang/String;FD)V")) {
+                    nm.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/ArenaShade", "end", "()V", false));
+                    ArenaShade.hooked = true;
+                }
             injectedNpc = true;
             return true;
+        }
+        return false;
+    }
+
+    static final java.util.Set<String> ARENA = new java.util.HashSet<String>(java.util.Arrays.asList("ave", "bfk", "pk", "bnm", "Config", "bbj"));
+
+    /** Правила мини-игры (Arena): яркость, мягкий и динамический свет, ресурс-паки, пыль под ногами. */
+    private static boolean patchArena(ClassNode cn) {
+        int n = 0;
+        for (MethodNode m : cn.methods) {
+            String k = m.name + m.desc;
+            if (cn.name.equals("bfk")) { // яркость avh.aJ
+                for (AbstractInsnNode in : m.instructions.toArray()) {
+                    if (in.getOpcode() != Opcodes.GETFIELD || !((FieldInsnNode) in).owner.equals("avh") || !((FieldInsnNode) in).name.equals("aJ")) continue;
+                    m.instructions.insert(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Arena", "gamma", "(F)F", false));
+                    Arena.hooks.add("gamma");
+                    n++;
+                }
+            } else if (cn.name.equals("ave") && k.equals("x()Z")) {
+                n += arenaReturn(m, Opcodes.IRETURN, "ao", "(Z)Z");
+            } else if (cn.name.equals("Config") && k.equals("getAmbientOcclusionLevel()F")) {
+                n += arenaReturn(m, Opcodes.FRETURN, "aoLevel", "(F)F");
+            } else if (cn.name.equals("Config") && (k.equals("isDynamicLights()Z") || k.equals("isDynamicLightsFast()Z"))) {
+                n += arenaReturn(m, Opcodes.IRETURN, "dynamic", "(Z)Z");
+            } else if (cn.name.equals("pk") && k.equals("Z()V")) {
+                guard(m, "Arena", "noDust", "()Z", new InsnList(), new Object[] {cn.name});
+                Arena.hooks.add("dust");
+                n++;
+            } else if (cn.name.equals("bbj") && k.equals("a(FFFFFFLpk;)V")) { // поза: после всех углов игры и оружия
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new VarInsnNode(Opcodes.ALOAD, 7));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Pose", "angles", "(Lbbj;Lpk;)V", false));
+                beforeReturns(m, Opcodes.RETURN, l);
+                Arena.hooks.add("pose");
+                n++;
+            } else if (cn.name.equals("bnm") && k.equals("a(Ljava/util/List;)V")) {
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Arena", "packs", "(Ljava/util/List;)Ljava/util/List;", false));
+                l.add(new VarInsnNode(Opcodes.ASTORE, 1));
+                m.instructions.insert(l);
+                Arena.hooks.add("packs");
+                n++;
+            }
+        }
+        return n > 0;
+    }
+
+    private static int arenaReturn(MethodNode m, int op, String hook, String desc) {
+        InsnList l = new InsnList();
+        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Arena", hook, desc, false));
+        beforeReturns(m, op, l);
+        Arena.hooks.add(hook);
+        return 1;
+    }
+
+    /** «Scale.pre(игрок)» в начало RenderPlayer.preRenderCallback (bln.a(bet,F)): маленькие игроки («Хамелеон»). */
+    static boolean patchScaleRender(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lbet;F)V") || (m.access & Opcodes.ACC_STATIC) != 0) continue;
+            InsnList l = new InsnList();
+            l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "pre", "(Ljava/lang/Object;)V", false));
+            m.instructions.insert(l);
+            Scale.hookRender = true;
+            return true;
+        }
+        return false;
+    }
+
+    /** EntityPlayer.getEyeHeight (wn.aS()F): перед каждым freturn — Scale.eye(значение, this). */
+    static boolean patchEye(ClassNode cn) {
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("aS") || !m.desc.equals("()F")) continue;
+            for (AbstractInsnNode n : m.instructions.toArray()) {
+                if (n.getOpcode() != Opcodes.FRETURN) continue;
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "eye", "(FLjava/lang/Object;)F", false));
+                m.instructions.insertBefore(n, l);
+                Scale.hookEye = true;
+            }
+            return Scale.hookEye;
         }
         return false;
     }
@@ -385,9 +550,19 @@ public class HookTransformer implements IClassTransformer {
     static volatile boolean injectedBakery, injectedItemOverlay, injectedRefresh;
 
     /** RenderItem.renderItemOverlayIntoGUI(FontRenderer, ItemStack, x, y, String): перед return — Mc189Item.overlay(stack, x, y). */
+    public static volatile boolean injectedItemAnim;
+
     private boolean patchItemOverlay(ClassNode cn) {
         boolean changed = false;
         for (MethodNode m : cn.methods) {
+            if (m.name.equals("a") && m.desc.equals("(Lzx;Lboq;)V") && (m.access & Opcodes.ACC_STATIC) == 0) { // renderItem: предмет с анимацией
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                a.add(new VarInsnNode(Opcodes.ALOAD, 2));
+                guardIn(m, "Mc189ItemAnim", "render", "(Lzx;Lboq;)Z", a, new Object[] {cn.name, "zx", "boq"});
+                injectedItemAnim = changed = true;
+                continue;
+            }
             if (!m.name.equals("a") || !m.desc.equals("(Lavn;Lzx;IILjava/lang/String;)V")) continue;
             for (AbstractInsnNode in : m.instructions.toArray()) {
                 if (in.getOpcode() != Opcodes.RETURN) continue;
@@ -510,10 +685,14 @@ public class HookTransformer implements IClassTransformer {
 
     /** Вставка «if (Ships.x(...)) return;» в начало метода; args — загрузки аргументов, desc — описание хука (boolean). */
     private static void guard(MethodNode m, String cls, String hook, String hookDesc, InsnList args, Object[] locals) {
+        guardIn(m, "mc189/loader/" + cls, hook, hookDesc, args, locals);
+    }
+
+    private static void guardIn(MethodNode m, String cls, String hook, String hookDesc, InsnList args, Object[] locals) {
         LabelNode go = new LabelNode();
         InsnList l = new InsnList();
         l.add(args);
-        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/" + cls, hook, hookDesc, false));
+        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, cls, hook, hookDesc, false));
         l.add(new JumpInsnNode(Opcodes.IFEQ, go));
         l.add(new InsnNode(Opcodes.RETURN));
         l.add(go);
@@ -521,12 +700,36 @@ public class HookTransformer implements IClassTransformer {
         m.instructions.insert(l);
     }
 
+    /** Маленький игрок: ближняя граница 0.05f перед каждым gluPerspective (bfk) → Scale.near; качание шага — выключить. */
+    private static boolean patchNear(ClassNode cn) {
+        int n = 0;
+        for (MethodNode m : cn.methods) {
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (!(in instanceof MethodInsnNode) || !((MethodInsnNode) in).name.equals("gluPerspective")) continue;
+                AbstractInsnNode p = in;
+                for (int k = 0; k < 12 && p != null; k++, p = p.getPrevious()) {
+                    if (!(p instanceof LdcInsnNode) || !Float.valueOf(0.05f).equals(((LdcInsnNode) p).cst)) continue;
+                    m.instructions.insert(p, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Scale", "near", "(F)F", false));
+                    n++;
+                    break;
+                }
+            }
+        }
+        for (MethodNode m : cn.methods)
+            if (m.name.equals("e") && m.desc.equals("(F)V") && (m.access & Opcodes.ACC_STATIC) == 0) { // setupViewBobbing
+                guard(m, "Scale", "noBob", "()Z", new InsnList(), new Object[] {cn.name, Opcodes.FLOAT});
+                Scale.hookBob = true;
+            }
+        Scale.hookNear = n;
+        return n > 0 || Scale.hookBob;
+    }
+
     /**
      * Корабли: RenderGlobal.renderEntities (в конце — Ships.render), EntityRenderer.orientCamera f(F)V / renderHand b(FI)V /
      * getMouseOver a(F)V, Entity.setAngles c(FF)V, EntityPlayerSP.onUpdate t_()V, GuiIngame.showCrosshair b()Z.
      */
     private boolean patchShips(ClassNode cn) {
-        boolean changed = false;
+        boolean changed = cn.name.equals("bfk") && patchNear(cn);
         for (MethodNode m : cn.methods) {
             if ((m.access & Opcodes.ACC_STATIC) != 0) continue;
             if (cn.name.equals("bfr") && m.name.equals("a") && m.desc.equals("(Lpk;Lbia;F)V")) {
@@ -542,6 +745,11 @@ public class HookTransformer implements IClassTransformer {
             } else if (cn.name.equals("bfk") && m.name.equals("f") && m.desc.equals("(F)V")) {
                 InsnList a = new InsnList();
                 a.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                // маленький игрок и раскраска — своя камера (под кораблём: guard вставляет в начало)
+                InsnList a2 = new InsnList();
+                a2.add(new VarInsnNode(Opcodes.FLOAD, 1));
+                guardIn(m, "Mc189Cam", "orient", "(F)Z", a2, new Object[] {cn.name, Opcodes.FLOAT});
+                Scale.hookOrient = true;
                 guard(m, "Ships", "orient", "(F)Z", a, new Object[] {cn.name, Opcodes.FLOAT});
                 injectedShips.put("orient", true);
                 changed = true;

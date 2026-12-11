@@ -22,6 +22,9 @@ public final class NpcModels {
         public final String sha, anim;
         public final float scale;
         public final long t0 = System.nanoTime();
+        /** анимация по клику (MC189|Model 5 PLAY): проигрывается один раз поверх обычной, null — нет */
+        public volatile String once;
+        public volatile long onceT0;
 
         Bind(String sha, float scale, String anim) {
             this.sha = sha;
@@ -203,6 +206,19 @@ public final class NpcModels {
                 if (!(scale > 0.01f && scale < 64f)) scale = 1f;
                 byEid.put(eid, new Bind(sha, scale, anim));
                 wholeView(eid);
+                return;
+            }
+            case 5: { // PLAY: анимация по клику — один раз с начала, потом снова обычная
+                Bind b = byEid.get(i32(d, p));
+                String anim = str(d, p);
+                // та же анимация ещё идёт (повторный клик) — не перезапускаем: длину знает клиент по модели
+                Rig r = b == null ? null : rigs.get(b.sha);
+                Rig.Anim cur = r == null || b.once == null ? null : r.anim(b.once);
+                boolean running = cur != null && anim.equals(b.once) && (System.nanoTime() - b.onceT0) / 1e9f < cur.len;
+                if (b != null && anim.length() <= 64 && !running) {
+                    b.onceT0 = System.nanoTime();
+                    b.once = anim;
+                }
                 return;
             }
             case 4: { // UNBIND: у НПС модель убрали — снова обычный игрок

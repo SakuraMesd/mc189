@@ -851,6 +851,7 @@ public class Mc189Gun {
 
     /** GuiIngame.showCrosshair: с оружием свой прицел TACZ (при прицеливании скрыт); true — ванильный не рисовать. */
     public static boolean crosshair() {
+        mc189.loader.Notices.draw(); // оповещения и панель раунда: эта вставка — первая, с оружием в руке дальше не идёт
         if (!holding()) return false;
         ave mc = ave.A();
         if (mc.t.aB != 0) return true;

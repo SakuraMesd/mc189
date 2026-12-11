@@ -89,6 +89,126 @@ final class Verify {
             System.out.println("VERIFY: НПС-модели — ОШИБКА " + t);
             fail++;
         }
+        // анимация по клику (MC189|Model 5 PLAY): привязка запоминает её поверх обычной
+        try {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            java.io.DataOutputStream d = new java.io.DataOutputStream(o);
+            String sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+            d.writeByte(3); d.writeInt(77001); d.writeByte(64); d.write(sha.getBytes("UTF-8")); d.writeFloat(1f); d.writeByte(4); d.write("idle".getBytes("UTF-8"));
+            NpcModels.onPayload(null, o.toByteArray());
+            o.reset();
+            d.writeByte(5); d.writeInt(77001); d.writeByte(4); d.write("open".getBytes("UTF-8"));
+            NpcModels.onPayload(null, o.toByteArray());
+            NpcModels.Bind b = NpcModels.bound(77001);
+            boolean good = b != null && "open".equals(b.once) && b.onceT0 > 0 && "idle".equals(b.anim);
+            NpcModels.reset();
+            System.out.println("VERIFY: анимация НПС по клику (PLAY) — " + (good ? "верно" : "ОШИБКА"));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: анимация НПС по клику — ОШИБКА " + t);
+            fail++;
+        }
+        // маленькие игроки «Хамелеона»: вставки в RenderPlayer.preRenderCallback и EntityPlayer.getEyeHeight
+        try {
+            Class.forName("bln", false, Items.cl()); // загрузить (вставки), без запуска статики игры
+            Class.forName("wn", false, Items.cl());
+            Class.forName("bew", false, Items.cl());
+            Class.forName("bfk", false, Items.cl());
+            Scale.onPayload("{\"name\":\"Hider\",\"scale\":0.28}".getBytes("UTF-8"));
+            boolean good = Scale.hookRender && Scale.hookEye && Scale.hookPush && Scale.hookDrawn && Scale.hookOrient && Scale.hookBob && Scale.hookNear >= 5 && Math.abs(Scale.byName.get("hider") - 0.28f) < 1e-6;
+            Scale.onPayload("{\"name\":\"Hider\",\"scale\":1}".getBytes("UTF-8"));
+            good &= Scale.byName.isEmpty();
+            System.out.println("VERIFY: маленькие игроки (вставки модели и глаз) — " + (good ? "верно" : "ОШИБКА render=" + Scale.hookRender + " eye=" + Scale.hookEye + " push=" + Scale.hookPush + " drawn=" + Scale.hookDrawn + " orient=" + Scale.hookOrient + " bob=" + Scale.hookBob + " near=" + Scale.hookNear));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: маленькие игроки — ОШИБКА " + t);
+            fail++;
+        }
+        // правила мини-игры: вставки (яркость, мягкий свет, паки, пыль; с OptiFine — ещё его свет)
+        try {
+            for (String c : new String[] {"ave", "bfk", "pk", "bnm", "bbj"}) Class.forName(c, false, Items.cl());
+            boolean of = true;
+            try {
+                Class.forName("Config", false, Items.cl());
+            } catch (ClassNotFoundException e) {
+                of = false;
+            }
+            Arena.onPayload(new byte[] {1});
+            boolean good = Arena.hooks.containsAll(java.util.Arrays.asList("gamma", "ao", "packs", "dust", "pose")) && (!of || Arena.hooks.contains("aoLevel") && Arena.hooks.contains("dynamic"))
+                    && ArenaShade.hooked && Arena.gamma(0.2f) == 1f && !Arena.ao(true) && Arena.noDust() && Arena.packs(new java.util.ArrayList<Object>(java.util.Arrays.asList("x"))).isEmpty() && !Arena.dynamic(true);
+            Arena.onPayload(new byte[] {0});
+            good &= Arena.gamma(0.2f) == 0.2f && Arena.ao(true) && !Arena.noDust() && Arena.dynamic(true);
+            Class.forName("Mc189Arena", false, Items.cl()).getMethod("apply", boolean.class);
+            System.out.println("VERIFY: правила мини-игры (свет, паки, пыль) — " + (good ? "верно" : "ОШИБКА " + Arena.hooks));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: правила мини-игры — ОШИБКА " + t);
+            fail++;
+        }
+        // раскраска «Хамелеона» (docs/CHAMELEON-MODE.md §2): луч в модель попадает в нужный пиксель развёртки,
+        // кисть не вылезает за грань, второй слой не красится
+        try {
+            int S = 64;
+            boolean good = Paint.pick(0, 12, 0, 0) == 12 * S + 12      // лицо, середина
+                    && Paint.pick(0, 12, 180, 0) == 12 * S + 28           // затылок (зеркально)
+                    && Paint.pick(0, 2, 0, 0) == 26 * S + 24              // грудь
+                    && Paint.pick(-6, 2, 0, 0) == 26 * S + 46             // правая рука (у смотрящего слева)
+                    && Paint.pick(0, 40, 0, 0) == -1                      // над головой — мимо
+                    && Paint.pick(0, 0, 0, 90) >= 0 && Paint.pick(0, 0, 0, 90) / S < 8; // сверху — верх головы
+            Paint p = new Paint();
+            p.canvas = Paint.base().clone();
+            p.color = 0xFFFF0000;
+            p.brush = 3;
+            p.apply(8, 8); // угол лица: кисть 3 только по лицу
+            good &= p.canvas[8 * S + 8] == 0xFFFF0000 && p.canvas[7 * S + 8] != 0xFFFF0000 && p.canvas[9 * S + 7] != 0xFFFF0000;
+            good &= !Paint.paintable(2 * S + 60) && p.pending.size() == 9; // кисть «3» — 5×5, в углу лица остаётся 3×3
+            p.tool = "fill";
+            p.setColor(0xFF123456);
+            good &= p.color == 0xFF123456 && p.hex.equals("123456") && Paint.hexOnly("#ff8800 x").equals("FF8800");
+            p.hex = "F80";
+            p.hexTyped(); // коротко
+            good &= p.color == 0xFFFF8800;
+            p.setHsv(0, 1, 1);
+            good &= p.color == 0xFFFF0000;
+            p.apply(20, 25); // грудь целиком
+            good &= p.canvas[20 * S + 20] == 0xFFFF0000 && p.canvas[31 * S + 27] == 0xFFFF0000 && p.canvas[19 * S + 20] != 0xFFFF0000;
+            System.out.println("VERIFY: раскраска (луч в модель, кисть, грань) — " + (good ? "верно" : "ОШИБКА"));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: раскраска — ОШИБКА " + t);
+            fail++;
+        }
+        // переход между режимами (docs/BRIDGE.md): разбор MC189|Transfer и класс переподключения (классы игры сходятся)
+        try {
+            boolean good = "cham".equals(Transfer.parse("{\"server\":\"cham\"}".getBytes("UTF-8")))
+                    && Transfer.parse("{\"server\":\"../x\"}".getBytes("UTF-8")) == null
+                    && Transfer.parse("мусор".getBytes("UTF-8")) == null;
+            Class<?> k = Class.forName("Mc189Transfer", true, Items.cl());
+            good &= k.getMethod("reconnect", String.class, int.class) != null && k.getMethod("address", Object.class) != null;
+            good &= java.util.Map.class.isAssignableFrom(Class.forName("bcy", false, Items.cl()).getDeclaredField("i").getType())
+                    && "Хамелеон".equals(Transfer.name("{\"server\":\"cham\",\"name\":\"Хамелеон\"}".getBytes("UTF-8"), "cham"));
+            // заставка: закрывает экран, держится до мира, потом тает
+            Transfer.target = "cham";
+            Transfer.start = 1000;
+            good &= Transfer.cover(1000) == 0 && Transfer.cover(1070) == 0.5 && Transfer.cover(5000) == 1;
+            Transfer.target = null;
+            Transfer.gone = 5000;
+            good &= Transfer.cover(5000) == 1 && Transfer.cover(6000) == 0;
+            Transfer.gone = 0;
+            // телепорт: вставка после 0x08 и растворение прошлого кадра
+            Class.forName("bcy", true, Items.cl());
+            good &= HookTransformer.injectedPlaced && Class.forName("Mc189Tp", true, Items.cl()).getMethod("placed") != null;
+            Fade.have = true;
+            Fade.shotAt = System.currentTimeMillis();
+            Fade.placed();
+            good &= Fade.alpha(Fade.start) == 1 && Fade.alpha(Fade.start + 160) < 0.9 && Fade.alpha(Fade.start + 400) == 0;
+            Fade.start = 0;
+            System.out.println("VERIFY: переход между режимами (Transfer) — " + (good ? "верно" : "ОШИБКА"));
+            if (!good) fail++;
+        } catch (Throwable t) {
+            System.out.println("VERIFY: переход между режимами — ОШИБКА " + t);
+            fail++;
+        }
         // таблички 26.3: вставка в handleUpdateSign и разбор пакета 0x33 (мира нет — текст просто запоминается)
         try {
             ClassLoader cl = net.minecraft.launchwrapper.Launch.classLoader;
@@ -350,7 +470,13 @@ final class Verify {
             boolean f3 = SkyLight.enabled;
             SkyLight.onWorld(new byte[] {0, 0, 0, 0, 0, 0, 0, 1});
             SkyLight.reset();
-            boolean okFlag = !f1 && f2 && !f3 && !SkyLight.enabled;
+            // лобби: бит 1 — без теней от блоков (углы не темнеют), имена таблицы яркости на месте
+            SkyLight.onWorld(new byte[] {0, 0, 0, 0, 0, 0, 0, 3});
+            boolean lobby = SkyLight.flat && SkyLight.enabled && !Arena.ao(true) && Arena.aoLevel(1f) == 0f
+                    && Class.forName("anm", false, Items.cl()).getMethod("p").getReturnType() == float[].class
+                    && Class.forName("adm", false, Items.cl()).getField("t") != null;
+            SkyLight.reset();
+            boolean okFlag = !f1 && f2 && !f3 && !SkyLight.enabled && lobby && !SkyLight.flat;
             System.out.println("VERIFY: свет неба — флаг MC189|World: 4 байта " + f1 + ", флаги 1 " + f2 + ", флаги 2 " + f3 + ", после сброса "
                     + SkyLight.enabled + (okFlag ? " — верно" : " — НЕВЕРНО"));
             if (!okFlag) fail++;

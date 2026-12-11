@@ -714,6 +714,7 @@ public final class Ships {
     /** Вшито в конец RenderGlobal.renderEntities(viewer, camera, partial): камера — матрица вида, мир — от ног наблюдателя. */
     public static void render(float pt) {
         Nav.capture(pt); // матрицы камеры — для меток навигации в HUD
+        Cam.world(); // и для пипетки раскраски
         BuilderSelection.render(pt);
         Zone.render(pt); // луч-маяк над живыми ядрами башен ИИ
         Holo.renderGame(pt); // голограммы-панели (docs/HOLO.md)
@@ -862,6 +863,7 @@ public final class Ships {
      * ванильный крестик скрыт (true — пилот). Вызывается из renderGameOverlay с матрицами интерфейса.
      */
     public static boolean crosshair() {
+        if (Cam.paint) return true; // раскраска: прицел закрывал бы игрока и попадал в пипетку
         Pilot p = pilot;
         if (p == null) {
             if (Nav.navWorld() && Nav.haveCam && !Nav.marks.isEmpty() || Planet.env != null || Planet.active()) marksOnFoot();

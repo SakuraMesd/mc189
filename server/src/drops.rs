@@ -82,6 +82,75 @@ pub struct Drop {
     /// когда появился и кто выбросил (своё выброшенное подбирается не сразу)
     pub born: std::time::Instant,
     pub thrower: Option<i32>,
+    /// полёт: скорость (блоков за тик) и лежит ли уже — считает сервер (step), как клиент у себя
+    pub vel: [f64; 3],
+    pub rest: bool,
+}
+
+/// Полуширина рамки предмета (0,25 × 0,25 × 0,25, y — низ).
+const R: f64 = 0.125;
+
+/// Один тик полёта предмета — как EntityItem клиента 1.8: тяжесть, столкновения по осям, трение. boxes — что мешает
+/// в рамке (мировые коробки).
+pub fn step(p: &mut [f64; 3], v: &mut [f64; 3], boxes: &dyn Fn([f64; 6]) -> Vec<[f64; 6]>) -> bool {
+    v[1] -= 0.04;
+    let want = *v;
+    let mut b = [p[0] - R, p[1], p[2] - R, p[0] + R, p[1] + 2.0 * R, p[2] + R];
+    let mut all = b;
+    for a in 0..3 {
+        if want[a] < 0.0 {
+            all[a] += want[a];
+        } else {
+            all[a + 3] += want[a];
+        }
+    }
+    let solid = boxes(all);
+    let mut hit = [false; 3];
+    for a in [1, 0, 2] {
+        let (o, q) = ((a + 1) % 3, (a + 2) % 3);
+        let mut d = want[a];
+        for s in &solid {
+            if b[o] >= s[o + 3] || b[o + 3] <= s[o] || b[q] >= s[q + 3] || b[q + 3] <= s[q] {
+                continue;
+            }
+            if d > 0.0 && b[a + 3] <= s[a] + 1e-7 {
+                d = d.min((s[a] - b[a + 3]).max(0.0));
+            } else if d < 0.0 && b[a] >= s[a + 3] - 1e-7 {
+                d = d.max((s[a + 3] - b[a]).min(0.0));
+            }
+        }
+        hit[a] = d != want[a];
+        b[a] += d;
+        b[a + 3] += d;
+    }
+    *p = [b[0] + R, b[1], b[2] + R];
+    let ground = hit[1] && want[1] < 0.0;
+    for a in 0..3 {
+        if hit[a] {
+            v[a] = 0.0;
+        }
+    }
+    let f = if ground { 0.6 * 0.98 } else { 0.98 };
+    v[0] *= f;
+    v[1] *= 0.98;
+    v[2] *= f;
+    ground
+}
+
+/// Коробки блоков мира в рамке a.
+pub fn solids(w: &crate::world::World, a: [f64; 6]) -> Vec<[f64; 6]> {
+    let mut out = Vec::new();
+    let f = |v: f64| v.floor() as i32;
+    for y in f(a[1]) - 1..=f(a[4]) {
+        for x in f(a[0])..=f(a[3]) {
+            for z in f(a[2])..=f(a[5]) {
+                crate::modules::block_boxes(w.get(x, y, z), |dx, dy, dz| w.get(x + dx, y + dy, z + dz), |c| {
+                    out.push([x as f64 + c[0], y as f64 + c[1], z as f64 + c[2], x as f64 + c[3], y as f64 + c[4], z as f64 + c[5]])
+                });
+            }
+        }
+    }
+    out
 }
 
 /// Сколько лежит предмет (как у игры — 5 минут).
@@ -94,13 +163,30 @@ impl Drop {
         let wait = if self.thrower == Some(eid) { 1500 } else { 400 };
                 // замкнутый мир планеты: предмет хранится канонически, игрок — где угодно (кратчайшая разность)
         let (dx, dz) = (crate::wrap::delta(wid, self.x, x), crate::wrap::delta(wid, self.z, z));
-        wid == self.wid && age >= wait && dx.abs() <= 1.4 && dz.abs() <= 1.4 && self.y >= y - 0.6 && self.y <= y + 2.3
+        // рамка игрока, раздутая на 1 / 0,5 / 1, касается рамки предмета — как в игре
+        wid == self.wid && age >= wait && dx.abs() <= 1.425 && dz.abs() <= 1.425 && self.y >= y - 0.75 && self.y <= y + 2.3
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Выброшенное летит, падает на пол и останавливается у стены — там его и подбирают.
+    #[test]
+    fn thrown_item_lands() {
+        let world = |a: [f64; 6]| [[-50.0, -1.0, -50.0, 50.0, 0.0, 50.0], [3.0, 0.0, -50.0, 4.0, 9.0, 50.0]].into_iter().filter(|s: &[f64; 6]| (0..3).all(|i| a[i] < s[i + 3] && a[i + 3] > s[i])).collect::<Vec<_>>();
+        let (mut p, mut v) = ([0.0, 1.32, 0.0], [0.0, 0.1, 0.3]);
+        for _ in 0..80 {
+            step(&mut p, &mut v, &world);
+        }
+        assert!(p[1].abs() < 1e-9 && p[2] > 2.0 && p[2] < 4.5 && v[2].abs() < 0.001, "{p:?} {v:?}");
+        let (mut p, mut v) = ([2.0, 1.32, 0.0], [0.3, 0.1, 0.0]);
+        for _ in 0..80 {
+            step(&mut p, &mut v, &world);
+        }
+        assert!((p[0] - 2.875).abs() < 1e-9 && p[1].abs() < 1e-9, "{p:?}");
+    }
 
     #[test]
     fn vanilla_drops() {

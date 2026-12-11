@@ -505,7 +505,8 @@ final class VerifyItems {
             p("слоты нарисованы → " + out + ": вызовов overlay " + ov + ", рамок " + frm + ", полосок " + bars + "; рамка эпич./миф. "
                     + String.format("%06X/%06X", frameAt[1], frameAt[2]) + ", полоска 40 %/90 % " + String.format("%06X/%06X", barAt[1], barAt[3])
                     + ", точек предмета " + px + (frames && barsOk && drawn && meshOk && ov == N - 1 && frm == 2 && bars == 2 ? " — верно" : " — НЕВЕРНО"));
-            return frames && barsOk && drawn && meshOk && ov == N - 1 && frm == 2 && bars == 2;
+            boolean live = live(lcl, t, r, fr, arr, xs, ys, plain, model, W, H, S);
+            return live && frames && barsOk && drawn && meshOk && ov == N - 1 && frm == 2 && bars == 2;
         } catch (Throwable e) {
             Throwable c = e;
             while (c.getCause() != null) c = c.getCause();
@@ -513,6 +514,116 @@ final class VerifyItems {
             c.printStackTrace(System.out);
             return Boolean.FALSE;
         }
+    }
+
+    /** Пиксели под слотом i. */
+    static int[] slotPx(int W, int H, int S, int sx, int sy) {
+        java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+        org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+        int red = 0, green = 0;
+        for (int y = sy * S; y < (sy + 16) * S; y++)
+            for (int x = sx * S; x < (sx + 16) * S; x++) {
+                int o = ((H - 1 - y) * W + x) * 4, cr = buf.get(o) & 255, cg = buf.get(o + 1) & 255, cb = buf.get(o + 2) & 255;
+                if (cr > 90 && cg < 40 && cb < 40) red++;
+                if (cg > 90 && cr < 40 && cb < 40) green++;
+            }
+        return new int[] {red, green};
+    }
+
+    static byte[] solid(int rgb, int size) throws Exception {
+        java.awt.image.BufferedImage im = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) im.setRGB(x, y, 0xFF000000 | rgb);
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(im, "png", o);
+        return o.toByteArray();
+    }
+
+    /** Предмет, появившийся на ходу (LiveItems): красный куб → та же модель зелёной → другой размер текстуры → убран. */
+    static boolean live(ClassLoader lcl, Class<?> t, Object[] r, Object fr, Object arr, int[] xs, int[] ys, Method plain, Method model, int W, int H, int S) throws Exception {
+        int id = 5501, n = xs.length;
+        JsonObject d = new JsonObject();
+        d.addProperty("id", id);
+        d.addProperty("name", "На ходу");
+        JsonArray q = new JsonArray();
+        box(q, 0, 0.1f, 0.1f, 0.1f, 0.9f, 0.9f, 0.9f);
+        d.add("mesh", mesh(new String[] {"items/live_0"}, q, null));
+        boolean ok = true;
+        StringBuilder log = new StringBuilder();
+        for (int step = 0; step < 4; step++) {
+            if (step < 3) {
+                Items.defs.put(id, d);
+                Items.textures.put("items/live_0", solid(step == 1 ? 0x00FF00 : 0xFF0000, step == 2 ? 40 : 16));
+            } else {
+                Items.defs.remove(id);
+                Items.textures.remove("items/live_0");
+            }
+            Items.describeAll();
+            boolean up = LiveItems.update(r[0], r[1], r[2] == null ? null : Class.forName("bou", false, lcl).getMethod("b").invoke(r[1]));
+            org.lwjgl.opengl.GL11.glDepthMask(true);
+            org.lwjgl.opengl.GL11.glClearColor(0.3f, 0.3f, 0.3f, 1f);
+            org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
+            Object st = plain.invoke(null, id, 1, 0);
+            Object one = java.lang.reflect.Array.newInstance(st.getClass(), n);
+            java.lang.reflect.Array.set(one, 0, st);
+            t.getMethod("draw", Object.class, Object.class, arr.getClass(), int[].class, int[].class).invoke(null, r[0], fr, one, xs, ys);
+            int[] px = slotPx(W, H, S, xs[0], ys[0]);
+            boolean mine = cls(model.invoke(null, r[0], st)).equals("Mc189BakedModel");
+            boolean good = up && (step == 3 ? !mine && px[0] + px[1] < 50 : mine && (step == 1 ? px[1] > 300 && px[0] == 0 : px[0] > 300 && px[1] == 0));
+            log.append(step == 0 ? "" : ", ").append(new String[] {"новый красный ", "зелёный ", "красный 40×40 ", "убран "}[step]).append(px[0]).append("/").append(px[1]).append(good ? "" : " (НЕ ТО)");
+            ok &= good;
+        }
+        // предмет с анимацией (ItemRigs): вместо красной сетки — зелёная оснастка
+        JsonObject anim = new com.google.gson.JsonParser().parse("{\"v\":1,\"tex\":[\"" + java.util.Base64.getEncoder().encodeToString(solid(0x00FF00, 16))
+                + "\"],\"bones\":[{\"n\":\"b\",\"p\":-1,\"o\":[8,8,8],\"r\":[0,0,0]}],\"tris\":[[0,0,2,2,8,0,0,14,2,8,1,0,14,14,8,1,1,0,0,1],[0,0,2,2,8,0,0,14,14,8,1,1,2,14,8,0,1,0,0,1]],"
+                + "\"anims\":[{\"n\":\"spin\",\"loop\":1,\"len\":2,\"ch\":[[0,0,[[0,0,0,0,0],[2,0,0,360,0]]]]}],\"lo\":[2,2,8],\"hi\":[14,14,8]}").getAsJsonObject();
+        d.add("rig", anim);
+        Items.defs.put(id, d);
+        Items.textures.put("items/live_0", solid(0xFF0000, 16));
+        Items.describeAll();
+        boolean animOk = HookTransformer.injectedItemAnim && LiveItems.update(r[0], r[1], Class.forName("bou", false, lcl).getMethod("b").invoke(r[1]));
+        org.lwjgl.opengl.GL11.glDepthMask(true);
+        org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
+        Object ast = plain.invoke(null, id, 1, 0), aone = java.lang.reflect.Array.newInstance(ast.getClass(), n);
+        java.lang.reflect.Array.set(aone, 0, ast);
+        java.lang.reflect.Array.set(aone, 1, plain.invoke(null, TOOL, 1, 0)); // следующий предмет — снова из атласа
+        t.getMethod("draw", Object.class, Object.class, arr.getClass(), int[].class, int[].class).invoke(null, r[0], fr, aone, xs, ys);
+        int[] apx = slotPx(W, H, S, xs[0], ys[0]);
+        ItemRigs.Item ai = ItemRigs.get(id);
+        animOk &= apx[1] > 200 && apx[0] == 0 && ai != null && ai.anim.name.equals("spin") && Math.abs(ai.rig.pose(ai.anim, 2.5f)[0][2] - 90) < 1;
+        Items.defs.remove(id);
+        Items.textures.remove("items/live_0");
+        Items.describeAll();
+        LiveItems.update(r[0], r[1], Class.forName("bou", false, lcl).getMethod("b").invoke(r[1]));
+        p("предмет с анимацией: точек сетки/оснастки " + apx[0] + "/" + apx[1] + (animOk ? " — верно" : " — НЕВЕРНО"));
+        ok &= animOk;
+        // положение предмета (Hands): слот у модели — вдвое меньше, потом обратно
+        Object mm = r[1];
+        java.lang.reflect.Field fReg = mm.getClass().getDeclaredField("a");
+        fReg.setAccessible(true);
+        Hands.testRegistry = fReg.get(mm);
+        String loc = "minecraft:mc189_item_" + TOOL + "#inventory";
+        int[] seen = new int[3];
+        float[][] was = Hands.get(loc, false);
+        for (int step = 0; step < 3; step++) {
+            if (step == 1) Hands.onPayload(("{\"" + loc + "\":{\"gui\":[0,0,0,0,0,0,0.5,0.5,0.5]}}").getBytes("UTF-8"));
+            if (step == 2) Hands.onPayload("{}".getBytes("UTF-8"));
+            org.lwjgl.opengl.GL11.glDepthMask(true);
+            org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
+            Object st = plain.invoke(null, TOOL, 1, 0);
+            Object one = java.lang.reflect.Array.newInstance(st.getClass(), n);
+            java.lang.reflect.Array.set(one, 0, st);
+            t.getMethod("draw", Object.class, Object.class, arr.getClass(), int[].class, int[].class).invoke(null, r[0], fr, one, xs, ys);
+            java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+            int bg = buf.getInt(0);
+            for (int k = 0; k < W * H; k++) if (buf.getInt(k * 4) != bg) seen[step]++;
+        }
+        boolean hands = seen[1] > 0 && seen[1] < seen[0] / 2 && seen[2] == seen[0] && java.util.Arrays.deepEquals(was, Hands.get(loc, false));
+        Hands.testRegistry = null;
+        p("положение предмета на ходу: точек " + seen[0] + " → меньше " + seen[1] + " → обратно " + seen[2] + (hands ? " — верно" : " — НЕВЕРНО"));
+        ok &= hands;
+        p("модель на ходу, без перезагрузки ресурсов: " + log + (ok ? " — верно" : " — НЕВЕРНО"));
+        return ok;
     }
 
     /**

@@ -856,15 +856,17 @@ fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot, fx: &mut FxCtx) -> bool {
         }
         match h.kind {
             Hit::PLAYER => {
+                // «Хамелеон»: что значит попадание, решает режим — урона нет
+                let claimed = s.report_hit(sh.shooter, &h);
                 let dist = sh.dist + (len - left) + h.dist;
                 let dmg = g.damage_at(dist) * if h.head { g.head } else { 1.0 };
                 let why = format!("застрелен игроком {} ({}{})", sh.shooter_name, g.name, if h.head { ", в голову" } else { "" });
                 // «убил»: урон ядро применит позже — считаем по здоровью цели и урону этого тика
-                let killed = s.player_info(h.player).is_some_and(|i| {
+                let killed = !claimed && s.player_info(h.player).is_some_and(|i| {
                     let before = fx.dmg.get(&h.player).copied().unwrap_or(0.0);
                     (i.gamemode == 0 || i.gamemode == 2) && i.health > before && i.health - before <= dmg
                 });
-                if s.damage_player(h.player, dmg, &why) {
+                if !claimed && s.damage_player(h.player, dmg, &why) {
                     *fx.dmg.entry(h.player).or_default() += dmg;
                 }
                 if fx.is_hello(sh.shooter) {
@@ -887,6 +889,7 @@ fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot, fx: &mut FxCtx) -> bool {
                 left -= adv;
             }
             Hit::BLOCK => {
+                s.report_hit(sh.shooter, &h);
                 s.play_sound(sh.world, h.x, h.y, h.z, &g.sounds.hit_block, 0.4, 1.4, 24.0);
                 sh.seg = Some((start, [h.x, h.y, h.z], flags | SEG_BLOCK | SEG_END));
                 return false;

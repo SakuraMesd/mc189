@@ -125,6 +125,11 @@ public final class Join {
         System.out.println("[mc189] JOINED");
     }
 
+    /** Мир на экране после последнего MC189|Hello. */
+    static boolean ready() {
+        return hello != 0 && shown;
+    }
+
     /** дольше этого от Hello ускорение не держим, даже если экран загрузки так и не закрылся */
     static final long BOOST_MAX_MS = 60_000L;
 

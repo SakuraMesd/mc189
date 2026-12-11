@@ -100,7 +100,9 @@ public final class Install {
         IOException last = null;
         for (int i = 0; i < 3; i++) {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                // вторая попытка — тот же файл на другом адресе Mojang: у части игроков один из них не открывается
+                String u = i == 1 ? url.replace("https://launchermeta.mojang.com/", "https://piston-meta.mojang.com/") : url;
+                HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
                 c.setConnectTimeout(15000);
                 c.setReadTimeout(60000);
                 c.setRequestProperty("User-Agent", "mc189-launcher");

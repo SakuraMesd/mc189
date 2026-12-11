@@ -9,7 +9,7 @@
       "badge": "new",
       "desc": "РПГ с огнестрелом: этажи, мобы, навыки",
       "online": "server",
-      "command": "spawn"
+      "command": "hub"
     },
     { "id": "bedwars", "name": "BedWars", "icon": "bed", "color": "#C0392B", "locked": true, "desc": "Скоро: защити свою кровать" },
     { "id": "skywars", "name": "SkyWars", "icon": "island", "color": "#2A2E66", "locked": true, "desc": "Скоро: бой на летающих островах" },
@@ -17,7 +17,7 @@
     { "id": "murder", "name": "Murder", "icon": "pistol", "color": "#4A5470", "locked": true, "desc": "Скоро: найди убийцу" },
     { "id": "buildbattle", "name": "BuildBattle", "icon": "crafting", "color": "#2E8B57", "locked": true, "desc": "Скоро: строительный конкурс" },
     { "id": "microfarm", "name": "MicroFarm", "icon": "farm", "color": "#7FC03A", "locked": true, "desc": "Скоро: своя маленькая ферма" },
-    { "id": "blockparty", "name": "BlockParty", "icon": "party", "color": "#E6B422", "locked": true, "desc": "Скоро: успей на нужный цвет" },
+    { "id": "cham", "name": "Хамелеон", "icon": "party", "color": "#3FAF46", "badge": "new", "desc": "Прячься, раскрашивая себя под арену, — или охоться за прячущимися", "command": "server cham" },
     { "id": "prison", "name": "Prison", "icon": "pickaxe", "color": "#8E6CEB", "locked": true, "desc": "Скоро: копай и выбирайся" },
     { "id": "soon", "name": "Скоро", "icon": "soon", "locked": true, "desc": "Новые режимы уже в работе" }
   ]

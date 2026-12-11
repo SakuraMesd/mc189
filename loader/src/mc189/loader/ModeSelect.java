@@ -296,6 +296,7 @@ final class ModeSelect implements Window {
 
     void layout() {
         cols = Math.max(2, Math.min(5, (W - 2 * PAD - SB - 24 + GAP) / (CW + GAP)));
+        cols = Math.min(cols, Math.max(3, modes.size())); // мало режимов — окно уже
         int rows = Math.max(1, (modes.size() + cols - 1) / cols);
         contentH = rows * (CH + GAP) - GAP;
         gw = cols * (CW + GAP) - GAP;

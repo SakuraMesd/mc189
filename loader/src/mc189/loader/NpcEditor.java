@@ -183,7 +183,7 @@ final class NpcEditor implements Window {
         if (changedAt == 0 || sel == null || npc == null) return;
         changedAt = 0;
         JsonObject e = new JsonObject();
-        for (String k : new String[] {"skin_player", "skin_file", "slim", "look", "model", "model_scale", "model_anim", "actions"})
+        for (String k : new String[] {"skin_player", "skin_file", "slim", "look", "model", "model_scale", "model_anim", "click_anim", "actions"})
             if (npc.has(k)) e.add(k, npc.get(k));
         List<String> l = new ArrayList<String>(Holo.strings(npc.get("lines")));
         while (!l.isEmpty() && l.get(l.size() - 1).trim().isEmpty()) l.remove(l.size() - 1); // пустой хвост — не строка
@@ -426,6 +426,23 @@ final class NpcEditor implements Window {
                         flush();
                         JsonObject o = opSel("nudge");
                         o.addProperty("d" + a, st);
+                        send(o);
+                    }
+                });
+            }
+            y += 17;
+            // поворот: по часовой — плюс (как yaw игры: 0 юг, 90 запад)
+            label("Поворот", x, y + 3, Ui.DIM);
+            final float[] turns = {-45f, -15f, 15f, 45f, 180f};
+            String[] tl = {"−45°", "−15°", "+15°", "+45°", "180°"};
+            int rw = (iw - 44) / turns.length;
+            for (int i = 0; i < turns.length; i++) {
+                final float dy = turns[i];
+                btn(x + 44 + i * rw, y, rw - 2, 14, tl[i], has ? Ui.B_NORMAL : Ui.B_OFF, new Runnable() {
+                    public void run() {
+                        flush();
+                        JsonObject o = opSel("turn");
+                        o.addProperty("dyaw", dy);
                         send(o);
                     }
                 });
@@ -680,6 +697,7 @@ final class NpcEditor implements Window {
                 String n = ml.get((i + 1) % ml.size());
                 put("model", n.equals("нет") ? "" : n);
                 put("model_anim", "");
+                put("click_anim", ""); // у другой модели такой анимации может не быть
             }
         });
         y += 20;
@@ -726,6 +744,23 @@ final class NpcEditor implements Window {
             });
             y += 18;
             label(known == null ? "Анимации модели неизвестны" : "По умолчанию — idle или первая по кругу", x, y, Ui.OFF);
+            y += 14;
+            // по клику: один раз у всех рядом, потом снова обычная (сундук открывается)
+            final List<String> cl = new ArrayList<String>();
+            cl.add("нет");
+            if (known != null) cl.addAll(known);
+            final String cc = Holo.s(npc, "click_anim", "");
+            if (!cc.isEmpty() && !cl.contains(cc)) cl.add(cc);
+            final String curC = cc.isEmpty() ? "нет" : cc;
+            cycle("По клику", curC, x, y, iw, new Runnable() {
+                public void run() {
+                    int i = cl.indexOf(curC);
+                    String n = cl.get((i + 1) % cl.size());
+                    put("click_anim", n.equals("нет") ? "" : n);
+                }
+            });
+            y += 18;
+            label("Один раз у всех рядом, потом снова обычная", x, y, Ui.OFF);
             y += 14;
         }
         label("Файлы: module/npc/models/<имя>.bbmodel", x, y, Ui.OFF);

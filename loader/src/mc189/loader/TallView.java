@@ -122,6 +122,12 @@ public final class TallView {
         recountGlobal();
     }
 
+    /** Высоты столбца с блоками {lo, hi} (lo > hi — пустой); null — неизвестно. */
+    static int[] range(int cx, int cz) {
+        int s = slot(cx, cz);
+        return colHas[s] && colX[s] == cx && colZ[s] == cz ? new int[] {colLo[s], colHi[s]} : null;
+    }
+
     static void clearRange(int cx, int cz) {
         int s = slot(cx, cz);
         if (colHas[s] && colX[s] == cx && colZ[s] == cz) {
