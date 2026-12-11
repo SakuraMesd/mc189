@@ -398,6 +398,13 @@ pub fn build(list: &Value, files: &HashMap<String, Vec<u8>>, mut errors: Vec<Str
         if !d.tab.is_empty() {
             v["tab"] = json!(d.tab);
         }
+        if let Some(src) = files.get(&format!("models/{}", d.model)) {
+            match anim_rig(src) {
+                Ok(Some(r)) => v["rig"] = r,
+                Ok(None) => {}
+                Err(e) => errors.push(format!("анимация {} ({}): {e}", d.model, d.key)),
+            }
+        }
         items.push(v);
     }
     let content = json!({"items": items, "textures": textures}).to_string();
@@ -408,6 +415,22 @@ pub fn build(list: &Value, files: &HashMap<String, Vec<u8>>, mut errors: Vec<Str
     reg.bundle = z.finish().unwrap();
     reg.errors = errors;
     reg
+}
+
+/// Оснастка модели с анимациями для клиента (§14); None — анимаций нет.
+fn anim_rig(src: &[u8]) -> Result<Option<Value>, String> {
+    let m: Value = serde_json::from_slice(src).map_err(|e| e.to_string())?;
+    if m["animations"].as_array().is_none_or(|a| a.is_empty()) {
+        return Ok(None);
+    }
+    let mut r = crate::rig::convert(src)?;
+    if r["anims"].as_array().is_none_or(|a| a.is_empty()) {
+        return Ok(None);
+    }
+    // как сетка (bbmesh): у свободной модели середина — в нуле
+    let s = if m["meta"]["model_format"].as_str() != Some("java_block") { 8 } else { 0 };
+    r["off"] = json!([s, 0, s]);
+    Ok(Some(r))
 }
 
 /// Ключ предмета → часть имени текстуры: клиент кладёт её файлом textures/<имя>.png и ресурсом игры, поэтому

@@ -572,6 +572,30 @@ final class VerifyItems {
             log.append(step == 0 ? "" : ", ").append(new String[] {"новый красный ", "зелёный ", "красный 40×40 ", "убран "}[step]).append(px[0]).append("/").append(px[1]).append(good ? "" : " (НЕ ТО)");
             ok &= good;
         }
+        // предмет с анимацией (ItemRigs): вместо красной сетки — зелёная оснастка
+        JsonObject anim = new com.google.gson.JsonParser().parse("{\"v\":1,\"tex\":[\"" + java.util.Base64.getEncoder().encodeToString(solid(0x00FF00, 16))
+                + "\"],\"bones\":[{\"n\":\"b\",\"p\":-1,\"o\":[8,8,8],\"r\":[0,0,0]}],\"tris\":[[0,0,2,2,8,0,0,14,2,8,1,0,14,14,8,1,1,0,0,1],[0,0,2,2,8,0,0,14,14,8,1,1,2,14,8,0,1,0,0,1]],"
+                + "\"anims\":[{\"n\":\"spin\",\"loop\":1,\"len\":2,\"ch\":[[0,0,[[0,0,0,0,0],[2,0,0,360,0]]]]}],\"lo\":[2,2,8],\"hi\":[14,14,8]}").getAsJsonObject();
+        d.add("rig", anim);
+        Items.defs.put(id, d);
+        Items.textures.put("items/live_0", solid(0xFF0000, 16));
+        Items.describeAll();
+        boolean animOk = HookTransformer.injectedItemAnim && LiveItems.update(r[0], r[1], Class.forName("bou", false, lcl).getMethod("b").invoke(r[1]));
+        org.lwjgl.opengl.GL11.glDepthMask(true);
+        org.lwjgl.opengl.GL11.glClear(org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT | org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT);
+        Object ast = plain.invoke(null, id, 1, 0), aone = java.lang.reflect.Array.newInstance(ast.getClass(), n);
+        java.lang.reflect.Array.set(aone, 0, ast);
+        java.lang.reflect.Array.set(aone, 1, plain.invoke(null, TOOL, 1, 0)); // следующий предмет — снова из атласа
+        t.getMethod("draw", Object.class, Object.class, arr.getClass(), int[].class, int[].class).invoke(null, r[0], fr, aone, xs, ys);
+        int[] apx = slotPx(W, H, S, xs[0], ys[0]);
+        ItemRigs.Item ai = ItemRigs.get(id);
+        animOk &= apx[1] > 200 && apx[0] == 0 && ai != null && ai.anim.name.equals("spin") && Math.abs(ai.rig.pose(ai.anim, 2.5f)[0][2] - 90) < 1;
+        Items.defs.remove(id);
+        Items.textures.remove("items/live_0");
+        Items.describeAll();
+        LiveItems.update(r[0], r[1], Class.forName("bou", false, lcl).getMethod("b").invoke(r[1]));
+        p("предмет с анимацией: точек сетки/оснастки " + apx[0] + "/" + apx[1] + (animOk ? " — верно" : " — НЕВЕРНО"));
+        ok &= animOk;
         // положение предмета (Hands): слот у модели — вдвое меньше, потом обратно
         Object mm = r[1];
         java.lang.reflect.Field fReg = mm.getClass().getDeclaredField("a");

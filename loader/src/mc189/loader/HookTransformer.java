@@ -550,9 +550,19 @@ public class HookTransformer implements IClassTransformer {
     static volatile boolean injectedBakery, injectedItemOverlay, injectedRefresh;
 
     /** RenderItem.renderItemOverlayIntoGUI(FontRenderer, ItemStack, x, y, String): перед return — Mc189Item.overlay(stack, x, y). */
+    public static volatile boolean injectedItemAnim;
+
     private boolean patchItemOverlay(ClassNode cn) {
         boolean changed = false;
         for (MethodNode m : cn.methods) {
+            if (m.name.equals("a") && m.desc.equals("(Lzx;Lboq;)V") && (m.access & Opcodes.ACC_STATIC) == 0) { // renderItem: предмет с анимацией
+                InsnList a = new InsnList();
+                a.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                a.add(new VarInsnNode(Opcodes.ALOAD, 2));
+                guardIn(m, "Mc189ItemAnim", "render", "(Lzx;Lboq;)Z", a, new Object[] {cn.name, "zx", "boq"});
+                injectedItemAnim = changed = true;
+                continue;
+            }
             if (!m.name.equals("a") || !m.desc.equals("(Lavn;Lzx;IILjava/lang/String;)V")) continue;
             for (AbstractInsnNode in : m.instructions.toArray()) {
                 if (in.getOpcode() != Opcodes.RETURN) continue;
