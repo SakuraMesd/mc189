@@ -716,7 +716,6 @@ public final class Tall {
                 TallView.setRange(cx, cz, blo, bhi);
                 fRgDirty.setBoolean(rg, true);
             }
-            TallView.widen();
             relight(world);
             if (sky) SkyLight.pump(world, 0); // только очередь краёв: время кадра уже ушло на столбцы
         } catch (Throwable t) {

@@ -191,11 +191,6 @@ public final class TallView {
         int sx = cx * 16, sy = cy * 16, sz = cz * 16;
         boolean regions = VBO != null && Tall.optifineRegions();
         ringSync(arr, cx, cy, cz, false);
-        ringVf = vf;
-        ringX = x;
-        ringZ = z;
-        ringLo = cull && globalLo <= globalHi ? Math.min(globalLo, camSec) - 1 : Integer.MIN_VALUE;
-        ringHi = cull && globalLo <= globalHi ? Math.max(globalHi, camSec) + 1 : Integer.MAX_VALUE;
         for (int l = 0; l < cx; l++) {
             int px = wrap(bx, sx, l);
             for (int n = 0; n < cz; n++) {
@@ -203,16 +198,9 @@ public final class TallView {
                 for (int m = 0; m < cy; m++) {
                     int py = wrap(by, sy, m);
                     int idx = (n * cy + m) * cx + l;
+                    rpx[idx] = px; rpy[idx] = py; rpz[idx] = pz;
                     Object rc = arr[idx];
                     Object p = RC_POS.invokeExact(rc);
-                    int sec = py >> 4;
-                    if (sec < ringLo || sec > ringHi) {
-                        // сюда обход видимости не зайдёт (выше и ниже всех блоков): не переставлять — при дальности 16
-                        // это 33 слоя вместо нескольких, дальний телепорт из-за них дёргал кадр
-                        rpx[idx] = (int) POS_X.invokeExact(p); rpy[idx] = (int) POS_Y.invokeExact(p); rpz[idx] = (int) POS_Z.invokeExact(p);
-                        continue;
-                    }
-                    rpx[idx] = px; rpy[idx] = py; rpz[idx] = pz;
                     if ((int) POS_X.invokeExact(p) != px || (int) POS_Y.invokeExact(p) != py || (int) POS_Z.invokeExact(p) != pz) {
                         RC_SETPOS.invokeExact(rc, (Object) POS_NEW.invokeExact(px, py, pz));
                         // старая геометрия — другого места: убрать и перестроить
@@ -223,19 +211,6 @@ public final class TallView {
                 }
             }
         }
-    }
-
-    /** для какого диапазона высот расставлено кольцо и вокруг чего */
-    static int ringLo = Integer.MIN_VALUE, ringHi = Integer.MAX_VALUE;
-    static Object ringVf;
-    static double ringX, ringZ;
-
-    /** Пришли столбцы выше или ниже прежних: расставить и эти слои кольца. */
-    static void widen() throws Throwable {
-        if (ringLo == Integer.MIN_VALUE || ringVf == null || ring == null) return;
-        if (cull && globalLo > globalHi || cull && Math.min(globalLo, camSec) - 1 >= ringLo && Math.max(globalHi, camSec) + 1 <= ringHi) return;
-        if ((Object[]) VF_ARR.invokeExact(ringVf) != ring) return; // кольцо уже другое — игра расставит сама
-        update(ringVf, ringX, ringZ);
     }
 
     /** Замена ViewFrustum.getRenderChunk(pos): по модулю, как у игры (без строгой проверки — её ждёт OptiFine). */
