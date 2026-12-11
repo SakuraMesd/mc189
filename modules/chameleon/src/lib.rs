@@ -596,47 +596,67 @@ fn canvases() -> &'static Mutex<HashMap<i32, Canvas>> {
     C.get_or_init(Default::default)
 }
 
-/// Позы игроков (MC189|Pose): игрок → (ник, поза 1..4, поворот тела).
-fn poses() -> &'static Mutex<HashMap<i32, (String, u8, f32)>> {
-    static P: std::sync::OnceLock<Mutex<HashMap<i32, (String, u8, f32)>>> = std::sync::OnceLock::new();
+/// Поза (MC189|PoseC): 0..4, поворот тела, где встал точно (места в сети округлены до 1/32 блока — к стене вплотную не
+/// встать), стена перед лицом (тело вровень с лицом, а не со спиной).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+struct Pose {
+    pose: u8,
+    yaw: f32,
+    at: Option<(f64, f64)>,
+    front: bool,
+}
+
+/// Позы игроков (MC189|Pose): игрок → (ник, поза).
+fn poses() -> &'static Mutex<HashMap<i32, (String, Pose)>> {
+    static P: std::sync::OnceLock<Mutex<HashMap<i32, (String, Pose)>>> = std::sync::OnceLock::new();
     P.get_or_init(Default::default)
 }
 
-fn pose_msg(name: &str, pose: u8, yaw: f32) -> Vec<u8> {
-    serde_json::json!({ "name": name, "pose": pose, "yaw": yaw }).to_string().into_bytes()
+fn pose_msg(name: &str, q: &Pose) -> Vec<u8> {
+    let mut j = serde_json::json!({ "name": name, "pose": q.pose, "yaw": q.yaw, "front": q.front });
+    if let Some((x, z)) = q.at {
+        j["x"] = x.into();
+        j["z"] = z.into();
+    }
+    j.to_string().into_bytes()
 }
 
 /// Встать обычно (начало раунда, лобби, пойман, вышел) — у всех.
 fn pose_reset(s: &Server, p: i32) {
     let Some((name, ..)) = poses().lock().unwrap().remove(&p) else { return };
-    let m = pose_msg(&name, 0, 0.0);
+    let m = pose_msg(&name, &Pose::default());
     for q in s.players() {
         s.send_plugin(q, "MC189|Pose", &m);
     }
 }
 
-/// MC189|PoseC: u8 поза, f32 поворот — правильный ли.
-fn pose_parse(d: &[u8]) -> Option<(u8, f32)> {
+/// MC189|PoseC: u8 поза, f32 поворот [, f64 x, f64 z, u8 стена спереди] — правильный ли.
+fn pose_parse(d: &[u8]) -> Option<Pose> {
+    let f = |i: usize| d.get(i..i + 8).and_then(|b| b.try_into().ok()).map(f64::from_be_bytes).filter(|v| v.is_finite());
     let yaw = f32::from_be_bytes(d.get(1..5)?.try_into().ok()?);
-    (d.len() == 5 && d[0] <= 4 && yaw.is_finite()).then_some((d[0], yaw.rem_euclid(360.0)))
+    if !(d.len() == 5 || d.len() == 22) || d[0] > 4 || !yaw.is_finite() {
+        return None;
+    }
+    let (at, front) = if d.len() == 22 { (Some((f(5)?, f(13)?)), d[21] == 1) } else { (None, false) };
+    Some(Pose { pose: d[0], yaw: yaw.rem_euclid(360.0), at, front })
 }
 
 /// Рамка прячущегося для пуль: кубики вдоль частей тела (как на экране — рост, поза, куда повёрнут), от ног.
-fn hitbox(scale: f64, pose: u8, yaw: f32) -> Vec<[f64; 6]> {
+fn hitbox(scale: f64, pose: u8, yaw: f32, front: bool) -> Vec<[f64; 6]> {
     // в пикселях модели (32 — весь рост): вправо x, вверх от y0 до y1, вперёд z, полширины
     let mut c: Vec<(f64, f64, f64, f64, f64)> = Vec::new();
     match pose {
         3 => {
-            // лёжа на спине: ноги вперёд на 16, голова назад на 16
+            // лёжа на спине: ноги вперёд на 16, голова назад на 16; всё на полу
             for k in 0..4 {
                 let z = 14.0 - k as f64 * 3.5;
-                c.extend([(-2.0, 1.0, 5.5, z, 2.2), (2.0, 1.0, 5.5, z, 2.2)]);
+                c.extend([(-2.0, 0.0, 4.0, z, 2.2), (2.0, 0.0, 4.0, z, 2.2)]);
             }
             for k in 0..4 {
                 let z = 1.0 - k as f64 * 3.0;
-                c.extend([(-6.0, 1.0, 5.5, z, 2.2), (-2.0, 1.0, 5.5, z, 2.2), (2.0, 1.0, 5.5, z, 2.2), (6.0, 1.0, 5.5, z, 2.2)]);
+                c.extend([(-6.0, 0.0, 4.0, z, 2.2), (-2.0, 0.0, 4.0, z, 2.2), (2.0, 0.0, 4.0, z, 2.2), (6.0, 0.0, 4.0, z, 2.2)]);
             }
-            c.push((0.0, 0.0, 7.5, -12.0, 4.2));
+            c.push((0.0, 0.0, 8.0, -12.0, 4.2));
         }
         4 => {
             // кубик 14,4 пикселя
@@ -647,21 +667,23 @@ fn hitbox(scale: f64, pose: u8, yaw: f32) -> Vec<[f64; 6]> {
             }
         }
         _ => {
+            // в позе туловище, руки и ноги — вровень со спиной (или с лицом, если стена спереди)
+            let z = if pose == 0 { 0.0 } else if front { 2.0 } else { -2.0 };
             c.push((0.0, 24.0, 32.0, 0.0, 4.2)); // голова
-            c.extend([(-2.0, 12.0, 24.0, 0.0, 2.2), (2.0, 12.0, 24.0, 0.0, 2.2)]); // туловище
+            c.extend([(-2.0, 12.0, 24.0, z, 2.2), (2.0, 12.0, 24.0, z, 2.2)]); // туловище
             if pose == 2 {
                 for side in [-1.0, 1.0] {
                     for t in [1.0, 4.0, 7.5] {
                         let y = 22.0 + 0.59 * t;
-                        c.push((side * (5.0 + 0.81 * t), y - 2.2, y + 2.2, 0.0, 2.2)); // руки вверх в стороны
+                        c.push((side * (5.0 + 0.81 * t), y - 2.2, y + 2.2, z, 2.2)); // руки вверх в стороны
                     }
                     for t in [2.0, 6.0, 10.0] {
                         let y = 12.0 - 0.94 * t;
-                        c.push((side * (1.9 + 0.34 * t), y - 2.2, y + 2.2, 0.0, 2.2)); // ноги врозь
+                        c.push((side * (1.9 + 0.34 * t), y - 2.2, y + 2.2, z, 2.2)); // ноги врозь
                     }
                 }
             } else {
-                c.extend([(-2.0, 0.0, 12.0, 0.0, 2.2), (2.0, 0.0, 12.0, 0.0, 2.2), (-6.0, 12.0, 24.0, 0.0, 2.2), (6.0, 12.0, 24.0, 0.0, 2.2)]);
+                c.extend([(-2.0, 0.0, 12.0, z, 2.2), (2.0, 0.0, 12.0, z, 2.2), (-6.0, 12.0, 24.0, z, 2.2), (6.0, 12.0, 24.0, z, 2.2)]);
             }
         }
     }
@@ -916,8 +938,8 @@ impl Module for Chameleon {
         let acts = st.game.join(&cfg, p, &name);
         drop(st);
         arena(s, p, true);
-        for (name, pose, yaw) in poses().lock().unwrap().values() {
-            s.send_plugin(p, "MC189|Pose", &pose_msg(name, *pose, *yaw)); // кто в какой позе
+        for (name, q) in poses().lock().unwrap().values() {
+            s.send_plugin(p, "MC189|Pose", &pose_msg(name, q)); // кто в какой позе
         }
         run(s, acts);
     }
@@ -1000,14 +1022,16 @@ impl Module for Chameleon {
             if !self.st.lock().unwrap().cfg.enabled || s.player_info(p).is_none_or(|i| i.gamemode == 3) {
                 return true;
             }
-            let (Some((pose, yaw)), Some(name)) = (pose_parse(data), s.player_name(p)) else { return true };
-            if pose == 0 {
+            let (Some(mut pose), Some(name)) = (pose_parse(data), s.player_name(p)) else { return true };
+            // точное место — только рядом с тем, где игрок на самом деле
+            pose.at = pose.at.filter(|(x, z)| s.player_pos(p).is_some_and(|o| (o.x - x).hypot(o.z - z) < 1.0));
+            if pose.pose == 0 {
                 pose_reset(s, p);
                 return true;
             }
-            let same = poses().lock().unwrap().insert(p, (name.clone(), pose, yaw)).is_some_and(|o| o.1 == pose && o.2 == yaw);
+            let same = poses().lock().unwrap().insert(p, (name.clone(), pose)).is_some_and(|o| o.1 == pose);
             if !same {
-                let m = pose_msg(&name, pose, yaw);
+                let m = pose_msg(&name, &pose);
                 for q in s.players() {
                     s.send_plugin(q, "MC189|Pose", &m);
                 }
@@ -1322,8 +1346,8 @@ impl Chameleon {
                     continue;
                 }
                 let Some(pos) = s.player_pos(p) else { continue };
-                let (pose, yaw) = poses().lock().unwrap().get(&p).map_or((0, pos.yaw), |x| (x.1, x.2));
-                s.set_hitbox(p, &hitbox(cfg.scale() as f64, pose, yaw));
+                let q = poses().lock().unwrap().get(&p).map_or(Pose { yaw: pos.yaw, ..Pose::default() }, |x| x.1);
+                s.set_hitbox(p, &hitbox(cfg.scale() as f64, q.pose, q.yaw, q.front));
             }
         }
         // патроны у охотника не кончаются
@@ -1628,7 +1652,7 @@ mod tests {
     #[test]
     fn hitbox_follows_the_model() {
         let span = |pose, yaw: f32| {
-            let b = hitbox(0.35, pose, yaw);
+            let b = hitbox(0.35, pose, yaw, false);
             let f = |i: usize, lo: bool| b.iter().map(|x| x[i]).fold(if lo { f64::MAX } else { f64::MIN }, |m, v| if lo { m.min(v) } else { m.max(v) });
             [f(0, true), f(1, true), f(2, true), f(3, false), f(4, false), f(5, false)]
         };
@@ -1648,7 +1672,17 @@ mod tests {
     fn pose_packet() {
         let mut d = vec![3u8];
         d.extend_from_slice(&(-90f32).to_be_bytes());
-        assert_eq!(pose_parse(&d), Some((3, 270.0)));
+        assert_eq!(pose_parse(&d), Some(Pose { pose: 3, yaw: 270.0, at: None, front: false }));
+        let mut full = d.clone();
+        full.extend_from_slice(&10.5f64.to_be_bytes());
+        full.extend_from_slice(&(-3.25f64).to_be_bytes());
+        full.push(1);
+        let q = pose_parse(&full).unwrap();
+        assert_eq!(q, Pose { pose: 3, yaw: 270.0, at: Some((10.5, -3.25)), front: true });
+        let j: serde_json::Value = serde_json::from_slice(&pose_msg("A", &q)).unwrap();
+        assert!(j["x"] == 10.5 && j["z"] == -3.25 && j["front"] == true && j["pose"] == 3);
+        full[5..13].copy_from_slice(&f64::NAN.to_be_bytes());
+        assert_eq!(pose_parse(&full), None);
         d[0] = 5;
         assert_eq!(pose_parse(&d), None);
         assert_eq!(pose_parse(&[1, 0]), None);

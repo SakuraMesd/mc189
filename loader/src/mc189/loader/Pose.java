@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Позы «Хамелеона» (docs/CHAMELEON-MODE.md): зажал X — круглое меню (PoseWheel), повёл мышью, отпустил X или кликнул.
  * Клиент → сервер MC189|PoseC: u8 поза (0 — обычная), f32 поворот; сервер → всем MC189|Pose {name, pose, yaw}.
+ * Игрок остановился у стены — фигура ровно по сетке блоков и вплотную к ней (fit, Mc189Pose.settle), C→S точное место.
  * В позе тело не крутится за взглядом (поворот — когда игрок идёт); части тела ставит Mc189Pose.angles, всё тело —
  * transform (из Scale.pre, после роста).
  */
@@ -30,28 +31,40 @@ public final class Pose {
         {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
         {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}},
     };
-    static final float[][] STAND = {{0, 0, 0}, {0, 0, 0}, {-5, 2, 0}, {5, 2, 0}, {-1.9f, 12, 0}, {1.9f, 12, 0}};
+    /** туловище, руки и ноги — на 2 пикселя к спине: сзади всё вровень с затылком и касается стены (пола) целиком */
+    static final float[][] STAND = {{0, 0, 0}, {0, 0, 2}, {-5, 2, 2}, {5, 2, 2}, {-1.9f, 12, 2}, {1.9f, 12, 2}};
+    /** то же, вровень с лицом — когда стена спереди */
+    static final float[][] FRONT = {{0, 0, 0}, {0, 0, -2}, {-5, 2, -2}, {5, 2, -2}, {-1.9f, 12, -2}, {1.9f, 12, -2}};
+    /** половина ширины и толщины фигуры в позе (пиксели модели, вдоль её осей): до чего достают части тела */
+    public static final double[][] HALF = {null, {8, 4}, {13.7, 4}, {8, 16}, {7.2, 7.2}};
+    /** высота фигуры (пиксели модели) */
+    public static final double[] HIGH = {0, 32, 32, 8, 14.4};
+    /** пиксель модели в блоках при росте 1 */
+    public static final double PX = 0.9375 / 16;
     /** калачик — сплошной брусок 8×12×12 (растянут в куб): спереди ноги, в середине туловище, сзади руки */
     static final float[][] CUBE = {{0, 22, 0}, {0, 12, 0}, {-1, 14, 4}, {1, 14, 4}, {-2, 12, -4}, {2, 12, -4}};
     public static final int CURL = 4;
 
     /** Точки поворота частей (пиксели модели). */
-    public static float[][] place(int pose) {
-        return pose == CURL ? CUBE : STAND;
+    public static float[][] place(int pose, boolean front) {
+        return pose == CURL ? CUBE : front ? FRONT : STAND;
     }
     /** всё тело: сдвиг x, y (вниз), z (к спине) в блоках обычного роста и наклон вокруг x, градусы */
-    static final float[][] BODY = {null, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, -0.2f, -0.94f, -90}, {0, 0, 0, 0}};
+    static final float[][] BODY = {null, {0, 0.0073f, 0, 0}, {0, 0.0073f, 0, 0}, {0, -0.2364f, -0.9448f, -90}, {0, 0.0088f, 0, 0}};
     /** какая часть роста остаётся (глаза, рамка тела) */
-    static final float[] TALL = {1, 1, 1, 0.35f, 0.45f};
+    static final float[] TALL = {1, 1, 1, 0.35f, 0.47f};
     static final Charset UTF8 = Charset.forName("UTF-8");
 
     public static final class P {
         public volatile int pose;
         public volatile float yaw;
+        /** где игрок встал точно (NaN — идёт или неизвестно): в сети места округлены до 1/32 блока */
+        public volatile double x = Double.NaN, z;
+        /** стена перед лицом: части тела вровень с лицом */
+        public volatile boolean front;
     }
 
     static final Map<String, P> byName = new ConcurrentHashMap<String, P>();
-    static boolean wasMoving;
 
     /** Поза игрока; null — обычная. */
     public static P of(String name) {
@@ -66,22 +79,103 @@ public final class Pose {
     static void onPayload(byte[] d) {
         try {
             JsonObject o = new JsonParser().parse(new String(d, UTF8)).getAsJsonObject();
-            set(o.get("name").getAsString(), o.get("pose").getAsInt(), o.get("yaw").getAsFloat());
+            String n = o.get("name").getAsString();
+            int pose = o.get("pose").getAsInt();
+            // свою позу знаем сами и точнее; с сервера — только «встать»
+            if (pose > 0 && Scale.local != null && n.equalsIgnoreCase(Scale.name(Scale.local))) return;
+            P p = make(pose, o.get("yaw").getAsFloat());
+            if (p != null && o.has("x") && o.has("z")) {
+                p.z = o.get("z").getAsDouble();
+                p.x = o.get("x").getAsDouble();
+            }
+            if (p != null) p.front = o.has("front") && o.get("front").getAsBoolean();
+            put(n, p);
         } catch (Throwable t) {
             System.err.println("[pose] " + t);
         }
     }
 
-    static void set(String name, int pose, float yaw) {
-        String k = name.toLowerCase(Locale.ROOT);
-        if (pose <= 0 || pose >= NAMES.length) {
-            byName.remove(k);
-            return;
-        }
+    static P make(int pose, float yaw) {
+        if (pose <= 0 || pose >= NAMES.length) return null;
         P p = new P();
         p.pose = pose;
         p.yaw = yaw;
-        byName.put(k, p);
+        return p;
+    }
+
+    static void put(String name, P p) {
+        String k = name.toLowerCase(Locale.ROOT);
+        if (p == null) byName.remove(k);
+        else byName.put(k, p);
+    }
+
+    static void set(String name, int pose, float yaw) {
+        put(name, make(pose, yaw));
+    }
+
+    // ---------- фигура вплотную к блокам ----------
+
+    /** насколько притянуть к стене, до которой осталось чуть-чуть (блоков); дальше чем на MOVE не двигаем */
+    static final double PULL = 0.12, MOVE = 0.4, GAP = 0.001;
+
+    /**
+     * Куда сдвинуть фигуру с половинами размера hx, hz, чтобы она стояла у стен вплотную и ни в одну не заходила.
+     * walls — коробки {x0, z0, x1, z1}; small — половина тела, которым игрок стоит сейчас (оно точно свободно).
+     * Ответ {x, z, стены: 1 — к −x, 2 — к +x, 4 — к −z, 8 — к +z}; null — не помещается.
+     */
+    public static double[] fit(java.util.List<double[]> walls, double x, double z, double hx, double hz, double small) {
+        for (int order = 0; order < 2; order++) {
+            double[] at = {x, z}, half = {hx, hz};
+            int touch = 0;
+            boolean ok = true;
+            for (int step = 0; step < 2 && ok; step++) {
+                int a = order == 0 ? step : 1 - step, o = 1 - a; // ось и поперёк неё
+                double wide = step == 0 ? small : half[o];
+                double lo = Double.NEGATIVE_INFINITY, hi = Double.POSITIVE_INFINITY;
+                for (double[] w : walls) {
+                    if (w[o + 2] <= at[o] - wide + 1e-6 || w[o] >= at[o] + wide - 1e-6) continue;
+                    if ((w[a] + w[a + 2]) / 2 > at[a]) hi = Math.min(hi, w[a]);
+                    else lo = Math.max(lo, w[a + 2]);
+                }
+                double min = lo + half[a] + GAP, max = hi - half[a] - GAP, v = at[a];
+                if (min > max) {
+                    ok = false;
+                    break;
+                }
+                // стоит наискось — углы фигуры достают дальше: тогда тоже выровнять
+                double pull = Math.max(PULL, Math.hypot(hx, hz) - half[a]);
+                double dl = v - min, dr = max - v;
+                if (dl < pull && dl <= dr) {
+                    v = min;
+                    touch |= a == 0 ? 1 : 4;
+                } else if (dr < pull) {
+                    v = max;
+                    touch |= a == 0 ? 2 : 8;
+                }
+                at[a] = v;
+            }
+            if (!ok || Math.hypot(at[0] - x, at[1] - z) > MOVE) continue;
+            for (double[] w : walls)
+                if (w[2] > at[0] - hx + 1e-6 && w[0] < at[0] + hx - 1e-6 && w[3] > at[1] - hz + 1e-6 && w[1] < at[1] + hz - 1e-6) ok = false;
+            if (ok) return new double[] {at[0], at[1], touch};
+        }
+        return null;
+    }
+
+    /** Из Mc189Pose.start — для игрока, которого сейчас рисуют: сдвиг в точное место, приседание (поднять обратно). */
+    public static float sx, sz, up;
+    public static boolean crouch;
+
+    /** Перед позой (из Scale.pre, рост s учтён): сдвиг по миру — в осях повёрнутого тела. */
+    static void shift(float yaw, float s) {
+        if (sx == 0 && sz == 0 && up == 0) return;
+        double a = Math.toRadians(180 - yaw), c = Math.cos(a), n = Math.sin(a);
+        GL11.glTranslated(-(c * sx - n * sz) / s, -up / s, (n * sx + c * sz) / s);
+    }
+
+    /** После позы: игра опускает модель присевшего — в позе не надо. */
+    static void uncrouch() {
+        if (crouch) GL11.glTranslatef(0, -0.1875f, 0);
     }
 
     static void reset() {
@@ -104,40 +198,35 @@ public final class Pose {
 
     // ---------- свой игрок ----------
 
-    static Field fX, fZ, fPx, fPz, fYaw;
+    static Field fYaw;
+    static java.lang.reflect.Method mSettle;
+    static boolean warned;
 
     static float yaw() throws Exception {
         if (fYaw == null) {
             Class<?> pk = Class.forName("pk", true, Items.cl());
-            fX = pk.getField("s");
-            fZ = pk.getField("u");
-            fPx = pk.getField("p");
-            fPz = pk.getField("r");
             fYaw = pk.getField("y");
         }
         return fYaw.getFloat(Scale.local);
     }
 
-    /** Каждый кадр: пошёл — тело поворачивается за взглядом; встал — сказать всем, куда смотрит тело. */
+    /** Каждый кадр: пошёл — тело поворачивается за взглядом; встал — вплотную к стенам, сказать всем (Mc189Pose.settle). */
     static void pump() {
+        if (keysHeld && !(Screens.current instanceof PoseWheel)) {
+            keysHeld = false;
+            keys("keysEnd");
+        }
         if (byName.isEmpty()) return;
         if (!Arena.on) {
             reset();
             return;
         }
         try {
-            P p = Scale.local == null ? null : of(Scale.name(Scale.local));
-            if (p == null) {
-                wasMoving = false;
-                return;
-            }
-            float y = yaw();
-            double dx = fX.getDouble(Scale.local) - fPx.getDouble(Scale.local), dz = fZ.getDouble(Scale.local) - fPz.getDouble(Scale.local);
-            boolean moving = dx * dx + dz * dz > 1e-4;
-            if (moving) p.yaw = y;
-            else if (wasMoving) send(p.pose, p.yaw);
-            wasMoving = moving;
-        } catch (Throwable ignored) {
+            if (mSettle == null) mSettle = Class.forName("Mc189Pose", true, Items.cl()).getMethod("settle");
+            mSettle.invoke(null);
+        } catch (Throwable t) {
+            if (!warned) System.err.println("[pose] вплотную: " + (t.getCause() == null ? t : t.getCause()));
+            warned = true;
         }
     }
 
@@ -148,16 +237,19 @@ public final class Pose {
             int next = pose == local() ? 0 : pose;
             float y = yaw();
             set(Scale.name(Scale.local), next, y);
-            send(next, y);
+            send(next, y, Double.NaN, 0, false);
         } catch (Throwable t) {
             System.err.println("[pose] " + t);
         }
     }
 
-    static void send(int pose, float yaw) {
+    /** x — NaN: место неизвестно (идёт). */
+    public static void send(int pose, float yaw, double x, double z, boolean front) {
         try {
             Object hnd = Tall.session == null ? null : Tall.session.get();
-            if (hnd != null) Tall.sendBytes(hnd, "MC189|PoseC", ByteBuffer.allocate(5).put((byte) pose).putFloat(yaw).array());
+            if (hnd != null) Tall.sendBytes(hnd, "MC189|PoseC", Double.isNaN(x)
+                    ? ByteBuffer.allocate(5).put((byte) pose).putFloat(yaw).array()
+                    : ByteBuffer.allocate(22).put((byte) pose).putFloat(yaw).putDouble(x).putDouble(z).put((byte) (front ? 1 : 0)).array());
         } catch (Throwable t) {
             System.err.println("[pose] отправка: " + t);
         }
@@ -165,7 +257,27 @@ public final class Pose {
 
     /** X в игре (Screens.tick): открыть меню — только в мини-игре. */
     static void openByKey() {
-        if (Arena.on) Screens.open(new PoseWheel());
+        if (!Arena.on) return;
+        Screens.open(new PoseWheel());
+        keys();
+    }
+
+    /** Меню поз открыто: бег, прыжок и присед — по клавишам, как без окна (игра при окне их отпускает). */
+    static void keys() {
+        if (Screens.headless) return;
+        keysHeld = true;
+        keys("keys");
+    }
+
+    static boolean keysHeld;
+
+    static void keys(String what) {
+        try {
+            Class.forName("Mc189Pose", true, Items.cl()).getMethod(what).invoke(null);
+        } catch (Throwable t) {
+            if (!warned) System.err.println("[pose] клавиши: " + t);
+            warned = true;
+        }
     }
 
     // ---------- фигурка в меню ----------
@@ -197,7 +309,7 @@ public final class Pose {
         GL11.glDepthMask(true);
         GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
         GL11.glDisable(GL11.GL_CULL_FACE);
-        float[][] at = place(pose);
+        float[][] at = place(pose, false);
         for (int i = pose == CURL ? 1 : 0; i < 6; i++) { // у калачика голова внутри
             float[] a = ANGLES[pose][i];
             GL11.glPushMatrix();
@@ -274,6 +386,7 @@ final class PoseWheel implements Window {
             finish();
             return;
         }
+        Pose.keys();
         GL11.glPushMatrix();
         try {
             Object fr = Screens.font();

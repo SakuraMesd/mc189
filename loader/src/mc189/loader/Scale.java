@@ -20,8 +20,9 @@ public final class Scale {
     static final Map<String, Float> byName = new ConcurrentHashMap<String, Float>();
     static volatile Object local;
     static volatile float localScale = 1f;
+    static final int[][] SIDE = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
     static Object appliedTo;
-    static float applied = 1f, appliedTall = 1f;
+    static float applied = 1f, appliedTall = 1f, appliedWide = 0.6f;
     static Method mName, mSetSize;
     static Field fPlayer;
     static Method mMc;
@@ -69,7 +70,12 @@ public final class Scale {
         }
         if (!Pose.byName.isEmpty()) {
             Pose.P q = Pose.of(name(player));
-            if (q != null) Pose.transform(q.pose);
+            if (q != null) {
+                Float s = byName.get(name(player));
+                Pose.shift(q.yaw, s == null ? 1f : s);
+                Pose.transform(q.pose);
+                Pose.uncrouch();
+            }
         }
         if (Cam.paint && player == local) Cam.body(); // раскраска: где на экране свой игрок
     }
@@ -91,7 +97,7 @@ public final class Scale {
 
     /** Вшито в начало EntityPlayerSP.pushOutOfBlocks: маленького не выталкивать из щелей ниже обычного роста. */
     public static boolean noPush(Object player) {
-        return player == local && localScale < 1f;
+        return player == local && (localScale < 1f || Pose.local() != 0);
     }
 
     /** Вшито в начало RenderPlayer.doRender: тень по росту (Render.shadowSize = 0,5 × рост). */
@@ -143,19 +149,32 @@ public final class Scale {
             float want = s == null ? 1f : s;
             localScale = want;
             float tall = Pose.tall();
-            if (p != appliedTo || want != applied || tall != appliedTall) {
-                float w = 0.6f * want, h = 1.8f * want * tall;
+            // в позе тело уже: половина — как голова, самая тонкая сторона фигуры (вширь до частей тела — Mc189Pose.settle)
+            float wide = Pose.local() == 0 ? 0.6f : 0.46875f;
+            if (p != appliedTo || want != applied || tall != appliedTall || wide != appliedWide) {
+                float w = wide * want, h = 1.8f * want * tall;
                 double x = fX.getDouble(p), y = fY.getDouble(p), z = fZ.getDouble(p);
-                if (p == appliedTo && (want > applied || tall > appliedTall)) {
+                if (p == appliedTo && (want > applied || tall > appliedTall || wide > appliedWide)) {
                     // вырасти — только если есть место (иначе застрянет в потолке или стене); ждём, пока выйдет
-                    Object box = kBox.newInstance(x - w / 2, y, z - w / 2, x + w / 2, y + h, z + w / 2);
-                    if (!((java.util.List<?>) mColliding.invoke(fWorld.get(p), p, box)).isEmpty()) return;
+                    // у самой стены — отступить от неё на то, на сколько раздался
+                    double d = Math.max(0, w - appliedWide * applied) / 2 + 0.002;
+                    boolean room = false;
+                    for (int i = 0; i < SIDE.length && !room; i++) {
+                        double bx = x + SIDE[i][0] * d, bz = z + SIDE[i][1] * d;
+                        Object box = kBox.newInstance(bx - w / 2, y, bz - w / 2, bx + w / 2, y + h, bz + w / 2);
+                        if (!((java.util.List<?>) mColliding.invoke(fWorld.get(p), p, box)).isEmpty()) continue;
+                        room = true;
+                        x = bx;
+                        z = bz;
+                    }
+                    if (!room) return;
                 }
                 mSetSize.invoke(p, w, h);
                 mSetPos.invoke(p, x, y, z); // рамка — вокруг ног (setSize двигает её от угла)
                 appliedTo = p;
                 applied = want;
                 appliedTall = tall;
+                appliedWide = wide;
             }
         } catch (Throwable t) {
             broken = true;

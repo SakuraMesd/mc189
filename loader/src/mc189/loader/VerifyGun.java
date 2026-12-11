@@ -311,7 +311,7 @@ final class VerifyGun {
             Scale.byName.put("guntest", 0.35f);
             Cam.paint = true;
             float[][] v = {{180, 12, 0, 0}, {0, 0, 0, 0}, {120, 30, 40, 25}, {250, -20, 300, -40}, {90, 60, 10, 10}, {200, -60, 0, 60}};
-            int all = 0, good = 0, seen = 0, W2 = 480, H2 = 360;
+            int all = 0, good = 0, seen = 0, W2 = 480, H2 = 360, flush = 0;
             for (int vi = 0; vi < v.length * 6; vi++) { // последние — снова обычная, после калачика
                 float[] q = v[vi % v.length];
                 Pose.set("guntest", vi / v.length % 5, q[2]); // обычная и четыре позы
@@ -322,6 +322,7 @@ final class VerifyGun {
                     read(shot, W2, H2, 0, 0);
                     javax.imageio.ImageIO.write(shot, "png", new File(net.minecraft.launchwrapper.Launch.minecraftHome, "pose-" + vi / v.length + ".png"));
                 }
+                if (vi % v.length == 0 && vi / v.length % 5 > 0) flush += flush(vi / v.length % 5, q[0], q[1]);
                 int cw = W2 / 2, ch = H2 / 2;
                 for (int y = 1; y < ch - 1; y++)
                     for (int x = 1; x < cw - 1; x++) {
@@ -353,7 +354,9 @@ final class VerifyGun {
             p("тени игрока как у блоков" + (of ? " (OptiFine)" : "") + ": верх " + top + ", перед " + front + ", бок " + side + " точек" + (shade ? " — верно" : " — НЕВЕРНО"));
             boolean ok = seen > 5000 && good > all * 0.98;
             p("раскраска по персонажу в мире" + (of ? " (OptiFine)" : "") + ": точек " + all + ", попали в свой пиксель " + good + (ok ? " — верно" : " — НЕВЕРНО"));
-            return ok && shade ? 0 : 1;
+            boolean fits = flush == 4 && fits();
+            p("позы вплотную к полу и стенам: " + flush + " из 4" + (fits ? " — верно" : " — НЕВЕРНО"));
+            return ok && shade && fits ? 0 : 1;
         } catch (Throwable e) {
             Throwable c = e;
             while (c.getCause() != null) c = c.getCause();
@@ -366,6 +369,42 @@ final class VerifyGun {
             Scale.local = null;
             Scale.byName.remove("guntest");
         }
+    }
+
+    /** Фигура в позе (тело к +z): низ на полу, по бокам достаёт ровно до Pose.HALF. */
+    static int flush(int pose, float camYaw, float camPitch) {
+        double[] cam = Cam.mul(Cam.mul(Cam.mul(Cam.move(0, 0, -1.2f), Cam.turn(Math.toRadians(camPitch), 0)), Cam.turn(Math.toRadians(camYaw + 180), 1)), Cam.move(0, -0.31f, 0));
+        double[] inv = Cam.inverse(cam), lo = {9, 9, 9}, hi = {-9, -9, -9};
+        for (int i = pose == Pose.CURL ? 1 : 0; i < 6; i++) {
+            double[] m = Cam.mul(inv, Cam.partMatrix(Cam.parts[i]));
+            int[] b = Paint.BOX[i], c = Cam.CORNER[i];
+            for (int k = 0; k < 8; k++) {
+                double[] w = Cam.apply(m, c[0] + (k & 1) * b[2], c[1] + (k >> 1 & 1) * b[3], c[2] + (k >> 2 & 1) * b[4], 1);
+                for (int a = 0; a < 3; a++) {
+                    lo[a] = Math.min(lo[a], w[a]);
+                    hi[a] = Math.max(hi[a], w[a]);
+                }
+            }
+        }
+        double u = Pose.PX * 0.35, hx = Pose.HALF[pose][0] * u, hz = Pose.HALF[pose][1] * u, e = 0.003;
+        boolean ok = Math.abs(lo[1]) < e && Math.abs(hi[1] - Pose.HIGH[pose] * u) < 0.02 && Math.abs(lo[0] + hx) < e && Math.abs(hi[0] - hx) < e
+                && Math.abs(lo[2] + hz) < e && Math.abs(hi[2] - hz) < e;
+        if (!ok) p("поза " + pose + ": x " + lo[0] + ".." + hi[0] + " (ждали ±" + hx + "), y " + lo[1] + ".." + hi[1] + ", z " + lo[2] + ".." + hi[2] + " (ждали ±" + hz + ")");
+        return ok ? 1 : 0;
+    }
+
+    /** Pose.fit: к стене, от стены, угол, щель, далеко. */
+    static boolean fits() {
+        java.util.List<double[]> w = new java.util.ArrayList<double[]>();
+        w.add(new double[] {1, 0, 2, 1});
+        double[] a = Pose.fit(w, 0.9, 0.5, 0.164, 0.082, 0.082), b = Pose.fit(w, 0.75, 0.5, 0.164, 0.082, 0.082), c = Pose.fit(w, 0.3, 0.5, 0.164, 0.082, 0.082);
+        boolean ok = a != null && Math.abs(a[0] - 0.835) < 1e-6 && a[2] == 2 && b != null && Math.abs(b[0] - 0.835) < 1e-6 && c != null && c[2] == 0 && c[0] == 0.3;
+        w.add(new double[] {0, 1, 1, 2}); // угол: лёжа вдоль z
+        double[] d = Pose.fit(w, 0.91, 0.91, 0.164, 0.328, 0.082);
+        ok &= d != null && Math.abs(d[0] - 0.835) < 1e-6 && Math.abs(d[1] - 0.671) < 1e-6 && d[2] == 10;
+        w.add(new double[] {0, 0, 0.7, 1}); // щель уже фигуры
+        ok &= Pose.fit(w, 0.85, 0.5, 0.164, 0.082, 0.082) == null;
+        return ok;
     }
 
     static void read(java.awt.image.BufferedImage img, int W, int H, int ox, int oy) {
