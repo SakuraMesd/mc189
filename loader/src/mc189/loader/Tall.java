@@ -230,6 +230,7 @@ public final class Tall {
                 Scale.reset(); // рост игроков прошлого сервера
                 Paint.reset();
                 Arena.reset();
+                Pose.reset();
             } else if (ch.equals("MC189|Holo")) {
                 Holo.onPayload(d);
             } else if (ch.equals("MC189|Asset")) {
@@ -238,6 +239,8 @@ public final class Tall {
                 HoloEditor.onPayload(d);
             } else if (ch.equals("MC189|NpcEd")) {
                 NpcEditor.onPayload(d); // редактор НПС (docs/LOBBY.md §5)
+            } else if (ch.equals("MC189|Pose")) {
+                Pose.onPayload(d); // позы «Хамелеона»
             } else if (ch.equals("MC189|Arena")) {
                 Arena.onPayload(d); // правила мини-игры «Хамелеон»
             } else if (ch.equals("MC189|Scale")) {
@@ -555,6 +558,7 @@ public final class Tall {
         Transfer.pump();
         Scale.pump();
         Arena.pump();
+        Pose.pump();
         if (queue.isEmpty() && ready && (!lightQueue.isEmpty() || SkyLight.enabled)) {
             try {
                 Object w = fMcWorld.get(fMcInst.get(null));

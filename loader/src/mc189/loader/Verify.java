@@ -126,7 +126,7 @@ final class Verify {
         }
         // правила мини-игры: вставки (яркость, мягкий свет, паки, пыль; с OptiFine — ещё его свет)
         try {
-            for (String c : new String[] {"ave", "bfk", "pk", "bnm"}) Class.forName(c, false, Items.cl());
+            for (String c : new String[] {"ave", "bfk", "pk", "bnm", "bbj"}) Class.forName(c, false, Items.cl());
             boolean of = true;
             try {
                 Class.forName("Config", false, Items.cl());
@@ -134,7 +134,7 @@ final class Verify {
                 of = false;
             }
             Arena.onPayload(new byte[] {1});
-            boolean good = Arena.hooks.containsAll(java.util.Arrays.asList("gamma", "ao", "packs", "dust")) && (!of || Arena.hooks.contains("aoLevel") && Arena.hooks.contains("dynamic"))
+            boolean good = Arena.hooks.containsAll(java.util.Arrays.asList("gamma", "ao", "packs", "dust", "pose")) && (!of || Arena.hooks.contains("aoLevel") && Arena.hooks.contains("dynamic"))
                     && ArenaShade.hooked && Arena.gamma(0.2f) == 1f && !Arena.ao(true) && Arena.noDust() && Arena.packs(new java.util.ArrayList<Object>(java.util.Arrays.asList("x"))).isEmpty() && !Arena.dynamic(true);
             Arena.onPayload(new byte[] {0});
             good &= Arena.gamma(0.2f) == 0.2f && Arena.ao(true) && !Arena.noDust() && Arena.dynamic(true);

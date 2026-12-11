@@ -562,7 +562,16 @@ final class VerifyUi {
             int paPx = save(W, H, "ui-paint.png")[1];
             Paint.allowed = false;
             pa.canvas = null;
-            boolean paintOk = paPx > 10000;
+            // круглое меню поз: наведено вправо (звезда)
+            pa.canvas = Paint.base().clone();
+            pa.texDirty = true;
+            PoseWheel pw = new PoseWheel();
+            frame(W, H, pw, W * 3 / 4, H / 2 + 20, 7);
+            save(W, H, "ui-pose.png");
+            boolean wheelOk = pw.hover == 2 && pw.at(W / 2, 10) == 1 && pw.at(W / 2, H - 10) == 3 && pw.at(10, H / 2) == 4 && pw.at(W / 2 + 3, H / 2) == 0;
+            pa.canvas = null;
+            System.out.println("VERIFY: меню поз нарисовано → game/ui-pose.png — " + (wheelOk ? "верно" : "НЕВЕРНО"));
+            boolean paintOk = paPx > 10000 && wheelOk;
             System.out.println("VERIFY: окно раскраски нарисовано → game/ui-paint.png (подложки " + paPx + ")" + (paintOk ? " — верно" : " — НЕВЕРНО"));
             boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk && npcEdOk && paintOk;
             System.out.println("VERIFY: ui окна нарисованы → game/ui-hangar-test.png (синих " + a[0] + ", подложки " + a[1] + "), game/ui-navigator-test.png (синих "

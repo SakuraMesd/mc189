@@ -577,6 +577,31 @@ fn canvases() -> &'static Mutex<HashMap<i32, Canvas>> {
     C.get_or_init(Default::default)
 }
 
+/// Позы игроков (MC189|Pose): игрок → (ник, поза 1..4, поворот тела).
+fn poses() -> &'static Mutex<HashMap<i32, (String, u8, f32)>> {
+    static P: std::sync::OnceLock<Mutex<HashMap<i32, (String, u8, f32)>>> = std::sync::OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+fn pose_msg(name: &str, pose: u8, yaw: f32) -> Vec<u8> {
+    serde_json::json!({ "name": name, "pose": pose, "yaw": yaw }).to_string().into_bytes()
+}
+
+/// Встать обычно (начало раунда, лобби, пойман, вышел) — у всех.
+fn pose_reset(s: &Server, p: i32) {
+    let Some((name, ..)) = poses().lock().unwrap().remove(&p) else { return };
+    let m = pose_msg(&name, 0, 0.0);
+    for q in s.players() {
+        s.send_plugin(q, "MC189|Pose", &m);
+    }
+}
+
+/// MC189|PoseC: u8 поза, f32 поворот — правильный ли.
+fn pose_parse(d: &[u8]) -> Option<(u8, f32)> {
+    let yaw = f32::from_be_bytes(d.get(1..5)?.try_into().ok()?);
+    (d.len() == 5 && d[0] <= 4 && yaw.is_finite()).then_some((d[0], yaw.rem_euclid(360.0)))
+}
+
 fn base() -> &'static Vec<u8> {
     static B: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     B.get_or_init(paint::white)
@@ -621,11 +646,15 @@ fn run(s: &Server, acts: Vec<Act>) {
                 }
             }
             Act::Gm(p, g) => {
+                if g == 3 {
+                    pose_reset(s, p);
+                }
                 if let Some(n) = s.player_name(p) {
                     s.run_command(None, &format!("gm {g} {n}"));
                 }
             }
             Act::Clear(p) => {
+                pose_reset(s, p); // начало раунда и лобби
                 if let Some(n) = s.player_name(p) {
                     s.run_command(None, &format!("clear {n}"));
                 }
@@ -808,11 +837,15 @@ impl Module for Chameleon {
         let acts = st.game.join(&cfg, p, &name);
         drop(st);
         arena(s, p, true);
+        for (name, pose, yaw) in poses().lock().unwrap().values() {
+            s.send_plugin(p, "MC189|Pose", &pose_msg(name, *pose, *yaw)); // кто в какой позе
+        }
         run(s, acts);
     }
 
     fn quit(&self, s: &Server, p: Player) {
         canvases().lock().unwrap().remove(&p);
+        pose_reset(s, p);
         let mut st = self.st.lock().unwrap();
         if !st.cfg.enabled {
             return;
@@ -882,6 +915,25 @@ impl Module for Chameleon {
 
     /// MC189|PaintC от прячущегося: 1 — пиксели (u16 n, n × (u16 пиксель, r, g, b)), 2 — снова белый.
     fn plugin_message(&self, s: &Server, p: Player, channel: &str, data: &[u8]) -> bool {
+        if channel == "MC189|PoseC" {
+            // поза: всем, кто играет (наблюдателям не нужна)
+            if !self.st.lock().unwrap().cfg.enabled || s.player_info(p).is_none_or(|i| i.gamemode == 3) {
+                return true;
+            }
+            let (Some((pose, yaw)), Some(name)) = (pose_parse(data), s.player_name(p)) else { return true };
+            if pose == 0 {
+                pose_reset(s, p);
+                return true;
+            }
+            let same = poses().lock().unwrap().insert(p, (name.clone(), pose, yaw)).is_some_and(|o| o.1 == pose && o.2 == yaw);
+            if !same {
+                let m = pose_msg(&name, pose, yaw);
+                for q in s.players() {
+                    s.send_plugin(q, "MC189|Pose", &m);
+                }
+            }
+            return true;
+        }
         if channel != "MC189|PaintC" {
             return false;
         }
@@ -1400,6 +1452,17 @@ mod tests {
         let other = *g.roles.iter().find(|(p, r)| **r == Role::Hider && **p != hider).unwrap().0;
         let a = g.quit(&c, other);
         assert!(a.contains(&Act::ScaleName(format!("p{other}"), 1.0)));
+    }
+
+    #[test]
+    fn pose_packet() {
+        let mut d = vec![3u8];
+        d.extend_from_slice(&(-90f32).to_be_bytes());
+        assert_eq!(pose_parse(&d), Some((3, 270.0)));
+        d[0] = 5;
+        assert_eq!(pose_parse(&d), None);
+        assert_eq!(pose_parse(&[1, 0]), None);
+        assert_eq!(pose_parse(&[1, 0x7F, 0xC0, 0, 0]), None);
     }
 
     #[test]

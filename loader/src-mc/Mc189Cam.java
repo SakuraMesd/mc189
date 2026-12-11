@@ -1,4 +1,5 @@
 import mc189.loader.Cam;
+import mc189.loader.Pose;
 import mc189.loader.Scale;
 
 /**
@@ -36,7 +37,7 @@ public final class Mc189Cam {
             if (Cam.paint) {
                 cy = Cam.yaw;
                 cp = Cam.pitch;
-                ty = 0.9f * s; // в середину тела
+                ty = 0.9f * s * Pose.tall(); // в середину тела
                 want = Cam.dist;
             } else if (mc.t.aB == 2) {
                 cy = yaw + 180f;

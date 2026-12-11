@@ -139,7 +139,7 @@ final class Screens {
                 if (ev.equals("closed")) {
                     win = null;
                     if (current == w) current = null;
-                    mWas = hWas = kWas = zWas = true; // клавиша, закрывшая окно, ещё зажата — не открыть снова
+                    mWas = hWas = kWas = zWas = xWas = true; // клавиша, закрывшая окно, ещё зажата — не открыть снова
                     w.close();
                     return null;
                 }
@@ -196,12 +196,12 @@ final class Screens {
 
     // ---------- клавиши M / H (из тика игрока, когда нет открытого экрана) ----------
 
-    static boolean mWas = true, hWas = true, kWas = true, zWas = true;
+    static boolean mWas = true, hWas = true, kWas = true, zWas = true, xWas = true;
 
     static void tick() {
         try {
             boolean m = Keyboard.isKeyDown(Keyboard.KEY_M), hk = Keyboard.isKeyDown(Keyboard.KEY_H), kk = Keyboard.isKeyDown(Keyboard.KEY_K);
-            boolean zk = Keyboard.isKeyDown(Keyboard.KEY_Z);
+            boolean zk = Keyboard.isKeyDown(Keyboard.KEY_Z), xk = Keyboard.isKeyDown(Keyboard.KEY_X);
             boolean f3 = Keyboard.isKeyDown(Keyboard.KEY_F3); // F3+H — подсказки игры
             Ships.ensure();
             boolean free = Ships.ready && Ships.fScreen.get(Ships.mc()) == null;
@@ -209,9 +209,11 @@ final class Screens {
                 if (m && !mWas && Space.active) open(new Navigator());
                 else if (hk && !hWas) send(C_OPEN, "hangar");
                 else if (kk && !kWas) send(C_OPEN, "skills"); // навыки (docs/SKILLS.md §7)
+                else if (xk && !xWas) Pose.openByKey(); // круглое меню поз
                 else if (zk && !zWas) Paint.openByKey(); // раскраска «Хамелеона» (docs/CHAMELEON-MODE.md §2)
             }
             zWas = zk;
+            xWas = xk;
             mWas = m;
             hWas = hk;
             kWas = kk;

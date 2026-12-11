@@ -247,6 +247,9 @@ public class HookTransformer implements IClassTransformer {
             l.add(new FrameNode(Opcodes.F_NEW, 7, new Object[] {cn.name, "bet", Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.DOUBLE, Opcodes.FLOAT, Opcodes.FLOAT}, 0, new Object[0]));
             // мини-игра: игрок затенён, как блоки (ArenaShade); ник — уже без этого
             l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/ArenaShade", "begin", "()V", false));
+            // поза «Хамелеона»: тело не крутится за взглядом
+            l.add(new VarInsnNode(Opcodes.ALOAD, 1));
+            l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Pose", "start", "(Lbet;)V", false));
             m.instructions.insert(l);
             for (MethodNode nm : cn.methods)
                 if (nm.name.equals("a") && nm.desc.equals("(Lbet;DDDLjava/lang/String;FD)V")) {
@@ -259,7 +262,7 @@ public class HookTransformer implements IClassTransformer {
         return false;
     }
 
-    static final java.util.Set<String> ARENA = new java.util.HashSet<String>(java.util.Arrays.asList("ave", "bfk", "pk", "bnm", "Config"));
+    static final java.util.Set<String> ARENA = new java.util.HashSet<String>(java.util.Arrays.asList("ave", "bfk", "pk", "bnm", "Config", "bbj"));
 
     /** Правила мини-игры (Arena): яркость, мягкий и динамический свет, ресурс-паки, пыль под ногами. */
     private static boolean patchArena(ClassNode cn) {
@@ -282,6 +285,14 @@ public class HookTransformer implements IClassTransformer {
             } else if (cn.name.equals("pk") && k.equals("Z()V")) {
                 guard(m, "Arena", "noDust", "()Z", new InsnList(), new Object[] {cn.name});
                 Arena.hooks.add("dust");
+                n++;
+            } else if (cn.name.equals("bbj") && k.equals("a(FFFFFFLpk;)V")) { // поза: после всех углов игры и оружия
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new VarInsnNode(Opcodes.ALOAD, 7));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Pose", "angles", "(Lbbj;Lpk;)V", false));
+                beforeReturns(m, Opcodes.RETURN, l);
+                Arena.hooks.add("pose");
                 n++;
             } else if (cn.name.equals("bnm") && k.equals("a(Ljava/util/List;)V")) {
                 InsnList l = new InsnList();

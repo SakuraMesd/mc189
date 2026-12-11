@@ -6728,6 +6728,8 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         paint: Vec<String>,
         /// MC189|Arena: правила мини-игры включены
         arena: bool,
+        /// MC189|Pose: (ник, поза)
+        poses: Vec<(String, i64)>,
         /// время суток из 0x03 (отрицательное — солнце стоит)
         tod: i64,
         scales: Vec<(String, f32)>,
@@ -6773,6 +6775,11 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                                     }
                                 }
                                 Some("MC189|Paint") => vv.lock().unwrap().paint.push(String::from_utf8_lossy(r.rest()).to_string()),
+                                Some("MC189|Pose") => {
+                                    if let Ok(v) = serde_json::from_slice::<serde_json::Value>(r.rest()) {
+                                        vv.lock().unwrap().poses.push((v["name"].as_str().unwrap_or("").to_string(), v["pose"].as_i64().unwrap_or(-1)));
+                                    }
+                                }
                                 Some("MC189|Arena") => vv.lock().unwrap().arena = r.u8().unwrap_or(0) == 1,
                                 Some("MC189|Scale") => {
                                     if let Ok(v) = serde_json::from_slice::<serde_json::Value>(r.rest()) {
@@ -6903,6 +6910,16 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         if tod != -6000 {
             bail!("C) нет вечного дня: время {tod} (ждали −6000 — полдень стоит)");
         }
+        // поза: прячущийся лёг — охотник видит; раунд кончится — встал
+        for (h, pose) in [(hiders[0], 3u8), (hiders[1], 4)] {
+            let mut d = vec![pose];
+            d.extend_from_slice(&90f32.to_be_bytes());
+            let _ = h.tx.send(Buf::packet(0x17).string("MC189|PoseC").bytes(&d).take());
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        if !hunter.v.lock().unwrap().poses.contains(&(hiders[0].name.to_string(), 3)) {
+            bail!("C) поза {} не дошла до охотника: {:?}", hiders[0].name, hunter.v.lock().unwrap().poses);
+        }
         println!("C) вечный полдень и правила мини-игры у всех");
         println!("C) прячущиеся маленькие (MC189|Scale), раскраска открылась, краска дошла до охотника");
         hunter.wait("Охота началась", 8).await?;
@@ -6966,7 +6983,13 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                 bail!("C) после раунда {} не вернули рост", hiders[1].name);
             }
         }
-        println!("C) после раунда — у всех свои скины, ники и рост");
+        {
+            let v = hunter.v.lock().unwrap();
+            if ![hiders[0], hiders[1]].iter().all(|h| v.poses.iter().rev().find(|(n, _)| n == h.name).is_some_and(|x| x.1 == 0)) {
+                bail!("C) после раунда позы остались: {:?}", v.poses);
+            }
+        }
+        println!("C) после раунда — у всех свои скины, ники, рост и обычная поза");
         Ok(())
     }
     .await;

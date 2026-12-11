@@ -21,7 +21,7 @@ public final class Scale {
     static volatile Object local;
     static volatile float localScale = 1f;
     static Object appliedTo;
-    static float applied = 1f;
+    static float applied = 1f, appliedTall = 1f;
     static Method mName, mSetSize;
     static Field fPlayer;
     static Method mMc;
@@ -67,6 +67,10 @@ public final class Scale {
             Float s = n == null ? null : byName.get(n);
             if (s != null) GL11.glScalef(s, s, s);
         }
+        if (!Pose.byName.isEmpty()) {
+            Pose.P q = Pose.of(name(player));
+            if (q != null) Pose.transform(q.pose);
+        }
         if (Cam.paint && player == local) Cam.body(); // раскраска: где на экране свой игрок
     }
 
@@ -107,7 +111,7 @@ public final class Scale {
 
     /** Вшито в конец EntityPlayer.getEyeHeight: у своего маленького игрока глаза ниже. */
     public static float eye(float v, Object player) {
-        return player == local && localScale != 1f ? v * localScale : v;
+        return player == local ? v * localScale * appliedTall : v;
     }
 
     /** Каждый кадр: свой игрок и размер его тела (столкновения: пролезть в щель в полблока). */
@@ -138,10 +142,11 @@ public final class Scale {
             Float s = n == null ? null : byName.get(n);
             float want = s == null ? 1f : s;
             localScale = want;
-            if (p != appliedTo || want != applied) {
-                float w = 0.6f * want, h = 1.8f * want;
+            float tall = Pose.tall();
+            if (p != appliedTo || want != applied || tall != appliedTall) {
+                float w = 0.6f * want, h = 1.8f * want * tall;
                 double x = fX.getDouble(p), y = fY.getDouble(p), z = fZ.getDouble(p);
-                if (p == appliedTo && want > applied) {
+                if (p == appliedTo && (want > applied || tall > appliedTall)) {
                     // вырасти — только если есть место (иначе застрянет в потолке или стене); ждём, пока выйдет
                     Object box = kBox.newInstance(x - w / 2, y, z - w / 2, x + w / 2, y + h, z + w / 2);
                     if (!((java.util.List<?>) mColliding.invoke(fWorld.get(p), p, box)).isEmpty()) return;
@@ -150,6 +155,7 @@ public final class Scale {
                 mSetPos.invoke(p, x, y, z); // рамка — вокруг ног (setSize двигает её от угла)
                 appliedTo = p;
                 applied = want;
+                appliedTall = tall;
             }
         } catch (Throwable t) {
             broken = true;
