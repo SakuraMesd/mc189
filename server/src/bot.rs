@@ -356,7 +356,8 @@ async fn main() -> Result<()> {
     if std::env::args().nth(2).as_deref() == Some("--idle") {
         let name = std::env::args().nth(3).unwrap_or_else(|| "BotA".into());
         let min = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(20);
-        return idle_step(&addr, &name, min).await;
+        let say = std::env::args().nth(5);
+        return idle_step(&addr, &name, min, say).await;
     }
     // задержка ответа сервера (диагностика лагов): mc189-bot <адрес> --rtt [N]
     if std::env::args().nth(2).as_deref() == Some("--rtt") {
@@ -6720,6 +6721,8 @@ async fn chameleon_step(addr: &str) -> Result<()> {
     struct View {
         chat: Vec<String>,
         pos: (f64, f64, f64),
+        /// MC189|Round (JSON): панель раунда
+        round: String,
         /// здоровье (0x06) и ячейки окна 0, где сейчас автомат 5200
         health: f32,
         guns: std::collections::HashSet<i16>,
@@ -6792,6 +6795,8 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                                         vv.lock().unwrap().skins.push((n, len as usize));
                                     }
                                 }
+                                Some("MC189|Toast") => vv.lock().unwrap().chat.push(String::from_utf8_lossy(r.rest()).to_string()),
+                                Some("MC189|Round") => vv.lock().unwrap().round = String::from_utf8_lossy(r.rest()).to_string(),
                                 Some("MC189|Paint") => vv.lock().unwrap().paint.push(String::from_utf8_lossy(r.rest()).to_string()),
                                 Some("MC189|Pose") => {
                                     if let Ok(v) = serde_json::from_slice::<serde_json::Value>(r.rest()) {
@@ -6867,6 +6872,9 @@ async fn chameleon_step(addr: &str) -> Result<()> {
     }
     a.wait("Арена 48×48 построена", 5).await?;
     println!("C) /cham on, /cham build: арена 48×48, точки запомнены");
+    for h in [&a, &b, &c] {
+        h.cmd("/cham play 4");
+    }
     let res: Result<()> = async {
         for h in [&a, &b, &c] {
             h.wait("Раунд начался", 10).await?;
@@ -6890,6 +6898,9 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                 if !v.tags.iter().any(|(m, n)| *m == 3 && n == h.name) {
                     bail!("C) ник {} не скрыт у охотника: {:?}", h.name, v.tags);
                 }
+            }
+            if !v.round.contains("\"role\":\"hunter\"") || !v.round.contains("\"hiders\":2") {
+                bail!("C) панель раунда у охотника: {}", v.round);
             }
             if v.skins.iter().any(|(n, l)| n == hunter.name && *l > 0) {
                 bail!("C) охотник стал белым");
@@ -7013,7 +7024,7 @@ async fn chameleon_step(addr: &str) -> Result<()> {
                 best = best.max(hunter.v.lock().unwrap().health);
             }
         }
-        a.wait(&format!("{} §fпойман", hiders[0].name), 2).await?;
+        a.wait(&format!("{} пойман", hiders[0].name), 2).await?;
         if best <= low {
             bail!("C) попадание не вернуло здоровье: было {low}, стало {best}");
         }
@@ -7027,7 +7038,7 @@ async fn chameleon_step(addr: &str) -> Result<()> {
         }
         println!("C) пойманному вернули свой скин и ник");
         a.wait("Прячущиеся победили", 30).await?;
-        if !a.saw(&format!("Дожили: §a{}", hiders[1].name)) {
+        if !a.saw(&format!("Дожили: {}", hiders[1].name)) {
             bail!("C) в итоге нет выжившего {}", hiders[1].name);
         }
         println!("C) время вышло → «Прячущиеся победили», дожил {}", hiders[1].name);
@@ -7209,13 +7220,18 @@ async fn bridge_step(addr: &str) -> Result<()> {
 
 /// Побыть в игре (для ручной проверки с людьми): mc189-bot <адрес> --idle <ник> [минут]. Отвечает на keep-alive,
 /// принимает телепорты (стоит, где поставили), раз в секунду «я на месте», пишет в консоль чат.
-async fn idle_step(addr: &str, name: &str, minutes: u64) -> Result<()> {
+async fn idle_step(addr: &str, name: &str, minutes: u64, say: Option<String>) -> Result<()> {
     let mut b = Bot::login(addr, name).await?;
     let end = tokio::time::Instant::now() + Duration::from_secs(minutes * 60);
     let mut pos = (0.0f64, 0.0f64, 0.0f64);
     let mut last = tokio::time::Instant::now();
     println!("{name}: в игре на {minutes} мин");
+    // команда, как только вошёл (например «/cham play 4»)
+    let mut say = say.map(|t| (tokio::time::Instant::now() + Duration::from_secs(3), t));
     while tokio::time::Instant::now() < end {
+        if say.as_ref().is_some_and(|(t, _)| tokio::time::Instant::now() >= *t) {
+            b.send(Buf::packet(0x01).string(&say.take().unwrap().1).take()).await?;
+        }
         if last.elapsed() >= Duration::from_secs(1) {
             b.send(Buf::packet(0x04).f64(pos.0).f64(pos.1).f64(pos.2).bool(true).take()).await?;
             last = tokio::time::Instant::now();

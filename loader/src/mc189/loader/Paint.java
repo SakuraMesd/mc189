@@ -557,10 +557,7 @@ final class Paint implements Window {
     }
 
     void btn(int x, int y, int ww, int hh, String label, int st, Runnable r) throws Exception {
-        Ui.flat();
-        Ui.button(x, y, ww, hh, st, hover(x, y, ww, hh) && st != Ui.B_OFF);
-        String t = Ui.fit(fr, label, ww - 4);
-        Ui.text(fr, t, x + (ww - Ui.width(fr, t)) / 2, y + (hh - 8) / 2, Ui.buttonText(st));
+        Look.button(fr, label, x, y, ww, hh, st, hover(x, y, ww, hh));
         if (st != Ui.B_OFF) hit(x, y, ww, hh, r);
     }
 
@@ -627,6 +624,7 @@ final class Paint implements Window {
             left(H);
             right(RX, H);
             middle(W, H, RX);
+            if (!Screens.headless) Notices.drawList(fr, RX, System.currentTimeMillis());
         } catch (Throwable t) {
             System.err.println("[paint] окно: " + t);
         }
@@ -635,14 +633,14 @@ final class Paint implements Window {
 
     void layout(int H) {
         vx = 0;
-        vy = 20;
+        vy = 24;
         vw = LW;
         uk = 2;
         ux = (LW - S * uk) / 2;
-        uy = H - S * uk - 10;
+        uy = H - S * uk - 12;
         vh = Math.max(20, uy - 8 - vy);
         svX = w / sc - RW + 8;
-        svY = 90;
+        svY = 92;
         svW = RW - 16;
         svH = Math.max(50, Math.min(110, H - 260));
         huY = svY + svH + 4;
@@ -651,12 +649,11 @@ final class Paint implements Window {
     /** Слева: модель и развёртка. */
     void left(int H) throws Exception {
         Ui.flat();
-        Ui.panel(0, 0, LW, H);
-        Ui.header(fr, "Ты", 8, 8, Ui.TEXT);
+        Look.panel(fr, "Ты", 0, 0, LW, H);
         upload();
         drawModel(vx + vw / 2f, vy + vh / 2f, Math.min(vw / 22f, vh / 40f) * zoom);
         Ui.flat();
-        Ui.well(ux - 2, uy - 2, S * uk + 4, S * uk + 4);
+        Look.well(ux - 3, uy - 3, S * uk + 6, S * uk + 6, false);
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
@@ -682,19 +679,18 @@ final class Paint implements Window {
     /** Справа: инструменты и краски. */
     void right(int RX, int H) throws Exception {
         Ui.flat();
-        Ui.panel(RX, 0, RW, H);
+        Look.panel(fr, "Краски", RX, 0, RW, H);
         final int x = RX + 8, iw = RW - 16;
-        Ui.header(fr, "Краски", x, 8, Ui.TEXT);
         long left = Math.max(0, until - System.currentTimeMillis()) / 1000;
-        Ui.text(fr, allowed ? "До конца раунда " + left + " с" : "Красить нельзя", x, 22, allowed ? 0xFFD060 : Ui.OFF);
-        int bw = (iw - 2) / 2, y = 34;
+        Look.center(fr, allowed ? "До конца раунда " + left / 60 + ":" + (left % 60 < 10 ? "0" : "") + left % 60 : "Красить нельзя", RX + RW / 2.0, 23, allowed ? Look.GOLD : Look.DIM, 1);
+        int bw = (iw - 2) / 2, y = 35;
         toolBtn(x, y, bw, "brush", "Кисть");
         toolBtn(x + bw + 2, y, bw, "fill", "Заливка");
         y += 16;
         toolBtn(x, y, bw, "erase", "Ластик");
         toolBtn(x + bw + 2, y, bw, "pick", "Пипетка");
         y += 18;
-        Ui.text(fr, "Размер", x, y + 3, Ui.DIM);
+        Look.text(fr, "Размер", x, y + 3, Look.SOFT, 1);
         for (int b = 1; b <= 3; b++) {
             final int bb = b;
             btn(x + iw - (4 - b) * 24 + 2, y, 22, 14, b + "", brush == b ? Ui.B_PRIMARY : Ui.B_NORMAL, new Runnable() {
@@ -703,6 +699,8 @@ final class Paint implements Window {
                 }
             });
         }
+        Look.well(svX - 2, svY - 2, svW + 4, svH + 4, false);
+        Look.well(svX - 2, huY - 2, svW + 4, 13, false);
         // поле цвета: вправо — насыщеннее, вниз — темнее; под ним полоса оттенков
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
         GL11.glDisable(GL11.GL_TEXTURE_2D);
@@ -727,10 +725,9 @@ final class Paint implements Window {
         Ui.border(hx - 1, huY, 3, 9, 1, 0xFFFFFFFF);
         // цвет и HEX
         y = huY + 13;
-        Ui.rect(x, y, 34, 14, color);
-        Ui.border(x, y, 34, 14, 1, 0xFFFFFFFF);
-        Ui.well(x + 38, y, iw - 38, 14);
-        if (hexFocus) Ui.border(x + 38, y, iw - 38, 14, 1, 0xFF6C8CFF);
+        Look.shape(x, y, 34, 14, 0xFFFFFFFF, 0xFFB9CCFF);
+        Look.shape(x + 1, y + 1, 32, 12, 0xFF000000 | color, 0xFF000000 | color);
+        Look.well(x + 38, y, iw - 38, 14, hexFocus);
         boolean blink = hexFocus && System.currentTimeMillis() / 400 % 2 == 0;
         Ui.text(fr, "#" + hex + (blink ? "_" : ""), x + 43, y + 3, hexFocus ? 0xFFFFFF : Ui.TEXT);
         hit(x + 38, y, iw - 38, 14, new Runnable() {
@@ -774,14 +771,14 @@ final class Paint implements Window {
         t = Ui.fit(fr, t, RX - LW - 12);
         int tw = Ui.width(fr, t), tx = LW + (RX - LW - tw) / 2;
         Ui.flat();
-        Ui.rect(tx - 4, H - 18, tw + 8, 13, 0xA0101420);
-        Ui.text(fr, t, tx, H - 16, Ui.TEXT);
+        Look.box(tx - 9, H - 23, tw + 18, 18, Look.TOP, Look.BOT, Look.EDGE, 0.85);
+        Look.text(fr, t, tx, H - 18, Ui.TEXT, 1);
         if (sample < 0) return;
         Ui.flat();
-        Ui.rect(mx + 8, my + 8, 22, 22, 0xFF000000);
-        Ui.rect(mx + 9, my + 9, 20, 20, 0xFF000000 | sample);
-        Ui.border(mx + 8, my + 8, 22, 22, 1, 0xFFFFFFFF);
-        Ui.text(fr, String.format("#%06X", sample), mx + 33, my + 15, 0xFFFFFF);
+        Look.box(mx + 8, my + 8, 78, 26, Look.TOP, Look.BOT, Look.EDGE, 0.95);
+        Look.shape(mx + 12, my + 12, 18, 18, 0xFFFFFFFF, 0xFFFFFFFF);
+        Look.shape(mx + 13, my + 13, 16, 16, 0xFF000000 | sample, 0xFF000000 | sample);
+        Look.text(fr, String.format("#%06X", sample), mx + 35, my + 17, 0xFFFFFF, 1);
     }
 
     void undoStep() {

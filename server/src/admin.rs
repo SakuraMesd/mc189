@@ -16,6 +16,8 @@ pub enum Op {
     Tp(usize, f64, f64, f64),
     /// сколько здоровья вернуть; 0 — всё (и сказать игроку)
     Heal(f32),
+    /// то же, но без сообщения игроку (модули)
+    Quiet(Box<Op>),
     Kill,
     Gm(u8),
     Clear,
@@ -358,7 +360,12 @@ impl Conn {
             None => return,
         };
         for op in list {
+            let (op, quiet) = match op {
+                Op::Quiet(o) => (*o, true),
+                o => (o, false),
+            };
             match op {
+                Op::Quiet(_) => {}
                 Op::Tp(wid, x, y, z) => {
                     self.ship_drop();
                     if wid != self.wid {
@@ -375,7 +382,7 @@ impl Conn {
                     self.health = if n > 0.0 { (self.health + n).min(self.max_health()) } else { self.max_health() };
                     self.send_health();
                     self.mirror_inv(false);
-                    if n <= 0.0 {
+                    if n <= 0.0 && !quiet {
                         self.msg("§aТебя вылечили");
                     }
                 }
@@ -390,12 +397,16 @@ impl Conn {
                 }
                 Op::Gm(g) => {
                     self.set_gamemode(g);
-                    self.msg(&format!("§aРежим игры: {g}"));
+                    if !quiet {
+                        self.msg(&format!("§aРежим игры: {g}"));
+                    }
                 }
                 Op::Clear => {
                     self.inv = crate::inventory::Inv::default();
                     self.inv_changed();
-                    self.msg("§eТвой инвентарь очищен");
+                    if !quiet {
+                        self.msg("§eТвой инвентарь очищен");
+                    }
                 }
             }
         }

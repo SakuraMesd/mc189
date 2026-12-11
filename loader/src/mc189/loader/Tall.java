@@ -231,6 +231,7 @@ public final class Tall {
                 Paint.reset();
                 Arena.reset();
                 Pose.reset();
+                Notices.reset();
             } else if (ch.equals("MC189|Holo")) {
                 Holo.onPayload(d);
             } else if (ch.equals("MC189|Asset")) {
@@ -243,6 +244,10 @@ public final class Tall {
                 Pose.onPayload(d); // позы «Хамелеона»
             } else if (ch.equals("MC189|Arena")) {
                 Arena.onPayload(d); // правила мини-игры «Хамелеон»
+            } else if (ch.equals("MC189|Toast")) {
+                Notices.onPayload(d); // оповещение справа сверху
+            } else if (ch.equals("MC189|Round")) {
+                Notices.onRound(d); // панель раунда «Хамелеона»
             } else if (ch.equals("MC189|Scale")) {
                 Scale.onPayload(d); // рост игроков («Хамелеон»)
             } else if (ch.equals("MC189|Paint")) {

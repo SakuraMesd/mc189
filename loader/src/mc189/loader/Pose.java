@@ -375,15 +375,28 @@ final class PoseWheel implements Window {
     }
 
     static void ring(double cx, double cy, double r0, double r1, double from, double to, int argb) {
-        Ui.color(argb);
+        ring(cx, cy, r0, r1, from, to, argb, argb);
+    }
+
+    /** Кусок кольца с переливом: in — цвет у середины, out — у края. */
+    static void ring(double cx, double cy, double r0, double r1, double from, double to, int in, int out) {
+        GL11.glShadeModel(GL11.GL_SMOOTH);
         GL11.glBegin(GL11.GL_TRIANGLE_STRIP);
-        for (int i = 0; i <= 24; i++) {
-            double a = Math.toRadians(from + (to - from) * i / 24);
+        for (int i = 0; i <= 32; i++) {
+            double a = Math.toRadians(from + (to - from) * i / 32);
+            Ui.color(in);
             GL11.glVertex2d(cx + Math.sin(a) * r0, cy - Math.cos(a) * r0);
+            Ui.color(out);
             GL11.glVertex2d(cx + Math.sin(a) * r1, cy - Math.cos(a) * r1);
         }
         GL11.glEnd();
+        GL11.glShadeModel(GL11.GL_FLAT);
     }
+
+    long openedAt = System.currentTimeMillis();
+    /** плавное выделение секторов */
+    final double[] lit = new double[5];
+    long lastFrame;
 
     public void draw(int pmx, int pmy, float pt) {
         hover = at(pmx, pmy);
@@ -400,26 +413,40 @@ final class PoseWheel implements Window {
             p.upload();
             GL11.glScalef(sc, sc, 1);
             double W = w / (double) sc, H = h / (double) sc, cx = W / 2, cy = H / 2;
-            double R = Math.min(W, H) * 0.42, r = R * 0.36, mid = (R + r) / 2;
+            long ms = System.currentTimeMillis();
+            double dt = lastFrame == 0 ? 0 : Math.min(0.1, (ms - lastFrame) / 1000.0), open = Screens.headless ? 1 : Notices.ease((ms - openedAt) / 180.0);
+            lastFrame = ms;
+            double R = Math.min(W, H) * 0.42 * (0.8 + 0.2 * open), r = R * 0.36, mid = (R + r) / 2;
             int now = Pose.local();
+            Ui.flat();
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            ring(cx, cy, r - 6, R + 12, 0, 360, Look.a(0x02040F, 0.55 * open), Look.a(0x02040F, 0));
             for (int i = 1; i <= 4; i++) {
-                double a = (i - 1) * 90;
-                boolean on = i == hover;
-                Ui.flat();
-                GL11.glDisable(GL11.GL_CULL_FACE);
-                ring(cx, cy, r, on ? R + 5 : R, a - 44, a + 44, on ? 0xE03F63E8 : 0xB0141826);
-                ring(cx, cy, r - 3, r - 1, a - 44, a + 44, i == now ? 0xFFFFD060 : on ? 0xFFFFFFFF : 0x60FFFFFF);
+                lit[i] += ((i == hover ? 1 : 0) - lit[i]) * (Screens.headless ? 1 : Math.min(1, dt * 16));
+                double a = (i - 1) * 90, k = lit[i], out = R + 5 * k;
+                boolean cur = i == now;
+                ring(cx, cy, r, out + 2, a - 44, a + 44, Look.a(Look.DARK, 0.9 * open)); // тёмный край
+                ring(cx, cy, r + 1, out, a - 43.4, a + 43.4, Look.a(Look.mix(Look.BOT, 0x1D46D8, k), (0.86 + 0.1 * k) * open), Look.a(Look.mix(Look.TOP, 0x3F9BFF, k), (0.86 + 0.1 * k) * open));
+                ring(cx, cy, out - 2, out, a - 43.4, a + 43.4, Look.a(Look.mix(Look.EDGE, 0xC8F0FF, k), open));
+                ring(cx, cy, r + 1, r + 3, a - 43.4, a + 43.4, Look.a(cur ? Look.GOLD : Look.mix(Look.EDGE, 0xC8F0FF, k), (cur ? 1 : 0.55 + 0.45 * k) * open));
             }
+            // середина
+            ring(cx, cy, 0, r - 2, 0, 360, Look.a(Look.TOP, 0.92 * open), Look.a(Look.BOT, 0.92 * open));
+            ring(cx, cy, r - 4, r - 2, 0, 360, Look.a(Look.EDGE, 0.8 * open));
             for (int i = 1; i <= 4; i++) {
-                double a = Math.toRadians((i - 1) * 90), x = cx + Math.sin(a) * mid, y = cy - Math.cos(a) * mid;
-                double k = (R - r) * 0.4, foot = i == 3 ? k * 0.1 : i == 4 ? k * 0.5 : k * 0.85;
-                Pose.figure(x, y + foot - 4, k, i, p.tex);
+                double a = Math.toRadians((i - 1) * 90), far = mid + 2 * lit[i], x = cx + Math.sin(a) * far, y = cy - Math.cos(a) * far;
+                double k = (R - r) * (0.4 + 0.04 * lit[i]), foot = i == 3 ? k * 0.1 : i == 4 ? k * 0.5 : k * 0.85;
+                Pose.figure(x, y + foot - 6, k, i, p.tex);
                 Ui.flat();
-                String t = Pose.NAMES[i];
-                Ui.text(fr, t, x - Ui.width(fr, t) / 2.0, y + (R - r) * 0.36, i == hover ? 0xFFFFFF : 0xC8D0E0);
+                Look.center(fr, Pose.NAMES[i], x, y + (R - r) * 0.34, i == now ? Look.GOLD : i == hover ? 0xFFFFFF : Look.SOFT, open);
             }
             String t = hover == 0 ? "Поза" : hover == now ? "Встать" : Pose.NAMES[hover];
-            Ui.text(fr, t, cx - Ui.width(fr, t) / 2.0, cy - 4, hover == 0 ? 0xC8D0E0 : 0xFFFFFF);
+            GL11.glPushMatrix();
+            GL11.glTranslated(cx, cy - 5, 0);
+            GL11.glScaled(1.35, 1.35, 1);
+            Look.center(fr, t, 0, -4, hover == 0 ? Look.SOFT : 0xFFFFFF, open);
+            GL11.glPopMatrix();
+            Look.center(fr, hover == 0 ? "наведи мышь" : "отпусти X", cx, cy + 6, Look.DIM, open);
         } catch (Throwable t) {
             System.err.println("[pose] меню: " + t);
         }

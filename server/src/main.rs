@@ -150,6 +150,8 @@ struct Player {
     nametag_hidden: bool,
     /// своя рамка для пуль от модуля (ABI 6): коробки от ног; пусто — обычная
     hitbox: Vec<[f64; 6]>,
+    /// бессмертие от модуля (ABI 7): здоровье не опускается ниже 1
+    immortal: bool,
     /// кредиты (валюта)
     credits: i64,
     /// копия инвентаря, ячейка в руке и здоровье (сохранение профиля, что видно на игроке другим)
@@ -1537,6 +1539,7 @@ impl Conn {
             skin_override: None,
             nametag_hidden: false,
             hitbox: Vec::new(),
+            immortal: false,
             parts: 0x7F,
             vd: self.vd,
             skills: prof.as_ref().map_or_else(skills::Data::default, |p| skills::Data::new(p.skills.clone(), p.visited.clone())),
@@ -3352,7 +3355,10 @@ impl Conn {
                     // sao: окно ангара (клавиша H) — отказ; навыки (K) и прочие окна — как есть
                     "MC189|ModesC" => {
                         let id = String::from_utf8_lossy(r.rest()).trim().to_string();
-                        self.modes_click(&id);
+                        // «cham:…» и прочее своё — модулям, остальное — меню режимов сервера
+                        if !modules::plugin_message(self.eid, "MC189|ModesC", id.as_bytes()) {
+                            self.modes_click(&id);
+                        }
                     }
                     "MC189|UiC" => {
                         let d = r.rest();
@@ -3462,6 +3468,7 @@ fn skin_override(sh: &Shared, p: i32, data: &[u8]) -> bool {
 pub fn clear_overrides(sh: &Shared) {
     for p in sh.players.lock().unwrap().values_mut() {
         p.hitbox.clear();
+        p.immortal = false;
     }
     let ids: Vec<i32> = sh.players.lock().unwrap().iter().filter(|(_, p)| p.skin_override.is_some() || p.nametag_hidden).map(|(id, _)| *id).collect();
     for id in ids {

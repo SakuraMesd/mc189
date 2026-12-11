@@ -32,7 +32,7 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 6;
+pub const ABI: u32 = 7;
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -210,6 +210,10 @@ pub struct Host {
     pub report_hit: extern "C" fn(*mut c_void, i32, *const Hit) -> bool,
     /// рамка игрока для лучей и пуль: n коробок по 6 чисел (x0, y0, z0, x1, y1, z1 от ног); 0 — обычная
     pub set_hitbox: extern "C" fn(*mut c_void, i32, *const f64, usize) -> bool,
+    // ---------- ABI 7 ----------
+    /// молча сделать с игроком: 0 — вылечить (a — сколько, 0 — всё), 1 — очистить инвентарь, 2 — режим игры a,
+    /// 3 — в точку a b c его мира, 4 — бессмертие (a ≠ 0: здоровье не ниже 1)
+    pub player_op: extern "C" fn(*mut c_void, i32, u32, f64, f64, f64) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -427,6 +431,29 @@ impl Server {
     /// ABI 5: вернуть игроку его собственный скин.
     pub fn reset_skin(&self, p: Player) -> bool {
         self.h().abi >= 5 && (self.h().set_skin)(self.h().ctx, p, std::ptr::null(), 0)
+    }
+    fn op(&self, p: Player, op: u32, a: f64, b: f64, c: f64) -> bool {
+        self.h().abi >= 7 && (self.h().player_op)(self.h().ctx, p, op, a, b, c)
+    }
+    /// ABI 7: вылечить без сообщения в чат; 0 — полностью.
+    pub fn heal(&self, p: Player, amount: f32) -> bool {
+        self.op(p, 0, amount as f64, 0.0, 0.0)
+    }
+    /// ABI 7: очистить инвентарь без сообщения.
+    pub fn clear_inventory(&self, p: Player) -> bool {
+        self.op(p, 1, 0.0, 0.0, 0.0)
+    }
+    /// ABI 7: режим игры без сообщения.
+    pub fn set_gamemode(&self, p: Player, g: u8) -> bool {
+        self.op(p, 2, g as f64, 0.0, 0.0)
+    }
+    /// ABI 7: в точку того же мира без сообщения. Действия над игроком выполняются по порядку вызовов.
+    pub fn move_to(&self, p: Player, x: f64, y: f64, z: f64) -> bool {
+        self.op(p, 3, x, y, z)
+    }
+    /// ABI 7: бессмертие — никакой урон не опустит здоровье ниже 1.
+    pub fn set_immortal(&self, p: Player, on: bool) -> bool {
+        self.op(p, 4, on as u8 as f64, 0.0, 0.0)
     }
     /// ABI 6: попадания пуль разбирает этот модуль (см. Module::bullet_hit); урона от пуль тогда нет.
     pub fn claim_hits(&self, on: bool) {

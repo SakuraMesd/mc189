@@ -19,6 +19,7 @@ public final class Mc189Npc {
     }
 
     public static boolean render(bet e, double x, double y, double z, float yaw, float pt) {
+        if (e.v()) return true; // наблюдатель: игра рисовала бы его голову
         NpcModels.Bind b = NpcModels.bound(e.F());
         if (b == null) return false;
         Rig rig = NpcModels.rig(b.sha);

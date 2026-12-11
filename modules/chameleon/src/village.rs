@@ -148,6 +148,33 @@ impl Plan {
     }
 }
 
+/// Маленькая карта: только середина деревни (|x−100|, |z−100| ≤ half) со своей стеной по краю; остальное не строится.
+pub fn crop(p: &mut Plan, half: i32) {
+    for i in 0..p.cells.len() {
+        let (x, y, z) = Plan::pos(i);
+        let d = (x - W / 2).abs().max((z - D / 2).abs());
+        if d > half {
+            p.cells[i] = KEEP;
+        } else if d == half && y >= 1 {
+            p.cells[i] = match y {
+                1..=5 => b(98, if (x * 7 + y * 3 + z * 5) % 6 == 0 { 1 } else { 0 }),
+                6 if (x + z) % 2 == 0 => STONE_BRICK,
+                6 => b(44, 5),
+                _ => BARRIER,
+            };
+        }
+    }
+    let inside = |v: &[i32; 3]| (v[0] - W / 2).abs().max((v[2] - D / 2).abs()) < half - 3;
+    p.spawns.retain(inside);
+    // по главным улицам, у краёв
+    let k = half - 8;
+    for &(x, z) in &[(100 - k, 100), (100 + k, 100), (100, 100 - k), (100, 100 + k), (100 - k / 2 - 6, 98), (100 + k / 2 + 6, 102)] {
+        if !p.spawns.contains(&[x, 1, z]) && p.get(x, 1, z) == AIR && p.get(x, 2, z) == AIR {
+            p.spawns.push([x, 1, z]);
+        }
+    }
+}
+
 fn is_road(x: i32, z: i32) -> bool {
     let main = |v: i32| (97..=103).contains(&v);
     let ring = |v: i32| (34..=36).contains(&v) || (163..=165).contains(&v);
@@ -670,6 +697,23 @@ fn lobby(p: &mut Plan, r: &mut Rng) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crop_keeps_the_middle() {
+        for half in [45, 70] {
+            let mut p = generate(1);
+            crop(&mut p, half);
+            assert_eq!(p.get(100 - half, 3, 100) >> 4, 98);
+            assert_eq!(p.get(100 + half, 20, 80), BARRIER);
+            assert_eq!(p.get(100 + half + 1, 1, 100), KEEP);
+            assert_eq!(p.get(p.lobby[0], 0, p.lobby[2]), KEEP);
+            assert!(p.spawns.len() >= 6, "точек {}", p.spawns.len());
+            for s in &p.spawns {
+                assert!((s[0] - 100).abs() < half && (s[2] - 100).abs() < half);
+                assert!(p.get(s[0], 1, s[2]) == AIR && p.get(s[0], 0, s[2]) != AIR, "{s:?}");
+            }
+        }
+    }
 
     #[test]
     fn plan_is_sane() {

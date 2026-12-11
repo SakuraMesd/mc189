@@ -481,7 +481,8 @@ impl Conn {
         if !self.survival() || self.dead || amount <= 0.0 {
             return;
         }
-        self.health = (self.health - amount).max(0.0);
+        let floor = if self.immortal() { 1f32.min(self.health) } else { 0.0 };
+        self.health = (self.health - amount).max(floor);
         self.regen_at = Instant::now();
         self.send_health();
         self.sh.broadcast_world(self.wid, Buf::packet(0x1A).i32(self.eid).i8(2).take(), None);
@@ -492,6 +493,11 @@ impl Conn {
             // выносливость: пережитый урон — 4 опыта за единицу (предел 200 в минуту — skills.rs)
             self.sh.add_xp(self.eid, "endurance", (amount * 4.0).round() as u64);
         }
+    }
+
+    /// Бессмертный (модуль, ABI 7): здоровье не опускается ниже 1.
+    fn immortal(&self) -> bool {
+        self.sh.players.lock().unwrap().get(&self.eid).is_some_and(|p| p.immortal)
     }
 
     fn die(&mut self, why: &str) {
@@ -574,6 +580,7 @@ impl Conn {
         if !self.survival() || self.dead || amount <= 0.0 {
             return;
         }
+        let floor = if self.immortal() { floor.max(1.0) } else { floor };
         let target = (self.health - amount).max(floor.min(self.health)).max(0.0);
         if target >= self.health {
             return;

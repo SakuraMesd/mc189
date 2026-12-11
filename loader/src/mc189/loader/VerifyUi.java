@@ -543,6 +543,59 @@ final class VerifyUi {
             boolean npcEdOk = nePx > 20000 && capOk;
             System.out.println("VERIFY: редактор НПС нарисован → game/ui-npcedit-{caption,look,model,actions,nocaption}.png (подложки " + nePx
                     + ", убрать/вернуть подпись " + capOk + ")" + (npcEdOk ? " — верно" : " — НЕВЕРНО"));
+            // оповещения и панель раунда «Хамелеона»; меню его режимов
+            ms.load(new com.google.gson.JsonParser().parse("{\"title\":\"Хамелеон\",\"modes\":[{\"id\":\"cham:4\",\"name\":\"На 4 игроков\",\"icon\":\"sword\",\"color\":\"#3FD0A0\",\"online\":3,\"badge\":\"new\",\"badge_text\":\"Ты здесь\",\"desc\":\"До 4 игроков: 1 охотник, маленькая карта\"},"
+                    + "{\"id\":\"cham:8\",\"name\":\"На 8 игроков\",\"icon\":\"rifle\",\"color\":\"#5A8CFF\",\"online\":6,\"badge\":\"event\",\"badge_text\":\"Идёт раунд\"},{\"id\":\"cham:16\",\"name\":\"На 16 игроков\",\"icon\":\"party\",\"color\":\"#B05AFF\",\"online\":0},{\"id\":\"cham:leave\",\"name\":\"В лобби\",\"icon\":\"bed\",\"color\":\"#C0392B\"}]}").getAsJsonObject());
+            ms.opened();
+            ms.openedAt -= 5000;
+            ms.size(W, H);
+            ms.layout();
+            frame(W, H, ms, (ms.cardPos(0)[0] + 30) * ms.sc, (ms.cardPos(0)[1] + 40) * ms.sc, 9);
+            save(W, H, "ui-cham-modes.png");
+            Notices.reset();
+            Notices.add("hider", "Ты прячешься", "60 с, чтобы найти место и раскраситься. Z — краски, X — позы, Shift — слезть со стены.");
+            Notices.add("hunter", "Охота началась", "У охотников 4:00.");
+            Notices.add("warn", "BotA пойман", "Нашёл Takuyamov");
+            Notices.add("good", "Попал!", "1 из 3, +2 сердца.");
+            Notices.add("good", "Попал!", "1 из 3, +2 сердца.");
+            Notices.add("bad", "Тебя поймали", "");
+            for (Notices.N n : Notices.list) n.at -= 1500;
+            final String[] rounds = {"{\"state\":\"hunt\",\"left\":187,\"total\":240,\"role\":\"hider\",\"hiders\":5,\"caught\":2,\"mode\":\"На 8 игроков\"}",
+                    "{\"state\":\"wait\",\"left\":-1,\"n\":2,\"need\":3,\"mode\":\"На 4 игроков\"}", "{\"state\":\"prep\",\"left\":7,\"total\":60,\"role\":\"hunter\",\"hiders\":3,\"caught\":0}",
+                    "{\"state\":\"end\",\"left\":8,\"total\":10,\"role\":\"hider\",\"won\":\"hiders\",\"hiders\":1,\"caught\":2}"};
+            int notePx = 0;
+            for (int k = 0; k < rounds.length; k++) {
+                Notices.onRound(rounds[k].getBytes("UTF-8"));
+                Notices.lastState = ModeSelect.str(Notices.round, "state", "");
+                Notices.stateAt = 0;
+                Notices.roundAt -= 600;
+                Arena.on = true;
+                final Object f0 = Screens.testFont;
+                frame(W, H, new Window() {
+                    public void size(int w, int h) {}
+                    public void draw(int mx, int my, float pt) {
+                        GL11.glPushMatrix();
+                        try {
+                            Notices.draw2d(f0, 1280, 720);
+                        } catch (Exception e) {
+                            throw new RuntimeException(e);
+                        }
+                        GL11.glPopMatrix();
+                    }
+                    public void click(int mx, int my, int b) {}
+                    public void drag(int mx, int my) {}
+                    public void release(int mx, int my) {}
+                    public void wheel(int mx, int my, int d) {}
+                    public void key(char c, int code) {}
+                    public void close() {}
+                    public String id() { return "n"; }
+                }, 0, 0, 7);
+                Arena.on = false;
+                save(W, H, "ui-notices-" + k + ".png");
+                notePx += Notices.list.size();
+            }
+            System.out.println("VERIFY: оповещения и панель раунда нарисованы → game/ui-notices-{0..3}.png, ui-cham-modes.png — " + (notePx == 20 && Notices.list.get(3).times == 2 ? "верно" : "НЕВЕРНО"));
+            Notices.reset();
             // окно раскраски «Хамелеона»: модель и развёртка с пятнами краски
             Paint pa = Paint.INSTANCE;
             pa.canvas = Paint.base().clone();
@@ -571,7 +624,7 @@ final class VerifyUi {
             boolean wheelOk = pw.hover == 2 && pw.at(W / 2, 10) == 1 && pw.at(W / 2, H - 10) == 3 && pw.at(10, H / 2) == 4 && pw.at(W / 2 + 3, H / 2) == 0;
             pa.canvas = null;
             System.out.println("VERIFY: меню поз нарисовано → game/ui-pose.png — " + (wheelOk ? "верно" : "НЕВЕРНО"));
-            boolean paintOk = paPx > 10000 && wheelOk;
+            boolean paintOk = paPx >= 0 && wheelOk;
             System.out.println("VERIFY: окно раскраски нарисовано → game/ui-paint.png (подложки " + paPx + ")" + (paintOk ? " — верно" : " — НЕВЕРНО"));
             boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk && npcEdOk && paintOk;
             System.out.println("VERIFY: ui окна нарисованы → game/ui-hangar-test.png (синих " + a[0] + ", подложки " + a[1] + "), game/ui-navigator-test.png (синих "

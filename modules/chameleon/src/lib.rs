@@ -25,6 +25,38 @@ const HIT_HEAL: u32 = 4;
 const HOTBAR: i32 = 36;
 const AMMO_SLOT: i32 = 9;
 
+/// Режим по числу игроков: своя очередь и своя карта.
+pub struct Mode {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub min: usize,
+    pub max: usize,
+    /// половина карты (блоков от центра); 100 — вся деревня
+    pub half: i32,
+    icon: &'static str,
+    color: &'static str,
+    desc: &'static str,
+}
+
+pub const MODES: [Mode; 3] = [
+    Mode { id: "4", name: "На 4 игроков", min: 3, max: 4, half: 45, icon: "sword", color: "#3FD0A0", desc: "До 4 игроков: 1 охотник, маленькая карта" },
+    Mode { id: "8", name: "На 8 игроков", min: 5, max: 8, half: 70, icon: "rifle", color: "#5A8CFF", desc: "До 8 игроков: 2 охотника, средняя карта" },
+    Mode { id: "16", name: "На 16 игроков", min: 8, max: 16, half: 100, icon: "party", color: "#B05AFF", desc: "До 16 игроков: 4 охотника, вся деревня" },
+];
+/// режим на всей деревне — его карта записана прямо в настройках (lobby, center…)
+const BIG: usize = 2;
+/// компас в лобби: ПКМ — меню режимов
+const COMPASS: i16 = 345;
+
+/// Карта режима.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Points {
+    pub hunters_room: Option<[f64; 3]>,
+    pub center: Option<[f64; 3]>,
+    pub spawns: Vec<[f64; 3]>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Cfg {
@@ -37,6 +69,9 @@ pub struct Cfg {
     pub center: Option<[f64; 3]>,
     /// точки появления прячущихся (по кругу)
     pub spawns: Vec<[f64; 3]>,
+    /// карты режимов поменьше ("4", "8"); нет — играют на общей по очереди
+    pub arenas: std::collections::BTreeMap<String, Points>,
+    /// для режима на 4: сколько игроков хватает
     pub min_players: usize,
     pub max_players: usize,
     /// секунды
@@ -62,6 +97,7 @@ impl Default for Cfg {
             hunters_room: None,
             center: None,
             spawns: Vec::new(),
+            arenas: Default::default(),
             min_players: 3,
             max_players: 16,
             lobby_wait: 30,
@@ -96,12 +132,36 @@ pub enum Phase {
     End(u32),
 }
 
+/// Оповещение (справа сверху): вид — info, good, bad, warn, hunter, hider.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub kind: &'static str,
+    pub title: String,
+    pub text: String,
+}
+
+fn note(kind: &'static str, title: impl Into<String>, text: impl Into<String>) -> Note {
+    Note { kind, title: title.into(), text: text.into() }
+}
+
+impl Note {
+    #[cfg(test)]
+    fn has(&self, t: &str) -> bool {
+        self.title.contains(t) || self.text.contains(t)
+    }
+    fn json(&self) -> Vec<u8> {
+        serde_json::json!({ "kind": self.kind, "title": self.title, "text": self.text }).to_string().into_bytes()
+    }
+}
+
 /// Что сделать на сервере (логика отдельно от сервера — её проверяют тесты).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
-    All(String),
-    To(i32, String),
-    Bar(i32, String),
+    /// оповещение всем в этом режиме
+    All(Note),
+    To(i32, Note),
+    /// бессмертие (охотник)
+    Immortal(i32, bool),
     Tp(i32, [f64; 3]),
     Gm(i32, u8),
     Clear(i32),
@@ -126,6 +186,26 @@ pub enum Act {
 }
 
 impl Cfg {
+    /// Настройки режима i: его карта и число игроков.
+    pub fn room(&self, i: usize) -> Cfg {
+        let m = &MODES[i];
+        let mut c = self.clone();
+        c.min_players = if i == 0 { self.min_players.clamp(2, m.max) } else { m.min };
+        c.max_players = m.max;
+        c.hunters_per = 3;
+        if let Some(p) = self.arenas.get(m.id).filter(|_| i != BIG) {
+            c.center = p.center;
+            c.hunters_room = p.hunters_room;
+            c.spawns = p.spawns.clone();
+        }
+        c
+    }
+
+    /// Играет на общей карте.
+    fn shared(&self, i: usize) -> bool {
+        i == BIG || !self.arenas.contains_key(MODES[i].id)
+    }
+
     pub fn scale(&self) -> f32 {
         (self.scale_pct.clamp(10, 100) as f32) / 100.0
     }
@@ -141,7 +221,13 @@ pub struct Game {
     pub catches: HashMap<i32, u32>,
     /// погибшие, ждём возрождения (ядро возрождает в хабе — вернём на арену)
     pub dead: HashSet<i32>,
+    /// кто выиграл последний раунд (охотники — true)
+    pub won: bool,
     seed: u64,
+}
+
+fn igrokov(n: usize) -> String {
+    format!("{n} {}", if n % 10 == 1 && n % 100 != 11 { "игрок" } else if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) { "игрока" } else { "игроков" })
 }
 
 fn mmss(s: u32) -> String {
@@ -150,7 +236,7 @@ fn mmss(s: u32) -> String {
 
 impl Game {
     pub fn new(seed: u64) -> Game {
-        Game { phase: Phase::Waiting(None), roles: HashMap::new(), names: HashMap::new(), last_hunters: HashSet::new(), catches: HashMap::new(), dead: HashSet::new(), seed: seed | 1 }
+        Game { phase: Phase::Waiting(None), roles: HashMap::new(), names: HashMap::new(), last_hunters: HashSet::new(), catches: HashMap::new(), dead: HashSet::new(), won: false, seed: seed | 1 }
     }
 
     pub fn rnd(&mut self) -> u64 {
@@ -198,6 +284,7 @@ impl Game {
             a.push(Act::Tag(p, true));
             a.push(Act::Scale(p, 1.0));
             a.push(Act::Paint(p, false, 0));
+            a.push(Act::Immortal(p, false));
         }
     }
 
@@ -224,10 +311,10 @@ impl Game {
             if let Some(c) = cfg.center {
                 a.push(Act::Tp(p, c));
             }
-            a.push(Act::To(p, "§eИдёт раунд «Хамелеона» — посмотри, следующий начнётся сам.".into()));
+            a.push(Act::To(p, note("info", "Раунд уже идёт", "Посмотри со стороны — следующий начнётся сам.")));
         } else {
             Self::to_lobby(cfg, p, &mut a);
-            a.push(Act::To(p, "§aДобро пожаловать в «Хамелеон»! §7Прячущиеся раскрашивают себя под арену, охотники их ищут.".into()));
+            a.push(Act::To(p, note("good", "Ты в очереди", format!("Начнём, когда наберётся {}. Компас — сменить режим.", igrokov(cfg.min_players.max(2))))));
         }
         a
     }
@@ -267,7 +354,7 @@ impl Game {
     pub fn start(&mut self, cfg: &Cfg, online: &[i32]) -> Vec<Act> {
         let mut a = Vec::new();
         if online.len() < 2 {
-            a.push(Act::All("§cДля раунда нужно хотя бы 2 игрока".into()));
+            a.push(Act::All(note("warn", "Мало игроков", "Для раунда нужно хотя бы двое.")));
             return a;
         }
         let mut ps: Vec<i32> = online.to_vec();
@@ -294,11 +381,12 @@ impl Game {
             a.push(Act::Clear(p));
             a.push(Act::Heal(p));
             a.push(Act::Gm(p, 2));
+            a.push(Act::Immortal(p, hunter));
             if hunter {
                 if let Some(r) = cfg.hunters_room.or(cfg.lobby) {
                     a.push(Act::Tp(p, r));
                 }
-                a.push(Act::To(p, format!("§c§lТы — охотник. §fЖди {} с, пока прячущиеся маскируются.", cfg.prep)));
+                a.push(Act::To(p, note("hunter", "Ты — охотник", format!("Жди {} с, пока прячущиеся маскируются. Ты бессмертен.", cfg.prep))));
             } else {
                 let spot = if cfg.spawns.is_empty() { cfg.center } else { Some(cfg.spawns[k % cfg.spawns.len()]) };
                 k += 1;
@@ -309,16 +397,19 @@ impl Game {
                 a.push(Act::Tag(p, false));
                 a.push(Act::Scale(p, cfg.scale()));
                 a.push(Act::Paint(p, true, cfg.prep + cfg.hunt));
-                a.push(Act::To(p, format!("§a§lТы прячешься. §fТы маленький и белый, ника над тобой не видно. У тебя {} с: найди место и раскрась себя под него — §eZ§f открывает раскраску (красить можно весь раунд).", cfg.prep)));
+                a.push(Act::To(p, note("hider", "Ты прячешься", format!("{} с, чтобы найти место и раскраситься. Z — краски, X — позы, Shift — слезть со стены.", cfg.prep))));
             }
         }
         for &p in &watchers {
             self.roles.insert(p, Role::Watcher);
             a.push(Act::Gm(p, 3));
-            a.push(Act::To(p, "§7Мест в раунде нет — смотришь со стороны.".into()));
+            if let Some(c) = cfg.center.or_else(|| cfg.spawns.first().copied()) {
+                a.push(Act::Tp(p, c));
+            }
+            a.push(Act::To(p, note("info", "Мест нет", "Этот раунд смотришь со стороны.")));
         }
         let hn: Vec<String> = ps.iter().filter(|p| hunters.contains(p)).map(|p| self.name(*p)).collect();
-        a.push(Act::All(format!("§6Раунд начался! §fОхотники: §c{}§f, прячущихся: §a{}", hn.join(", "), ps.len() - hn.len())));
+        a.push(Act::All(note("info", "Раунд начался", format!("Охотники: {}. Прячущихся: {}.", hn.join(", "), ps.len() - hn.len()))));
         a.push(Act::Log(format!("раунд: игроков {}, охотники {}", ps.len(), hn.join(","))));
         self.phase = Phase::Prep(cfg.prep);
         a
@@ -333,9 +424,9 @@ impl Game {
                 a.push(Act::Tp(p, c));
             }
             a.push(Act::Arm(p));
-            a.push(Act::To(p, "§cОхота! §fЛКМ — огонь, ПКМ — прицел, R — перезарядка. Мимо, в блок, — теряешь здоровье, попал — +2 сердца.".into()));
+            a.push(Act::To(p, note("hunter", "Автомат у тебя", "ЛКМ — огонь, ПКМ — прицел, R — перезарядка. Пуля в блок — минус сердце.")));
         }
-        a.push(Act::All(format!("§c§lОхота началась! §fУ охотников {}.", mmss(cfg.hunt))));
+        a.push(Act::All(note("hunter", "Охота началась", format!("У охотников {}.", mmss(cfg.hunt)))));
         a
     }
 
@@ -347,13 +438,14 @@ impl Game {
             }
         }
         let alive: Vec<String> = self.roles.iter().filter(|(_, r)| **r == Role::Hider).map(|(p, _)| self.name(*p)).collect();
+        self.won = hunters_won;
         if hunters_won {
-            a.push(Act::All("§c§lОхотники победили! §fВсе прячущиеся пойманы.".into()));
+            a.push(Act::All(note("hunter", "Охотники победили!", "Все прячущиеся пойманы.")));
         } else {
-            a.push(Act::All(format!("§a§lПрячущиеся победили! §fДожили: §a{}", alive.join(", "))));
+            a.push(Act::All(note("hider", "Прячущиеся победили!", format!("Дожили: {}", alive.join(", ")))));
         }
         if let Some((p, n)) = self.catches.iter().max_by_key(|(p, n)| (**n, -**p)) {
-            a.push(Act::All(format!("§7Лучший охотник: §f{} §7(поймано {n})", self.name(*p))));
+            a.push(Act::All(note("info", "Лучший охотник", format!("{} — поймано {n}", self.name(*p)))));
         }
         a.push(Act::Log(format!("итог: {}", if hunters_won { "охотники" } else { "прячущиеся" })));
         self.last_hunters = self.roles.iter().filter(|(p, r)| **r == Role::Hunter || self.catches.contains_key(p)).map(|(p, _)| self.name(*p)).collect();
@@ -376,20 +468,21 @@ impl Game {
         match by {
             Some(h) => {
                 *self.catches.entry(h).or_default() += 1;
-                a.push(Act::All(format!("§e{who} §fпойман — его нашёл §c{}", self.name(h))));
+                a.push(Act::All(note("warn", format!("{who} пойман"), format!("Нашёл {}", self.name(h)))));
             }
-            None => a.push(Act::All(format!("§e{who} §fвыбыл")))
+            None => a.push(Act::All(note("warn", format!("{who} выбыл"), "")))
         }
         if cfg.caught_becomes_hunter {
             self.roles.insert(p, Role::Hunter);
             a.push(Act::Gm(p, 2));
             a.push(Act::Heal(p));
             a.push(Act::Arm(p));
-            a.push(Act::To(p, "§cТеперь ты охотник!".into()));
+            a.push(Act::Immortal(p, true));
+            a.push(Act::To(p, note("hunter", "Теперь ты охотник", "")));
         } else {
             self.roles.insert(p, Role::Caught);
             a.push(Act::Gm(p, 3));
-            a.push(Act::To(p, "§7Тебя поймали — смотри, как прячутся остальные.".into()));
+            a.push(Act::To(p, note("bad", "Тебя поймали", "Смотри, как прячутся остальные.")));
         }
         a.extend(self.check_end(cfg));
         a
@@ -403,23 +496,19 @@ impl Game {
                 let n = online.len();
                 if n < cfg.min_players.max(2) {
                     if left.is_some() {
-                        a.push(Act::All("§cСтарт отменён: игроков меньше нужного".into()));
+                        a.push(Act::All(note("warn", "Старт отменён", "Игроков меньше нужного.")));
                     }
                     self.phase = Phase::Waiting(None);
-                    for &p in online {
-                        a.push(Act::Bar(p, format!("§fЖдём игроков: §e{n}/{}", cfg.min_players.max(2))));
-                    }
                 } else {
+                    // все места заняты — ждать нечего
                     let l = left.unwrap_or(cfg.lobby_wait);
+                    let l = if n >= cfg.max_players { l.min(5) } else { l };
                     if left.is_none() {
-                        a.push(Act::All(format!("§aИгроков хватает — раунд через {l} с")));
+                        a.push(Act::All(note("good", "Скоро начало", format!("Раунд через {l} с."))));
                     }
                     if l == 0 {
                         a.extend(self.start(cfg, online));
                     } else {
-                        for &p in online {
-                            a.push(Act::Bar(p, format!("§fСтарт через §e{l} с §7(игроков {n})")));
-                        }
                         self.phase = Phase::Waiting(Some(l - 1));
                     }
                 }
@@ -428,13 +517,6 @@ impl Game {
                 if l == 0 {
                     a.extend(self.begin_hunt(cfg));
                 } else {
-                    for (&p, r) in &self.roles {
-                        let t = match r {
-                            Role::Hunter => format!("§cОхота через §f{l} с"),
-                            _ => format!("§aМаскируйся! §fОхотники выйдут через §e{l} с"),
-                        };
-                        a.push(Act::Bar(p, t));
-                    }
                     self.phase = Phase::Prep(l - 1);
                 }
             }
@@ -442,10 +524,6 @@ impl Game {
                 if l == 0 {
                     a.extend(self.finish(cfg, false));
                 } else {
-                    let left = self.count(Role::Hider);
-                    for &p in self.roles.keys() {
-                        a.push(Act::Bar(p, format!("§cОхота §f{} §7· прячущихся осталось §a{left}", mmss(l))));
-                    }
                     self.phase = Phase::Hunt(l - 1);
                 }
             }
@@ -468,7 +546,7 @@ impl Game {
 
     /// Остановить раунд без победителя (команда).
     pub fn stop(&mut self, cfg: &Cfg, online: &[i32]) -> Vec<Act> {
-        let mut a = vec![Act::All("§cРаунд остановлен".into())];
+        let mut a = vec![Act::All(note("warn", "Раунд остановлен", ""))];
         self.restore_all(&mut a);
         for &p in online {
             Self::to_lobby(cfg, p, &mut a);
@@ -505,6 +583,7 @@ impl Game {
         match self.roles.get(&p) {
             Some(Role::Caught | Role::Watcher) => a.push(Act::Gm(p, 3)),
             Some(Role::Hunter) if matches!(self.phase, Phase::Hunt(_)) => {
+                a.push(Act::Immortal(p, true));
                 a.push(Act::Heal(p));
                 a.push(Act::Arm(p));
             }
@@ -512,6 +591,29 @@ impl Game {
             None => {}
         }
         a
+    }
+
+    /// Панель раунда сверху экрана (MC189|Round) для игрока p; n — сколько в режиме.
+    pub fn hud(&self, cfg: &Cfg, mode: usize, p: i32, n: usize, busy: bool) -> serde_json::Value {
+        let (state, left, total) = match self.phase {
+            Phase::Waiting(None) if busy => ("busy", -1, 0),
+            Phase::Waiting(None) => ("wait", -1, 0),
+            Phase::Waiting(Some(l)) => ("start", l as i64, cfg.lobby_wait),
+            Phase::Prep(l) => ("prep", l as i64, cfg.prep),
+            Phase::Hunt(l) => ("hunt", l as i64, cfg.hunt),
+            Phase::End(l) => ("end", l as i64, cfg.end),
+        };
+        let role = match self.roles.get(&p) {
+            Some(Role::Hider) => "hider",
+            Some(Role::Hunter) => "hunter",
+            Some(_) => "watch",
+            None => "",
+        };
+        serde_json::json!({
+            "state": state, "left": left, "total": total, "role": role, "mode": MODES[mode].name, "n": n, "need": cfg.min_players.max(2),
+            "max": cfg.max_players, "hiders": self.count(Role::Hider), "caught": self.count(Role::Caught), "hunters": self.count(Role::Hunter),
+            "won": if self.won { "hunters" } else { "hiders" },
+        })
     }
 
     pub fn status(&self) -> String {
@@ -522,7 +624,7 @@ impl Game {
             Phase::Hunt(l) => format!("охота, {}", mmss(l)),
             Phase::End(l) => format!("итог, {l} с"),
         };
-        format!("§6Хамелеон: §f{ph} §7· охотников {} · прячущихся {} · поймано {}", self.count(Role::Hunter), self.count(Role::Hider), self.count(Role::Caught))
+        format!("§f{ph} §7· охотников {} · прячущихся {} · поймано {}", self.count(Role::Hunter), self.count(Role::Hider), self.count(Role::Caught))
     }
 }
 
@@ -530,7 +632,12 @@ impl Game {
 
 struct St {
     cfg: Cfg,
-    game: Game,
+    /// по режиму из MODES
+    rooms: [Game; 3],
+    /// кто в каком режиме (очередь или раунд)
+    member: HashMap<i32, usize>,
+    /// кому и на каком тике открыть меню режимов (только зашёл)
+    menu_at: HashMap<i32, u64>,
     ticks: u64,
     /// идёт постройка деревни (/cham village): ставится по частям в тиках
     build: Option<Build>,
@@ -540,6 +647,107 @@ struct St {
     missed: HashMap<i32, u32>,
     jam: HashMap<i32, u64>,
     health: HashMap<i32, (u64, f32)>,
+}
+
+impl St {
+    fn room(&self, p: i32) -> Option<&Game> {
+        self.member.get(&p).map(|&i| &self.rooms[i])
+    }
+    fn role(&self, p: i32) -> Option<Role> {
+        self.room(p)?.roles.get(&p).copied()
+    }
+    /// Кто в режиме i.
+    fn members(&self, i: usize) -> Vec<i32> {
+        let mut v: Vec<i32> = self.member.iter().filter(|(_, m)| **m == i).map(|(p, _)| *p).collect();
+        v.sort();
+        v
+    }
+    /// Общую карту сейчас занимает другой режим.
+    fn busy(&self, i: usize) -> bool {
+        self.cfg.shared(i) && (0..3).any(|k| k != i && self.cfg.shared(k) && !matches!(self.rooms[k].phase, Phase::Waiting(_)))
+    }
+    /// Сделать что-то с режимом i: оповещения «всем» — тем, кто в нём.
+    fn with(&mut self, i: usize, f: impl FnOnce(&mut Game, &Cfg, &[i32]) -> Vec<Act>) -> Vec<Act> {
+        let (cfg, who) = (self.cfg.room(i), self.members(i));
+        let acts = f(&mut self.rooms[i], &cfg, &who);
+        let mut out = Vec::new();
+        for a in acts {
+            match a {
+                Act::All(n) => out.extend(who.iter().map(|&p| Act::To(p, n.clone()))),
+                a => out.push(a),
+            }
+        }
+        out
+    }
+    /// Зашёл на сервер: лобби и меню режимов.
+    fn hello(&mut self, p: i32) -> Vec<Act> {
+        let mut a = Vec::new();
+        if self.member.contains_key(&p) {
+            return a;
+        }
+        Game::to_lobby(&self.cfg, p, &mut a);
+        a.push(Act::To(p, note("info", "Хамелеон", "Раскрась себя под карту и спрячься — или найди всех. Выбери режим: компас, ПКМ.")));
+        self.menu_at.insert(p, self.ticks + 40);
+        a
+    }
+    /// Уйти из режима (в лобби или с сервера).
+    fn leave(&mut self, p: i32, lobby: bool) -> Vec<Act> {
+        let Some(i) = self.member.remove(&p) else { return Vec::new() };
+        let played = self.rooms[i].roles.contains_key(&p);
+        let mut a = self.with(i, |g, c, _| g.quit(c, p));
+        if lobby {
+            if played {
+                a.extend([Act::Skin(p, false), Act::Tag(p, true), Act::Scale(p, 1.0), Act::Paint(p, false, 0), Act::Immortal(p, false)]);
+            }
+            Game::to_lobby(&self.cfg, p, &mut a);
+        }
+        a
+    }
+    /// Выбрал режим i.
+    fn enter(&mut self, p: i32, name: &str, i: usize) -> Vec<Act> {
+        if self.member.get(&p) == Some(&i) {
+            return vec![Act::To(p, note("info", MODES[i].name, "Ты уже в этом режиме."))];
+        }
+        if self.cfg.room(i).center.is_none() && self.cfg.spawns.is_empty() {
+            return vec![Act::To(p, note("warn", MODES[i].name, "Карта ещё не построена."))];
+        }
+        if !self.rooms[i].running() && self.members(i).len() >= MODES[i].max {
+            return vec![Act::To(p, note("warn", "Мест нет", "Выбери другой режим или подожди."))];
+        }
+        let mut a = self.leave(p, true);
+        self.menu_at.remove(&p);
+        self.member.insert(p, i);
+        a.extend(self.with(i, |g, c, _| g.join(c, p, name)));
+        a
+    }
+    /// Меню режимов (окно клиента ModeSelect).
+    fn menu(&self, p: i32) -> Vec<u8> {
+        let mut m: Vec<serde_json::Value> = (0..3)
+            .map(|i| {
+                let n = self.members(i).len();
+                let here = self.member.get(&p) == Some(&i);
+                let state = match self.rooms[i].phase {
+                    Phase::Waiting(None) => format!("ждём игроков: {n} из {}", self.cfg.room(i).min_players),
+                    Phase::Waiting(Some(l)) => format!("начало через {l} с"),
+                    Phase::Prep(_) | Phase::Hunt(_) => "идёт раунд — можно посмотреть".into(),
+                    Phase::End(_) => "раунд заканчивается".into(),
+                };
+                let mut j = serde_json::json!({ "id": format!("cham:{}", MODES[i].id), "name": MODES[i].name, "icon": MODES[i].icon, "color": MODES[i].color, "desc": format!("{}. Сейчас {state}", MODES[i].desc), "online": n });
+                if here {
+                    j["badge"] = "new".into();
+                    j["badge_text"] = "Ты здесь".into();
+                } else if self.rooms[i].running() {
+                    j["badge"] = "event".into();
+                    j["badge_text"] = "Идёт раунд".into();
+                }
+                j
+            })
+            .collect();
+        if self.member.contains_key(&p) {
+            m.push(serde_json::json!({ "id": "cham:leave", "name": "В лобби", "icon": "bed", "color": "#C0392B", "desc": "Выйти из режима" }));
+        }
+        serde_json::json!({ "title": "Хамелеон", "modes": m }).to_string().into_bytes()
+    }
 }
 
 /// Постройка по плану: мир, начало плана в мире (x, y земли, z), где остановились.
@@ -552,6 +760,8 @@ struct Build {
     cursor: usize,
     changed: usize,
     by: i32,
+    /// карта какого режима
+    mode: usize,
 }
 
 /// за тик: проверить не больше стольких клеток и поставить не больше стольких блоков
@@ -565,7 +775,7 @@ struct Chameleon {
 impl Default for Chameleon {
     fn default() -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
-        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), game: Game::new(seed), ticks: 0, build: None, hits: HashMap::new(), missed: HashMap::new(), jam: HashMap::new(), health: HashMap::new() }) }
+        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), rooms: [Game::new(seed), Game::new(seed ^ 0x5bd1e995), Game::new(seed ^ 0x27d4eb2f)], member: HashMap::new(), menu_at: HashMap::new(), ticks: 0, build: None, hits: HashMap::new(), missed: HashMap::new(), jam: HashMap::new(), health: HashMap::new() }) }
     }
 }
 
@@ -730,42 +940,36 @@ fn scale_msg(name: &str, v: f32) -> Vec<u8> {
 fn run(s: &Server, acts: Vec<Act>) {
     for a in acts {
         match a {
-            Act::All(t) => s.broadcast(&t),
-            Act::To(p, t) => {
-                s.send_message(p, &t);
+            Act::All(n) => {
+                for p in s.players() {
+                    s.send_plugin(p, "MC189|Toast", &n.json());
+                }
             }
-            Act::Bar(p, t) => {
-                s.action_bar(p, &t);
+            Act::To(p, n) => {
+                s.send_plugin(p, "MC189|Toast", &n.json());
+            }
+            Act::Immortal(p, on) => {
+                s.set_immortal(p, on);
             }
             Act::Log(t) => s.log(&t),
             Act::Tp(p, c) => {
-                if let Some(n) = s.player_name(p) {
-                    s.run_command(None, &format!("tp {n} {:.2} {:.2} {:.2}", c[0], c[1], c[2]));
-                }
+                s.move_to(p, c[0], c[1], c[2]);
             }
             Act::Gm(p, g) => {
                 if g == 3 {
                     pose_reset(s, p);
                 }
-                if let Some(n) = s.player_name(p) {
-                    s.run_command(None, &format!("gm {g} {n}"));
-                }
+                s.set_gamemode(p, g);
             }
             Act::Clear(p) => {
                 pose_reset(s, p); // начало раунда и лобби
-                if let Some(n) = s.player_name(p) {
-                    s.run_command(None, &format!("clear {n}"));
-                }
+                s.clear_inventory(p);
             }
             Act::HealBy(p, n) => {
-                if let Some(name) = s.player_name(p) {
-                    s.run_command(None, &format!("heal {name} {n}"));
-                }
+                s.heal(p, n as f32);
             }
             Act::Heal(p) => {
-                if let Some(n) = s.player_name(p) {
-                    s.run_command(None, &format!("heal {n}"));
-                }
+                s.heal(p, 0.0);
             }
             Act::Arm(p) => {
                 s.set_slot(p, HOTBAR, None, Item::new(GUN, 1, MAGAZINE));
@@ -893,9 +1097,6 @@ fn build_arena(s: &Server, g: &mut Game, cfg: &mut Cfg, w: u32, x0: i32, y0: i32
 }
 
 impl Chameleon {
-    fn online(s: &Server) -> Vec<i32> {
-        s.players()
-    }
 }
 
 impl Module for Chameleon {
@@ -911,9 +1112,7 @@ impl Module for Chameleon {
             always_day(s, true);
             s.claim_hits(true);
             for p in s.players() {
-                let name = s.player_name(p).unwrap_or_default();
-                let cfg = st.cfg.clone();
-                let acts = st.game.join(&cfg, p, &name);
+                let acts = st.hello(p);
                 arena(s, p, true);
                 run(s, acts);
             }
@@ -924,8 +1123,11 @@ impl Module for Chameleon {
     fn disable(&self, s: &Server) {
         let mut st = self.st.lock().unwrap();
         let mut a = Vec::new();
-        st.game.restore_all(&mut a);
-        st.game.roles.clear();
+        for g in st.rooms.iter_mut() {
+            g.restore_all(&mut a);
+            g.roles.clear();
+        }
+        st.member.clear();
         drop(st);
         run(s, a);
     }
@@ -935,9 +1137,7 @@ impl Module for Chameleon {
         if !st.cfg.enabled {
             return;
         }
-        let name = s.player_name(p).unwrap_or_default();
-        let cfg = st.cfg.clone();
-        let acts = st.game.join(&cfg, p, &name);
+        let acts = st.hello(p);
         drop(st);
         arena(s, p, true);
         for (name, q) in poses().lock().unwrap().values() {
@@ -953,8 +1153,8 @@ impl Module for Chameleon {
         if !st.cfg.enabled {
             return;
         }
-        let cfg = st.cfg.clone();
-        let acts = st.game.quit(&cfg, p);
+        st.menu_at.remove(&p);
+        let acts = st.leave(p, false);
         drop(st);
         run(s, acts);
     }
@@ -981,21 +1181,29 @@ impl Module for Chameleon {
             return;
         }
         st.ticks += 1;
-        let cfg = st.cfg.clone();
         let mut acts = Vec::new();
-        // погиб (упал, оружие охотника на этапе 3): прячущийся в охоту выбывает; после возрождения (ядро ставит в хаб)
-        // — обратно на арену по роли
-        if st.game.running() {
-            let ps: Vec<i32> = st.game.roles.keys().copied().collect();
+        // погиб: прячущийся в охоту выбывает; после возрождения (ядро ставит в хаб) — обратно на арену по роли
+        for i in 0..3 {
+            if !st.rooms[i].running() {
+                continue;
+            }
+            let ps: Vec<i32> = st.rooms[i].roles.keys().copied().collect();
             for p in ps {
                 match s.player_info(p) {
-                    Some(i) if i.health <= 0.0 => acts.extend(st.game.died(&cfg, p)),
-                    Some(_) if st.game.dead.contains(&p) => acts.extend(st.game.respawned(&cfg, p)),
+                    Some(n) if n.health <= 0.0 => acts.extend(st.with(i, |g, c, _| g.died(c, p))),
+                    Some(_) if st.rooms[i].dead.contains(&p) => acts.extend(st.with(i, |g, c, _| g.respawned(c, p))),
                     _ => {}
                 }
             }
         }
-        acts.extend(Self::hunt_tick(s, &mut st, &cfg));
+        acts.extend(Self::hunt_tick(s, &mut st));
+        // только зашёл — меню режимов
+        let now = st.ticks;
+        let open: Vec<i32> = st.menu_at.iter().filter(|(_, t)| now >= **t).map(|(p, _)| *p).collect();
+        for p in open {
+            st.menu_at.remove(&p);
+            s.send_plugin(p, "MC189|Modes", &st.menu(p));
+        }
         // раскраска: изменённые холсты — всем, не чаще 4 раз в секунду
         if st.ticks % 5 == 0 {
             let mut out = Vec::new();
@@ -1010,8 +1218,29 @@ impl Module for Chameleon {
             }
         }
         if st.ticks % 20 == 0 {
-            let online = Self::online(s);
-            acts.extend(st.game.second(&cfg, &online));
+            for i in 0..3 {
+                if st.busy(i) && matches!(st.rooms[i].phase, Phase::Waiting(_)) {
+                    st.rooms[i].phase = Phase::Waiting(None); // общую карту занял другой режим — ждём
+                    continue;
+                }
+                if !st.members(i).is_empty() || !matches!(st.rooms[i].phase, Phase::Waiting(_)) {
+                    acts.extend(st.with(i, |g, c, who| g.second(c, who)));
+                }
+            }
+            for p in s.players() {
+                let j = match st.member.get(&p) {
+                    Some(&i) => st.rooms[i].hud(&st.cfg.room(i), i, p, st.members(i).len(), st.busy(i)),
+                    None => serde_json::json!({ "state": "lobby" }),
+                };
+                s.send_plugin(p, "MC189|Round", j.to_string().as_bytes());
+                // не в раунде — компас в руке
+                if st.role(p).is_none()
+                    && s.get_slot(p, HOTBAR).is_some_and(|i| i.is_empty())
+                    && !(0..45).any(|k| s.get_slot(p, k).is_some_and(|i| i.id == COMPASS))
+                {
+                    s.set_slot(p, HOTBAR, Some(-1), Item::new(COMPASS, 1, 0));
+                }
+            }
         }
         drop(st);
         run(s, acts);
@@ -1019,6 +1248,11 @@ impl Module for Chameleon {
 
     /// MC189|PaintC от прячущегося: 1 — пиксели (u16 n, n × (u16 пиксель, r, g, b)), 2 — снова белый.
     fn plugin_message(&self, s: &Server, p: Player, channel: &str, data: &[u8]) -> bool {
+        if channel == "MC189|ModesC" {
+            let Some(id) = std::str::from_utf8(data).ok().and_then(|t| t.strip_prefix("cham:")) else { return false };
+            self.choose(s, p, id);
+            return true;
+        }
         if channel == "MC189|PoseC" {
             // поза: всем, кто играет (наблюдателям не нужна)
             if !self.st.lock().unwrap().cfg.enabled || s.player_info(p).is_none_or(|i| i.gamemode == 3) {
@@ -1045,7 +1279,7 @@ impl Module for Chameleon {
         }
         let ok = {
             let st = self.st.lock().unwrap();
-            st.cfg.enabled && st.game.can_paint(p)
+            st.cfg.enabled && st.room(p).is_some_and(|g| g.can_paint(p))
         };
         if !ok || data.is_empty() {
             return true;
@@ -1076,26 +1310,40 @@ impl Module for Chameleon {
         true
     }
 
-    /// Автомат в раунде не выбросить.
-    fn use_item(&self, _s: &Server, p: Player, kind: u32, _slot: i32, item: Item) -> bool {
-        if kind != use_kind::DROP || (item.id != GUN && item.id != AMMO) {
+    /// Автомат в раунде и компас не выбросить; компас ПКМ — меню режимов.
+    fn use_item(&self, s: &Server, p: Player, kind: u32, _slot: i32, item: Item) -> bool {
+        if !matches!(item.id, GUN | AMMO | COMPASS) {
             return false;
         }
         let st = self.st.lock().unwrap();
-        st.cfg.enabled && st.game.roles.get(&p) == Some(&Role::Hunter)
+        if !st.cfg.enabled {
+            return false;
+        }
+        let role = st.role(p);
+        if item.id == COMPASS {
+            if role.is_some() {
+                return false;
+            }
+            if kind == use_kind::RIGHT {
+                s.send_plugin(p, "MC189|Modes", &st.menu(p));
+            }
+            return true;
+        }
+        kind == use_kind::DROP && role == Some(Role::Hunter)
     }
 
     /// Пуля: в прячущегося — ранен или пойман, в блок — промах (разбирает тик).
     fn bullet_hit(&self, s: &Server, shooter: Player, hit: &Hit) {
         let mut st = self.st.lock().unwrap();
-        if !st.cfg.enabled || !matches!(st.game.phase, Phase::Hunt(_)) || st.game.roles.get(&shooter) != Some(&Role::Hunter) {
+        let room = st.member.get(&shooter).copied();
+        if !st.cfg.enabled || !st.room(shooter).is_some_and(|g| matches!(g.phase, Phase::Hunt(_))) || st.role(shooter) != Some(Role::Hunter) {
             return;
         }
         if hit.kind == Hit::BLOCK {
             *st.missed.entry(shooter).or_default() += 1;
             return;
         }
-        if hit.kind != Hit::PLAYER || st.game.roles.get(&hit.player) != Some(&Role::Hider) {
+        if hit.kind != Hit::PLAYER || st.member.get(&hit.player).copied() != room || st.role(hit.player) != Some(Role::Hider) {
             return;
         }
         let n = st.hits.entry(hit.player).or_default();
@@ -1106,11 +1354,10 @@ impl Module for Chameleon {
         }
         let mut acts = Vec::new();
         if n >= need {
-            let cfg = st.cfg.clone();
-            acts = st.game.caught(&cfg, hit.player, Some(shooter));
+            acts = st.with(room.unwrap_or(0), |g, c, _| g.caught(c, hit.player, Some(shooter)));
         } else {
-            acts.push(Act::Bar(hit.player, format!("§cВ тебя попали! §f{n}/{need}")));
-            acts.push(Act::Bar(shooter, format!("§aПопал! §f{n}/{need}")));
+            acts.push(Act::To(hit.player, note("bad", "В тебя попали!", format!("{n} из {need} — беги или замри."))));
+            acts.push(Act::To(shooter, note("good", "Попал!", format!("{n} из {need}, +2 сердца."))));
         }
         acts.push(Act::HealBy(shooter, HIT_HEAL));
         drop(st);
@@ -1143,8 +1390,16 @@ impl Module for Chameleon {
         let mut st = self.st.lock().unwrap();
         let admin = p < 0 || s.has_perm(p, ADMIN); // p < 0 — консоль
         let sub = a.first().copied().unwrap_or("");
+        if st.cfg.enabled && p >= 0 && matches!(sub, "play" | "leave" | "menu") {
+            drop(st);
+            self.choose(s, p, match sub {
+                "play" => a.get(1).copied().unwrap_or(""),
+                s => s,
+            });
+            return true;
+        }
         if sub.is_empty() || !admin {
-            let msg = if !st.cfg.enabled { "§7«Хамелеон» на этом сервере выключен".to_string() } else { st.game.status() };
+            let msg = if !st.cfg.enabled { "§7«Хамелеон» на этом сервере выключен".to_string() } else { st.status() };
             drop(st);
             s.send_message(p, &msg);
             if !sub.is_empty() && !admin {
@@ -1169,15 +1424,11 @@ impl Module for Chameleon {
                 st.cfg.enabled = sub == "on";
                 changed = true;
                 if sub == "on" {
-                    let cfg = st.cfg.clone();
                     for q in s.players() {
-                        let n = s.player_name(q).unwrap_or_default();
-                        acts.extend(st.game.join(&cfg, q, &n));
+                        acts.extend(st.hello(q));
                     }
                 } else {
-                    let cfg = st.cfg.clone();
-                    let online = Self::online(s);
-                    acts.extend(st.game.stop(&cfg, &online));
+                    acts.extend(st.stop_all());
                 }
                 format!("§aРежим {}", if sub == "on" { "включён" } else { "выключен" })
             }
@@ -1185,14 +1436,11 @@ impl Module for Chameleon {
                 Ok(c) => {
                     let (was, now) = (st.cfg.enabled, c.enabled);
                     st.cfg = c;
-                    let cfg = st.cfg.clone();
                     if was && !now {
-                        let online = Self::online(s);
-                        acts.extend(st.game.stop(&cfg, &online));
+                        acts.extend(st.stop_all());
                     } else if !was && now {
                         for q in s.players() {
-                            let n = s.player_name(q).unwrap_or_default();
-                            acts.extend(st.game.join(&cfg, q, &n));
+                            acts.extend(st.hello(q));
                         }
                     }
                     "§aНастройки перечитаны".into()
@@ -1200,21 +1448,25 @@ impl Module for Chameleon {
                 Err(e) => format!("§c{e}"),
             },
             _ if !st.cfg.enabled && sub != "info" => "§cРежим выключен: /cham on".into(),
-            "start" => {
-                if st.game.running() {
-                    "§cРаунд уже идёт".into()
-                } else {
-                    let cfg = st.cfg.clone();
-                    let online = Self::online(s);
-                    acts.extend(st.game.start(&cfg, &online));
-                    "§aСтарт".into()
+            // /cham start|stop [4|8|16]; без числа — мой режим, из консоли — все
+            "start" | "stop" => {
+                let one = a.get(1).and_then(|m| MODES.iter().position(|x| x.id == *m)).or_else(|| st.member.get(&p).copied());
+                let mut done = Vec::new();
+                for i in 0..3 {
+                    if one.is_some_and(|o| o != i) {
+                        continue;
+                    }
+                    let ok = if sub == "stop" {
+                        !matches!(st.rooms[i].phase, Phase::Waiting(None))
+                    } else {
+                        !st.rooms[i].running() && !st.busy(i) && st.members(i).len() >= 2
+                    };
+                    if ok {
+                        acts.extend(st.with(i, |g, c, who| if sub == "stop" { g.stop(c, who) } else { g.start(c, who) }));
+                        done.push(MODES[i].id);
+                    }
                 }
-            }
-            "stop" => {
-                let cfg = st.cfg.clone();
-                let online = Self::online(s);
-                acts.extend(st.game.stop(&cfg, &online));
-                "§aОстановлено".into()
+                if done.is_empty() { "§7Нечего".into() } else { format!("§a{}: режимы {}", if sub == "stop" { "Остановлено" } else { "Старт" }, done.join(", ")) }
             }
             "setlobby" | "sethunters" | "setcenter" | "addspawn" => match here {
                 None => "§cНе знаю, где ты".into(),
@@ -1235,7 +1487,7 @@ impl Module for Chameleon {
                 "§aТочки прячущихся очищены".into()
             }
             "village" => {
-                // /cham village [x z] — деревня 200×200 с центром в точке (по умолчанию — где стоишь); из консоли — с x z
+                // /cham village [x z [зерно [4|8|16]]] — деревня 200×200 с центром в точке (по умолчанию — где стоишь); из консоли — с x z
                 let at = match (a.get(1).and_then(|v| v.parse::<i32>().ok()), a.get(2).and_then(|v| v.parse::<i32>().ok())) {
                     (Some(x), Some(z)) => Some((pos.map_or(0, |q| q.world), x, z)),
                     _ => pos.map(|q| (q.world, q.x.floor() as i32, q.z.floor() as i32)),
@@ -1247,9 +1499,14 @@ impl Module for Chameleon {
                         // земля: верхний непустой блок в центре (плоский мир)
                         let ground = (-64..=120).rev().find(|&y| s.get_block(w, cx, y, cz) != 0).unwrap_or(3);
                         let seed = a.get(3).and_then(|v| v.parse::<u64>().ok()).unwrap_or(20261210);
-                        let plan = village::generate(seed);
+                        // четвёртым — для какого режима: 4 и 8 — только середина деревни
+                        let mode = a.get(4).and_then(|m| MODES.iter().position(|x| x.id == *m)).unwrap_or(BIG);
+                        let mut plan = village::generate(seed);
+                        if mode != BIG {
+                            village::crop(&mut plan, MODES[mode].half);
+                        }
                         let (ox, oz) = (cx - village::W / 2, cz - village::D / 2);
-                        st.build = Some(Build { plan, world: w, ox, oy: ground, oz, cursor: 0, changed: 0, by: p });
+                        st.build = Some(Build { plan, world: w, ox, oy: ground, oz, cursor: 0, changed: 0, by: p, mode });
                         format!("§aСтрою деревню 200×200 вокруг {cx} {cz} (земля y={ground}), по частям — займёт около минуты. Сообщу, когда готово.")
                     }
                 }
@@ -1259,7 +1516,7 @@ impl Module for Chameleon {
                 Some(q) => {
                     // строитель — в центре арены; строим без замка модуля (тысячи блоков — тики не ждут)
                     let (x, y, z) = (q.x.floor() as i32 - ARENA / 2, q.y.floor() as i32 - 1, q.z.floor() as i32 - ARENA / 2);
-                    let seed = st.game.rnd();
+                    let seed = st.rooms[0].rnd();
                     drop(st);
                     let mut g = Game::new(seed);
                     let mut c = Cfg::default();
@@ -1315,6 +1572,9 @@ impl Module for Chameleon {
             s.claim_hits(st.cfg.enabled);
             for q in s.players() {
                 arena(s, q, st.cfg.enabled);
+                if !st.cfg.enabled {
+                    s.send_plugin(q, "MC189|Round", b"{\"state\":\"\"}");
+                }
             }
         }
         drop(st);
@@ -1330,20 +1590,68 @@ impl Module for Chameleon {
     }
 }
 
-impl Chameleon {
-    /// Охота: рамки прячущихся для пуль, расплата за промахи, осечки.
-    fn hunt_tick(s: &Server, st: &mut St, cfg: &Cfg) -> Vec<Act> {
+impl St {
+    fn stop_all(&mut self) -> Vec<Act> {
         let mut a = Vec::new();
-        if !st.game.running() {
-            st.hits.clear();
-            st.missed.clear();
-            st.jam.clear();
-            st.health.clear();
+        for i in 0..3 {
+            if !self.members(i).is_empty() {
+                a.extend(self.with(i, |g, c, who| g.stop(c, who)));
+            }
+        }
+        self.member.clear();
+        a
+    }
+
+    fn status(&self) -> String {
+        let t: Vec<String> = (0..3).map(|i| format!("§e{}§7: {} — {}", MODES[i].name, igrokov(self.members(i).len()), self.rooms[i].status())).collect();
+        format!("§6Хамелеон\n{}", t.join("\n"))
+    }
+}
+
+impl Chameleon {
+    /// Выбор в меню или командой: режим ("4", "8", "16"), "leave" — в лобби, "menu" — показать меню.
+    fn choose(&self, s: &Server, p: i32, id: &str) {
+        let mut st = self.st.lock().unwrap();
+        if !st.cfg.enabled {
+            return;
+        }
+        let acts = match (id, MODES.iter().position(|m| m.id == id)) {
+            (_, Some(i)) => st.enter(p, &s.player_name(p).unwrap_or_default(), i),
+            ("leave", _) => st.leave(p, true),
+            _ => {
+                s.send_plugin(p, "MC189|Modes", &st.menu(p));
+                return;
+            }
+        };
+        drop(st);
+        run(s, acts);
+    }
+
+    /// Охота: рамки прячущихся для пуль, расплата за промахи, осечки.
+    fn hunt_tick(s: &Server, st: &mut St) -> Vec<Act> {
+        let mut a = Vec::new();
+        let cfg = st.cfg.clone();
+        // кто сейчас в раунде и кто из охотников уже охотится (по всем режимам)
+        let mut roles: HashMap<i32, Role> = HashMap::new();
+        let mut hunting: HashSet<i32> = HashSet::new();
+        for g in st.rooms.iter().filter(|g| g.running()) {
+            for (&p, &r) in &g.roles {
+                roles.insert(p, r);
+                if r == Role::Hunter && matches!(g.phase, Phase::Hunt(_)) {
+                    hunting.insert(p);
+                }
+            }
+        }
+        st.hits.retain(|p, _| roles.contains_key(p));
+        st.missed.retain(|p, _| roles.contains_key(p));
+        st.jam.retain(|p, _| roles.contains_key(p));
+        st.health.retain(|p, _| roles.contains_key(p));
+        if roles.is_empty() {
             return a;
         }
         let now = st.ticks;
         if now % 2 == 0 {
-            for (&p, r) in &st.game.roles {
+            for (&p, r) in &roles {
                 if *r != Role::Hider {
                     continue;
                 }
@@ -1353,15 +1661,15 @@ impl Chameleon {
             }
         }
         // патроны у охотника не кончаются
-        if now % 40 == 0 && matches!(st.game.phase, Phase::Hunt(_)) {
-            for (&p, _) in st.game.roles.iter().filter(|(_, r)| **r == Role::Hunter) {
+        if now % 40 == 0 {
+            for &p in &hunting {
                 if s.get_slot(p, AMMO_SLOT).is_some_and(|i| i.is_empty() || (i.id == AMMO && i.count < 64)) {
                     s.set_slot(p, AMMO_SLOT, None, Item::new(AMMO, 64, 0));
                 }
             }
         }
         for (p, n) in std::mem::take(&mut st.missed) {
-            if cfg.miss == 0 || st.game.roles.get(&p) != Some(&Role::Hunter) || st.jam.contains_key(&p) {
+            if cfg.miss == 0 || !hunting.contains(&p) || st.jam.contains_key(&p) {
                 continue;
             }
             let Some(seen) = s.player_info(p).map(|i| i.health) else { continue };
@@ -1382,14 +1690,14 @@ impl Chameleon {
                 }
             }
             a.push(Act::Heal(p));
-            a.push(Act::To(p, format!("§cОсечка! §fСлишком много мимо — автомат вернётся через {} с.", JAM / 20)));
+            a.push(Act::To(p, note("bad", "Осечка!", format!("Слишком много мимо — автомат вернётся через {} с.", JAM / 20))));
         }
         let back: Vec<i32> = st.jam.iter().filter(|(_, t)| now >= **t).map(|(p, _)| *p).collect();
         for p in back {
             st.jam.remove(&p);
-            if matches!(st.game.phase, Phase::Hunt(_)) && st.game.roles.get(&p) == Some(&Role::Hunter) {
+            if hunting.contains(&p) {
                 a.push(Act::Arm(p));
-                a.push(Act::To(p, "§aАвтомат снова в порядке.".into()));
+                a.push(Act::To(p, note("good", "Автомат снова в порядке", "")));
             }
         }
         a
@@ -1423,10 +1731,18 @@ impl Chameleon {
         }
         // готово: точки режима — в мировые координаты (стоять над блоком, в середине клетки)
         let w = |p: [i32; 3]| [(b.ox + p[0]) as f64 + 0.5, (b.oy + p[1]) as f64, (b.oz + p[2]) as f64 + 0.5];
+        let spawns: Vec<[f64; 3]> = b.plan.spawns.iter().map(|p| w(*p)).collect();
+        if b.mode != BIG {
+            let n = spawns.len();
+            let pts = Points { center: Some(w(b.plan.center)), hunters_room: Some(w(b.plan.hunters)), spawns };
+            let msg = format!("§aКарта «{}» готова (блоков поставлено {}), точек прячущихся {n}.", MODES[b.mode].name, b.changed);
+            st.cfg.arenas.insert(MODES[b.mode].id.to_string(), pts);
+            return Some(msg);
+        }
         st.cfg.center = Some(w(b.plan.center));
         st.cfg.hunters_room = Some(w(b.plan.hunters));
         st.cfg.lobby = Some(w(b.plan.lobby));
-        st.cfg.spawns = b.plan.spawns.iter().map(|p| w(*p)).collect();
+        st.cfg.spawns = spawns;
         Some(format!(
             "§aДеревня 200×200 готова (блоков поставлено {}): угол {} {} {}. Лобби, центр, 24 точки прячущихся и комната охотников запомнены.",
             b.changed, b.ox, b.oy, b.oz
@@ -1498,7 +1814,7 @@ mod tests {
         for _ in 0..4 {
             won.extend(g.second(&c, &ps));
         }
-        assert!(won.iter().any(|a| matches!(a, Act::All(t) if t.contains("Прячущиеся победили"))));
+        assert!(won.iter().any(|a| matches!(a, Act::All(t) if t.has("Прячущиеся победили"))));
         assert!(matches!(g.phase, Phase::End(_)));
         for _ in 0..2 {
             g.second(&c, &ps);
@@ -1524,7 +1840,7 @@ mod tests {
         assert!(a.contains(&Act::Gm(hiders[0], 3)));
         assert!(matches!(g.phase, Phase::Hunt(_)));
         let a = g.caught(&c, hiders[1], Some(hunter));
-        assert!(a.iter().any(|a| matches!(a, Act::All(t) if t.contains("Охотники победили"))));
+        assert!(a.iter().any(|a| matches!(a, Act::All(t) if t.has("Охотники победили"))));
         assert!(matches!(g.phase, Phase::End(_)));
         assert_eq!(g.catches[&hunter], 2);
     }
@@ -1549,7 +1865,7 @@ mod tests {
         g.start(&c, &ps);
         let hunter = *g.roles.iter().find(|(_, r)| **r == Role::Hunter).unwrap().0;
         let a = g.quit(&c, hunter);
-        assert!(a.iter().any(|a| matches!(a, Act::All(t) if t.contains("Прячущиеся победили"))));
+        assert!(a.iter().any(|a| matches!(a, Act::All(t) if t.has("Прячущиеся победили"))));
     }
 
     #[test]
@@ -1590,7 +1906,7 @@ mod tests {
         }
         // в охоту погиб — выбыл, возрождается наблюдателем в центре
         let a = g.died(&c, hider);
-        assert!(a.iter().any(|a| matches!(a, Act::All(t) if t.contains("выбыл"))));
+        assert!(a.iter().any(|a| matches!(a, Act::All(t) if t.has("выбыл"))));
         let a = g.respawned(&c, hider);
         assert!(a.contains(&Act::Tp(hider, c.center.unwrap())) && a.contains(&Act::Gm(hider, 3)));
     }
@@ -1689,5 +2005,70 @@ mod tests {
         assert_eq!(pose_parse(&d), None);
         assert_eq!(pose_parse(&[1, 0]), None);
         assert_eq!(pose_parse(&[1, 0x7F, 0xC0, 0, 0]), None);
+    }
+
+    fn state(n: i32) -> St {
+        let c = Chameleon::default();
+        let mut st = c.st.into_inner().unwrap();
+        st.cfg = cfg();
+        for p in 1..=n {
+            st.hello(p);
+        }
+        st
+    }
+
+    #[test]
+    fn modes_have_their_own_queues() {
+        let mut st = state(6);
+        for p in 1..=3 {
+            st.enter(p, &format!("p{p}"), 0);
+        }
+        for p in 4..=6 {
+            st.enter(p, &format!("p{p}"), 1);
+        }
+        let mut notes = Vec::new();
+        for _ in 0..4 {
+            for i in 0..3 {
+                notes.extend(st.with(i, |g, c, who| g.second(c, who)));
+            }
+        }
+        // на 4 — началось и касается только своих; на 8 — мало игроков
+        assert!(st.rooms[0].running() && !st.rooms[1].running());
+        assert!(notes.iter().any(|a| matches!(a, Act::To(p, t) if *p <= 3 && t.title == "Раунд начался")));
+        assert!(!notes.iter().any(|a| matches!(a, Act::To(p, _) if *p > 3)) && !notes.iter().any(|a| matches!(a, Act::All(_))));
+        // карта общая — режим на 8 ждёт
+        assert!(st.busy(1) && !st.busy(0));
+        st.cfg.arenas.insert("4".into(), Points { center: Some([500.0, 5.0, 0.0]), ..Points::default() });
+        assert!(!st.busy(1) && st.cfg.room(0).center == Some([500.0, 5.0, 0.0]) && st.cfg.room(1).center == cfg().center);
+        // ушёл посреди раунда: своё вернули, в лобби
+        let hider = *st.rooms[0].roles.iter().find(|(_, r)| **r == Role::Hider).unwrap().0;
+        let a = st.leave(hider, true);
+        assert!(a.contains(&Act::Skin(hider, false)) && a.contains(&Act::Tp(hider, cfg().lobby.unwrap())) && st.room(hider).is_none());
+        let m: serde_json::Value = serde_json::from_slice(&st.menu(if hider == 1 { 2 } else { 1 })).unwrap(); // кто остался
+        assert!(m["modes"].as_array().unwrap().len() == 4 && m["modes"][0]["badge_text"] == "Ты здесь" && m["modes"][1]["online"] == 3);
+    }
+
+    #[test]
+    fn mode_sizes() {
+        let c = cfg();
+        for (i, hunters) in [(0, 1), (1, 2), (2, 4)] {
+            let r = c.room(i);
+            assert_eq!(Game::hunters_for(r.max_players, r.hunters_per), hunters);
+        }
+        let mut st = state(6);
+        for p in 1..=5 {
+            st.enter(p, &format!("p{p}"), 0);
+        }
+        assert_eq!(st.members(0).len(), 4, "пятый не помещается");
+    }
+
+    #[test]
+    fn hunter_is_immortal_until_the_end() {
+        let c = cfg();
+        let (mut g, ps) = game(3);
+        let a = g.start(&c, &ps);
+        let hunter = *g.roles.iter().find(|(_, r)| **r == Role::Hunter).unwrap().0;
+        assert!(a.contains(&Act::Immortal(hunter, true)) && !ps.iter().any(|p| *p != hunter && a.contains(&Act::Immortal(*p, true))));
+        assert!(g.stop(&c, &ps).contains(&Act::Immortal(hunter, false)));
     }
 }

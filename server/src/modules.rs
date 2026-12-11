@@ -120,6 +120,7 @@ fn load(file: &Path) -> Result<String, String> {
         claim_hits: h_claim_hits,
         report_hit: h_report_hit,
         set_hitbox: h_set_hitbox,
+        player_op: h_player_op,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -417,6 +418,29 @@ extern "C" fn h_report_hit(_c: *mut c_void, p: i32, h: *const Hit) -> bool {
     if q.len() < 2000 {
         q.push((p, unsafe { *h }));
     }
+    true
+}
+
+extern "C" fn h_player_op(_c: *mut c_void, p: i32, op: u32, a: f64, b: f64, c: f64) -> bool {
+    use crate::admin::Op;
+    if ![a, b, c].iter().all(|v| v.is_finite()) {
+        return false;
+    }
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    let op = match op {
+        0 => Op::Heal(a.max(0.0) as f32),
+        1 => Op::Clear,
+        2 if (0.0..=3.0).contains(&a) => Op::Gm(a as u8),
+        3 => Op::Tp(pl.wid, a, b, c),
+        4 => {
+            pl.immortal = a != 0.0;
+            return true;
+        }
+        _ => return false,
+    };
+    drop(ps);
+    crate::admin::push(p, Op::Quiet(Box::new(op)));
     true
 }
 
