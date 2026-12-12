@@ -48,6 +48,8 @@ public final class HostImpl implements Host {
     private double vx, vy, mx, my;
     /** размер, о котором 26.3 знает (при входе — сообщить новый) */
     private int seenW, seenH;
+    /** размер окна в пикселях — для запуска 26.3 из фонового потока (SDL — только в главном) */
+    private volatile int curW = 1280, curH = 720;
     /** экземпляр Minecraft 26.3 после первого запуска */
     Object mc;
     /** куда войти (docs/DUAL.md): сервер, пропуск, название режима */
@@ -90,6 +92,9 @@ public final class HostImpl implements Host {
         check(SDL_GL_MakeCurrent(win, ctxOld), "контекст OpenGL 1.8.9");
         SDL_GL_SetSwapInterval(0);
         SDL_StartTextInput(win);
+        int[] s = size();
+        curW = s[0];
+        curH = s[1];
     }
 
     private static void glAttrs(int samples) {
@@ -138,6 +143,9 @@ public final class HostImpl implements Host {
             s.button(g, t == SDL_EVENT_MOUSE_BUTTON_DOWN);
         } else if (t == SDL_EVENT_MOUSE_WHEEL) {
             s.scroll(e.wheel().y());
+        } else if (t == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
+            curW = e.window().data1();
+            curH = e.window().data2();
         } else if (t == SDL_EVENT_WINDOW_MOUSE_ENTER) {
             s.inside(true);
         } else if (t == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
@@ -339,7 +347,7 @@ public final class HostImpl implements Host {
             Class<?> env = Class.forName("net.fabricmc.api.EnvType", true, l);
             @SuppressWarnings({"unchecked", "rawtypes"}) Object client = Enum.valueOf((Class) env, "CLIENT");
             Object k = knotC.getConstructor(env).newInstance(client);
-            ClassLoader cl = (ClassLoader) knotC.getMethod("init", String[].class).invoke(k, (Object) launchArgs(1280, 720));
+            ClassLoader cl = (ClassLoader) knotC.getMethod("init", String[].class).invoke(k, (Object) launchArgs(curW, curH)); // размер — как у окна: иначе 26.3 его поменяет
             Field pf = knotC.getDeclaredField("provider");
             pf.setAccessible(true);
             provider = pf.get(k);
