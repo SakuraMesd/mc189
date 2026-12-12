@@ -56,8 +56,17 @@ public final class SelfTest {
         // OpenGL 26.3 в нашем окне: библиотека уже загружена окном — loadLibrary не падает, окно — наше
         Object gb = Class.forName("com.mojang.renderpearl.backend.opengl.GlBackend", true, l).getConstructor().newInstance();
         gb.getClass().getMethod("loadLibrary").invoke(gb);
-        long w = (Long) gb.getClass().getMethod("createWindow", String.class, int.class, int.class, long.class).invoke(gb, "26.3", 854, 480, 0L);
-        if (w != h.win) throw new IllegalStateException("GlBackend.createWindow дал не наше окно: " + w);
+        try {
+            long w = (Long) gb.getClass().getMethod("createWindow", String.class, int.class, int.class, long.class).invoke(gb, "26.3", 854, 480, 0L);
+            if (w != h.win) throw new IllegalStateException("GlBackend.createWindow дал не наше окно: " + w);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            // Sodium читает свои настройки до окна — без запущенной игры их нет; окно тогда проверяется по правке ниже
+            if (!String.valueOf(e.getCause().getMessage()).contains("Config not yet available")) throw e;
+            System.out.println("[dual] createWindow без игры не вызвать (Sodium) — проверяю, что правка окна наша");
+        }
+        boolean ours = false;
+        for (var m : gb.getClass().getDeclaredMethods()) ours |= m.getName().contains("honoka$window");
+        if (!ours) throw new IllegalStateException("правка окна honoka-dual в GlBackend не применилась (её перебил другой мод)");
         Object vb = Class.forName("com.mojang.renderpearl.backend.vulkan.VulkanBackend", true, l).getConstructor().newInstance();
         long vw = (Long) vb.getClass().getMethod("createWindow", String.class, int.class, int.class, long.class).invoke(vb, "26.3", 854, 480, 0L);
         if (vw != 0) throw new IllegalStateException("Vulkan открыл своё окно: " + vw);

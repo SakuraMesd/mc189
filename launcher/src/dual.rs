@@ -175,6 +175,10 @@ pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<
     if std::fs::read(&mj).ok().as_deref() != Some(modj.as_slice()) {
         std::fs::write(&mj, &modj).map_err(|e| e.to_string())?;
     }
+    // ядро модов Fabric (tools/dual_mods.py): не скачались — без них (неполный набор Fabric не запустил бы)
+    if let Err(e) = core_mods(p, paths, &g21) {
+        log(p, format!("Моды Fabric для {V21} не скачались: {e} — режим без них"));
+    }
     if let Err(e) = options(paths, &g21) {
         log(p, format!("options.txt для {V21}: {e}"));
     }
@@ -183,6 +187,41 @@ pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<
     }
     classpath[at] = lw2(paths); // только когда всё на месте: иначе обычный LWJGL 2
     Ok(lines)
+}
+
+/// Свои моды в game-26.3/mods: список из загрузчика (mc189/dual/mods.json), качаем с Modrinth; что прежде ставили
+/// мы, а в списке больше нет, — убрать (список своих — .cadance-mods.txt). Моды игрока не трогаем.
+fn core_mods(p: &Shared, paths: &Paths, g21: &Path) -> Res<()> {
+    let dir = g21.join("mods");
+    let mark = dir.join(".cadance-mods.txt");
+    let old: Vec<String> = std::fs::read_to_string(&mark).unwrap_or_default().lines().map(str::to_string).filter(|s| !s.is_empty()).collect();
+    let list: Value = match zip_file(&paths.loader_jar(), "mc189/dual/mods.json") {
+        Ok(b) => serde_json::from_slice(&b).map_err(|e| e.to_string())?,
+        Err(_) => serde_json::json!({ "mods": [] }),
+    };
+    let mut want = Vec::new();
+    let mut jobs = Vec::new();
+    for m in list["mods"].as_array().into_iter().flatten() {
+        let file = str_of(m, "file")?;
+        if file.contains(['/', '\\']) || file.starts_with('.') {
+            return Err(format!("mods.json: странное имя {file}"));
+        }
+        want.push(file.to_string());
+        jobs.push(Job { url: str_of(m, "url")?.to_string(), path: dir.join(file), sha1: m["sha1"].as_str().map(String::from), size: m["size"].as_u64(), stamp: false });
+    }
+    let drop = |names: &[String]| {
+        for n in names {
+            let _ = std::fs::remove_file(dir.join(n));
+        }
+    };
+    drop(&old.iter().filter(|n| !want.contains(n)).cloned().collect::<Vec<_>>());
+    std::fs::write(&mark, want.join("\n")).map_err(|e| e.to_string())?;
+    if let Err(e) = download_all(p, &format!("Моды Fabric для {V21}"), jobs) {
+        drop(&want);
+        let _ = std::fs::remove_file(&mark);
+        return Err(e);
+    }
+    Ok(())
 }
 
 /// Первый запуск 26.3: без приветственных экранов, язык, чувствительность и угол обзора — как в 1.8.9.

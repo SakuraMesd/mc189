@@ -6,7 +6,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /** Окно 26.3 — наше общее (SDL), а не новое; библиотеку OpenGL не выгружать — она нужна и 1.8.9. */
-@Mixin(targets = "com.mojang.renderpearl.backend.opengl.GlBackend")
+@Mixin(targets = "com.mojang.renderpearl.backend.opengl.GlBackend", priority = 1500) // выше других модов (Sodium тоже правит окно): при споре правок побеждает наша
 public class GlBackendMixin {
     @Redirect(method = "createWindow", at = @At(value = "INVOKE", target = "Lorg/lwjgl/sdl/SDLVideo;SDL_CreateWindow(Ljava/lang/CharSequence;IIJ)J"))
     private long honoka$window(CharSequence title, int w, int h, long flags) {

@@ -33,6 +33,7 @@ cp -R dual/res/. "$OUT/dual2/"
 javac -nowarn -encoding UTF-8 --release 21 -cp "$L3:$OUT/dual2" -d "$OUT/dual3" $(find dual/lw3 -name '*.java')
 javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$D/minecraft-26.3.jar:$D/sponge-mixin-0.17.5+mixin.0.8.7.jar:$L3:$OUT/dual3" -d "$OUT/dualmod" $(find dual/mod/src -name '*.java')
 cp -R dual/mod/res/. "$OUT/dualmod/"
+cp dual/mods.json "$OUT/classes/mc189/dual/mods.json" # ядро модов Fabric (tools/dual_mods.py)
 jar --create --file "$OUT/classes/mc189/dual/lw2.jar" -C "$OUT/dual2" .
 jar --create --file "$OUT/classes/mc189/dual/lw3.jar" -C "$OUT/dual3" .
 jar --create --file "$OUT/classes/mc189/dual/honoka-dual.jar" -C "$OUT/dualmod" .

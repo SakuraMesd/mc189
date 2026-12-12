@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** После каждого опроса событий: вход на сервер, заставка, отключение (назад в 1.8.9); закрытие окна — знать и 1.8.9. */
-@Mixin(targets = "com.mojang.blaze3d.platform.SDLEventHandler")
+@Mixin(targets = "com.mojang.blaze3d.platform.SDLEventHandler", priority = 1500) // выше других модов (Sodium тоже правит окно): при споре правок побеждает наша
 public class SdlEventsMixin {
     @Redirect(method = "pollEvents", at = @At(value = "INVOKE", target = "Lorg/lwjgl/sdl/SDLEvents;SDL_PollEvent(Lorg/lwjgl/sdl/SDL_Event;)Z"))
     private boolean honoka$poll(SDL_Event e) {

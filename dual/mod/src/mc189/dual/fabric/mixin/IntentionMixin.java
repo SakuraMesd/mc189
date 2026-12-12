@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Рукопожатие: на сервер режима вместо адреса — одноразовый пропуск (docs/DUAL.md). */
-@Mixin(targets = "net.minecraft.network.protocol.handshake.ClientIntentionPacket")
+@Mixin(targets = "net.minecraft.network.protocol.handshake.ClientIntentionPacket", priority = 1500) // выше других модов (Sodium тоже правит окно): при споре правок побеждает наша
 public class IntentionMixin {
     @Shadow @Final @Mutable private String hostName;
     @Shadow @Final private int port;

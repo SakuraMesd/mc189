@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Выход из игры (конец Main): вместо закрытия — сон, следующий вход в режим продолжит тот же экземпляр. */
-@Mixin(targets = "net.minecraft.client.Minecraft")
+@Mixin(targets = "net.minecraft.client.Minecraft", priority = 1500) // выше других модов (Sodium тоже правит окно): при споре правок побеждает наша
 public class MinecraftMixin {
     @Inject(method = "exitWorldAndClose", at = @At("HEAD"), cancellable = true)
     private void honoka$suspend(CallbackInfo ci) {
