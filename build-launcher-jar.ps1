@@ -18,6 +18,7 @@ Copy-Item "$root\launcher\assets\modern_sounds.txt" "$out\classes\modern_sounds.
 # оформление (картинки и шрифты Cadance) и номер выпуска для самообновления (publish_client.py ставит MC189_LAUNCHER_SEQ)
 Copy-Item -Recurse "$root\launcher-jar\res" "$out\classes\res"
 if ($env:MC189_LAUNCHER_SEQ) { [IO.File]::WriteAllText("$out\classes\launcher_seq.txt", $env:MC189_LAUNCHER_SEQ) }
+if ($env:MC189_LAUNCHER_TEST) { [IO.File]::WriteAllText("$out\classes\launcher_test.txt", $env:MC189_LAUNCHER_TEST) } # проверочный: без обновлений с хоста
 jar --create --file "$root\dist\MC189-Launcher.jar" --main-class mc189.launcher.Main -C "$out\classes" .
 if ($LASTEXITCODE) { throw 'jar launcher-jar' }
 Write-Host "Лаунчер-jar: $root\dist\MC189-Launcher.jar"

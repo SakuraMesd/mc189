@@ -272,6 +272,31 @@ public final class Main {
     }
 
     /** «Играть»: нужен выполненный вход; дальше ход — в prog (строка состояния и журнал окна). */
+    private int games;
+
+    /** Пока игра открыта, лаунчер не анимирует персонажа: весь процессор — игре (HeroView.paused). */
+    private void watch(final Process game) {
+        synchronized (this) {
+            games++;
+            HeroView.paused = true;
+        }
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                try {
+                    game.waitFor();
+                } catch (InterruptedException ignored) {
+                }
+                synchronized (Main.this) {
+                    if (--games > 0) return;
+                    HeroView.paused = false;
+                }
+                SwingUtilities.invokeLater(new Runnable() { public void run() { ui.heroResume(); } });
+            }
+        }, "ждёт игру");
+        t.setDaemon(true);
+        t.start();
+    }
+
     void play() {
         if (busy) return;
         if (!logged()) {
@@ -301,7 +326,7 @@ public final class Main {
                     } finally {
                         lo.close();
                     }
-                    new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logf)).start();
+                    watch(new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logf)).start());
                     prog.status("Игра запущена — подключаемся к серверу");
                     // полная проверка файлов, принятых по штампу, — пока игра грузится (docs/FAST-START.md З3)
                     if (Install.verifyLater(prog)[1] > 0) prog.status("Найдены повреждённые файлы — перезапусти игру, они скачаются заново");

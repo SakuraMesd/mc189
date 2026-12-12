@@ -69,7 +69,7 @@ final class HeroView extends javax.swing.JComponent {
         setSkin(null, false);
         timer = new javax.swing.Timer(16, new ActionListener() {
             public void actionPerformed(ActionEvent e) {
-                if (isShowing()) repaint();
+                if (isShowing() && !paused) repaint();
                 else timer.stop();
             }
         });
@@ -77,7 +77,7 @@ final class HeroView extends javax.swing.JComponent {
         addHierarchyListener(new HierarchyListener() {
             public void hierarchyChanged(HierarchyEvent e) {
                 if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) == 0) return;
-                if (isShowing()) {
+                if (isShowing() && !paused) {
                     lastNs = -1;
                     timer.start();
                 } else timer.stop();
@@ -95,6 +95,18 @@ final class HeroView extends javax.swing.JComponent {
                 pointer(p.x - o.x, p.y - o.y);
             }
         } : null;
+    }
+
+    /**
+     * Игра идёт — персонаж замирает: он рисуется процессором и даже за окном игры (isShowing() остаётся true) занимал
+     * половину ядра Ryzen 5 5600, а на старом MacBook — около целого, отнимая его у игры.
+     */
+    static volatile boolean paused;
+
+    /** Снять или поставить паузу (поток Swing). */
+    void resume() {
+        lastNs = -1;
+        if (isShowing() && !paused) timer.start();
     }
 
     @Override
@@ -322,7 +334,7 @@ final class HeroView extends javax.swing.JComponent {
             g.drawImage(img, 0, 0, w, h, null);
         }
         g.dispose();
-        if (isShowing() && !timer.isRunning()) timer.start();
+        if (isShowing() && !paused && !timer.isRunning()) timer.start();
     }
 
     /** Плавное слежение: за кадр 1/60 с — доля 0.18, как в hero3d.js. */

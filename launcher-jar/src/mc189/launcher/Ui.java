@@ -148,6 +148,12 @@ final class Ui extends JComponent {
         return m.logged();
     }
 
+    /** Игра закрыта: персонаж снова живой. */
+    void heroResume() {
+        homeHero.resume();
+        profHero.resume();
+    }
+
     /** Экран входа (app.js showAuth). */
     void showAuth() {
         screen = Screen.AUTH;
