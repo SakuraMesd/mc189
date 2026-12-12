@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "honoka_dual",
+  "version": "1.0.0",
+  "name": "Honoka: одно окно",
+  "description": "Режимы Honoka на 26.3 в том же окне, что и 1.8.9 (docs/DUAL.md). Без него игра в Cadance не запустится.",
+  "environment": "client",
+  "mixins": ["honoka_dual.mixins.json"],
+  "depends": { "fabricloader": ">=0.20.0", "minecraft": "26.3" }
+}

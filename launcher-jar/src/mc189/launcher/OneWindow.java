@@ -15,12 +15,22 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 /**
- * Режимы на настоящей 1.21.11 в том же окне (docs/DUAL.md, docs/ONE-WINDOW.md): 1.8.9 и 1.21.11 в одном процессе.
- * Окно (jar LWJGL 2 с нашими Display/Mouse/Keyboard) и сама 1.21.11 — внутри загрузчика (mc189/dual/lw2.jar, lw3.jar),
- * так что приходят с обновлением клиента. Тот же порядок установки — в launcher/src/install.rs (Cadance).
+ * Режимы на настоящей 26.3 в том же окне (docs/DUAL.md): 1.8.9 и 26.3 (Fabric) в одном процессе.
+ * Окно (jar LWJGL 2 с нашими Display/Mouse/Keyboard на SDL), его часть на LWJGL 3 и наш мод для Fabric — внутри
+ * загрузчика (mc189/dual/lw2.jar, lw3.jar, honoka-dual.jar), так что приходят с обновлением клиента.
+ * Тот же порядок установки — в launcher/src/dual.rs (Cadance).
  */
 final class OneWindow {
-    static final String V21 = "1.21.11";
+    static final String V21 = "26.3";
+    /** Fabric для 26.3 (meta.fabricmc.net v2/versions/loader/26.3/0.20.1/profile/json): путь в maven.fabricmc.net и sha1 */
+    static final String[][] FABRIC = {
+            {"org/ow2/asm/asm/9.10.1/asm-9.10.1.jar", "ada2141c0cc52ee8f5c48cd5fa4ce0e794f22236"},
+            {"org/ow2/asm/asm-analysis/9.10.1/asm-analysis-9.10.1.jar", "8d49f14d51f632cb1d87c88d1ceaf50db0d8af1b"},
+            {"org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar", "4229e4c55fd8e01c23f9fe9884075cc628aacc50"},
+            {"org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar", "e244332a17564c1d1572449399a842de35881be2"},
+            {"org/ow2/asm/asm-util/9.10.1/asm-util-9.10.1.jar", "7bb9d450e8d4cbf9f9e04096c44bbfe7fba80b15"},
+            {"net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar", "0cef8519a91129d0c21fa03bb9378f0e8ca810e5"},
+            {"net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar", "7c7f9831e9f27b303d5d08decb5f4258a9f03296"}};
 
     /** Ставить ли: нужна Java 21+; на Mac пока только по желанию (-Dmc189.dual=1), там не проверено. */
     static boolean wanted(int javaMajor) {
@@ -61,7 +71,7 @@ final class OneWindow {
             }
         }
         if (src == null) throw new IOException("в описании 1.8.9 нет LWJGL 2");
-        byte[] own = fromLoader(paths, "mc189/dual/lw2.jar"), lw3 = fromLoader(paths, "mc189/dual/lw3.jar");
+        byte[] own = fromLoader(paths, "mc189/dual/lw2.jar"), lw3 = fromLoader(paths, "mc189/dual/lw3.jar"), mod = fromLoader(paths, "mc189/dual/honoka-dual.jar");
         File mark = new File(lw2(paths).getPath() + ".src");
         String want = Install.sha1(own) + " " + src.length();
         boolean fresh = lw2(paths).isFile() && mark.isFile() && want.equals(new String(Install.read(mark), Install.UTF8));
@@ -108,7 +118,6 @@ final class OneWindow {
         jobs.add(new Install.Job(Install.obj(Install.obj(v, "downloads"), "client"), jar));
         List<String> dual = new ArrayList<String>();
         dual.add("lw3=" + l3);
-        dual.add("lw3=" + new File(paths.libs(), Install.LOADER_LIBS[0][0])); // asm
         for (JsonElement le : v.getAsJsonArray("libraries")) {
             JsonObject lib = le.getAsJsonObject();
             if (!Install.rulesAllow(lib)) continue;
@@ -116,12 +125,19 @@ final class OneWindow {
             if (art == null) continue;
             String path = Install.str(art, "path");
             if (Install.OS == Install.Os.WINDOWS && (path.endsWith("-arm64.jar") || path.endsWith("-x86.jar"))) continue;
+            if (Install.OS == Install.Os.MAC && (Install.ARM ? path.endsWith("-natives-macos.jar") : path.endsWith("-natives-macos-arm64.jar"))) continue;
             File f = new File(paths.libs(), path);
             jobs.add(new Install.Job(art, f));
             dual.add((path.startsWith("org/lwjgl/") ? "lw3=" : "game=") + f);
         }
         dual.add("game=" + jar);
-        Install.downloadAll(p, "Minecraft " + V21, jobs);
+        for (String[] f : FABRIC) { // Fabric: свой загрузчик классов; его jar — и в списке игры (Knot ищет себя там)
+            File fj = new File(paths.libs(), f[0]);
+            jobs.add(new Install.Job("https://maven.fabricmc.net/" + f[0], fj, f[1], -1));
+            dual.add("fab=" + fj);
+            dual.add("game=" + fj);
+        }
+        Install.downloadAll(p, "Minecraft " + V21 + " и Fabric", jobs);
 
         p.status("Ресурсы " + V21 + ": индекс");
         JsonObject ai = Install.obj(v, "assetIndex");
@@ -140,8 +156,10 @@ final class OneWindow {
             jobs.add(j);
         }
         Install.downloadAll(p, "Ресурсы " + V21, jobs);
-        File g21 = new File(paths.root, "game-1.21.11");
-        g21.mkdirs();
+        File g21 = new File(paths.root, "game-" + V21);
+        new File(g21, "mods").mkdirs();
+        File mj = new File(g21, "mods/honoka-dual.jar");
+        if (!mj.isFile() || !java.util.Arrays.equals(Install.read(mj), mod)) Install.write(mj, mod);
         options(paths, g21);
         String[] args = {"--version", V21, "--gameDir", g21.getPath(), "--assetsDir", paths.assets().getPath(), "--assetIndex", id,
                 "--accessToken", "0", "--versionType", "release"};
@@ -151,7 +169,7 @@ final class OneWindow {
     }
 
     /**
-     * Первый запуск 1.21.11: без приветственных экранов (доступность, предупреждение о сети), язык и чувствительность —
+     * Первый запуск 26.3: без приветственных экранов (доступность, предупреждение о сети), язык и чувствительность —
      * как в 1.8.9 (docs/DUAL.md, быстрый вход).
      */
     static void options(Install.Paths paths, File g21) throws IOException {
@@ -170,6 +188,7 @@ final class OneWindow {
         s.append("lang:").append(lang).append('\n');
         s.append("onboardAccessibility:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\ntutorialStep:none\n");
         s.append("realmsNotifications:false\nnarrator:0\nrenderDistance:8\nsimulationDistance:6\n");
+        s.append("preferredGraphicsBackend:\"opengl\"\n"); // окно общее, с OpenGL: Vulkan в нём не поднять
         if (sens != null) s.append("mouseSensitivity:").append(sens).append('\n');
         if (fov != null) s.append("fov:").append(fov).append('\n');
         Install.write(f, s.toString().getBytes(Install.UTF8));
@@ -201,7 +220,7 @@ final class OneWindow {
 
     /** Память и окно для двух игр в одном процессе. */
     static void flags(List<String> a, Install.Paths paths, Install.Opts o) {
-        int max = Math.max(o.ramMb, 3072); // 1.21.11 тяжелее 1.8.9: меньше 3 ГБ на двоих не хватит
+        int max = Math.max(o.ramMb, 3072); // 26.3 тяжелее 1.8.9: меньше 3 ГБ на двоих не хватит
         a.add("-Xmx" + max + "M");
         a.add("-Xms512M");
         a.add("-Dmc189.dual.conf=" + conf(paths).getPath());
@@ -211,7 +230,7 @@ final class OneWindow {
             a.add("-XX:ZUncommitDelay=30");
         }
         if (Install.OS == Install.Os.MAC) {
-            a.add("-XstartOnFirstThread"); // GLFW на Mac живёт только в главном потоке
+            a.add("-XstartOnFirstThread"); // окна (SDL) на Mac живут только в главном потоке
             a.add("-Djava.awt.headless=true"); // а AWT в нём же с ней не ужился бы
         }
     }

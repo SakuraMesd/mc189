@@ -33,7 +33,7 @@ public final class Check {
             ok &= red == 255 && err == 0 && n.startsWith("зелёный 255, красный 0, ошибка 0");
             Display.update();
         }
-        System.out.println("версий окон: " + org.lwjgl.Sys.getVersion() + ", классов 1.21.11 проверено: " + t.getMethod("link").invoke(null));
+        System.out.println("версий окон: " + org.lwjgl.Sys.getVersion() + ", классов 26.3 проверено (Fabric, правки мода): " + t.getMethod("link").invoke(null));
         // заставка входа в режим (docs/DUAL.md) — снимок в файл
         Switch.splash(h, 0.8f, "Paper 1.21.11");
         int[] sz = h.size();
@@ -50,7 +50,7 @@ public final class Check {
         System.out.println("заставка → " + shot.getAbsolutePath() + ", ошибка GL " + GL11.glGetError());
         long t0 = System.currentTimeMillis();
         h.prepare21();
-        System.out.println("подготовка 1.21.11: " + (System.currentTimeMillis() - t0) + " мс");
+        System.out.println("подготовка 26.3: " + (System.currentTimeMillis() - t0) + " мс");
         System.out.println(ok ? "ПРОВЕРКА ПРОЙДЕНА" : "ПРОВЕРКА НЕ ПРОЙДЕНА");
         System.exit(ok ? 0 : 1);
     }

@@ -1,8 +1,8 @@
-# Режим на 1.21.11 из меню (одно окно, без F9)
+# Режим на 26.3 из меню (одно окно, без F9)
 
 Продолжение прототипа docs/ONE-WINDOW.md. Ветка `pc/dual`.
 
-Игрок в лобби 1.8.9 открывает `/menu`, жмёт режим «Paper 1.21.11» → то же окно переключается на настоящую 1.21.11 и
+Игрок в лобби 1.8.9 открывает `/menu`, жмёт режим «Paper 26.3» → то же окно переключается на настоящую 26.3 (Fabric) и
 сразу входит на сервер Paper (отдельный сервер в панели). Пока грузится — своя заставка Cadance. Выход с сервера
 (`/hub`, «Отключиться», кик, падение сервера) → обратно в 1.8.9, на спавн лобби. F9 больше нет.
 
@@ -44,27 +44,30 @@
 в режим быстрый.
 
 ## Сервер Paper (боевой)
-Панель id 18 «Paper 1.21.11», uuid 811f1186-3c7e-45ee-8d7f-ff07beb2db52, нода RU, 2.152.87.39:25593 (наружу, UFW открыт),
-4 ГБ, Java 25, Paper 1.21.11 сборка 132, offline-mode, плагин HonokaBridge (paper/honoka-bridge, сборка `build.ps1`).
+Панель id 18, uuid 811f1186-3c7e-45ee-8d7f-ff07beb2db52, нода RU, 2.152.87.39:25593 (наружу, UFW открыт), 4 ГБ, Java 25,
+offline-mode, `white-list=false` (у 26.3 по умолчанию true!), плагин HonokaBridge (paper/honoka-bridge, `build.ps1`,
+api-version 26.3). С 12 дек — Paper 26.3 (до этого 1.21.11 сборка 132).
 Секрет — `plugins/HonokaBridge/config.yml` и `dual_secret.txt` у SAO и «Хамелеона» (один и тот же), `dual.json` там же.
-В меню: в `modes.json` SAO режим `{"id":"paper","name":"Paper 1.21.11","icon":"cubes","badge":"new","command":"dual paper"}`,
-потом `/modes reload`.
+В меню: в `modes.json` SAO режим `{"id":"paper","name":"Paper 26.3","icon":"cubes","badge":"new","command":"dual paper"}`.
 
-## Клиент
-- Окно и 1.21.11 (`dual/`) собирает build-loader в jar загрузчика (`mc189/dual/lw2.jar`, `lw3.jar`); лаунчеры (Cadance —
-  `launcher/src/dual.rs`, jar — `OneWindow.java`) при установке склеивают LWJGL 2 с нашим окном, качают 1.21.11 и пишут
-  `onewindow.txt`. Нужна Java 21+ (Cadance — 25). `CADANCE_DUAL=0` — без режимов. На Mac jar-лаунчер ставит их только с
-  `-Dmc189.dual=1` (не проверено).
-- Вход: 1.21.11 запускается сразу с `--quickPlayMultiplayer` (первый раз) или `ConnectScreen` (дальше); пропуск подставляется
-  в рукопожатие правкой конструктора ClientIntentionPacket (`akj`) — по порту цели. Заставка (фон и логотип Cadance) рисуется
-  старым контекстом вместо кадров 1.21.11, пока мир не на экране. Отключение (кик, «Отключиться», не пустили) → назад.
-- Быстрый вход: 1.21.11 готовится в фоне, как только открыли меню режимов; options.txt первой загрузки без приветственных
-  экранов (язык, чувствительность и угол обзора — из 1.8.9); после выхода 1.21.11 спит, повторный вход без загрузки.
-  Сервер: offline-mode, без проверки подписей чата, сжатие с 256 байт, дальность 8.
+## Клиент (26.3 на Fabric)
+- Окно одно — **SDL3** (как у самой 26.3; GLFW больше нет): `dual/lw3/HostImpl`. 1.8.9 рисует в своём контексте
+  (совместимость 2.1) через наши Display/Mouse/Keyboard (`dual/lw2`), коды клавиш SDL переводятся в коды GLFW (`Keys`).
+- 26.3 запускается **Fabric (Knot) 0.20.1** в своём загрузчике классов; LWJGL 3 и `Hook26` — у родителя (общие), поэтому
+  Knot стартует с `fabric.debug.disableClassPathIsolation=true` и `java.class.path` = только игра и её библиотеки.
+  Подготовка (Knot.init, Mixin, Bootstrap) — в фоне при открытии меню; запуск (`GameProvider.launch`) — в главном потоке.
+- Мод **honoka-dual** (`dual/mod`, Mixin, кладётся в `game-26.3/mods`): окно SDL 26.3 = наше (GlBackend), её контекст
+  OpenGL — на нашем окне, ничего не уничтожать (GlDevice, Window), кадр — заставка, пока идёт вход (GlSurface),
+  `exitWorldAndClose` → сон, сторож выключения — выкл., опрос событий → слежение за входом и закрытием окна,
+  рукопожатие → пропуск (по порту). Другие моды Fabric игрок может положить в `game-26.3/mods`.
+- В options.txt первой загрузки `preferredGraphicsBackend:"opengl"`: Vulkan в общем окне не поднять.
+- Лаунчеры: Cadance — `launcher/src/dual.rs`, jar — `OneWindow.java`; jar-ы окна и мода — из загрузчика
+  (`mc189/dual/lw2.jar`, `lw3.jar`, `honoka-dual.jar`). Нужна Java 25. `CADANCE_DUAL=0` — без режимов. Mac (jar) — только
+  с `-Dmc189.dual=1`, не проверено.
 
 ## Проверки
 - `mc189-bot <адрес> --dual`: без MC189|Caps режима нет, с ним — адрес и пропуск верного вида, неизвестный режим — нет.
 - Без игры: `java -Dmc189.dual.hidden=true -Dmc189.dual.conf=<MC189>\onewindow.txt -Djava.library.path=<natives>
-  -cp <MC189>\libraries\mc189\lwjgl2-onewindow.jar mc189.dual.Check` — два контекста в одном окне, имена 1.21.11,
-  пропуск в рукопожатии, снимок заставки `dual-splash-test.png`.
-- Плагин: самотест в `paper/honoka-bridge/build.ps1`.
+  -cp <MC189>\libraries\mc189\lwjgl2-onewindow.jar mc189.dual.Check` — окно SDL с двумя контекстами, Fabric с модом
+  (правки Mixin в 13 классах), пропуск в рукопожатии, снимок заставки `dual-splash-test.png`.
+- Плагин: самотест в `paper/honoka-bridge/build.ps1`; бот 26.3 (протокол 777) — scratchpad Bot263.java.

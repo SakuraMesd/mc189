@@ -1,12 +1,23 @@
-//! Режимы на настоящей 1.21.11 в том же окне (docs/DUAL.md, docs/ONE-WINDOW.md): 1.8.9 и 1.21.11 в одном процессе.
-//! Окно (jar LWJGL 2 с нашими Display/Mouse/Keyboard) и сама 1.21.11 — внутри загрузчика (mc189/dual/lw2.jar, lw3.jar):
-//! приходят с обновлением клиента. Тот же порядок — в launcher-jar OneWindow.java.
-use super::{download_all, get_json, log, rules_allow, status, str_of, Job, Paths, Res, Shared, LOADER_LIBS, MANIFEST};
+//! Режимы на настоящей 26.3 в том же окне (docs/DUAL.md): 1.8.9 и 26.3 (Fabric) в одном процессе.
+//! Окно (jar LWJGL 2 с нашими Display/Mouse/Keyboard на SDL), его часть на LWJGL 3 и наш мод для Fabric — внутри
+//! загрузчика (mc189/dual/lw2.jar, lw3.jar, honoka-dual.jar): приходят с обновлением клиента.
+//! Тот же порядок — в launcher-jar OneWindow.java.
+use super::{download_all, get_json, log, rules_allow, status, str_of, Job, Paths, Res, Shared, MANIFEST};
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-pub const V21: &str = "1.21.11";
+pub const V21: &str = "26.3";
+/// Fabric для 26.3 (meta.fabricmc.net v2/versions/loader/26.3/0.20.1/profile/json): путь в maven.fabricmc.net и sha1
+const FABRIC: [(&str, &str); 7] = [
+    ("org/ow2/asm/asm/9.10.1/asm-9.10.1.jar", "ada2141c0cc52ee8f5c48cd5fa4ce0e794f22236"),
+    ("org/ow2/asm/asm-analysis/9.10.1/asm-analysis-9.10.1.jar", "8d49f14d51f632cb1d87c88d1ceaf50db0d8af1b"),
+    ("org/ow2/asm/asm-commons/9.10.1/asm-commons-9.10.1.jar", "4229e4c55fd8e01c23f9fe9884075cc628aacc50"),
+    ("org/ow2/asm/asm-tree/9.10.1/asm-tree-9.10.1.jar", "e244332a17564c1d1572449399a842de35881be2"),
+    ("org/ow2/asm/asm-util/9.10.1/asm-util-9.10.1.jar", "7bb9d450e8d4cbf9f9e04096c44bbfe7fba80b15"),
+    ("net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar", "0cef8519a91129d0c21fa03bb9378f0e8ca810e5"),
+    ("net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar", "7c7f9831e9f27b303d5d08decb5f4258a9f03296"),
+];
 
 /// Ставить ли: нужна Java 21+; CADANCE_DUAL=0 — выключить.
 pub fn wanted(java_major: u32) -> bool {
@@ -79,6 +90,7 @@ pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<
     let src = classpath[at].clone();
     let own = zip_file(&paths.loader_jar(), "mc189/dual/lw2.jar")?;
     let l3 = zip_file(&paths.loader_jar(), "mc189/dual/lw3.jar")?;
+    let modj = zip_file(&paths.loader_jar(), "mc189/dual/honoka-dual.jar")?;
     let mark = lw2(paths).with_extension("jar.src");
     let want = format!("{} {}", sha1_smol::Sha1::from(&own).digest(), std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0));
     if !lw2(paths).is_file() || std::fs::read_to_string(&mark).ok().as_deref() != Some(want.as_str()) {
@@ -112,7 +124,7 @@ pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<
     let jar = dir.join(format!("{V21}.jar"));
     let cl = &v["downloads"]["client"];
     let mut jobs = vec![Job { url: str_of(cl, "url")?.to_string(), path: jar.clone(), sha1: cl["sha1"].as_str().map(String::from), size: cl["size"].as_u64(), stamp: false }];
-    let mut lines = vec![format!("lw3={}", lw3(paths).display()), format!("lw3={}", paths.libs().join(LOADER_LIBS[0].0).display())];
+    let mut lines = vec![format!("lw3={}", lw3(paths).display())];
     for lib in v["libraries"].as_array().ok_or("нет libraries")? {
         if !rules_allow(lib) {
             continue;
@@ -127,7 +139,14 @@ pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<
         lines.push(format!("{}={}", if rel.starts_with("org/lwjgl/") { "lw3" } else { "game" }, f.display()));
     }
     lines.push(format!("game={}", jar.display()));
-    download_all(p, &format!("Minecraft {V21}"), jobs)?;
+    for (rel, sha) in FABRIC {
+        // Fabric: свой загрузчик классов; его jar — и в списке игры (Knot ищет себя там)
+        let f = paths.libs().join(rel);
+        jobs.push(Job { url: format!("https://maven.fabricmc.net/{rel}"), path: f.clone(), sha1: Some(sha.into()), size: None, stamp: false });
+        lines.push(format!("fab={}", f.display()));
+        lines.push(format!("game={}", f.display()));
+    }
+    download_all(p, &format!("Minecraft {V21} и Fabric"), jobs)?;
 
     status(p, format!("Ресурсы {V21}: индекс"));
     let ai = &v["assetIndex"];
@@ -150,8 +169,12 @@ pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<
         });
     }
     download_all(p, &format!("Ресурсы {V21}"), jobs)?;
-    let g21 = paths.root.join("game-1.21.11");
-    std::fs::create_dir_all(&g21).map_err(|e| e.to_string())?;
+    let g21 = paths.root.join(format!("game-{V21}"));
+    std::fs::create_dir_all(g21.join("mods")).map_err(|e| e.to_string())?;
+    let mj = g21.join("mods").join("honoka-dual.jar");
+    if std::fs::read(&mj).ok().as_deref() != Some(modj.as_slice()) {
+        std::fs::write(&mj, &modj).map_err(|e| e.to_string())?;
+    }
     if let Err(e) = options(paths, &g21) {
         log(p, format!("options.txt для {V21}: {e}"));
     }
@@ -162,7 +185,7 @@ pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<
     Ok(lines)
 }
 
-/// Первый запуск 1.21.11: без приветственных экранов, язык, чувствительность и угол обзора — как в 1.8.9.
+/// Первый запуск 26.3: без приветственных экранов, язык, чувствительность и угол обзора — как в 1.8.9.
 fn options(paths: &Paths, g21: &Path) -> Res<()> {
     let f = g21.join("options.txt");
     if f.is_file() {
@@ -180,7 +203,7 @@ fn options(paths: &Paths, g21: &Path) -> Res<()> {
             }
         }
     }
-    let mut s = format!("lang:{lang}\nonboardAccessibility:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\ntutorialStep:none\nrealmsNotifications:false\nnarrator:0\nrenderDistance:8\nsimulationDistance:6\n");
+    let mut s = format!("lang:{lang}\nonboardAccessibility:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\ntutorialStep:none\nrealmsNotifications:false\nnarrator:0\nrenderDistance:8\nsimulationDistance:6\npreferredGraphicsBackend:\"opengl\"\n");
     if let Some(v) = sens {
         s += &format!("mouseSensitivity:{v}\n");
     }
