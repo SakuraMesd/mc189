@@ -381,6 +381,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // режим на 1.21.11 (docs/DUAL.md): без MC189|Caps — отказ, с ним — адрес и пропуск
+    if std::env::args().nth(2).as_deref() == Some("--dual") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), dual_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только меню выбора режима (modes.rs, docs/MODES-MENU.md)
     if std::env::args().nth(2).as_deref() == Some("--modes") {
         tokio::time::timeout(std::time::Duration::from_secs(60), modes_step(&addr)).await??;
@@ -6297,6 +6303,63 @@ async fn npced_step(addr: &str) -> Result<()> {
 }
 
 /// Меню режимов: клик без меню — мимо; /modes → JSON; закрытый режим — ничего; «sao» → команда spawn (телепорт 0x08).
+async fn dual_step(addr: &str) -> Result<()> {
+    let mut a = Bot::login(addr, "BotA").await?;
+    let mut sa = Stats::default();
+    let pl = a.wait_for(0x08, &mut sa).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    async fn next(a: &mut Bot, secs: f64, want: impl Fn(i32, &[u8]) -> bool) -> Result<Option<Vec<u8>>> {
+        let end = tokio::time::Instant::now() + Duration::from_secs_f64(secs);
+        while tokio::time::Instant::now() < end {
+            a.send(Buf::packet(0x03).u8(1).take()).await?;
+            let p = match tokio::time::timeout(Duration::from_millis(250), a.rd.packet(a.comp.is_some())).await {
+                Ok(p) => p?,
+                Err(_) => continue,
+            };
+            let mut r = Reader::new(&p);
+            let id = r.varint()?;
+            let rest = r.rest().to_vec();
+            if want(id, &rest) {
+                return Ok(Some(rest));
+            }
+        }
+        Ok(None)
+    }
+    let is_dual = |id: i32, d: &[u8]| id == 0x3F && Reader::new(d).string(20).ok().as_deref() == Some("MC189|Dual");
+    // 1) клиент не сказал, что умеет, — режим не даём
+    a.send(Buf::packet(0x01).string("/dual paper").take()).await?;
+    if next(&mut a, 1.5, is_dual).await?.is_some() {
+        bail!("D) MC189|Dual без MC189|Caps");
+    }
+    // 2) умеет — адрес и пропуск
+    a.send(Buf::packet(0x17).string("MC189|Caps").bytes(br#"{"dual":1}"#).take()).await?;
+    a.send(Buf::packet(0x01).string("/dual paper").take()).await?;
+    let d = next(&mut a, 5.0, is_dual).await?.ok_or_else(|| anyhow::anyhow!("D) нет MC189|Dual"))?;
+    let mut r = Reader::new(&d);
+    r.string(20)?;
+    let v: serde_json::Value = serde_json::from_slice(r.rest())?;
+    let t = v["ticket"].as_str().unwrap_or("");
+    let p: Vec<&str> = t.split('~').collect();
+    if v["port"].as_u64().is_none() || v["host"].as_str().is_none() || p.len() != 4 || p[0] != "hk1" || p[1] != "BotA" || p[3].len() != 32 {
+        bail!("D) неверный MC189|Dual: {v}");
+    }
+    let until: u64 = p[2].parse()?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    if until < now + 60 || until > now + 300 {
+        bail!("D) срок пропуска {until} (сейчас {now})");
+    }
+    println!("D) режим: {}:{} «{}», пропуск {}…", v["host"], v["port"], v["name"].as_str().unwrap_or(""), &t[..t.len().min(24)]);
+    // 3) неизвестный режим — сообщение, без MC189|Dual
+    a.send(Buf::packet(0x01).string("/dual nope").take()).await?;
+    if next(&mut a, 1.5, is_dual).await?.is_some() {
+        bail!("D) неизвестный режим выдал пропуск");
+    }
+    Ok(())
+}
+
 async fn modes_step(addr: &str) -> Result<()> {
     let mut a = Bot::login(addr, "BotA").await?;
     let mut sa = Stats::default();
