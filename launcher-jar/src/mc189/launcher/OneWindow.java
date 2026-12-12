@@ -317,16 +317,40 @@ final class OneWindow {
         }
     }
 
-    /** Память и окно для двух игр в одном процессе. */
+    /** Память ПК, МБ (0 — не узнать). */
+    static long physicalMb() {
+        try {
+            Object os = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+            return ((com.sun.management.OperatingSystemMXBean) os).getTotalPhysicalMemorySize() >> 20;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** Потолок памяти двух игр: выбор игрока, но не меньше половины памяти ПК (от 3 до 8 ГБ). */
+    static int heapMb(int chosen, long physical) {
+        long half = physical <= 0 ? 4096 : Math.max(3072, Math.min(8000, physical / 2));
+        return (int) Math.max(chosen, half);
+    }
+
+    /** На 4 ядрах (8 потоках) и меньше ZGC отнимает их у игры — там G1, как у обычных лаунчеров. */
+    static boolean g1(String chosen, int threads) {
+        return "g1".equals(chosen) || threads <= 8;
+    }
+
+    /**
+     * Память, сборщик и окно для двух игр в одном процессе (замеры — docs/DUAL.md «Скорость в игре»). Мягкий предел
+     * (SoftMaxHeapSize) не ставить: оказавшись ниже живых данных двух игр, он заставляет ZGC собирать без остановки.
+     */
     static void flags(List<String> a, Install.Paths paths, Install.Opts o) {
-        int max = Math.max(o.ramMb, 3072); // 26.3 тяжелее 1.8.9: меньше 3 ГБ на двоих не хватит
-        a.add("-Xmx" + max + "M");
-        a.add("-Xms512M");
+        a.add("-Xmx" + heapMb(o.ramMb, physicalMb()) + "M");
+        a.add("-Xms1536M");
         a.add("-Dmc189.dual.conf=" + conf(paths).getPath());
-        if (!"g1".equals(o.gc)) {
-            // ZGC держится около заданной памяти и лишь при нужде растёт до потолка; свободное через 30 с отдаёт системе
-            a.add("-XX:SoftMaxHeapSize=" + Math.min(o.ramMb, max) + "M");
-            a.add("-XX:ZUncommitDelay=30");
+        if (g1(o.gc, Runtime.getRuntime().availableProcessors())) {
+            a.add("-XX:+UseG1GC");
+        } else {
+            a.add("-XX:+UseZGC");
+            a.add("-XX:-ZUncommit");
         }
         if (Install.OS == Install.Os.MAC) {
             a.add("-XstartOnFirstThread"); // окна (SDL) на Mac живут только в главном потоке

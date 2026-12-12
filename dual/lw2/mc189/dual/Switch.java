@@ -83,6 +83,15 @@ public final class Switch {
         try {
             System.out.println("[dual] переход " + (++count) + " → " + name + " (" + host + ":" + port + "), " + mem());
             leaveServer();
+            // мир 1.8.9 отпущен: убрать его из памяти сейчас, под заставкой, а не посреди игры в 26.3
+            Thread gc = new Thread("уборка 1.8.9") {
+                @Override
+                public void run() {
+                    System.gc();
+                }
+            };
+            gc.setDaemon(true);
+            gc.start();
             Mouse.setGrabbed(false);
             final String title = name;
             h.cover(new Host.Cover() {
@@ -98,7 +107,7 @@ public final class Switch {
             reason = h.reason();
             System.out.println("[dual] возврат в 1.8.9" + (reason == null ? "" : " (" + reason + ")") + ", " + mem());
         } catch (Throwable t) {
-            System.err.println("[dual] 1.21.11 не запустилась: " + t);
+            System.err.println("[dual] 26.3 не запустилась: " + t);
             t.printStackTrace();
             reason = "Режим не запустился: " + t;
         } finally {
@@ -115,13 +124,13 @@ public final class Switch {
     }
 
     private static void startEarly(final Host h) {
-        early = new Thread("подготовка 1.21.11") {
+        early = new Thread("подготовка 26.3") {
             @Override
             public void run() {
                 try {
                     long t0 = System.currentTimeMillis();
                     h.prepare21();
-                    System.out.println("[dual] 1.21.11 подготовлена заранее за " + (System.currentTimeMillis() - t0) + " мс");
+                    System.out.println("[dual] 26.3 подготовлена заранее за " + (System.currentTimeMillis() - t0) + " мс");
                 } catch (Throwable t) {
                     earlyErr = t;
                 }

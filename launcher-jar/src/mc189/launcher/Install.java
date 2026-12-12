@@ -897,7 +897,7 @@ public final class Install {
             OneWindow.flags(a, paths, o); // две игры в одном процессе: память по мере надобности
         }
         if (in.javaMajor >= 25) {
-            if ("g1".equals(o.gc)) { a.add("-XX:+UseG1GC"); a.add("-XX:MaxGCPauseMillis=10"); } else a.add("-XX:+UseZGC");
+            if (!in.dual.isEmpty()) { /* сборщик уже выбран: OneWindow.flags */ } else if ("g1".equals(o.gc)) { a.add("-XX:+UseG1GC"); a.add("-XX:MaxGCPauseMillis=10"); } else a.add("-XX:+UseZGC");
             a.add("-XX:+UseCompactObjectHeaders");
             if (o.jfr) {
                 File dir = new File(paths.game(), "bench");
