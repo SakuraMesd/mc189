@@ -12,7 +12,7 @@ import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
- * Мост Honoka: пускает на сервер 1.21.11 только по одноразовому пропуску хаба
+ * Мост Honoka: пускает на сервер Paper 26.3 только по одноразовому пропуску хаба
  * (лежит в адресе рукопожатия) и возвращает игрока в лобби 1.8.9 командой /hub.
  * Договорённости — docs/DUAL.md, п. 3 и 4.
  */

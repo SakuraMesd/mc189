@@ -18,16 +18,24 @@ cp -R loader/res/. "$OUT/classes/"
 # метка выпуска загрузчика (docs/CLIENT-UPDATES.md): коммит (+ правки) и время сборки
 REV=$(git rev-parse --short=10 HEAD); [ -n "$(git status --porcelain -- loader)" ] && REV="$REV+"
 printf '%s' "$REV-$(date -u +%Y%m%d%H%M)" > "$OUT/classes/mc189_build.txt"
-# «одно окно» и режимы на 1.21.11 (docs/DUAL.md): два jar внутри загрузчика; LWJGL 3 — только для сборки
-mkdir -p "$OUT/dual2" "$OUT/dual3" "$OUT/classes/mc189/dual" dual/lib
-for m in lwjgl lwjgl-glfw lwjgl-opengl; do
-  [ -f dual/lib/$m-3.3.3.jar ] || curl -sSfo dual/lib/$m-3.3.3.jar https://libraries.minecraft.net/org/lwjgl/$m/3.3.3/$m-3.3.3.jar
-done
+# «одно окно» и режимы на 26.3 (docs/DUAL.md): окно на SDL, 26.3 через Fabric с нашим модом — три jar внутри загрузчика
+mkdir -p "$OUT/dual2" "$OUT/dual3" "$OUT/dualmod" "$OUT/classes/mc189/dual" dual/lib
+D=dual/lib
+get() { [ -f "$D/$1" ] || curl -sSfo "$D/$1" "$2"; }
+get lwjgl-3.4.3.jar https://libraries.minecraft.net/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3.jar
+get lwjgl-sdl-3.4.3.jar https://libraries.minecraft.net/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3.jar
+get lwjgl-opengl-3.4.3.jar https://libraries.minecraft.net/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3.jar
+get minecraft-26.3.jar https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar
+get sponge-mixin-0.17.5+mixin.0.8.7.jar https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar
+L3="$D/lwjgl-3.4.3.jar:$D/lwjgl-sdl-3.4.3.jar:$D/lwjgl-opengl-3.4.3.jar"
 javac -nowarn -encoding UTF-8 --release 8 -cp "$LWJGL" -d "$OUT/dual2" $(find dual/api dual/lw2 -name '*.java')
 cp -R dual/res/. "$OUT/dual2/"
-javac -nowarn -encoding UTF-8 --release 21 -cp "dual/lib/lwjgl-3.3.3.jar:dual/lib/lwjgl-glfw-3.3.3.jar:dual/lib/lwjgl-opengl-3.3.3.jar:$LIB/asm-9.8.jar:$OUT/dual2" -d "$OUT/dual3" $(find dual/lw3 -name '*.java')
+javac -nowarn -encoding UTF-8 --release 21 -cp "$L3:$OUT/dual2" -d "$OUT/dual3" $(find dual/lw3 -name '*.java')
+javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$D/minecraft-26.3.jar:$D/sponge-mixin-0.17.5+mixin.0.8.7.jar:$L3:$OUT/dual3" -d "$OUT/dualmod" $(find dual/mod/src -name '*.java')
+cp -R dual/mod/res/. "$OUT/dualmod/"
 jar --create --file "$OUT/classes/mc189/dual/lw2.jar" -C "$OUT/dual2" .
 jar --create --file "$OUT/classes/mc189/dual/lw3.jar" -C "$OUT/dual3" .
+jar --create --file "$OUT/classes/mc189/dual/honoka-dual.jar" -C "$OUT/dualmod" .
 jar --create --file launcher/assets/mc189-loader.jar -C "$OUT/classes" .
 javac -nowarn -encoding UTF-8 --release 8 -cp "launcher/assets/mc189-loader.jar:$LWJGL" -d "$OUT/example" $(find mods/example/src -name '*.java')
 cp mods/example/mod.json "$OUT/example/mod.json"

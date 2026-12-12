@@ -34,22 +34,33 @@ Copy-Item -Recurse -Force "$root\loader\res\*" "$out\classes"
 $rev = (git -C "$root" rev-parse --short=10 HEAD).Trim()
 if (git -C "$root" status --porcelain -- loader) { $rev = "$rev+" }
 [IO.File]::WriteAllText("$out\classes\mc189_build.txt", "$rev-" + [DateTime]::UtcNow.ToString('yyyyMMddHHmm'))
-# «одно окно» и режимы на 1.21.11 (docs/DUAL.md): окно LWJGL 2→GLFW и сама 1.21.11 — два jar внутри загрузчика,
-# лаунчер достаёт их при установке (обновляются вместе с загрузчиком). LWJGL 3 — только для сборки, в git не кладётся.
-New-Item -ItemType Directory -Force "$out\dual2", "$out\dual3", "$out\classes\mc189\dual", "$root\dual\lib" | Out-Null
-foreach ($m in 'lwjgl', 'lwjgl-glfw', 'lwjgl-opengl') {
-    $f = "$root\dual\lib\$m-3.3.3.jar"
-    if (-not (Test-Path $f)) { Invoke-WebRequest "https://libraries.minecraft.net/org/lwjgl/$m/3.3.3/$m-3.3.3.jar" -OutFile $f }
+# «одно окно» и режимы на 26.3 (docs/DUAL.md): окно на SDL, 26.3 через Fabric с нашим модом — три jar внутри загрузчика,
+# лаунчер достаёт их при установке (обновляются вместе с загрузчиком). Библиотеки ниже — только для сборки, в git не кладутся.
+New-Item -ItemType Directory -Force "$out\dual2", "$out\dual3", "$out\dualmod", "$out\classes\mc189\dual", "$root\dual\lib" | Out-Null
+$dl = "$root\dual\lib"
+$get = @{
+    'lwjgl-3.4.3.jar' = 'https://libraries.minecraft.net/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3.jar'
+    'lwjgl-sdl-3.4.3.jar' = 'https://libraries.minecraft.net/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3.jar'
+    'lwjgl-opengl-3.4.3.jar' = 'https://libraries.minecraft.net/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3.jar'
+    'minecraft-26.3.jar' = 'https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar'
+    'sponge-mixin-0.17.5+mixin.0.8.7.jar' = 'https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar'
 }
+foreach ($k in $get.Keys) { if (-not (Test-Path "$dl\$k")) { Invoke-WebRequest $get[$k] -OutFile "$dl\$k" } }
 $s2 = @(Get-ChildItem -Recurse "$root\dual\api", "$root\dual\lw2" -Filter *.java | ForEach-Object FullName)
 javac -nowarn -encoding UTF-8 --release 8 -cp $lwjgl -d "$out\dual2" @s2
 if ($LASTEXITCODE) { throw 'javac dual lw2' }
 Copy-Item -Recurse -Force "$root\dual\res\*" "$out\dual2"
+$l3 = "$dl\lwjgl-3.4.3.jar;$dl\lwjgl-sdl-3.4.3.jar;$dl\lwjgl-opengl-3.4.3.jar"
 $s3 = @(Get-ChildItem -Recurse "$root\dual\lw3" -Filter *.java | ForEach-Object FullName)
-javac -nowarn -encoding UTF-8 --release 21 -cp "$root\dual\lib\lwjgl-3.3.3.jar;$root\dual\lib\lwjgl-glfw-3.3.3.jar;$root\dual\lib\lwjgl-opengl-3.3.3.jar;$lib\asm-9.8.jar;$out\dual2" -d "$out\dual3" @s3
+javac -nowarn -encoding UTF-8 --release 21 -cp "$l3;$out\dual2" -d "$out\dual3" @s3
 if ($LASTEXITCODE) { throw 'javac dual lw3' }
+$sm = @(Get-ChildItem -Recurse "$root\dual\mod\src" -Filter *.java | ForEach-Object FullName)
+javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$dl\minecraft-26.3.jar;$dl\sponge-mixin-0.17.5+mixin.0.8.7.jar;$l3;$out\dual3" -d "$out\dualmod" @sm
+if ($LASTEXITCODE) { throw 'javac dual mod' }
+Copy-Item -Recurse -Force "$root\dual\mod\res\*" "$out\dualmod"
 jar --create --file "$out\classes\mc189\dual\lw2.jar" -C "$out\dual2" .
 jar --create --file "$out\classes\mc189\dual\lw3.jar" -C "$out\dual3" .
+jar --create --file "$out\classes\mc189\dual\honoka-dual.jar" -C "$out\dualmod" .
 if ($LASTEXITCODE) { throw 'jar dual' }
 jar --create --file "$root\launcher\assets\mc189-loader.jar" -C "$out\classes" .
 if ($LASTEXITCODE) { throw 'jar loader' }

@@ -1107,7 +1107,7 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     if inst.dual.is_empty() {
         c.arg(format!("-Xmx{}M", o.ram_mb)).arg(format!("-Xms{}M", o.ram_mb));
     } else {
-        // две игры в одном процессе: 1.21.11 тяжелее — не меньше 3 ГБ потолка, память по мере надобности
+        // две игры в одном процессе: 26.3 тяжелее — не меньше 3 ГБ потолка, память по мере надобности
         let max = o.ram_mb.max(3072);
         c.arg(format!("-Xmx{max}M")).arg("-Xms512M").arg(format!("-Dmc189.dual.conf={}", dual::conf(paths).display()));
         if o.gc != "g1" {

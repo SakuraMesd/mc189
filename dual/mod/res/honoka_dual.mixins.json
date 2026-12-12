@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "mc189.dual.fabric.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["GlBackendMixin", "GlDeviceMixin", "GlSurfaceMixin", "WindowMixin", "MinecraftMixin", "WatchdogMixin", "SdlEventsMixin", "IntentionMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

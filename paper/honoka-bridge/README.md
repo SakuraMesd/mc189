@@ -1,20 +1,21 @@
-# HonokaBridge — плагин Paper 1.21.11
+# HonokaBridge — плагин Paper 26.3
 
-Сервер Paper 1.21.11 работает в offline-mode, поэтому сам ник не проверяет. Плагин пускает игрока, только если у него
+Сервер Paper 26.3 работает в offline-mode, поэтому сам ник не проверяет. Плагин пускает игрока, только если у него
 есть одноразовый пропуск от хаба 1.8.9, и возвращает игрока в лобби по `/hub`. Договорённости — `docs/DUAL.md`, п. 3 и 4.
 
 ## Сборка
 
-Maven не нужен, нужен JDK 21+ в PATH.
+Maven не нужен, нужен JDK 25+ в PATH (Paper 26.x и его API собраны под Java 25).
 
 ```
 paper\honoka-bridge\build.ps1          # Windows
 paper/honoka-bridge/build.sh           # Mac/Linux
 ```
 
-Скрипт при первом запуске скачивает в `lib/` paper-api (последнюю сборку 1.21.11-R0.1-SNAPSHOT, точная версия
-записывается в `lib/paper-api.version`) и то, без чего не проходит javac: adventure-api, adventure-key, examination-api,
-bungeecord-chat, аннотации jetbrains и jspecify. Потом компилирует (`javac --release 21`), собирает
+Скрипт при первом запуске скачивает в `lib/` paper-api (последнюю стабильную сборку 26.3: у 26.x версии вида
+`26.3.build.N-stable` без SNAPSHOT, точная версия записывается в `lib/paper-api.version`) и то, без чего не проходит
+javac: adventure-api и adventure-key 5.2.0, bungeecord-chat, аннотации jetbrains и jspecify. Если в `lib/` лежат jar от
+другой версии Paper, скрипт их удаляет и качает заново. Потом компилирует (`javac --release 25`), собирает
 `build/HonokaBridge.jar` и запускает самотест. `-NoTest` / `--no-test` — собрать без самотеста.
 Папки `lib/` и `build/` в git не попадают.
 
@@ -48,8 +49,8 @@ Paper отдаёт адрес рукопожатия в виде `hostName + ":"
 
 ## Почему AsyncPlayerPreLoginEvent, а не PlayerHandshakeEvent
 
-Это проверено по байткоду Paper 1.21.11 (сборка 132, `ServerHandshakePacketListenerImpl` и
-`ServerLoginPacketListenerImpl`):
+Это проверено по байткоду Paper 1.21.11 (сборка 132) и Paper 26.3 (сборка 273): `ServerHandshakePacketListenerImpl` и
+`ServerLoginPacketListenerImpl`, в 26.3 этот код не изменился:
 
 - **AsyncPlayerPreLoginEvent** Paper вызывает и в offline-mode (`handleHello` → `callPlayerPreLoginEvents`).
   В нём есть и ник входа (`getName()`), и адрес рукопожатия (`getHostname()` — это поле `Connection.hostname`,

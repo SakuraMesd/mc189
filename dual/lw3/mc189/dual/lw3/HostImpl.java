@@ -3,56 +3,70 @@ package mc189.dual.lw3;
 import mc189.dual.api.Host;
 import mc189.dual.api.Sink;
 import org.lwjgl.PointerBuffer;
-import org.lwjgl.glfw.*;
-import org.lwjgl.opengl.WGL;
-import org.lwjgl.system.JNI;
+import org.lwjgl.sdl.*;
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Platform;
-import org.lwjgl.system.macosx.ObjCRuntime;
-import org.lwjgl.system.windows.User32;
 
+import java.io.File;
 import java.io.PrintStream;
+import java.lang.reflect.Field;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-import static org.lwjgl.glfw.GLFW.*;
-import static org.lwjgl.system.MemoryUtil.NULL;
+import static org.lwjgl.sdl.SDLEvents.*;
+import static org.lwjgl.sdl.SDLInit.*;
+import static org.lwjgl.sdl.SDLKeyboard.*;
+import static org.lwjgl.sdl.SDLMouse.*;
+import static org.lwjgl.sdl.SDLVideo.*;
 
 /**
- * Окно GLFW и две игры в нём. У окна два контекста OpenGL: свой (старая графика — 1.8.9) и от невидимого окна-помощника
- * (3.3 core — 1.21.11), который привязывается к поверхности главного окна. Всё — в одном (главном) потоке.
+ * Одно окно SDL3 и две игры в нём (docs/DUAL.md). У окна два контекста OpenGL: свой (старая графика — 1.8.9) и тот,
+ * что создаёт себе 26.3 (её окно SDL подменено нашим, см. Hook26 и мод honoka-dual). 26.3 запускается через Fabric
+ * (Knot) в своём загрузчике классов; LWJGL 3 — общая, у нас. Всё — в одном (главном) потоке.
  */
 public final class HostImpl implements Host {
     static HostImpl self;
 
-    long win, helper;
+    long win, ctxOld, ctxNew;
     private Sink sink;
-    private boolean oldVsync, in21, started;
-    private int winX, winY, winW, winH;
-    private int lastW, lastH;
-    /** обработчики окна от 1.21.11, пока она спит */
-    private Object[] theirs;
-    private int theirCursor = GLFW_CURSOR_NORMAL;
-    private GameLoader game;
-    private final List<String> args = new ArrayList<>();
-    /** экземпляр Minecraft 1.21.11 после первого запуска */
+    private boolean oldVsync, closing, started;
+    volatile boolean in21;
+    /** внутри обработчика Hook26: свои вызовы SDL — напрямую */
+    boolean inHook;
+    private long winX, winY;
+    private int winW, winH;
+    /** курсор в захвате (относительный режим SDL): копим смещения, как «виртуальное» место у GLFW */
+    private boolean grabbed;
+    private double vx, vy, mx, my;
+    /** размер, о котором 26.3 знает (при входе — сообщить новый) */
+    private int seenW, seenH;
+    /** экземпляр Minecraft 26.3 после первого запуска */
     Object mc;
     /** куда войти (docs/DUAL.md): сервер, пропуск, название режима */
     String tHost, tTicket, tName;
     int tPort;
     private String reason;
     private Cover cover;
-    /** заставка поверх 1.21.11: пока она грузится и входит */
-    private boolean covering;
+    /** заставка поверх 26.3: пока она грузится и входит */
+    volatile boolean covering;
     private long runAt, loadedAt;
-    private boolean connected, sawConnect, leaving;
+    private boolean connected, sawConnect, leaving, connectAsked;
     private int stable;
 
     public HostImpl() {
         self = this;
+    }
+
+    private static void check(boolean ok, String what) {
+        if (!ok) throw new IllegalStateException(what + ": " + SDLError.SDL_GetError());
     }
 
     // ---------- окно ----------
@@ -60,316 +74,236 @@ public final class HostImpl implements Host {
     @Override
     public void create(int w, int h, String title, int samples, Sink sink) {
         this.sink = sink;
-        GLFWErrorCallback.createPrint(System.err).set();
-        if (!glfwInit()) throw new IllegalStateException("GLFW не запустился");
-        hints();
-        if (samples > 0) glfwWindowHint(GLFW_SAMPLES, samples);
-        glfwWindowHint(GLFW_VISIBLE, Boolean.getBoolean("mc189.dual.hidden") ? GLFW_FALSE : GLFW_TRUE);
-        win = glfwCreateWindow(w, h, title, NULL, NULL);
-        if (win == NULL) throw new IllegalStateException("окно GLFW не создано");
-        glfwMakeContextCurrent(win);
-        glfwSwapInterval(0);
-        setAll(mine());
+        check(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS), "SDL не запустился");
+        SDLHints.SDL_SetHint(SDLHints.SDL_HINT_MOUSE_RELATIVE_MODE_CENTER, "1");
+        glAttrs(samples);
+        // старая графика 1.8.9: контекст «совместимости» 2.1
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_COMPATIBILITY);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
+        long flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | (Boolean.getBoolean("mc189.dual.hidden") ? SDL_WINDOW_HIDDEN : 0);
+        win = SDL_CreateWindow(title, w, h, flags);
+        check(win != 0, "окно SDL не создано");
+        ctxOld = SDL_GL_CreateContext(win);
+        check(ctxOld != 0, "контекст OpenGL для 1.8.9 не создан");
+        check(SDL_GL_MakeCurrent(win, ctxOld), "контекст OpenGL 1.8.9");
+        SDL_GL_SetSwapInterval(0);
+        SDL_StartTextInput(win);
     }
 
-    private static void hints() {
-        glfwDefaultWindowHints();
-        glfwWindowHint(GLFW_COCOA_RETINA_FRAMEBUFFER, GLFW_FALSE); // точки окна = пиксели, как в LWJGL 2
-        glfwWindowHint(GLFW_DEPTH_BITS, 24);
-        glfwWindowHint(GLFW_STENCIL_BITS, 8);
+    private static void glAttrs(int samples) {
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+        SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, samples > 0 ? 1 : 0);
+        SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, Math.max(0, samples));
     }
 
     @Override
     public void poll() {
-        glfwPollEvents();
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            SDL_Event e = SDL_Event.malloc(st);
+            while (SDL_PollEvent(e)) handle(e);
+        }
+    }
+
+    /** События окна → 1.8.9 (коды клавиш — как у GLFW: их ждут наши Keyboard и Mouse). */
+    private void handle(SDL_Event e) {
+        Sink s = sink;
+        int t = e.type();
+        if (t == SDL_EVENT_QUIT || t == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            closing = true;
+        } else if (t == SDL_EVENT_KEY_DOWN || t == SDL_EVENT_KEY_UP) {
+            SDL_KeyboardEvent k = e.key();
+            int g = Keys.glfw(k.scancode());
+            if (g >= 0) s.key(g, !k.down() ? 0 : k.repeat() ? 2 : 1);
+        } else if (t == SDL_EVENT_TEXT_INPUT) {
+            String str = e.text().textString();
+            if (str != null) str.codePoints().forEach(s::character);
+        } else if (t == SDL_EVENT_MOUSE_MOTION) {
+            SDL_MouseMotionEvent m = e.motion();
+            mx = m.x();
+            my = m.y();
+            if (grabbed) {
+                vx += m.xrel();
+                vy += m.yrel();
+                s.cursor(vx, vy);
+            } else {
+                s.cursor(mx, my);
+            }
+        } else if (t == SDL_EVENT_MOUSE_BUTTON_DOWN || t == SDL_EVENT_MOUSE_BUTTON_UP) {
+            int b = e.button().button() & 255; // SDL: 1 левая, 2 средняя, 3 правая → GLFW 0, 2, 1
+            int g = b == 1 ? 0 : b == 2 ? 2 : b == 3 ? 1 : b - 1;
+            s.button(g, t == SDL_EVENT_MOUSE_BUTTON_DOWN);
+        } else if (t == SDL_EVENT_MOUSE_WHEEL) {
+            s.scroll(e.wheel().y());
+        } else if (t == SDL_EVENT_WINDOW_MOUSE_ENTER) {
+            s.inside(true);
+        } else if (t == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
+            s.inside(false);
+        }
     }
 
     @Override
     public void swap() {
-        glfwSwapBuffers(win);
+        SDL_GL_SwapWindow(win);
     }
 
     @Override
     public boolean shouldClose() {
-        return glfwWindowShouldClose(win);
+        return closing;
+    }
+
+    /** Hook26: игрок закрыл окно, пока шла 26.3. */
+    void closeRequested() {
+        closing = true;
     }
 
     @Override
     public boolean focused() {
-        return glfwGetWindowAttrib(win, GLFW_FOCUSED) == GLFW_TRUE;
+        return (SDL_GetWindowFlags(win) & SDL_WINDOW_INPUT_FOCUS) != 0;
     }
 
     @Override
     public boolean iconified() {
-        return glfwGetWindowAttrib(win, GLFW_ICONIFIED) == GLFW_TRUE;
+        return (SDL_GetWindowFlags(win) & SDL_WINDOW_MINIMIZED) != 0;
     }
 
     @Override
     public int[] size() {
-        int[] w = new int[1], h = new int[1];
-        glfwGetFramebufferSize(win, w, h);
-        return new int[] {w[0], h[0]};
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            IntBuffer w = st.mallocInt(1), h = st.mallocInt(1);
+            SDL_GetWindowSizeInPixels(win, w, h);
+            return new int[] {w.get(0), h.get(0)};
+        }
     }
 
     @Override
     public int[] pos() {
-        int[] x = new int[1], y = new int[1];
-        glfwGetWindowPos(win, x, y);
-        return new int[] {x[0], y[0]};
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            IntBuffer x = st.mallocInt(1), y = st.mallocInt(1);
+            SDL_GetWindowPosition(win, x, y);
+            return new int[] {x.get(0), y.get(0)};
+        }
     }
 
     @Override
     public void setSize(int w, int h) {
-        glfwSetWindowSize(win, w, h);
+        SDL_SetWindowSize(win, w, h);
+    }
+
+    private int display() {
+        int d = win == 0 ? 0 : SDL_GetDisplayForWindow(win);
+        return d != 0 ? d : SDL_GetPrimaryDisplay();
     }
 
     @Override
     public int[] desktop() {
-        if (!glfwInit()) throw new IllegalStateException("GLFW не запустился");
-        GLFWVidMode m = glfwGetVideoMode(glfwGetPrimaryMonitor());
-        return m == null ? new int[] {1280, 720, 60} : new int[] {m.width(), m.height(), m.refreshRate()};
+        if (SDL_WasInit(SDL_INIT_VIDEO) == 0) check(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS), "SDL не запустился");
+        SDL_DisplayMode m = SDL_GetDesktopDisplayMode(display());
+        return m == null ? new int[] {1280, 720, 60} : new int[] {m.w(), m.h(), Math.round(m.refresh_rate())};
     }
 
     @Override
     public int[][] modes() {
-        if (!glfwInit()) throw new IllegalStateException("GLFW не запустился");
-        GLFWVidMode.Buffer b = glfwGetVideoModes(glfwGetPrimaryMonitor());
-        if (b == null) return new int[][] {desktop()};
+        if (SDL_WasInit(SDL_INIT_VIDEO) == 0) check(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS), "SDL не запустился");
+        PointerBuffer b = SDL_GetFullscreenDisplayModes(display());
+        if (b == null || b.remaining() == 0) return new int[][] {desktop()};
         int[][] r = new int[b.remaining()][];
         for (int i = 0; i < r.length; i++) {
-            GLFWVidMode m = b.get(i);
-            r[i] = new int[] {m.width(), m.height(), m.refreshRate()};
+            SDL_DisplayMode m = SDL_DisplayMode.create(b.get(i));
+            r[i] = new int[] {m.w(), m.h(), Math.round(m.refresh_rate())};
         }
         return r;
     }
 
-    /** экран, на котором сейчас окно */
-    private long monitor() {
-        int[] p = pos(), s = size();
-        int cx = p[0] + s[0] / 2, cy = p[1] + s[1] / 2;
-        PointerBuffer ms = glfwGetMonitors();
-        if (ms != null) for (int i = 0; i < ms.remaining(); i++) {
-            int[] x = new int[1], y = new int[1];
-            glfwGetMonitorPos(ms.get(i), x, y);
-            GLFWVidMode v = glfwGetVideoMode(ms.get(i));
-            if (v != null && cx >= x[0] && cy >= y[0] && cx < x[0] + v.width() && cy < y[0] + v.height()) return ms.get(i);
-        }
-        return glfwGetPrimaryMonitor();
-    }
-
     @Override
     public void fullscreen(boolean on, int w, int h) {
-        if (on) {
-            int[] p = pos(), s = size();
-            winX = p[0];
-            winY = p[1];
-            winW = s[0];
-            winH = s[1];
-            long m = monitor();
-            GLFWVidMode v = glfwGetVideoMode(m);
-            if (v == null) return;
-            glfwSetWindowMonitor(win, m, 0, 0, v.width(), v.height(), v.refreshRate());
-        } else if (winW > 0) {
-            glfwSetWindowMonitor(win, NULL, winX, winY, winW, winH, GLFW_DONT_CARE);
-        }
-        glfwSwapInterval(oldVsync ? 1 : 0);
+        SDL_SetWindowFullscreen(win, on); // «рабочий стол» на весь экран: без смены режима монитора
+        SDL_GL_SetSwapInterval(oldVsync ? 1 : 0);
     }
 
     @Override
     public void title(String t) {
-        glfwSetWindowTitle(win, t);
+        SDL_SetWindowTitle(win, t);
     }
 
     @Override
     public void icon(ByteBuffer[] images) {
-        if (Platform.get() == Platform.MACOSX) return; // значок окна на Mac не бывает
-        try (GLFWImage.Buffer b = GLFWImage.malloc(images.length)) {
-            List<ByteBuffer> keep = new ArrayList<>();
-            for (int i = 0; i < images.length; i++) {
-                ByteBuffer s = images[i].duplicate();
-                int side = (int) Math.sqrt(s.remaining() / 4);
-                ByteBuffer d = org.lwjgl.BufferUtils.createByteBuffer(s.remaining());
-                d.put(s).flip();
-                keep.add(d);
-                b.get(i).set(side, side, d);
-            }
-            glfwSetWindowIcon(win, b);
-            java.lang.ref.Reference.reachabilityFence(keep);
-        }
+        if (Platform.get() == Platform.MACOSX || images.length == 0) return; // значок окна на Mac не бывает
+        ByteBuffer best = images[0];
+        for (ByteBuffer b : images) if (b.remaining() > best.remaining()) best = b;
+        ByteBuffer s = best.duplicate();
+        int side = (int) Math.sqrt(s.remaining() / 4);
+        ByteBuffer d = org.lwjgl.BufferUtils.createByteBuffer(s.remaining());
+        d.put(s).flip();
+        SDL_Surface sf = SDLSurface.SDL_CreateSurfaceFrom(side, side, SDLPixels.SDL_PIXELFORMAT_RGBA32, d, side * 4);
+        if (sf == null) return;
+        SDL_SetWindowIcon(win, sf);
+        SDLSurface.SDL_DestroySurface(sf);
     }
 
     @Override
     public void vsync(boolean on) {
         oldVsync = on;
-        glfwSwapInterval(on ? 1 : 0);
+        SDL_GL_SetSwapInterval(on ? 1 : 0);
     }
 
     @Override
     public void grab(boolean on) {
-        glfwSetInputMode(win, GLFW_CURSOR, on ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+        grabbed = on;
+        vx = mx;
+        vy = my;
+        SDL_SetWindowRelativeMouseMode(win, on);
     }
 
     @Override
     public void cursorPos(double x, double y) {
-        glfwSetCursorPos(win, x, y);
+        SDL_WarpMouseInWindow(win, (float) x, (float) y);
+        mx = vx = x;
+        my = vy = y;
     }
 
     @Override
     public double[] cursorPos() {
-        double[] x = new double[1], y = new double[1];
-        glfwGetCursorPos(win, x, y);
-        return new double[] {x[0], y[0]};
+        if (grabbed) return new double[] {vx, vy};
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            FloatBuffer x = st.mallocFloat(1), y = st.mallocFloat(1);
+            SDL_GetMouseState(x, y);
+            mx = x.get(0);
+            my = y.get(0);
+            return new double[] {mx, my};
+        }
     }
 
     @Override
     public void destroy() {
-        glfwHideWindow(win); // процесс завершается сразу после этого
+        SDL_HideWindow(win); // процесс завершается сразу после этого
     }
 
-    // ---------- обработчики событий ----------
+    // ---------- 26.3 (Fabric) ----------
 
-    private Object[] mine() {
-        Sink s = sink;
-        return new Object[] {
-                GLFWKeyCallback.create((w, key, sc, action, mods) -> s.key(key, action)),
-                GLFWCharCallback.create((w, c) -> s.character(c)),
-                null,
-                GLFWMouseButtonCallback.create((w, b, action, mods) -> s.button(b, action != GLFW_RELEASE)),
-                GLFWCursorPosCallback.create((w, x, y) -> s.cursor(x, y)),
-                GLFWScrollCallback.create((w, dx, dy) -> s.scroll(dy)),
-                GLFWCursorEnterCallback.create((w, in) -> s.inside(in)),
-                null, null, null, null, null, null, null};
-    }
+    private URLClassLoader fabric;
+    private ClassLoader knot;
+    private Object provider;
+    private final List<String> args = new ArrayList<>(), gameCp = new ArrayList<>();
 
-
-    /** Поставить обработчики, вернуть прежние. */
-    private Object[] setAll(Object[] a) {
-        return new Object[] {
-                glfwSetKeyCallback(win, (GLFWKeyCallback) a[0]),
-                glfwSetCharCallback(win, (GLFWCharCallback) a[1]),
-                glfwSetCharModsCallback(win, (GLFWCharModsCallback) a[2]),
-                glfwSetMouseButtonCallback(win, (GLFWMouseButtonCallback) a[3]),
-                glfwSetCursorPosCallback(win, (GLFWCursorPosCallback) a[4]),
-                glfwSetScrollCallback(win, (GLFWScrollCallback) a[5]),
-                glfwSetCursorEnterCallback(win, (GLFWCursorEnterCallback) a[6]),
-                glfwSetFramebufferSizeCallback(win, (GLFWFramebufferSizeCallback) a[7]),
-                glfwSetWindowSizeCallback(win, (GLFWWindowSizeCallback) a[8]),
-                glfwSetWindowFocusCallback(win, (GLFWWindowFocusCallback) a[9]),
-                glfwSetWindowPosCallback(win, (GLFWWindowPosCallback) a[10]),
-                glfwSetWindowIconifyCallback(win, (GLFWWindowIconifyCallback) a[11]),
-                glfwSetDropCallback(win, (GLFWDropCallback) a[12]),
-                glfwSetWindowCloseCallback(win, (GLFWWindowCloseCallback) a[13])};
-    }
-
-    // ---------- два контекста OpenGL в одном окне ----------
-
-    private static long objc(String sel) {
-        return ObjCRuntime.sel_getUid(sel);
-    }
-
-    private static final class Mac {
-        static final long SEND = ObjCRuntime.getLibrary().getFunctionAddress("objc_msgSend");
-
-        static long get(long obj, String sel) {
-            return JNI.invokePPP(obj, objc(sel), SEND);
-        }
-
-        static void run(long obj, String sel) {
-            JNI.invokePPV(obj, objc(sel), SEND);
-        }
-
-        static void set(long obj, String sel, long arg) {
-            JNI.invokePPPV(obj, objc(sel), arg, SEND);
-        }
-
-        /** Переставить поверхность окна с одного контекста на другой. */
-        static void bind(long win, long from, long to) {
-            run(from, "clearDrawable");
-            set(to, "setView:", get(GLFWNativeCocoa.glfwGetCocoaWindow(win), "contentView"));
-            run(to, "makeCurrentContext");
-            run(to, "update");
-        }
-    }
-
-    /** Контекст 1.21.11 (OpenGL 3.3 core) — на поверхность главного окна. */
-    void bindNew() {
-        if (helper == NULL) {
-            hints();
-            glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-            glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-            glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
-            helper = glfwCreateWindow(16, 16, "", NULL, NULL);
-            if (helper == NULL) throw new IllegalStateException("видеокарта не дала OpenGL 3.3 для 1.21.11");
-        }
-        switch (Platform.get()) {
-            case WINDOWS -> wgl(GLFWNativeWGL.glfwGetWGLContext(helper));
-            case MACOSX -> Mac.bind(win, GLFWNativeNSGL.glfwGetNSGLContext(win), GLFWNativeNSGL.glfwGetNSGLContext(helper));
-            default -> throw new IllegalStateException("только Windows и macOS");
-        }
-        lastW = lastH = 0;
-    }
-
-    /** Назад — контекст 1.8.9. */
-    void bindOld() {
-        switch (Platform.get()) {
-            case WINDOWS -> wgl(GLFWNativeWGL.glfwGetWGLContext(win));
-            case MACOSX -> {
-                if (helper != NULL) Mac.bind(win, GLFWNativeNSGL.glfwGetNSGLContext(helper), GLFWNativeNSGL.glfwGetNSGLContext(win));
-            }
-            default -> {}
-        }
-    }
-
-    private void wgl(long ctx) {
-        long dc = User32.GetDC(GLFWNativeWin32.glfwGetWin32Window(win));
-        if (!WGL.wglMakeCurrent(dc, ctx)) throw new IllegalStateException("не переключить контекст OpenGL");
-    }
-
-    /** Показ кадра 1.21.11 (пока идёт вход — вместо него заставка из 1.8.9). */
-    void swapNew() {
-        if (covering && cover != null) {
-            bindOld();
-            try {
-                cover.draw((System.currentTimeMillis() - runAt) / 1000f);
-            } catch (Throwable t) {
-                System.err.println("[dual] заставка: " + t);
-                covering = false;
-            }
-            glfwSwapBuffers(win);
-            bindNew();
-            return;
-        }
-        if (Platform.get() == Platform.MACOSX) {
-            long c = GLFWNativeNSGL.glfwGetNSGLContext(helper);
-            int[] s = size();
-            if (s[0] != lastW || s[1] != lastH) {
-                lastW = s[0];
-                lastH = s[1];
-                Mac.run(c, "update");
-            }
-            Mac.run(c, "flushBuffer");
-        } else {
-            glfwSwapBuffers(win); // на Windows показывает поверхность окна, чей бы контекст ни рисовал
-        }
-    }
-
-    // ---------- 1.21.11 ----------
-
-    private synchronized GameLoader loader() throws Exception {
-        if (game == null) {
-            List<Path> cp = new ArrayList<>();
+    private synchronized URLClassLoader fabric() throws Exception {
+        if (fabric == null) {
+            List<URL> fab = new ArrayList<>();
             for (String l : Files.readAllLines(Path.of(System.getProperty("mc189.dual.conf")), StandardCharsets.UTF_8)) {
-                if (l.startsWith("game=")) cp.add(Path.of(l.substring(5)));
+                if (l.startsWith("fab=")) fab.add(Path.of(l.substring(4)).toUri().toURL());
+                else if (l.startsWith("game=")) gameCp.add(l.substring(5));
                 else if (l.startsWith("arg=")) args.add(l.substring(4));
             }
-            game = new GameLoader(cp, HostImpl.class.getClassLoader());
+            // Fabric и его ASM/Mixin — отдельно; LWJGL и мы (Hook26) — у родителя: игра видит их оттуда
+            fabric = new URLClassLoader(fab.toArray(new URL[0]), HostImpl.class.getClassLoader());
         }
-        return game;
+        return fabric;
     }
 
-    private static final String[] PROPS = {"log4j.configurationFile", "java.awt.headless"};
+    private static final String[] PROPS = {"log4j.configurationFile", "java.awt.headless", "java.class.path", "fabric.debug.disableClassPathIsolation"};
 
     private static String[] props() {
         String[] r = new String[PROPS.length];
@@ -384,25 +318,52 @@ public final class HostImpl implements Host {
         }
     }
 
+    /**
+     * Заранее, в фоне: Fabric (Knot) находит игру и моды, готовит Mixin; затем начальная подготовка игры. Запуск самой
+     * игры (окно, главный цикл) — в run21, в главном потоке.
+     */
     @Override
-    public void prepare21() throws Throwable {
-        if (started) return;
-        GameLoader l = loader();
+    public synchronized void prepare21() throws Throwable {
+        if (knot != null) return;
+        URLClassLoader l = fabric();
         String[] saved = props();
         PrintStream out = System.out, err = System.err;
-        Thread.currentThread().setContextClassLoader(l);
-        System.clearProperty("log4j.configurationFile"); // настройки журнала 1.8.9 новой версии не подходят
+        Thread t = Thread.currentThread();
+        ClassLoader ccl = t.getContextClassLoader();
         try {
-            // SharedConstants.tryDetectVersion, Bootstrap.bootStrap (имена 1.21.11)
-            Class.forName("w", true, l).getMethod("a").invoke(null);
-            Class.forName("amv", true, l).getMethod("a").invoke(null);
+            System.clearProperty("log4j.configurationFile"); // настройки журнала 1.8.9 новой версии не подходят
+            System.setProperty("java.class.path", String.join(File.pathSeparator, gameCp)); // Knot ищет игру здесь
+            System.setProperty("fabric.debug.disableClassPathIsolation", "true"); // LWJGL и Hook26 — у родителя
+            t.setContextClassLoader(l);
+            Class<?> knotC = Class.forName("net.fabricmc.loader.impl.launch.knot.Knot", true, l);
+            Class<?> env = Class.forName("net.fabricmc.api.EnvType", true, l);
+            @SuppressWarnings({"unchecked", "rawtypes"}) Object client = Enum.valueOf((Class) env, "CLIENT");
+            Object k = knotC.getConstructor(env).newInstance(client);
+            ClassLoader cl = (ClassLoader) knotC.getMethod("init", String[].class).invoke(k, (Object) launchArgs(1280, 720));
+            Field pf = knotC.getDeclaredField("provider");
+            pf.setAccessible(true);
+            provider = pf.get(k);
+            knot = cl;
+            // SharedConstants.tryDetectVersion, Bootstrap.bootStrap — через загрузчик игры (с правками Mixin)
+            Class.forName("net.minecraft.SharedConstants", true, cl).getMethod("tryDetectVersion").invoke(null);
+            Class.forName("net.minecraft.server.Bootstrap", true, cl).getMethod("bootStrap").invoke(null);
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw e.getCause();
         } finally {
             props(saved);
             System.setOut(out);
             System.setErr(err);
+            t.setContextClassLoader(ccl);
         }
+    }
+
+    private String[] launchArgs(int w, int h) {
+        List<String> a = new ArrayList<>(args);
+        a.add("--width");
+        a.add(String.valueOf(w));
+        a.add("--height");
+        a.add(String.valueOf(h));
+        return a.toArray(new String[0]);
     }
 
     @Override
@@ -423,7 +384,7 @@ public final class HostImpl implements Host {
         cover = c;
     }
 
-    /** Для самопроверки: как будто идёт 1.21.11. Возвращает прежнее. */
+    /** Для самопроверки: как будто идёт 26.3. Возвращает прежнее. */
     boolean in21Test(boolean v) {
         boolean was = in21;
         in21 = v;
@@ -431,7 +392,7 @@ public final class HostImpl implements Host {
     }
 
     /**
-     * Адрес рукопожатия (Hook21 из ClientIntentionPacket): на наш сервер режима — пропуск вместо адреса. Сверяем по порту:
+     * Адрес рукопожатия (Hook26 из ClientIntentionPacket): на наш сервер режима — пропуск вместо адреса. Сверяем по порту:
      * строку адреса игра может взять из обратного DNS (у IP-адреса это имя хостера, а не то, что мы дали).
      */
     String handshakeHost(String h, int port) {
@@ -441,53 +402,43 @@ public final class HostImpl implements Host {
 
     @Override
     public void run21() throws Throwable {
-        GameLoader l = loader();
+        prepare21();
         Thread t = Thread.currentThread();
         ClassLoader ccl = t.getContextClassLoader();
         String name = t.getName();
         int prio = t.getPriority();
         String[] saved = props();
         PrintStream out = System.out, err = System.err;
+        boolean wasGrabbed = grabbed;
         in21 = true;
         reason = null;
-        connected = sawConnect = leaving = false;
+        connected = sawConnect = leaving = connectAsked = false;
         stable = 0;
         loadedAt = 0;
         covering = cover != null;
         runAt = System.currentTimeMillis();
-        glfwSetInputMode(win, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-        Object[] old = setAll(theirs != null ? theirs : new Object[14]);
+        if (grabbed) SDL_SetWindowRelativeMouseMode(win, false);
         try {
-            t.setContextClassLoader(l);
+            t.setContextClassLoader(knot);
             System.clearProperty("log4j.configurationFile");
+            System.setProperty("fabric.debug.disableClassPathIsolation", "true");
             if (mc == null) {
-                if (started) throw new IllegalStateException("1.21.11 в этом запуске уже не стартовала — перезапустите игру");
+                if (started) throw new IllegalStateException("26.3 в этом запуске уже не стартовала — перезапустите игру");
                 started = true;
                 int[] s = size();
-                List<String> a = new ArrayList<>(args);
-                a.add("--width");
-                a.add(String.valueOf(s[0]));
-                a.add("--height");
-                a.add(String.valueOf(s[1]));
-                if (tHost != null) { // сразу на сервер режима, минуя главное меню
-                    a.add("--quickPlayMultiplayer");
-                    a.add(tHost + ":" + tPort);
-                }
-                Class.forName("net.minecraft.client.main.Main", true, l).getMethod("main", String[].class).invoke(null, (Object) a.toArray(new String[0]));
+                seenW = s[0];
+                seenH = s[1];
+                // MinecraftGameProvider.launch: Main.main 26.3 через Knot — крутится здесь, пока игрок не выйдет
+                Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
             } else {
-                bindNew();
-                int[] s = size();
-                // размер окна мог измениться, пока играли в 1.8.9
-                if (theirs != null && theirs[7] instanceof GLFWFramebufferSizeCallback c) c.invoke(win, s[0], s[1]);
-                if (theirs != null && theirs[8] instanceof GLFWWindowSizeCallback c) c.invoke(win, s[0], s[1]);
-                glfwSetInputMode(win, GLFW_CURSOR, theirCursor);
+                if (ctxNew != 0) SDL_GL_MakeCurrent(win, ctxNew);
+                tellSize();
                 Class<?> m = mc.getClass();
-                var running = m.getDeclaredField("aZ");
+                Field running = m.getDeclaredField("running");
                 running.setAccessible(true);
                 running.setBoolean(mc, true);
-                if (tHost != null) connect(l);
-                m.getMethod("j").invoke(mc);
-                m.getMethod("r").invoke(mc); // destroy: перехвачен (suspend), сама игра не закрывается
+                m.getMethod("run").invoke(mc);
+                m.getMethod("exitWorldAndClose").invoke(mc); // перехвачен (suspend): сама игра не закрывается
             }
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw e.getCause();
@@ -495,12 +446,15 @@ public final class HostImpl implements Host {
             in21 = false;
             covering = false;
             tTicket = null; // пропуск одноразовый
-            theirCursor = glfwGetInputMode(win, GLFW_CURSOR);
-            theirs = setAll(old);
-            glfwSetCursor(win, NULL);
-            glfwSetInputMode(win, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-            bindOld();
-            glfwSwapInterval(oldVsync ? 1 : 0);
+            SDL_SetWindowRelativeMouseMode(win, false);
+            SDL_SetCursor(SDL_GetDefaultCursor());
+            SDL_ShowCursor();
+            SDL_StartTextInput(win);
+            SDL_GL_MakeCurrent(win, ctxOld);
+            SDL_GL_SetSwapInterval(oldVsync ? 1 : 0);
+            SDL_SetWindowTitle(win, "Cadance");
+            grabbed = false;
+            if (wasGrabbed) grab(true);
             props(saved);
             System.setOut(out);
             System.setErr(err);
@@ -510,68 +464,127 @@ public final class HostImpl implements Host {
         }
     }
 
-    /** Minecraft.destroy в 1.21.11: вместо выхода из процесса — сон. true — не закрываться. */
+    /** Размер окна мог измениться, пока шла 1.8.9 (её события 26.3 не видела): сообщить. */
+    private void tellSize() {
+        int[] s = size();
+        if (s[0] == seenW && s[1] == seenH) return;
+        seenW = s[0];
+        seenH = s[1];
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            SDL_Event e = SDL_Event.calloc(st);
+            e.window().type(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED).windowID(SDL_GetWindowID(win)).data1(s[0]).data2(s[1]);
+            SDL_PushEvent(e);
+            SDL_Event r = SDL_Event.calloc(st);
+            r.window().type(SDL_EVENT_WINDOW_RESIZED).windowID(SDL_GetWindowID(win)).data1(s[0]).data2(s[1]);
+            SDL_PushEvent(r);
+        }
+    }
+
+    // ---------- то, что зовёт мод через Hook26 ----------
+
+    /** SDL_GL_CreateContext от 26.3: настоящий (на нашем окне) — один раз, дальше тот же. */
+    long createContext(long w) {
+        if (ctxNew == 0) {
+            ctxNew = SDL_GL_CreateContext(win);
+            check(ctxNew != 0, "контекст OpenGL для 26.3 не создан");
+        }
+        SDL_GL_MakeCurrent(win, ctxNew);
+        return ctxNew;
+    }
+
+    /** Показ кадра 26.3 (пока идёт вход — вместо него заставка из 1.8.9). */
+    boolean swapNew() {
+        if (covering && cover != null) {
+            SDL_GL_MakeCurrent(win, ctxOld);
+            try {
+                cover.draw((System.currentTimeMillis() - runAt) / 1000f);
+            } catch (Throwable t) {
+                System.err.println("[dual] заставка: " + t);
+                covering = false;
+            }
+            boolean r = SDL_GL_SwapWindow(win);
+            SDL_GL_MakeCurrent(win, ctxNew);
+            return r;
+        }
+        return SDL_GL_SwapWindow(win);
+    }
+
+    /** Minecraft.exitWorldAndClose в 26.3: вместо выхода из процесса — сон. true — не закрываться. */
     boolean suspend(Object minecraft) {
         mc = minecraft;
         try { // музыка меню не должна играть дальше: Minecraft.getSoundManager().stop()
-            Object snd = minecraft.getClass().getMethod("ap").invoke(minecraft);
-            snd.getClass().getMethod("d").invoke(snd);
+            Object snd = minecraft.getClass().getMethod("getSoundManager").invoke(minecraft);
+            snd.getClass().getMethod("stop").invoke(snd);
         } catch (Throwable t) {
-            System.err.println("[dual] звук 1.21.11: " + t);
+            System.err.println("[dual] звук 26.3: " + t);
         }
         return true;
     }
 
     /** ConnectScreen.startConnecting(new TitleScreen(), mc, new ServerAddress(host, port), new ServerData(...), false, null). */
-    private void connect(GameLoader l) throws Exception {
-        Class<?> screen = Class.forName("gsb", false, l), gfj = Class.forName("gfj", false, l);
-        Class<?> addr = Class.forName("hjw", false, l), data = Class.forName("hit", false, l), type = Class.forName("hit$c", false, l);
-        Object title = Class.forName("gsd", true, l).getConstructor().newInstance();
+    private void connect(Object m) throws Exception {
+        ClassLoader l = knot;
+        Class<?> screen = Class.forName("net.minecraft.client.gui.screens.Screen", false, l), mcC = Class.forName("net.minecraft.client.Minecraft", false, l);
+        Class<?> addr = Class.forName("net.minecraft.client.multiplayer.resolver.ServerAddress", false, l);
+        Class<?> data = Class.forName("net.minecraft.client.multiplayer.ServerData", false, l);
+        Class<?> type = Class.forName("net.minecraft.client.multiplayer.ServerData$Type", false, l);
+        Object title = Class.forName("net.minecraft.client.gui.screens.TitleScreen", true, l).getConstructor().newInstance();
         Object a = addr.getConstructor(String.class, int.class).newInstance(tHost, tPort);
-        Object other = type.getField("c").get(null);
+        @SuppressWarnings({"unchecked", "rawtypes"}) Object other = Enum.valueOf((Class) type, "OTHER");
         Object d = data.getConstructor(String.class, String.class, type).newInstance(tName == null ? "Режим" : tName, tHost + ":" + tPort, other);
-        Class.forName("grb", true, l).getMethod("a", screen, gfj, addr, data, boolean.class, Class.forName("hix", false, l))
-                .invoke(null, title, mc, a, d, false, null);
+        Class.forName("net.minecraft.client.gui.screens.ConnectScreen", true, l)
+                .getMethod("startConnecting", screen, mcC, addr, data, boolean.class, Class.forName("net.minecraft.client.multiplayer.TransferState", false, l))
+                .invoke(null, title, m, a, d, false, null);
     }
 
-    private java.lang.reflect.Field fLevel, fPlayer, fScreen, fOverlay, fDetails, fReason;
+    private Field fLevel, fPlayer, fGui, fScreen, fOverlay, fDetails, fReason;
     private Class<?> cDisc, cTitle, cJoin, cConnect;
 
     private void names() throws Exception {
         if (fLevel != null) return;
-        Class<?> m = Class.forName("gfj", false, game);
-        fLevel = m.getDeclaredField("r");
-        fPlayer = m.getDeclaredField("s");
-        fScreen = m.getDeclaredField("x");
-        fOverlay = m.getDeclaredField("aW");
-        cDisc = Class.forName("grj", false, game);
-        fDetails = cDisc.getDeclaredField("f");
-        fReason = Class.forName("ww", false, game).getDeclaredField("a");
-        cTitle = Class.forName("gsd", false, game);
-        cJoin = Class.forName("gvp", false, game);
-        cConnect = Class.forName("grb", false, game);
-        for (var f : new java.lang.reflect.Field[] {fLevel, fPlayer, fScreen, fOverlay, fDetails, fReason}) f.setAccessible(true);
+        ClassLoader l = knot;
+        Class<?> m = Class.forName("net.minecraft.client.Minecraft", false, l), gui = Class.forName("net.minecraft.client.gui.Gui", false, l);
+        fLevel = m.getDeclaredField("level");
+        fPlayer = m.getDeclaredField("player");
+        fGui = m.getDeclaredField("gui");
+        fScreen = gui.getDeclaredField("screen");
+        fOverlay = gui.getDeclaredField("overlay");
+        cDisc = Class.forName("net.minecraft.client.gui.screens.DisconnectedScreen", false, l);
+        fDetails = cDisc.getDeclaredField("details");
+        fReason = Class.forName("net.minecraft.network.DisconnectionDetails", false, l).getDeclaredField("reason");
+        cTitle = Class.forName("net.minecraft.client.gui.screens.TitleScreen", false, l);
+        cJoin = Class.forName("net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen", false, l);
+        cConnect = Class.forName("net.minecraft.client.gui.screens.ConnectScreen", false, l);
+        for (Field f : new Field[] {fLevel, fPlayer, fGui, fScreen, fOverlay, fDetails, fReason}) f.setAccessible(true);
     }
 
-    /** Выйти из 1.21.11 назад в 1.8.9: Minecraft.stop() — её цикл закончится сам. */
+    /** Выйти из 26.3 назад в 1.8.9: Minecraft.stop() — её цикл закончится сам. */
     private void leave(Object m, String why) throws Exception {
         if (leaving) return;
         leaving = true;
         reason = why;
         System.out.println("[dual] выход из режима" + (why == null ? "" : ": " + why));
-        m.getClass().getMethod("u").invoke(m);
+        m.getClass().getMethod("stop").invoke(m);
     }
 
-    /** Каждый опрос окна в 1.21.11: вошли ли на сервер (убрать заставку), не отключились ли (назад в 1.8.9). */
+    /** После каждого опроса событий в 26.3: зайти на сервер, убрать заставку, заметить отключение (назад в 1.8.9). */
     void polled() {
-        if (!in21 || game == null || tHost == null && mc == null) return;
+        if (!in21 || knot == null) return;
         try {
             names();
-            Object m = Class.forName("gfj", false, game).getMethod("V").invoke(null);
+            Object m = Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null);
             if (m == null) return;
-            Object level = fLevel.get(m), player = fPlayer.get(m), screen = fScreen.get(m), overlay = fOverlay.get(m);
+            Object gui = fGui.get(m);
+            if (gui == null) return;
+            Object level = fLevel.get(m), player = fPlayer.get(m), screen = fScreen.get(gui), overlay = fOverlay.get(gui);
             long now = System.currentTimeMillis();
             if (overlay == null && loadedAt == 0) loadedAt = now;
+            // загрузилась (или проснулась) — сразу на сервер режима, минуя меню (оно под заставкой)
+            if (!connectAsked && overlay == null && tHost != null && level == null && !cConnect.isInstance(screen)) {
+                connectAsked = true;
+                connect(m);
+                return;
+            }
             if (cConnect.isInstance(screen)) sawConnect = true;
             if (level != null && player != null) {
                 connected = true;
@@ -594,5 +607,10 @@ public final class HostImpl implements Host {
         } catch (Throwable e) {
             System.err.println("[dual] слежение за входом: " + e);
         }
+    }
+
+    /** Для самопроверки: загрузчик игры после prepare21. */
+    ClassLoader knot() {
+        return knot;
     }
 }
