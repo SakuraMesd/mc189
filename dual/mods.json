@@ -1,0 +1,101 @@
+{
+ "game": "26.3",
+ "mods": [
+  {
+   "id": "sodium",
+   "version": "mc26.3-0.9.4-fabric",
+   "file": "sodium-fabric-0.9.4+mc26.3.jar",
+   "url": "https://cdn.modrinth.com/data/AANobbMI/versions/WpLMZKBh/sodium-fabric-0.9.4%2Bmc26.3.jar",
+   "sha1": "861d8a780378d6b4ee7aa0ec4b15a41ae8ef9d72",
+   "size": 1918734
+  },
+  {
+   "id": "sodium-extra",
+   "version": "mc26.3-0.9.7+fabric",
+   "file": "sodium-extra-fabric-0.9.7+mc26.3.jar",
+   "url": "https://cdn.modrinth.com/data/PtjYWJkn/versions/x7dhlTg5/sodium-extra-fabric-0.9.7%2Bmc26.3.jar",
+   "sha1": "222c261b80f40b0cd7ebbcda2077fd3ccc87169e",
+   "size": 483057
+  },
+  {
+   "id": "reeses-sodium-options",
+   "version": "mc26.3-2.2.9+fabric",
+   "file": "reeses-sodium-options-fabric-2.2.9+mc26.3.jar",
+   "url": "https://cdn.modrinth.com/data/Bh37bMuy/versions/4J9doNaF/reeses-sodium-options-fabric-2.2.9%2Bmc26.3.jar",
+   "sha1": "cab85f9954218be80ac8e79f4c3820ba04954ba4",
+   "size": 269171
+  },
+  {
+   "id": "lithium",
+   "version": "mc26.3-0.26.6-fabric",
+   "file": "lithium-fabric-0.26.6+mc26.3.jar",
+   "url": "https://cdn.modrinth.com/data/gvQqBUqZ/versions/W9og9eYF/lithium-fabric-0.26.6%2Bmc26.3.jar",
+   "sha1": "c76412bbfb645652ca53e5d44c9419b431f18cd0",
+   "size": 924614
+  },
+  {
+   "id": "ferrite-core",
+   "version": "9.0.0-fabric",
+   "file": "ferritecore-9.0.0-fabric.jar",
+   "url": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
+   "sha1": "eac76ff0f3753422c61b2c44487d0d195d88d4bc",
+   "size": 72677
+  },
+  {
+   "id": "immediatelyfast",
+   "version": "1.17.1+26.3-fabric",
+   "file": "ImmediatelyFast-Fabric-1.17.1+26.3.jar",
+   "url": "https://cdn.modrinth.com/data/5ZwdcRci/versions/3MP9UR23/ImmediatelyFast-Fabric-1.17.1%2B26.3.jar",
+   "sha1": "f565bbeb201f2305e81761429d3f1f47e1c3a321",
+   "size": 99586
+  },
+  {
+   "id": "entityculling",
+   "version": "1.12.3",
+   "file": "entityculling-fabric-1.12.3-mc26.3.jar",
+   "url": "https://cdn.modrinth.com/data/NNAgCjsB/versions/GhNW7PQ9/entityculling-fabric-1.12.3-mc26.3.jar",
+   "sha1": "c16a0d4d72857fe7a19dafc9aea51421d0ebe06d",
+   "size": 1525400
+  },
+  {
+   "id": "moreculling",
+   "version": "1.9.2",
+   "file": "moreculling-fabric-26.3-1.9.2.jar",
+   "url": "https://cdn.modrinth.com/data/51shyZVL/versions/loquqFkT/moreculling-fabric-26.3-1.9.2.jar",
+   "sha1": "4acecf7b1414950c6eb853a8ff2820a7eb2b0069",
+   "size": 297119
+  },
+  {
+   "id": "dynamic-fps",
+   "version": "3.11.11",
+   "file": "dynamic-fps-3.11.11+minecraft-26.3.0-fabric.jar",
+   "url": "https://cdn.modrinth.com/data/LQ3K71Q1/versions/czyFT0J7/dynamic-fps-3.11.11%2Bminecraft-26.3.0-fabric.jar",
+   "sha1": "dd0536ac827ea64e78748551a753f20a390d214c",
+   "size": 189665
+  },
+  {
+   "id": "better-block-entities",
+   "version": "1.4.1+mc26.3",
+   "file": "bbe-fabric-1.4.1+mc26.3-mod.jar",
+   "url": "https://cdn.modrinth.com/data/ONZm0H7Y/versions/wORq9rW6/bbe-fabric-1.4.1%2Bmc26.3-mod.jar",
+   "sha1": "638253dbece7b4394bf3b8d44a4b9c62991bee42",
+   "size": 207610
+  },
+  {
+   "id": "fabric-api",
+   "version": "0.169.0+26.3",
+   "file": "fabric-api-0.169.0+26.3.jar",
+   "url": "https://cdn.modrinth.com/data/P7dR8mSH/versions/nhe4QKNC/fabric-api-0.169.0%2B26.3.jar",
+   "sha1": "c44058a55280aea963774abe2861bdb21a22620f",
+   "size": 1830910
+  },
+  {
+   "id": "cloth-config",
+   "version": "26.3.161+fabric",
+   "file": "cloth-config-fabric-26.3.161.jar",
+   "url": "https://cdn.modrinth.com/data/9s6osm5g/versions/x10ElkQ0/cloth-config-fabric-26.3.161.jar",
+   "sha1": "60a093c15cd1a4c9791648445f06cf1af5c6b35a",
+   "size": 1135028
+  }
+ ]
+}
