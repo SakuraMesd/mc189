@@ -1,101 +1,256 @@
 {
  "game": "26.3",
+ "credits": "Моды Fabric в режимах Honoka на 26.3. Скачиваются с Modrinth у авторов, мы их не изменяем.\n\nSodium mc26.3-0.9.4-fabric — авторы: IMS, jellysquid3, douira; лицензия: LicenseRef-Polyform-Shield-1.0.0; https://modrinth.com/mod/sodium\nSodium Extra mc26.3-0.9.7+fabric — авторы: FlashyReese; лицензия: LGPL-3.0-only; https://modrinth.com/mod/sodium-extra\nReese's Sodium Options mc26.3-2.2.9+fabric — авторы: FlashyReese; лицензия: MIT; https://modrinth.com/mod/reeses-sodium-options\nIris Shaders 1.12.3+26.3-fabric — авторы: IMS, coderbot; лицензия: LGPL-3.0-only; https://modrinth.com/mod/iris\nSodium Shadowy Path Blocks (SSPB) 8.0.0-fabric — авторы: Rynnavinx; лицензия: LGPL-3.0-only; https://modrinth.com/mod/sodium-shadowy-path-blocks\nLambDynamicLights - Dynamic Lights 4.13.1+26.3 — авторы: LambdAurora; лицензия: LicenseRef-Lambda-License; https://modrinth.com/mod/lambdynamiclights\nLithium mc26.3-0.26.6-fabric — авторы: jellysquid3, 2No2Name; лицензия: LGPL-3.0-only; https://modrinth.com/mod/lithium\nFerriteCore 9.0.0-fabric — авторы: malte0811; лицензия: MIT; https://modrinth.com/mod/ferrite-core\nImmediatelyFast 1.17.1+26.3-fabric — авторы: RaphiMC; лицензия: LGPL-3.0-or-later; https://modrinth.com/mod/immediatelyfast\nEntity Culling 1.12.3 — авторы: vicisacat, Pelotrio, tr7zw; лицензия: LicenseRef-tr7zw-Protective-License; https://modrinth.com/mod/entityculling\nMore Culling 1.9.2 — авторы: 1Foxy2, FX; лицензия: GPL-3.0-only; https://modrinth.com/mod/moreculling\nDynamic FPS 3.11.11 — авторы: LostLuma, juliand665; лицензия: MIT; https://modrinth.com/mod/dynamic-fps\nBetter Block Entities 1.4.1+mc26.3 — авторы: Adre278, cseden; лицензия: LGPL-3.0-or-later; https://modrinth.com/mod/better-block-entities\nMod Menu 21.0.3 — авторы: gniftygnome, Prospector, modmuss50; лицензия: MIT; https://modrinth.com/mod/modmenu\nFabric API 0.169.0+26.3 — авторы: Player7457, modmuss50; лицензия: Apache-2.0; https://modrinth.com/mod/fabric-api\nCloth Config API 26.3.161+fabric — авторы: shedaniel; лицензия: LGPL-3.0-only; https://modrinth.com/mod/cloth-config\nText Placeholder API 3.2.0+26.3 — авторы: Patbox; лицензия: LGPL-3.0-only; https://modrinth.com/mod/placeholder-api\n",
  "mods": [
   {
    "id": "sodium",
+   "name": "Sodium",
    "version": "mc26.3-0.9.4-fabric",
    "file": "sodium-fabric-0.9.4+mc26.3.jar",
    "url": "https://cdn.modrinth.com/data/AANobbMI/versions/WpLMZKBh/sodium-fabric-0.9.4%2Bmc26.3.jar",
    "sha1": "861d8a780378d6b4ee7aa0ec4b15a41ae8ef9d72",
-   "size": 1918734
+   "size": 1918734,
+   "license": "LicenseRef-Polyform-Shield-1.0.0",
+   "authors": [
+    "IMS",
+    "jellysquid3",
+    "douira"
+   ],
+   "page": "https://modrinth.com/mod/sodium"
   },
   {
    "id": "sodium-extra",
+   "name": "Sodium Extra",
    "version": "mc26.3-0.9.7+fabric",
    "file": "sodium-extra-fabric-0.9.7+mc26.3.jar",
    "url": "https://cdn.modrinth.com/data/PtjYWJkn/versions/x7dhlTg5/sodium-extra-fabric-0.9.7%2Bmc26.3.jar",
    "sha1": "222c261b80f40b0cd7ebbcda2077fd3ccc87169e",
-   "size": 483057
+   "size": 483057,
+   "license": "LGPL-3.0-only",
+   "authors": [
+    "FlashyReese"
+   ],
+   "page": "https://modrinth.com/mod/sodium-extra"
   },
   {
    "id": "reeses-sodium-options",
+   "name": "Reese's Sodium Options",
    "version": "mc26.3-2.2.9+fabric",
    "file": "reeses-sodium-options-fabric-2.2.9+mc26.3.jar",
    "url": "https://cdn.modrinth.com/data/Bh37bMuy/versions/4J9doNaF/reeses-sodium-options-fabric-2.2.9%2Bmc26.3.jar",
    "sha1": "cab85f9954218be80ac8e79f4c3820ba04954ba4",
-   "size": 269171
+   "size": 269171,
+   "license": "MIT",
+   "authors": [
+    "FlashyReese"
+   ],
+   "page": "https://modrinth.com/mod/reeses-sodium-options"
+  },
+  {
+   "id": "iris",
+   "name": "Iris Shaders",
+   "version": "1.12.3+26.3-fabric",
+   "file": "iris-fabric-1.12.3+mc26.3.jar",
+   "url": "https://cdn.modrinth.com/data/YL57xq9U/versions/fvZhQOqk/iris-fabric-1.12.3%2Bmc26.3.jar",
+   "sha1": "49a06bbc38247351712248fcca0609e3e408a7aa",
+   "size": 3233440,
+   "license": "LGPL-3.0-only",
+   "authors": [
+    "IMS",
+    "coderbot"
+   ],
+   "page": "https://modrinth.com/mod/iris"
+  },
+  {
+   "id": "sodium-shadowy-path-blocks",
+   "name": "Sodium Shadowy Path Blocks (SSPB)",
+   "version": "8.0.0-fabric",
+   "file": "sodium-shadowy-path-blocks-fabric-8.0.0.jar",
+   "url": "https://cdn.modrinth.com/data/EIa1eiMm/versions/gobiZrtK/sodium-shadowy-path-blocks-fabric-8.0.0.jar",
+   "sha1": "9d5d153d39700683ffbf62afd0e965eb86113382",
+   "size": 70232,
+   "license": "LGPL-3.0-only",
+   "authors": [
+    "Rynnavinx"
+   ],
+   "page": "https://modrinth.com/mod/sodium-shadowy-path-blocks"
+  },
+  {
+   "id": "lambdynamiclights",
+   "name": "LambDynamicLights - Dynamic Lights",
+   "version": "4.13.1+26.3",
+   "file": "lambdynamiclights-4.13.1+26.3.jar",
+   "url": "https://cdn.modrinth.com/data/yBW8D80W/versions/psn1Sf1S/lambdynamiclights-4.13.1%2B26.3.jar",
+   "sha1": "55f32468fa1d515a637a65688bc02e03f35d329d",
+   "size": 1345731,
+   "license": "LicenseRef-Lambda-License",
+   "authors": [
+    "LambdAurora"
+   ],
+   "page": "https://modrinth.com/mod/lambdynamiclights"
   },
   {
    "id": "lithium",
+   "name": "Lithium",
    "version": "mc26.3-0.26.6-fabric",
    "file": "lithium-fabric-0.26.6+mc26.3.jar",
    "url": "https://cdn.modrinth.com/data/gvQqBUqZ/versions/W9og9eYF/lithium-fabric-0.26.6%2Bmc26.3.jar",
    "sha1": "c76412bbfb645652ca53e5d44c9419b431f18cd0",
-   "size": 924614
+   "size": 924614,
+   "license": "LGPL-3.0-only",
+   "authors": [
+    "jellysquid3",
+    "2No2Name"
+   ],
+   "page": "https://modrinth.com/mod/lithium"
   },
   {
    "id": "ferrite-core",
+   "name": "FerriteCore",
    "version": "9.0.0-fabric",
    "file": "ferritecore-9.0.0-fabric.jar",
    "url": "https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar",
    "sha1": "eac76ff0f3753422c61b2c44487d0d195d88d4bc",
-   "size": 72677
+   "size": 72677,
+   "license": "MIT",
+   "authors": [
+    "malte0811"
+   ],
+   "page": "https://modrinth.com/mod/ferrite-core"
   },
   {
    "id": "immediatelyfast",
+   "name": "ImmediatelyFast",
    "version": "1.17.1+26.3-fabric",
    "file": "ImmediatelyFast-Fabric-1.17.1+26.3.jar",
    "url": "https://cdn.modrinth.com/data/5ZwdcRci/versions/3MP9UR23/ImmediatelyFast-Fabric-1.17.1%2B26.3.jar",
    "sha1": "f565bbeb201f2305e81761429d3f1f47e1c3a321",
-   "size": 99586
+   "size": 99586,
+   "license": "LGPL-3.0-or-later",
+   "authors": [
+    "RaphiMC"
+   ],
+   "page": "https://modrinth.com/mod/immediatelyfast"
   },
   {
    "id": "entityculling",
+   "name": "Entity Culling",
    "version": "1.12.3",
    "file": "entityculling-fabric-1.12.3-mc26.3.jar",
    "url": "https://cdn.modrinth.com/data/NNAgCjsB/versions/GhNW7PQ9/entityculling-fabric-1.12.3-mc26.3.jar",
    "sha1": "c16a0d4d72857fe7a19dafc9aea51421d0ebe06d",
-   "size": 1525400
+   "size": 1525400,
+   "license": "LicenseRef-tr7zw-Protective-License",
+   "authors": [
+    "vicisacat",
+    "Pelotrio",
+    "tr7zw"
+   ],
+   "page": "https://modrinth.com/mod/entityculling"
   },
   {
    "id": "moreculling",
+   "name": "More Culling",
    "version": "1.9.2",
    "file": "moreculling-fabric-26.3-1.9.2.jar",
    "url": "https://cdn.modrinth.com/data/51shyZVL/versions/loquqFkT/moreculling-fabric-26.3-1.9.2.jar",
    "sha1": "4acecf7b1414950c6eb853a8ff2820a7eb2b0069",
-   "size": 297119
+   "size": 297119,
+   "license": "GPL-3.0-only",
+   "authors": [
+    "1Foxy2",
+    "FX"
+   ],
+   "page": "https://modrinth.com/mod/moreculling"
   },
   {
    "id": "dynamic-fps",
+   "name": "Dynamic FPS",
    "version": "3.11.11",
    "file": "dynamic-fps-3.11.11+minecraft-26.3.0-fabric.jar",
    "url": "https://cdn.modrinth.com/data/LQ3K71Q1/versions/czyFT0J7/dynamic-fps-3.11.11%2Bminecraft-26.3.0-fabric.jar",
    "sha1": "dd0536ac827ea64e78748551a753f20a390d214c",
-   "size": 189665
+   "size": 189665,
+   "license": "MIT",
+   "authors": [
+    "LostLuma",
+    "juliand665"
+   ],
+   "page": "https://modrinth.com/mod/dynamic-fps"
   },
   {
    "id": "better-block-entities",
+   "name": "Better Block Entities",
    "version": "1.4.1+mc26.3",
    "file": "bbe-fabric-1.4.1+mc26.3-mod.jar",
    "url": "https://cdn.modrinth.com/data/ONZm0H7Y/versions/wORq9rW6/bbe-fabric-1.4.1%2Bmc26.3-mod.jar",
    "sha1": "638253dbece7b4394bf3b8d44a4b9c62991bee42",
-   "size": 207610
+   "size": 207610,
+   "license": "LGPL-3.0-or-later",
+   "authors": [
+    "Adre278",
+    "cseden"
+   ],
+   "page": "https://modrinth.com/mod/better-block-entities"
+  },
+  {
+   "id": "modmenu",
+   "name": "Mod Menu",
+   "version": "21.0.3",
+   "file": "modmenu-21.0.3.jar",
+   "url": "https://cdn.modrinth.com/data/mOgUt4GM/versions/l3vdx2pJ/modmenu-21.0.3.jar",
+   "sha1": "fbab367242194b331a0b143e668a4bd6a0e30278",
+   "size": 864145,
+   "license": "MIT",
+   "authors": [
+    "gniftygnome",
+    "Prospector",
+    "modmuss50"
+   ],
+   "page": "https://modrinth.com/mod/modmenu"
   },
   {
    "id": "fabric-api",
+   "name": "Fabric API",
    "version": "0.169.0+26.3",
    "file": "fabric-api-0.169.0+26.3.jar",
    "url": "https://cdn.modrinth.com/data/P7dR8mSH/versions/nhe4QKNC/fabric-api-0.169.0%2B26.3.jar",
    "sha1": "c44058a55280aea963774abe2861bdb21a22620f",
-   "size": 1830910
+   "size": 1830910,
+   "license": "Apache-2.0",
+   "authors": [
+    "Player7457",
+    "modmuss50"
+   ],
+   "page": "https://modrinth.com/mod/fabric-api"
   },
   {
    "id": "cloth-config",
+   "name": "Cloth Config API",
    "version": "26.3.161+fabric",
    "file": "cloth-config-fabric-26.3.161.jar",
    "url": "https://cdn.modrinth.com/data/9s6osm5g/versions/x10ElkQ0/cloth-config-fabric-26.3.161.jar",
    "sha1": "60a093c15cd1a4c9791648445f06cf1af5c6b35a",
-   "size": 1135028
+   "size": 1135028,
+   "license": "LGPL-3.0-only",
+   "authors": [
+    "shedaniel"
+   ],
+   "page": "https://modrinth.com/mod/cloth-config"
+  },
+  {
+   "id": "placeholder-api",
+   "name": "Text Placeholder API",
+   "version": "3.2.0+26.3",
+   "file": "placeholder-api-3.2.0+26.3.jar",
+   "url": "https://cdn.modrinth.com/data/eXts2L7r/versions/lXytLqWj/placeholder-api-3.2.0%2B26.3.jar",
+   "sha1": "4c455faa6333dbaef72cedbb91fe4a2a03176741",
+   "size": 254959,
+   "license": "LGPL-3.0-only",
+   "authors": [
+    "Patbox"
+   ],
+   "page": "https://modrinth.com/mod/placeholder-api"
   }
  ]
 }

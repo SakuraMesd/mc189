@@ -199,6 +199,10 @@ fn core_mods(p: &Shared, paths: &Paths, g21: &Path) -> Res<()> {
         Ok(b) => serde_json::from_slice(&b).map_err(|e| e.to_string())?,
         Err(_) => serde_json::json!({ "mods": [] }),
     };
+    // указание авторов модов — игроку рядом с игрой (в самой игре — Mod Menu)
+    if let Some(c) = list["credits"].as_str() {
+        let _ = std::fs::write(g21.join("МОДЫ-АВТОРЫ.txt"), c);
+    }
     let mut want = Vec::new();
     let mut jobs = Vec::new();
     for m in list["mods"].as_array().into_iter().flatten() {

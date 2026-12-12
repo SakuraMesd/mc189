@@ -187,6 +187,9 @@ final class OneWindow {
         } catch (IOException e) {
             list = new JsonObject();
         }
+        // указание авторов модов — игроку рядом с игрой (в самой игре — Mod Menu)
+        String credits = Install.optStr(list, "credits");
+        if (credits != null) Install.write(new File(g21, "МОДЫ-АВТОРЫ.txt"), credits.getBytes(Install.UTF8));
         List<String> want = new ArrayList<String>();
         List<Install.Job> jobs = new ArrayList<Install.Job>();
         if (list.has("mods")) for (JsonElement el : list.getAsJsonArray("mods")) {
