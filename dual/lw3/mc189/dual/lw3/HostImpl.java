@@ -47,7 +47,7 @@ public final class HostImpl implements Host {
     private Cover cover;
     /** заставка поверх 1.21.11: пока она грузится и входит */
     private boolean covering;
-    private long runAt;
+    private long runAt, loadedAt;
     private boolean connected, sawConnect, leaving;
     private int stable;
 
@@ -430,9 +430,12 @@ public final class HostImpl implements Host {
         return was;
     }
 
-    /** Адрес рукопожатия (Hook21 из ClientIntentionPacket): на наш сервер режима — пропуск вместо адреса. */
-    String handshakeHost(String h) {
-        if (in21 && tTicket != null && tHost != null && tHost.equalsIgnoreCase(h)) return tTicket;
+    /**
+     * Адрес рукопожатия (Hook21 из ClientIntentionPacket): на наш сервер режима — пропуск вместо адреса. Сверяем по порту:
+     * строку адреса игра может взять из обратного DNS (у IP-адреса это имя хостера, а не то, что мы дали).
+     */
+    String handshakeHost(String h, int port) {
+        if (in21 && tTicket != null && port == tPort) return tTicket;
         return h;
     }
 
@@ -449,6 +452,7 @@ public final class HostImpl implements Host {
         reason = null;
         connected = sawConnect = leaving = false;
         stable = 0;
+        loadedAt = 0;
         covering = cover != null;
         runAt = System.currentTimeMillis();
         glfwSetInputMode(win, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
@@ -566,7 +570,8 @@ public final class HostImpl implements Host {
             Object m = Class.forName("gfj", false, game).getMethod("V").invoke(null);
             if (m == null) return;
             Object level = fLevel.get(m), player = fPlayer.get(m), screen = fScreen.get(m), overlay = fOverlay.get(m);
-            long t = System.currentTimeMillis() - runAt;
+            long now = System.currentTimeMillis();
+            if (overlay == null && loadedAt == 0) loadedAt = now;
             if (cConnect.isInstance(screen)) sawConnect = true;
             if (level != null && player != null) {
                 connected = true;
@@ -583,7 +588,7 @@ public final class HostImpl implements Host {
                 leave(m, null); // «Отключиться» в меню
             } else if (!connected && sawConnect && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
                 leave(m, "Не удалось подключиться к режиму");
-            } else if (!connected && t > 90000) {
+            } else if (!connected && loadedAt != 0 && now - loadedAt > 60000) {
                 leave(m, "Сервер режима не ответил");
             }
         } catch (Throwable e) {

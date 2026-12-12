@@ -35,7 +35,7 @@ public final class Switch {
     /** 1.21.11 готовится заранее, пока игрок в лобби: первый вход быстрее */
     private static Thread early;
     private static Throwable earlyErr;
-    private static long firstTick;
+    private static volatile boolean warm;
 
     /** Загрузчик (MC189|Dual): войти в режим. back — куда вернуться (лобби). */
     public static synchronized void enter(String h, int p, String t, String n, String bh, int bp) {
@@ -47,6 +47,11 @@ public final class Switch {
         backHost = bh;
         backPort = bp;
         wanted = true;
+    }
+
+    /** Открыли меню режимов: 1.21.11 подготовить заранее, в фоне (первый вход быстрее). */
+    public static void warm() {
+        warm = true;
     }
 
     /** Окно умеет переключаться (для MC189|Caps). */
@@ -69,9 +74,7 @@ public final class Switch {
     /** Каждый кадр 1.8.9, сразу после показа. */
     public static void tick(Host h) {
         long now = System.currentTimeMillis();
-        if (firstTick == 0) firstTick = now;
-        // заранее: через 20 с после запуска, в фоне и с низким приоритетом
-        if (early == null && now - firstTick > 20000) startEarly(h);
+        if (early == null && warm) startEarly(h); // в фоне и с низким приоритетом
         if (!wanted || busy) return;
         wanted = false;
         busy = true;

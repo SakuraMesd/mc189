@@ -52,7 +52,7 @@ public final class SelfTest {
             if (c.getParameterCount() == 4 && c.getParameterTypes()[1] == String.class) {
                 Object intent = c.getParameterTypes()[3].getEnumConstants()[0];
                 boolean was = HostImpl.self.in21Test(true);
-                pk = c.newInstance(774, "1.2.3.4", 1, intent);
+                pk = c.newInstance(774, "vm-1-2-3-4.hoster.example", 1, intent); // имя из обратного DNS — всё равно пропуск
                 HostImpl.self.in21Test(was);
             }
         }

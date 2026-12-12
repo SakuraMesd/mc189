@@ -39,6 +39,16 @@ public final class Dual {
         }
     }
 
+    /** Открыли меню режимов: пусть 1.21.11 готовится заранее. */
+    static void warm() {
+        Class<?> c = sw();
+        if (c == null) return;
+        try {
+            c.getMethod("warm").invoke(null);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** MC189|Dual {"id","host","port","name","ticket"}: перейти в режим. */
     static void onPayload(Object handler, byte[] d) {
         Class<?> c = sw();

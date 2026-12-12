@@ -205,6 +205,7 @@ final class ModeSelect implements Window {
                 return;
             }
             m.load(o);
+            Dual.warm(); // режим на 1.21.11 могут выбрать — пусть готовится заранее (docs/DUAL.md)
             if (Screens.current == m) return; // уже открыто — только обновили
             if (Screens.otherScreen()) return; // чат, инвентарь… — не перебиваем
             m.opened();

@@ -116,7 +116,7 @@ final class GameLoader extends URLClassLoader {
 
     /**
      * ClientIntentionPacket (akj) — рукопожатие: в начале конструктора (int, String host, int, ClientIntent)
-     * host = Hook21.host(host). На сервер режима вместо адреса уходит пропуск (docs/DUAL.md).
+     * host = Hook21.host(host, port). На сервер режима вместо адреса уходит пропуск (docs/DUAL.md).
      */
     private static byte[] intention(byte[] b) {
         ClassReader r = new ClassReader(b);
@@ -133,7 +133,8 @@ final class GameLoader extends URLClassLoader {
                         super.visitCode();
                         done[0] = true;
                         super.visitVarInsn(Opcodes.ALOAD, 2);
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC, "mc189/dual/lw3/Hook21", "host", "(Ljava/lang/String;)Ljava/lang/String;", false);
+                        super.visitVarInsn(Opcodes.ILOAD, 3);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, "mc189/dual/lw3/Hook21", "host", "(Ljava/lang/String;I)Ljava/lang/String;", false);
                         super.visitVarInsn(Opcodes.ASTORE, 2);
                     }
                 };

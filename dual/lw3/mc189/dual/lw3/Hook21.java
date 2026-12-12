@@ -10,8 +10,8 @@ public final class Hook21 {
     }
 
     /** Адрес рукопожатия (ClientIntentionPacket, docs/DUAL.md): пропуск на сервер режима. */
-    public static String host(String h) {
-        return HostImpl.self == null ? h : HostImpl.self.handshakeHost(h);
+    public static String host(String h, int port) {
+        return HostImpl.self == null ? h : HostImpl.self.handshakeHost(h, port);
     }
 
     public static boolean glfwInit() {
