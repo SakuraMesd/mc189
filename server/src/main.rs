@@ -15,6 +15,7 @@ mod builder;
 mod craft;
 mod drill;
 mod drops;
+mod dual;
 mod furnace;
 mod chest;
 mod signs;
@@ -1257,6 +1258,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         pending_y: None,
         pending_xz: None,
         pending_at: std::time::Instant::now(),
+        caps_dual: false,
         rocks_at: None,
         wrap_at: None,
         rocks_stale: std::cell::Cell::new(false),
@@ -1333,6 +1335,8 @@ struct Conn {
     /// после телепорта: куда (x, z) — до подтверждения клиентом его пакеты движения ещё со старого места, не верим им
     pending_xz: Option<(f64, f64)>,
     pending_at: std::time::Instant,
+    /// клиент умеет переключаться на 1.21.11 (MC189|Caps, docs/DUAL.md)
+    caps_dual: bool,
     /// где последний раз слали клиенту двойники глыб (космос)
     rocks_at: Option<(f64, f64, f64)>,
     /// замкнутый мир планеты: (x, z), от которых последний раз считались образы предметов, кораблей и меток
@@ -2351,6 +2355,31 @@ impl Conn {
         self.send(bridge::transfer_packet(id));
     }
 
+    /// Перейти в режим на 1.21.11: адрес и одноразовый пропуск клиенту (MC189|Dual).
+    fn dual(&mut self, id: &str) {
+        if !self.caps_dual {
+            return self.msg("§eРежим на 1.21.11 работает в Cadance для Windows. §fПерезапусти лаунчер — он обновится сам.");
+        }
+        let t = match dual::target(id) {
+            Ok(t) => t,
+            Err(e) => {
+                println!("{}: dual {id}: {e}", self.name);
+                return self.msg(&format!("§cРежим «{id}» сейчас недоступен"));
+            }
+        };
+        match dual::ticket(&self.name) {
+            Ok(ticket) => {
+                println!("{}: переход в режим {id} (1.21.11, {}:{})", self.name, t.host, t.port);
+                let m = dual::message(id, &t, &ticket);
+                self.send(Buf::packet(0x3F).string("MC189|Dual").bytes(m.as_bytes()).take());
+            }
+            Err(e) => {
+                println!("{}: dual {id}: пропуск: {e}", self.name);
+                self.msg(&format!("§cРежим «{id}» сейчас недоступен"));
+            }
+        }
+    }
+
     fn go_hub(&mut self) {
         let (w, x, y, z, yaw) = hub();
         if w != self.wid && w < self.sh.worlds.len() {
@@ -3032,6 +3061,8 @@ impl Conn {
                 }
                 _ => self.msg("§c/server <режим> §7(например /server cham), /hub — главный сервер"),
             },
+            // режим на настоящей 1.21.11 (docs/DUAL.md): из меню — "command": "dual paper"
+            "dual" => self.dual(args.get(1).copied().unwrap_or("")),
             "modes" | "menu" if args.get(1) == Some(&"reload") => match modes::reload() {
                 Ok(n) => self.msg(&format!("§aМеню режимов перечитано: режимов {n}")),
                 Err(e) => self.msg(&format!("§cmodes.json не принят: {e} (осталось прежнее меню)")),
@@ -3475,6 +3506,10 @@ impl Conn {
                         }
                     }
                     "MC189|ItemsHave" => self.on_items_have(r.rest()),
+                    "MC189|Caps" => {
+                        let v: serde_json::Value = serde_json::from_slice(r.rest()).unwrap_or_default();
+                        self.caps_dual = v["dual"].as_i64() == Some(1);
+                    }
                     "MC189|HandC" => self.on_hand(r.rest()),
                     "MC189|OffHand" => {
                         // 0 — запрос состояния, 1 — обмен с активной ячейкой.

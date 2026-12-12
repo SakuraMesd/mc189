@@ -10,6 +10,10 @@ use std::sync::{Arc, Mutex};
 
 pub type Res<T> = Result<T, String>;
 
+/// режимы на 1.21.11 в том же окне (docs/DUAL.md)
+#[path = "dual.rs"]
+pub mod dual;
+
 const VERSION: &str = "1.8.9";
 const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const JAVA_ALL: &str =
@@ -566,6 +570,8 @@ pub struct Installed {
     pub client_jar: PathBuf,
     pub version: Value,
     pub optifine: Option<PathBuf>,
+    /// режимы на 1.21.11: строки onewindow.txt; пусто — без них
+    pub dual: Vec<String>,
     /// папка с текстурами блоков новой версии (в classpath)
     pub modern: Option<PathBuf>,
     /// полная проверка файлов, принятых по штампу: `inst.verify.run()` после запуска игры, иначе — сама фоном,
@@ -944,9 +950,19 @@ fn install_inner(p: &Shared, paths: &Paths, java_major: u32) -> Res<Installed> {
             None
         }
     };
+    // режимы на 1.21.11 (docs/DUAL.md): не вышло — игра всё равно запустится, только без них
+    let mut classpath = classpath;
+    let dual = if dual::wanted(java_major) {
+        dual::install(p, paths, &mut classpath).unwrap_or_else(|e| {
+            log(p, format!("Режимы на 1.21.11 недоступны: {e}"));
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
     std::fs::create_dir_all(paths.game().join("mods")).ok();
     status(p, "Готово");
-    Ok(Installed { java, java_major, log_config, classpath, client_jar, version, optifine, modern, verify: VerifyLater { p: Some(p.clone()) } })
+    Ok(Installed { java, java_major, log_config, classpath, client_jar, version, optifine, dual, modern, verify: VerifyLater { p: Some(p.clone()) } })
 }
 
 fn extract_natives(jar: &Path, dest: &Path) -> Res<()> {
@@ -1088,7 +1104,16 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     c.current_dir(paths.game());
     // вся память сразу: Java не тратит время на расширение кучи во время игры. Без -XX:+AlwaysPreTouch: он трогал
     // каждую страницу 4,5 ГБ до старта — +1,1 с к каждому запуску (docs/FAST-START.md З1)
-    c.arg(format!("-Xmx{}M", o.ram_mb)).arg(format!("-Xms{}M", o.ram_mb));
+    if inst.dual.is_empty() {
+        c.arg(format!("-Xmx{}M", o.ram_mb)).arg(format!("-Xms{}M", o.ram_mb));
+    } else {
+        // две игры в одном процессе: 1.21.11 тяжелее — не меньше 3 ГБ потолка, память по мере надобности
+        let max = o.ram_mb.max(3072);
+        c.arg(format!("-Xmx{max}M")).arg("-Xms512M").arg(format!("-Dmc189.dual.conf={}", dual::conf(paths).display()));
+        if o.gc != "g1" {
+            c.arg(format!("-XX:SoftMaxHeapSize={}M", o.ram_mb.min(max))).arg("-XX:ZUncommitDelay=30");
+        }
+    }
     if inst.java_major >= 25 {
         if o.gc == "g1" {
             // G1: обычно выше средний FPS, но паузы длиннее
@@ -1131,6 +1156,9 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     c.arg(LOADER_MAIN);
 
     let uuid = offline_uuid(&o.nick);
+    if !inst.dual.is_empty() {
+        dual::write_conf(paths, &inst.dual, &o.nick, &uuid);
+    }
     let tmpl = inst.version["minecraftArguments"].as_str().unwrap_or("");
     for a in tmpl.split_whitespace() {
         let v = match a {

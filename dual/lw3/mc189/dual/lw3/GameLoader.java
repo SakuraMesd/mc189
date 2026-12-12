@@ -77,6 +77,7 @@ final class GameLoader extends URLClassLoader {
 
     private byte[] patch(String name, byte[] b) {
         boolean main = name.equals("gfj"); // Minecraft
+        if (name.equals("akj")) return intention(b);
         if (!main && !has(b, GLFW)) return b;
         ClassReader r = new ClassReader(b);
         ClassWriter w = new ClassWriter(r, main ? ClassWriter.COMPUTE_MAXS : 0);
@@ -110,6 +111,35 @@ final class GameLoader extends URLClassLoader {
             }
         }, 0);
         if (main && !done[0]) throw new IllegalStateException("1.21.11: не нашёл Minecraft.destroy");
+        return w.toByteArray();
+    }
+
+    /**
+     * ClientIntentionPacket (akj) — рукопожатие: в начале конструктора (int, String host, int, ClientIntent)
+     * host = Hook21.host(host). На сервер режима вместо адреса уходит пропуск (docs/DUAL.md).
+     */
+    private static byte[] intention(byte[] b) {
+        ClassReader r = new ClassReader(b);
+        ClassWriter w = new ClassWriter(r, ClassWriter.COMPUTE_MAXS);
+        boolean[] done = new boolean[1];
+        r.accept(new ClassVisitor(Opcodes.ASM9, w) {
+            @Override
+            public MethodVisitor visitMethod(int acc, String mn, String md, String sig, String[] ex) {
+                MethodVisitor mv = super.visitMethod(acc, mn, md, sig, ex);
+                if (!mn.equals("<init>") || !md.startsWith("(ILjava/lang/String;I")) return mv;
+                return new MethodVisitor(Opcodes.ASM9, mv) {
+                    @Override
+                    public void visitCode() {
+                        super.visitCode();
+                        done[0] = true;
+                        super.visitVarInsn(Opcodes.ALOAD, 2);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, "mc189/dual/lw3/Hook21", "host", "(Ljava/lang/String;)Ljava/lang/String;", false);
+                        super.visitVarInsn(Opcodes.ASTORE, 2);
+                    }
+                };
+            }
+        }, 0);
+        if (!done[0]) throw new IllegalStateException("1.21.11: не нашёл конструктор ClientIntentionPacket");
         return w.toByteArray();
     }
 

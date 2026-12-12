@@ -31,6 +31,35 @@ public final class SelfTest {
         f.setAccessible(true);
         GameLoader l = (GameLoader) f.invoke(HostImpl.self);
         int n = 0;
+        // имена 1.21.11, на которые опирается вход в режим (HostImpl.connect/polled, docs/DUAL.md)
+        Class<?> m = l.loadClass("gfj");
+        for (String fn : new String[] {"r", "s", "x", "aW", "aZ"}) m.getDeclaredField(fn);
+        m.getMethod("V");
+        m.getMethod("u");
+        l.loadClass("grj").getDeclaredField("f");
+        l.loadClass("ww").getDeclaredField("a");
+        Class<?> addr = l.loadClass("hjw"), data = l.loadClass("hit"), type = l.loadClass("hit$c");
+        addr.getConstructor(String.class, int.class);
+        data.getConstructor(String.class, String.class, type);
+        type.getField("c");
+        l.loadClass("gsd").getConstructor();
+        l.loadClass("grb").getMethod("a", l.loadClass("gsb"), m, addr, data, boolean.class, l.loadClass("hix"));
+        l.loadClass("gvp");
+        // рукопожатие: пропуск подставляется в адрес
+        HostImpl.self.target("1.2.3.4", 1, "hk1~x~1~y", "т");
+        Object pk = null;
+        for (var c : l.loadClass("akj").getConstructors()) {
+            if (c.getParameterCount() == 4 && c.getParameterTypes()[1] == String.class) {
+                Object intent = c.getParameterTypes()[3].getEnumConstants()[0];
+                boolean was = HostImpl.self.in21Test(true);
+                pk = c.newInstance(774, "1.2.3.4", 1, intent);
+                HostImpl.self.in21Test(was);
+            }
+        }
+        String host = (String) l.loadClass("akj").getMethod("e").invoke(pk);
+        if (!"hk1~x~1~y".equals(host)) throw new IllegalStateException("пропуск не попал в рукопожатие: " + host);
+        HostImpl.self.target(null, 0, null, null);
+        n += 14;
         for (String c : new String[] {"gfj", "fyk", "fyc", "fxe", "fyi", "fyf", "fym", "fxx", "com.mojang.blaze3d.platform.GLX", "com.mojang.blaze3d.systems.RenderSystem", "net.minecraft.client.main.Main"}) {
             l.link(c);
             n++;

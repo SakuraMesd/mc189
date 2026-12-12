@@ -6,11 +6,6 @@ import com.google.gson.JsonObject;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.FileVisitResult;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -19,43 +14,20 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
-/** Прототип «одно окно»: 1.8.9 и настоящая 1.21.11 в одном процессе (dual/, docs/ONE-WINDOW.md). */
+/**
+ * Режимы на настоящей 1.21.11 в том же окне (docs/DUAL.md, docs/ONE-WINDOW.md): 1.8.9 и 1.21.11 в одном процессе.
+ * Окно (jar LWJGL 2 с нашими Display/Mouse/Keyboard) и сама 1.21.11 — внутри загрузчика (mc189/dual/lw2.jar, lw3.jar),
+ * так что приходят с обновлением клиента. Тот же порядок установки — в launcher/src/install.rs (Cadance).
+ */
 final class OneWindow {
     static final String V21 = "1.21.11";
 
-    /** Первый запуск: взять уже скачанное обычным Cadance (файлы игры, Java, OptiFine, настройки), вход — свой. */
-    static void seed(Install.Progress p, Install.Paths paths) {
-        File mark = new File(paths.root, "seeded.txt");
-        File old = new File(paths.root.getParentFile(), Install.OS == Install.Os.LINUX ? ".mc189" : "MC189");
-        if (mark.isFile()) return;
-        try {
-            if (old.isDirectory()) {
-                p.status("Первый запуск: беру уже скачанные файлы Cadance");
-                for (String d : new String[] {"assets", "libraries", "versions", "modern", "optifine", "runtime/java-runtime-epsilon"}) copy(new File(old, d), new File(paths.root, d));
-                for (String f : new String[] {"options.txt", "optionsof.txt"}) copy(new File(old, "game/" + f), new File(paths.game(), f));
-            }
-        } catch (IOException e) {
-            p.log("Скопировать не вышло (" + e.getMessage() + ") — скачаю заново");
-        }
-        try {
-            Install.write(mark, "ok".getBytes(Install.UTF8));
-        } catch (IOException ignored) {
-        }
-    }
-
-    private static void copy(final File from, final File to) throws IOException {
-        if (!from.exists()) return;
-        final Path a = from.toPath(), b = to.toPath();
-        Files.walkFileTree(a, new SimpleFileVisitor<Path>() {
-            @Override
-            public FileVisitResult visitFile(Path f, BasicFileAttributes at) throws IOException {
-                Path t = b.resolve(a.relativize(f).toString());
-                if (f.equals(a)) t = b;
-                Files.createDirectories(t.getParent());
-                if (!Files.exists(t)) Files.copy(f, t, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
-                return FileVisitResult.CONTINUE;
-            }
-        });
+    /** Ставить ли: нужна Java 21+; на Mac пока только по желанию (-Dmc189.dual=1), там не проверено. */
+    static boolean wanted(int javaMajor) {
+        if (javaMajor < 21) return false;
+        String f = System.getProperty("mc189.dual", System.getenv("CADANCE_DUAL"));
+        if ("0".equals(f)) return false;
+        return Install.OS != Install.Os.MAC || "1".equals(f);
     }
 
     static File lw2(Install.Paths paths) { return new File(paths.libs(), "mc189/lwjgl2-onewindow.jar"); }
@@ -64,39 +36,57 @@ final class OneWindow {
 
     static File conf(Install.Paths paths) { return new File(paths.root, "onewindow.txt"); }
 
-    private static byte[] res(String n) throws IOException {
-        InputStream in = OneWindow.class.getResourceAsStream(n);
-        if (in == null) throw new IOException("в лаунчере нет " + n + " (собирай dual/build.ps1)");
-        try { return Install.readAll(in); } finally { in.close(); }
+    /** Файл из jar загрузчика (уже записан установкой). */
+    private static byte[] fromLoader(Install.Paths paths, String n) throws IOException {
+        ZipFile z = new ZipFile(paths.loaderJar());
+        try {
+            ZipEntry e = z.getEntry(n);
+            if (e == null) throw new IOException("в загрузчике нет " + n + " (старый загрузчик)");
+            InputStream in = z.getInputStream(e);
+            try { return Install.readAll(in); } finally { in.close(); }
+        } finally {
+            z.close();
+        }
     }
 
     static void install(Install.Progress p, Install.Paths paths, Install.Installed in) throws IOException {
         // LWJGL 2: окно, мышь и клавиатура — наши (через GLFW), остальное как было
         File src = null;
+        int at = -1;
         for (int i = 0; i < in.classpath.size(); i++) {
             File f = in.classpath.get(i);
             if (f.getName().matches("lwjgl-2\\..*\\.jar")) {
                 src = f;
-                in.classpath.set(i, lw2(paths));
+                at = i;
             }
         }
         if (src == null) throw new IOException("в описании 1.8.9 нет LWJGL 2");
-        byte[] own = res("/onewindow-lw2.jar");
-        File tmp = new File(paths.root, "onewindow-own.jar");
-        Install.write(tmp, own);
-        lw2(paths).getParentFile().mkdirs();
-        ZipOutputStream out = new ZipOutputStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(lw2(paths))));
-        ZipFile a = new ZipFile(src), b = new ZipFile(tmp);
-        try {
-            add(a, out, true);
-            add(b, out, false);
-        } finally {
-            a.close();
-            b.close();
-            out.close();
+        byte[] own = fromLoader(paths, "mc189/dual/lw2.jar"), lw3 = fromLoader(paths, "mc189/dual/lw3.jar");
+        File mark = new File(lw2(paths).getPath() + ".src");
+        String want = Install.sha1(own) + " " + src.length();
+        boolean fresh = lw2(paths).isFile() && mark.isFile() && want.equals(new String(Install.read(mark), Install.UTF8));
+        if (!fresh) {
+            File tmp = new File(paths.root, "onewindow-own.jar");
+            Install.write(tmp, own);
+            lw2(paths).getParentFile().mkdirs();
+            File part = new File(lw2(paths).getPath() + ".part");
+            ZipOutputStream out = new ZipOutputStream(new java.io.BufferedOutputStream(new java.io.FileOutputStream(part)));
+            ZipFile a = new ZipFile(src), b = new ZipFile(tmp);
+            try {
+                add(a, out, true);
+                add(b, out, false);
+            } finally {
+                a.close();
+                b.close();
+                out.close();
+            }
+            tmp.delete();
+            lw2(paths).delete();
+            if (!part.renameTo(lw2(paths))) throw new IOException("не записать " + lw2(paths));
+            Install.write(mark, want.getBytes(Install.UTF8));
         }
-        tmp.delete();
-        Install.write(lw3(paths), res("/onewindow-lw3.jar"));
+        File l3 = lw3(paths);
+        if (!l3.isFile() || !java.util.Arrays.equals(Install.read(l3), lw3)) Install.write(l3, lw3);
 
         // настоящая 1.21.11 от Mojang
         p.status("Minecraft " + V21 + ": описание версии");
@@ -117,7 +107,7 @@ final class OneWindow {
         File jar = new File(dir, V21 + ".jar");
         jobs.add(new Install.Job(Install.obj(Install.obj(v, "downloads"), "client"), jar));
         List<String> dual = new ArrayList<String>();
-        dual.add("lw3=" + lw3(paths));
+        dual.add("lw3=" + l3);
         dual.add("lw3=" + new File(paths.libs(), Install.LOADER_LIBS[0][0])); // asm
         for (JsonElement le : v.getAsJsonArray("libraries")) {
             JsonObject lib = le.getAsJsonObject();
@@ -152,10 +142,37 @@ final class OneWindow {
         Install.downloadAll(p, "Ресурсы " + V21, jobs);
         File g21 = new File(paths.root, "game-1.21.11");
         g21.mkdirs();
+        options(paths, g21);
         String[] args = {"--version", V21, "--gameDir", g21.getPath(), "--assetsDir", paths.assets().getPath(), "--assetIndex", id,
                 "--accessToken", "0", "--versionType", "release"};
         for (String s : args) dual.add("arg=" + s);
+        in.classpath.set(at, lw2(paths)); // только когда всё на месте: иначе обычный LWJGL 2
         in.dual = dual;
+    }
+
+    /**
+     * Первый запуск 1.21.11: без приветственных экранов (доступность, предупреждение о сети), язык и чувствительность —
+     * как в 1.8.9 (docs/DUAL.md, быстрый вход).
+     */
+    static void options(Install.Paths paths, File g21) throws IOException {
+        File f = new File(g21, "options.txt");
+        if (f.isFile()) return;
+        String lang = "ru_ru", sens = null, fov = null;
+        File old = new File(paths.game(), "options.txt");
+        if (old.isFile()) {
+            for (String l : new String(Install.read(old), Install.UTF8).split("\r?\n")) {
+                if (l.startsWith("lang:")) lang = l.substring(5).trim().toLowerCase();
+                else if (l.startsWith("mouseSensitivity:")) sens = l.substring(17).trim();
+                else if (l.startsWith("fov:")) fov = l.substring(4).trim();
+            }
+        }
+        StringBuilder s = new StringBuilder();
+        s.append("lang:").append(lang).append('\n');
+        s.append("onboardAccessibility:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\ntutorialStep:none\n");
+        s.append("realmsNotifications:false\nnarrator:0\nrenderDistance:8\nsimulationDistance:6\n");
+        if (sens != null) s.append("mouseSensitivity:").append(sens).append('\n');
+        if (fov != null) s.append("fov:").append(fov).append('\n');
+        Install.write(f, s.toString().getBytes(Install.UTF8));
     }
 
     private static void add(ZipFile z, ZipOutputStream out, boolean base) throws IOException {
@@ -182,11 +199,15 @@ final class OneWindow {
         }
     }
 
+    /** Память и окно для двух игр в одном процессе. */
     static void flags(List<String> a, Install.Paths paths, Install.Opts o) {
+        int max = Math.max(o.ramMb, 3072); // 1.21.11 тяжелее 1.8.9: меньше 3 ГБ на двоих не хватит
+        a.add("-Xmx" + max + "M");
+        a.add("-Xms512M");
         a.add("-Dmc189.dual.conf=" + conf(paths).getPath());
         if (!"g1".equals(o.gc)) {
-            // ZGC держится около 2 ГБ и лишь при нужде растёт до потолка; свободное через 30 с возвращает системе
-            a.add("-XX:SoftMaxHeapSize=" + Math.min(2048, o.ramMb) + "M");
+            // ZGC держится около заданной памяти и лишь при нужде растёт до потолка; свободное через 30 с отдаёт системе
+            a.add("-XX:SoftMaxHeapSize=" + Math.min(o.ramMb, max) + "M");
             a.add("-XX:ZUncommitDelay=30");
         }
         if (Install.OS == Install.Os.MAC) {

@@ -1,6 +1,5 @@
 package org.lwjgl.input;
 
-import mc189.dual.Switch;
 import org.lwjgl.opengl.Display;
 
 import java.lang.reflect.Field;
@@ -292,10 +291,6 @@ public class Keyboard {
 
     /** action GLFW: 0 отпущена, 1 нажата, 2 повтор. */
     public static void onKey(int glfw, int action) {
-        if (glfw == 298) { // F9 — переход в 1.21.11
-            if (action == 1) Switch.request();
-            return;
-        }
         int k = glfw >= 0 && glfw < MAP.length ? MAP[glfw] : 0;
         repeating = action == 2;
         if (k == 0) return;

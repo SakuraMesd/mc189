@@ -9,6 +9,11 @@ public final class Hook21 {
         return HostImpl.self.suspend(minecraft);
     }
 
+    /** Адрес рукопожатия (ClientIntentionPacket, docs/DUAL.md): пропуск на сервер режима. */
+    public static String host(String h) {
+        return HostImpl.self == null ? h : HostImpl.self.handshakeHost(h);
+    }
+
     public static boolean glfwInit() {
         return true;
     }

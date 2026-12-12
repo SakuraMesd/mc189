@@ -1,0 +1,13 @@
+name: HonokaBridge
+version: '1.0.0'
+main: ink.hoka.bridge.HonokaBridge
+api-version: '1.21.11'
+description: Вход по одноразовому пропуску хаба Honoka и возврат в лобби 1.8.9
+authors: [Honoka]
+commands:
+  hub:
+    description: Вернуться в лобби (1.8.9)
+    usage: /hub
+  lobby:
+    description: Вернуться в лобби (1.8.9), то же что /hub
+    usage: /lobby

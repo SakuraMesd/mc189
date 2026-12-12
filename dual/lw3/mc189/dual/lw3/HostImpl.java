@@ -40,6 +40,16 @@ public final class HostImpl implements Host {
     private final List<String> args = new ArrayList<>();
     /** экземпляр Minecraft 1.21.11 после первого запуска */
     Object mc;
+    /** куда войти (docs/DUAL.md): сервер, пропуск, название режима */
+    String tHost, tTicket, tName;
+    int tPort;
+    private String reason;
+    private Cover cover;
+    /** заставка поверх 1.21.11: пока она грузится и входит */
+    private boolean covering;
+    private long runAt;
+    private boolean connected, sawConnect, leaving;
+    private int stable;
 
     public HostImpl() {
         self = this;
@@ -317,8 +327,20 @@ public final class HostImpl implements Host {
         if (!WGL.wglMakeCurrent(dc, ctx)) throw new IllegalStateException("не переключить контекст OpenGL");
     }
 
-    /** Показ кадра 1.21.11. */
+    /** Показ кадра 1.21.11 (пока идёт вход — вместо него заставка из 1.8.9). */
     void swapNew() {
+        if (covering && cover != null) {
+            bindOld();
+            try {
+                cover.draw((System.currentTimeMillis() - runAt) / 1000f);
+            } catch (Throwable t) {
+                System.err.println("[dual] заставка: " + t);
+                covering = false;
+            }
+            glfwSwapBuffers(win);
+            bindNew();
+            return;
+        }
         if (Platform.get() == Platform.MACOSX) {
             long c = GLFWNativeNSGL.glfwGetNSGLContext(helper);
             int[] s = size();
@@ -384,6 +406,37 @@ public final class HostImpl implements Host {
     }
 
     @Override
+    public void target(String host, int port, String ticket, String name) {
+        tHost = host;
+        tPort = port;
+        tTicket = ticket;
+        tName = name;
+    }
+
+    @Override
+    public String reason() {
+        return reason;
+    }
+
+    @Override
+    public void cover(Cover c) {
+        cover = c;
+    }
+
+    /** Для самопроверки: как будто идёт 1.21.11. Возвращает прежнее. */
+    boolean in21Test(boolean v) {
+        boolean was = in21;
+        in21 = v;
+        return was;
+    }
+
+    /** Адрес рукопожатия (Hook21 из ClientIntentionPacket): на наш сервер режима — пропуск вместо адреса. */
+    String handshakeHost(String h) {
+        if (in21 && tTicket != null && tHost != null && tHost.equalsIgnoreCase(h)) return tTicket;
+        return h;
+    }
+
+    @Override
     public void run21() throws Throwable {
         GameLoader l = loader();
         Thread t = Thread.currentThread();
@@ -393,6 +446,11 @@ public final class HostImpl implements Host {
         String[] saved = props();
         PrintStream out = System.out, err = System.err;
         in21 = true;
+        reason = null;
+        connected = sawConnect = leaving = false;
+        stable = 0;
+        covering = cover != null;
+        runAt = System.currentTimeMillis();
         glfwSetInputMode(win, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
         Object[] old = setAll(theirs != null ? theirs : new Object[14]);
         try {
@@ -407,6 +465,10 @@ public final class HostImpl implements Host {
                 a.add(String.valueOf(s[0]));
                 a.add("--height");
                 a.add(String.valueOf(s[1]));
+                if (tHost != null) { // сразу на сервер режима, минуя главное меню
+                    a.add("--quickPlayMultiplayer");
+                    a.add(tHost + ":" + tPort);
+                }
                 Class.forName("net.minecraft.client.main.Main", true, l).getMethod("main", String[].class).invoke(null, (Object) a.toArray(new String[0]));
             } else {
                 bindNew();
@@ -419,6 +481,7 @@ public final class HostImpl implements Host {
                 var running = m.getDeclaredField("aZ");
                 running.setAccessible(true);
                 running.setBoolean(mc, true);
+                if (tHost != null) connect(l);
                 m.getMethod("j").invoke(mc);
                 m.getMethod("r").invoke(mc); // destroy: перехвачен (suspend), сама игра не закрывается
             }
@@ -426,7 +489,8 @@ public final class HostImpl implements Host {
             throw e.getCause();
         } finally {
             in21 = false;
-            f9 = true;
+            covering = false;
+            tTicket = null; // пропуск одноразовый
             theirCursor = glfwGetInputMode(win, GLFW_CURSOR);
             theirs = setAll(old);
             glfwSetCursor(win, NULL);
@@ -454,21 +518,76 @@ public final class HostImpl implements Host {
         return true;
     }
 
-    private boolean f9 = true;
+    /** ConnectScreen.startConnecting(new TitleScreen(), mc, new ServerAddress(host, port), new ServerData(...), false, null). */
+    private void connect(GameLoader l) throws Exception {
+        Class<?> screen = Class.forName("gsb", false, l), gfj = Class.forName("gfj", false, l);
+        Class<?> addr = Class.forName("hjw", false, l), data = Class.forName("hit", false, l), type = Class.forName("hit$c", false, l);
+        Object title = Class.forName("gsd", true, l).getConstructor().newInstance();
+        Object a = addr.getConstructor(String.class, int.class).newInstance(tHost, tPort);
+        Object other = type.getField("c").get(null);
+        Object d = data.getConstructor(String.class, String.class, type).newInstance(tName == null ? "Режим" : tName, tHost + ":" + tPort, other);
+        Class.forName("grb", true, l).getMethod("a", screen, gfj, addr, data, boolean.class, Class.forName("hix", false, l))
+                .invoke(null, title, mc, a, d, false, null);
+    }
 
-    /** F9 внутри 1.21.11 — назад. */
+    private java.lang.reflect.Field fLevel, fPlayer, fScreen, fOverlay, fDetails, fReason;
+    private Class<?> cDisc, cTitle, cJoin, cConnect;
+
+    private void names() throws Exception {
+        if (fLevel != null) return;
+        Class<?> m = Class.forName("gfj", false, game);
+        fLevel = m.getDeclaredField("r");
+        fPlayer = m.getDeclaredField("s");
+        fScreen = m.getDeclaredField("x");
+        fOverlay = m.getDeclaredField("aW");
+        cDisc = Class.forName("grj", false, game);
+        fDetails = cDisc.getDeclaredField("f");
+        fReason = Class.forName("ww", false, game).getDeclaredField("a");
+        cTitle = Class.forName("gsd", false, game);
+        cJoin = Class.forName("gvp", false, game);
+        cConnect = Class.forName("grb", false, game);
+        for (var f : new java.lang.reflect.Field[] {fLevel, fPlayer, fScreen, fOverlay, fDetails, fReason}) f.setAccessible(true);
+    }
+
+    /** Выйти из 1.21.11 назад в 1.8.9: Minecraft.stop() — её цикл закончится сам. */
+    private void leave(Object m, String why) throws Exception {
+        if (leaving) return;
+        leaving = true;
+        reason = why;
+        System.out.println("[dual] выход из режима" + (why == null ? "" : ": " + why));
+        m.getClass().getMethod("u").invoke(m);
+    }
+
+    /** Каждый опрос окна в 1.21.11: вошли ли на сервер (убрать заставку), не отключились ли (назад в 1.8.9). */
     void polled() {
-        if (!in21) return;
-        boolean down = glfwGetKey(win, GLFW_KEY_F9) == GLFW_PRESS;
-        if (down && !f9) {
-            try {
-                Class<?> c = Class.forName("gfj", false, game);
-                Object m = c.getMethod("V").invoke(null);
-                if (m != null) c.getMethod("u").invoke(m); // stop(): цикл 1.21.11 закончится сам
-            } catch (Throwable t) {
-                System.err.println("[dual] F9: " + t);
+        if (!in21 || game == null || tHost == null && mc == null) return;
+        try {
+            names();
+            Object m = Class.forName("gfj", false, game).getMethod("V").invoke(null);
+            if (m == null) return;
+            Object level = fLevel.get(m), player = fPlayer.get(m), screen = fScreen.get(m), overlay = fOverlay.get(m);
+            long t = System.currentTimeMillis() - runAt;
+            if (cConnect.isInstance(screen)) sawConnect = true;
+            if (level != null && player != null) {
+                connected = true;
+                stable = screen == null && overlay == null ? stable + 1 : 0;
+                if (stable >= 5) covering = false; // мир на экране — заставку долой
+                return;
             }
+            if (cDisc.isInstance(screen)) {
+                Object det = fDetails.get(screen);
+                Object c = det == null ? null : fReason.get(det);
+                String why = c == null ? "" : (String) c.getClass().getMethod("getString").invoke(c);
+                leave(m, "mc189:hub".equals(why.trim()) ? null : why.isEmpty() ? "Отключено от сервера" : why);
+            } else if (connected && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
+                leave(m, null); // «Отключиться» в меню
+            } else if (!connected && sawConnect && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
+                leave(m, "Не удалось подключиться к режиму");
+            } else if (!connected && t > 90000) {
+                leave(m, "Сервер режима не ответил");
+            }
+        } catch (Throwable e) {
+            System.err.println("[dual] слежение за входом: " + e);
         }
-        f9 = down;
     }
 }

@@ -27,7 +27,7 @@ public final class Main {
     static final class Config {
         String nick = "";
         String server = DEFAULT_SERVER;
-        int ram_mb = 4096;
+        int ram_mb = 2048;
         Integer java;
         String gc = "zgc";
         boolean jfr, renderer;
@@ -53,7 +53,7 @@ public final class Main {
         if (c == null) c = new Config();
         if (c.server == null || c.server.trim().isEmpty() || c.server.equals("127.0.0.1:25565") || c.server.trim().equals("2.152.87.39:25590")) c.server = DEFAULT_SERVER;
         // на Mac старый LWJGL 2 надёжнее всего на Java 8; на Windows/Linux — 25
-        if (c.java == null) c.java = 25;
+        if (c.java == null) c.java = Install.OS == Install.Os.MAC ? 8 : 25;
         if (c.gc == null) c.gc = "zgc";
         if (c.nick == null) c.nick = "";
         if (c.key == null) c.key = "";
@@ -117,13 +117,13 @@ public final class Main {
             return;
         }
         // обновлённый лаунчер уже скачан — запустить его (сам лаунчер остаётся запасным)
-        // прототип сам не обновляется: иначе запустился бы обычный Cadance
+        if (!av.contains("--prepare-only") && SelfUpdate.delegate(args)) return;
         if (av.contains("--version")) {
             System.out.println("Cadance jar-лаунчер, выпуск " + SelfUpdate.ownSeq());
             return;
         }
         if (av.contains("--prepare-only")) {
-            int jm = av.indexOf("--java") >= 0 ? Integer.parseInt(av.get(av.indexOf("--java") + 1)) : 25;
+            int jm = av.indexOf("--java") >= 0 ? Integer.parseInt(av.get(av.indexOf("--java") + 1)) : (Install.OS == Install.Os.MAC ? 8 : 25);
             final Install.Progress p = new Install.Progress();
             final int[] seen = {0};
             p.onChange = new Runnable() {
@@ -198,7 +198,7 @@ public final class Main {
     /** Окно в стиле Cadance (Look): слева панель входа с кнопкой «Играть», справа снизу — настройки, скин, журнал. */
     void show(boolean visible) {
         Look.load();
-        frame = new JFrame("Cadance — прототип «одно окно» (1.8.9 + 1.21.11)");
+        frame = new JFrame("Cadance — Minecraft 1.8.9");
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         if (Look.logo != null) frame.setIconImage(Look.logo);
         Look.Backdrop root = new Look.Backdrop(new GridBagLayout());
@@ -208,9 +208,8 @@ public final class Main {
         pass = Look.field(new JPasswordField(16));
         server = Look.field(new JTextField(cfg.server, 16));
         ram = new JSpinner(new SpinnerNumberModel(Math.max(1024, Math.min(16384, cfg.ram_mb)), 1024, 16384, 512));
-        j25 = new JRadioButton("25 (быстрее)", true);
-        j8 = new JRadioButton("8 (запасная" + (Install.OS == Install.Os.MAC ? ", лучше для Mac)" : ")"), false);
-        j8.setVisible(false);
+        j25 = new JRadioButton("25 (быстрее)", cfg.java != 8);
+        j8 = new JRadioButton("8 (запасная" + (Install.OS == Install.Os.MAC ? ", лучше для Mac)" : ")"), cfg.java == 8);
         group(j25, j8);
         zgc = new JRadioButton("ZGC (ровнее)", !"g1".equals(cfg.gc));
         g1 = new JRadioButton("G1 (выше средний)", "g1".equals(cfg.gc));

@@ -51,7 +51,7 @@ public final class Install {
     /** платформа в манифесте Java Mojang */
     static String javaPlatform() {
         if (OS == Os.WINDOWS) return "windows-x64";
-        if (OS == Os.MAC) return "mac-os"; // и на Apple Silicon (Rosetta): у LWJGL 2 под Mac нет arm64
+        if (OS == Os.MAC) return ARM ? "mac-os-arm64" : "mac-os";
         return "linux";
     }
 
@@ -77,11 +77,11 @@ public final class Install {
             String home = System.getProperty("user.home");
             if (OS == Os.WINDOWS) {
                 String la = System.getenv("LOCALAPPDATA");
-                root = new File(la != null ? la : home, "MC189-OneWindow"); // прототип живёт отдельно от Cadance
+                root = new File(la != null ? la : home, "MC189"); // тот же каталог, что у Launcher189.exe
             } else if (OS == Os.MAC) {
-                root = new File(home, "Library/Application Support/MC189-OneWindow");
+                root = new File(home, "Library/Application Support/MC189");
             } else {
-                root = new File(home, ".mc189-onewindow");
+                root = new File(home, ".mc189");
             }
         }
         File game() { return new File(root, "game"); }
@@ -486,7 +486,7 @@ public final class Install {
         File logConfig;
         List<File> classpath = new ArrayList<File>();
         File clientJar;
-        /** описание 1.21.11 для окна: библиотеки и аргументы */
+        /** режимы на 1.21.11 (docs/DUAL.md): библиотеки и аргументы для окна; пусто — без них */
         List<String> dual = new ArrayList<String>();
         JsonObject version;
         File optifine;
@@ -669,8 +669,6 @@ public final class Install {
     }
 
     static Installed installInner(Progress p, Paths paths, int javaMajor) throws IOException {
-        javaMajor = 25; // обе версии — на одной Java
-        OneWindow.seed(p, paths);
         Installed in = new Installed();
         in.javaMajor = javaMajor;
         Update.check(p, paths.root); // свежие загрузчик и списки с хоста (docs/CLIENT-UPDATES.md)
@@ -765,7 +763,14 @@ public final class Install {
         } catch (IOException e) {
             p.log("Текстуры новых блоков не скачались: " + e.getMessage());
         }
-        OneWindow.install(p, paths, in);
+        if (OneWindow.wanted(javaMajor)) {
+            try { // без 1.21.11 игра всё равно запустится, только режимы на ней будут недоступны
+                OneWindow.install(p, paths, in);
+            } catch (IOException e) {
+                in.dual.clear();
+                p.log("Режимы на 1.21.11 недоступны: " + e.getMessage());
+            }
+        }
         new File(paths.game(), "mods").mkdirs();
         p.status("Готово");
         return in;
@@ -884,10 +889,12 @@ public final class Install {
         a.add(in.java.getPath());
         // вся память сразу: Java не тратит время на расширение кучи во время игры. Без -XX:+AlwaysPreTouch: он трогал
         // каждую страницу кучи до старта — +1,1 с к каждому запуску (docs/FAST-START.md З1)
-        a.add("-Xmx" + o.ramMb + "M");
-        // прототип: память — по мере надобности, лишнее отдаём системе
-        a.add("-Xms" + Math.min(512, o.ramMb) + "M");
-        OneWindow.flags(a, paths, o);
+        if (in.dual.isEmpty()) {
+            a.add("-Xmx" + o.ramMb + "M");
+            a.add("-Xms" + o.ramMb + "M");
+        } else {
+            OneWindow.flags(a, paths, o); // две игры в одном процессе: память по мере надобности
+        }
         if (in.javaMajor >= 25) {
             if ("g1".equals(o.gc)) { a.add("-XX:+UseG1GC"); a.add("-XX:MaxGCPauseMillis=10"); } else a.add("-XX:+UseZGC");
             a.add("-XX:+UseCompactObjectHeaders");
@@ -918,7 +925,7 @@ public final class Install {
         a.add(cps.toString());
         a.add(LOADER_MAIN);
         String uuid = offlineUuid(o.nick);
-        OneWindow.writeConf(paths, in, o.nick, uuid);
+        if (!in.dual.isEmpty()) OneWindow.writeConf(paths, in, o.nick, uuid);
         String tmpl = optStr(in.version, "minecraftArguments");
         for (String t : (tmpl == null ? "" : tmpl).trim().split("\\s+")) {
             if (t.isEmpty()) continue;

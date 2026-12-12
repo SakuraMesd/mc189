@@ -1,0 +1,73 @@
+package mc189.loader;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import java.lang.reflect.Method;
+
+/**
+ * Режимы на настоящей 1.21.11 в том же окне (docs/DUAL.md). Окно и сама 1.21.11 — в mc189.dual (jar LWJGL 2 лаунчера,
+ * системный загрузчик классов): сюда только сообщения сервера. MC189|Hello → MC189|Caps (умеем ли), MC189|Dual → вход.
+ */
+public final class Dual {
+    private static Class<?> sw;
+    private static boolean looked;
+    private static String lastName = "";
+
+    /** Класс окна (null — лаунчер без «одного окна» или Java старше 21). */
+    private static synchronized Class<?> sw() {
+        if (!looked) {
+            looked = true;
+            if (System.getProperty("mc189.dual.conf") != null) {
+                try {
+                    Class<?> c = ClassLoader.getSystemClassLoader().loadClass("mc189.dual.Switch");
+                    if ((Boolean) c.getMethod("available").invoke(null)) sw = c;
+                } catch (Throwable t) {
+                    System.err.println("[dual] окно 1.21.11 недоступно: " + t);
+                }
+            }
+        }
+        return sw;
+    }
+
+    /** MC189|Hello: сказать серверу, умеем ли входить в режимы на 1.21.11. */
+    static void hello(Object handler) {
+        try {
+            Tall.sendBytes(handler, "MC189|Caps", ("{\"dual\":" + (sw() != null ? 1 : 0) + "}").getBytes(Items.UTF8));
+        } catch (Throwable t) {
+            System.err.println("[dual] Caps: " + t);
+        }
+    }
+
+    /** MC189|Dual {"id","host","port","name","ticket"}: перейти в режим. */
+    static void onPayload(Object handler, byte[] d) {
+        Class<?> c = sw();
+        if (c == null) return;
+        try {
+            JsonObject o = new JsonParser().parse(new String(d, Items.UTF8)).getAsJsonObject();
+            String host = o.get("host").getAsString(), ticket = o.get("ticket").getAsString();
+            int port = o.get("port").getAsInt();
+            String name = o.has("name") ? o.get("name").getAsString() : "";
+            Object[] back = (Object[]) Class.forName("Mc189Transfer", true, Items.cl()).getMethod("address", Object.class).invoke(null, handler);
+            lastName = name;
+            System.out.println("[dual] вход в режим " + name + " (" + host + ":" + port + ")");
+            Method m = c.getMethod("enter", String.class, int.class, String.class, String.class, String.class, int.class);
+            m.invoke(null, host, port, ticket, name, back == null ? null : back[0], back == null ? 0 : (Integer) back[1]);
+        } catch (Throwable t) {
+            System.err.println("[dual] MC189|Dual: " + t);
+        }
+    }
+
+    /** Каждый кадр: вернулись из режима с причиной — показать. */
+    static void pump() {
+        Class<?> c = sw;
+        if (c == null) return;
+        try {
+            String r = (String) c.getMethod("takeReason").invoke(null);
+            if (r != null) Notices.add("warn", lastName.isEmpty() ? "Режим" : lastName, r);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private Dual() {}
+}

@@ -34,6 +34,20 @@ public final class Check {
             Display.update();
         }
         System.out.println("версий окон: " + org.lwjgl.Sys.getVersion() + ", классов 1.21.11 проверено: " + t.getMethod("link").invoke(null));
+        // заставка входа в режим (docs/DUAL.md) — снимок в файл
+        Switch.splash(h, 0.8f, "Paper 1.21.11");
+        int[] sz = h.size();
+        ByteBuffer px = BufferUtils.createByteBuffer(sz[0] * sz[1] * 4);
+        GL11.glReadPixels(0, 0, sz[0], sz[1], GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
+        java.awt.image.BufferedImage im = new java.awt.image.BufferedImage(sz[0], sz[1], java.awt.image.BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < sz[1]; y++)
+            for (int x = 0; x < sz[0]; x++) {
+                int i = ((sz[1] - 1 - y) * sz[0] + x) * 4;
+                im.setRGB(x, y, (px.get(i) & 255) << 16 | (px.get(i + 1) & 255) << 8 | (px.get(i + 2) & 255));
+            }
+        java.io.File shot = new java.io.File("dual-splash-test.png");
+        javax.imageio.ImageIO.write(im, "png", shot);
+        System.out.println("заставка → " + shot.getAbsolutePath() + ", ошибка GL " + GL11.glGetError());
         long t0 = System.currentTimeMillis();
         h.prepare21();
         System.out.println("подготовка 1.21.11: " + (System.currentTimeMillis() - t0) + " мс");
