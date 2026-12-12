@@ -304,6 +304,52 @@ fn options(paths: &Paths, g21: &Path) -> Res<()> {
     std::fs::write(&f, s).map_err(|e| e.to_string())
 }
 
+/// Память ПК, МБ (0 — не узнать).
+#[cfg(windows)]
+fn physical_mb() -> u64 {
+    #[repr(C)]
+    struct Mem {
+        len: u32,
+        load: u32,
+        total: u64,
+        rest: [u64; 6],
+    }
+    extern "system" {
+        fn GlobalMemoryStatusEx(m: *mut Mem) -> i32;
+    }
+    let mut m = Mem { len: std::mem::size_of::<Mem>() as u32, load: 0, total: 0, rest: [0; 6] };
+    // SAFETY: структура MEMORYSTATUSEX нужного размера, len заполнен
+    if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m.total >> 20 } else { 0 }
+}
+
+#[cfg(not(windows))]
+fn physical_mb() -> u64 {
+    0
+}
+
+/// Потолок памяти двух игр: выбор игрока, но не меньше половины памяти ПК (от 3 до 8 ГБ).
+fn heap_mb(chosen: u32, physical: u64) -> u32 {
+    let half = if physical == 0 { 4096 } else { (physical / 2).clamp(3072, 8000) as u32 };
+    chosen.max(half)
+}
+
+/// На 4 ядрах (8 потоках) и меньше ZGC отнимает их у игры — там G1, как у обычных лаунчеров.
+fn g1(chosen: &str, threads: usize) -> bool {
+    chosen == "g1" || threads <= 8
+}
+
+/// Память, сборщик и окно для двух игр в одном процессе (замеры — docs/DUAL.md «Скорость в игре»). Мягкий предел
+/// (SoftMaxHeapSize) не ставить: оказавшись ниже живых данных двух игр, он заставляет ZGC собирать без остановки.
+pub fn flags(c: &mut std::process::Command, paths: &Paths, ram_mb: u32, gc: &str) {
+    c.arg(format!("-Xmx{}M", heap_mb(ram_mb, physical_mb()))).arg("-Xms1536M");
+    c.arg(format!("-Dmc189.dual.conf={}", conf(paths).display()));
+    if g1(gc, std::thread::available_parallelism().map_or(4, |n| n.get())) {
+        c.arg("-XX:+UseG1GC");
+    } else {
+        c.arg("-XX:+UseZGC").arg("-XX:-ZUncommit");
+    }
+}
+
 pub fn write_conf(paths: &Paths, lines: &[String], nick: &str, uuid: &str) {
     let mut s = lines.join("\n");
     s += &format!("\narg=--username\narg={nick}\narg=--uuid\narg={uuid}\n");
@@ -313,6 +359,18 @@ pub fn write_conf(paths: &Paths, lines: &[String], nick: &str, uuid: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_and_gc() {
+        assert_eq!(heap_mb(2048, 16384), 8000); // умолчание лаунчера на 16 ГБ
+        assert_eq!(heap_mb(2048, 8192), 4096);
+        assert_eq!(heap_mb(2048, 4096), 3072);
+        assert_eq!(heap_mb(10240, 32768), 10240); // выбор игрока больше — его
+        assert_eq!(heap_mb(2048, 0), 4096);
+        #[cfg(windows)]
+        assert!(physical_mb() > 1024);
+        assert!(g1("zgc", 8) && g1("g1", 32) && !g1("zgc", 12));
+    }
 
     /// Склейка LWJGL 2: свои Display/Mouse/Keyboard вместо оригинальных, подписи META-INF выброшены.
     #[test]

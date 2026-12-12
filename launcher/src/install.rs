@@ -1107,15 +1107,12 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     if inst.dual.is_empty() {
         c.arg(format!("-Xmx{}M", o.ram_mb)).arg(format!("-Xms{}M", o.ram_mb));
     } else {
-        // две игры в одном процессе: 26.3 тяжелее — не меньше 3 ГБ потолка, память по мере надобности
-        let max = o.ram_mb.max(3072);
-        c.arg(format!("-Xmx{max}M")).arg("-Xms512M").arg(format!("-Dmc189.dual.conf={}", dual::conf(paths).display()));
-        if o.gc != "g1" {
-            c.arg(format!("-XX:SoftMaxHeapSize={}M", o.ram_mb.min(max))).arg("-XX:ZUncommitDelay=30");
-        }
+        dual::flags(&mut c, paths, o.ram_mb, &o.gc);
     }
     if inst.java_major >= 25 {
-        if o.gc == "g1" {
+        if !inst.dual.is_empty() {
+            // сборщик уже выбран: dual::flags
+        } else if o.gc == "g1" {
             // G1: обычно выше средний FPS, но паузы длиннее
             c.arg("-XX:+UseG1GC").arg("-XX:MaxGCPauseMillis=10");
         } else {

@@ -18,6 +18,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UA = {"User-Agent": "cadance-launcher (mc189 dual mods)", "Content-Type": "application/json"}
 HOST_URL = "https://node.hoka.ink:8444/cadance/upd/files/mods/"
 HOST_DIR = "/opt/cadance/upd/files/mods/"
+# не ставим: ломают общее окно или вредят в нём (docs/DUAL.md «Скорость в игре»)
+SKIP_MODS = {
+    "ixeris": "забирает у нас главный поток: 26.3 зависает при входе",
+    "crash_assistant": "вторая Java на 512 МБ и окно «игра упала» при обычном выходе из 1.8.9",
+}
 SKIP_CONFIG = (".puzzle_cache/", "sodium-fingerprint.json", "crash_assistant/")
 
 
@@ -37,7 +42,12 @@ def main():
     for n in names:
         p = n.split("/")
         if len(p) == 3 and p[0] == top and p[1] == "mods" and p[2].endswith(".jar"):
-            jars[p[2]] = z.read(n)
+            b = z.read(n)
+            mid = json.loads(zipfile.ZipFile(io.BytesIO(b)).read("fabric.mod.json"), strict=False).get("id", "")
+            if mid in SKIP_MODS:
+                print(f"НЕ БЕРУ {p[2]}: {SKIP_MODS[mid]}")
+                continue
+            jars[p[2]] = b
     sha = {f: hashlib.sha1(b).hexdigest() for f, b in jars.items()}
     found = api("version_files", {"hashes": list(sha.values()), "algorithm": "sha1"})
     pids = sorted({v["project_id"] for v in found.values()})
@@ -78,7 +88,13 @@ def main():
                 continue
             if any(s in rel for s in SKIP_CONFIG) or "/." in rel or rel.endswith(".DS_Store"):
                 continue
-            c.writestr(rel, z.read(n))
+            b = z.read(n)
+            if rel == "config/dynamic_fps.json":
+                # вне фокуса 30, курсор над окном 60 кадров: в общем окне фокус мод узнаёт не всегда — выключен
+                d = json.loads(b)
+                d["enabled"] = False
+                b = json.dumps(d).encode()
+            c.writestr(zipfile.ZipInfo(rel), b, zipfile.ZIP_DEFLATED) # без дат: одинаковый состав — одинаковый архив
     open(os.path.join(ROOT, "dual", "config.zip"), "wb").write(out.getvalue())
     print(f"{len(mods)} модов ({sum(1 for m in mods if m.get('host'))} с нашего хоста), настройки {len(out.getvalue()) // 1024} КБ")
 

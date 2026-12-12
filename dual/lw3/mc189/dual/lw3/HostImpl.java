@@ -60,8 +60,11 @@ public final class HostImpl implements Host {
     /** заставка поверх 26.3: пока она грузится и входит */
     volatile boolean covering;
     private long runAt, loadedAt;
+    /** вертикальная синхронизация 26.3 к моменту выхода: вернуть при следующем входе */
+    private int newInterval;
     private boolean connected, sawConnect, leaving, connectAsked;
     private int stable;
+    private final Probe probe = new Probe();
 
     public HostImpl() {
         self = this;
@@ -425,6 +428,7 @@ public final class HostImpl implements Host {
         loadedAt = 0;
         covering = cover != null;
         runAt = System.currentTimeMillis();
+        probe.begin();
         if (grabbed) SDL_SetWindowRelativeMouseMode(win, false);
         try {
             t.setContextClassLoader(knot);
@@ -439,8 +443,13 @@ public final class HostImpl implements Host {
                 // MinecraftGameProvider.launch: Main.main 26.3 через Knot — крутится здесь, пока игрок не выйдет
                 Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
             } else {
-                if (ctxNew != 0) SDL_GL_MakeCurrent(win, ctxNew);
+                if (ctxNew != 0) {
+                    SDL_GL_MakeCurrent(win, ctxNew);
+                    // синхронизацию 26.3 задаёт один раз (GlSurface.configure), а 1.8.9 поставила в то же окно свою
+                    SDL_GL_SetSwapInterval(newInterval);
+                }
                 tellSize();
+                tellState();
                 Class<?> m = mc.getClass();
                 Field running = m.getDeclaredField("running");
                 running.setAccessible(true);
@@ -451,6 +460,12 @@ public final class HostImpl implements Host {
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw e.getCause();
         } finally {
+            if (ctxNew != 0) {
+                try (MemoryStack st = MemoryStack.stackPush()) {
+                    IntBuffer i = st.mallocInt(1);
+                    if (SDL_GL_GetSwapInterval(i)) newInterval = i.get(0);
+                }
+            }
             in21 = false;
             covering = false;
             tTicket = null; // пропуск одноразовый
@@ -488,11 +503,50 @@ public final class HostImpl implements Host {
         }
     }
 
+    /**
+     * Фокус, курсор над окном, свёрнуто — 26.3 и её моды (Dynamic FPS: не в фокусе — 30, курсор над окном — 60 кадров)
+     * знают об этом только из событий, а события между входами съела 1.8.9. Повторить нынешнее состояние.
+     */
+    private void tellState() {
+        long f = SDL_GetWindowFlags(win);
+        push((f & SDL_WINDOW_MINIMIZED) != 0 ? SDL_EVENT_WINDOW_MINIMIZED : SDL_EVENT_WINDOW_RESTORED);
+        push((f & SDL_WINDOW_INPUT_FOCUS) != 0 ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST);
+        push((f & SDL_WINDOW_MOUSE_FOCUS) != 0 ? SDL_EVENT_WINDOW_MOUSE_ENTER : SDL_EVENT_WINDOW_MOUSE_LEAVE);
+    }
+
+    /** Счёт бездействия 26.3 (без ввода минуту — 30 кадров, десять — 10): вход в режим — тоже ввод. */
+    private void input(Object m) throws Exception {
+        Object t = m.getClass().getMethod("getFramerateLimitTracker").invoke(m);
+        t.getClass().getMethod("onInputReceived").invoke(t);
+    }
+
+    /** Для замера: предел кадров, который 26.3 (и Dynamic FPS) применяет сейчас, и почему. */
+    String limit() {
+        try {
+            Object m = Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null);
+            Object t = m.getClass().getMethod("getFramerateLimitTracker").invoke(m);
+            return t.getClass().getMethod("getFramerateLimit").invoke(t) + " (" + t.getClass().getMethod("getThrottleReason").invoke(t) + ")";
+        } catch (Throwable e) {
+            return "? " + e;
+        }
+    }
+
+    private void push(int type) {
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            SDL_Event e = SDL_Event.calloc(st);
+            e.window().type(type).windowID(SDL_GetWindowID(win));
+            SDL_PushEvent(e);
+        }
+    }
+
     // ---------- то, что зовёт мод через Hook26 ----------
 
     /** SDL_GL_CreateContext от 26.3: настоящий (на нашем окне) — один раз, дальше тот же. */
     long createContext(long w) {
         if (ctxNew == 0) {
+            // сглаживание окна могла попросить 1.8.9 (OptiFine); 26.3 рисует в свой буфер — ей оно только лишняя работа
+            SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
+            SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
             ctxNew = SDL_GL_CreateContext(win);
             check(ctxNew != 0, "контекст OpenGL для 26.3 не создан");
         }
@@ -514,7 +568,10 @@ public final class HostImpl implements Host {
             SDL_GL_MakeCurrent(win, ctxNew);
             return r;
         }
-        return SDL_GL_SwapWindow(win);
+        long t0 = System.nanoTime();
+        boolean r = SDL_GL_SwapWindow(win);
+        probe.frame(win, System.nanoTime() - t0);
+        return r;
     }
 
     /** Minecraft.exitWorldAndClose в 26.3: вместо выхода из процесса — сон. true — не закрываться. */
@@ -597,6 +654,10 @@ public final class HostImpl implements Host {
             if (level != null && player != null) {
                 connected = true;
                 stable = screen == null && overlay == null ? stable + 1 : 0;
+                if (stable == 5) {
+                    tellState(); // загрузка могла идти долго: состояние окна — заново, уже всем модам
+                    input(m);
+                }
                 if (stable >= 5) covering = false; // мир на экране — заставку долой
                 return;
             }
