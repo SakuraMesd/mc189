@@ -58,7 +58,8 @@ $sm = @(Get-ChildItem -Recurse "$root\dual\mod\src" -Filter *.java | ForEach-Obj
 javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$dl\minecraft-26.3.jar;$dl\sponge-mixin-0.17.5+mixin.0.8.7.jar;$l3;$out\dual3" -d "$out\dualmod" @sm
 if ($LASTEXITCODE) { throw 'javac dual mod' }
 Copy-Item -Recurse -Force "$root\dual\mod\res\*" "$out\dualmod"
-Copy-Item -Force "$root\dual\mods.json" "$out\classes\mc189\dual\mods.json" # ядро модов Fabric (tools/dual_mods.py)
+Copy-Item -Force "$root\dual\mods.json" "$out\classes\mc189\dual\mods.json" # моды Fabric (tools/dual_mods.py или dual_pack.py)
+if (Test-Path "$root\dual\config.zip") { Copy-Item -Force "$root\dual\config.zip" "$out\classes\mc189\dual\config.zip" } # их настройки
 jar --create --file "$out\classes\mc189\dual\lw2.jar" -C "$out\dual2" .
 jar --create --file "$out\classes\mc189\dual\lw3.jar" -C "$out\dual3" .
 jar --create --file "$out\classes\mc189\dual\honoka-dual.jar" -C "$out\dualmod" .

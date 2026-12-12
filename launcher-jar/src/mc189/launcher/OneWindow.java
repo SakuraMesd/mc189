@@ -166,6 +166,11 @@ final class OneWindow {
             p.log("Моды Fabric для " + V21 + " не скачались: " + e.getMessage() + " — режим без них");
         }
         options(paths, g21);
+        try {
+            packConfig(paths, g21);
+        } catch (IOException e) {
+            p.log("Настройки модов для " + V21 + ": " + e.getMessage());
+        }
         String[] args = {"--version", V21, "--gameDir", g21.getPath(), "--assetsDir", paths.assets().getPath(), "--assetIndex", id,
                 "--accessToken", "0", "--versionType", "release"};
         for (String s : args) dual.add("arg=" + s);
@@ -210,6 +215,56 @@ final class OneWindow {
             mark.delete();
             throw e;
         }
+    }
+
+    /** Ключи options.txt, которые остаются нашими поверх настроек сборки (окно общее — только OpenGL; язык, приветствия). */
+    static final java.util.List<String> OWN_KEYS = java.util.Arrays.asList("lang", "onboardAccessibility", "joinedFirstServer", "skipMultiplayerWarning",
+            "tutorialStep", "preferredGraphicsBackend", "mouseSensitivity", "fov");
+
+    /**
+     * Настройки сборки модов (mc189/dual/config.zip, tools/dual_pack.py): config/** — в game-26.3/config, options.txt —
+     * поверх своего (кроме OWN_KEYS). Один раз на каждую новую сборку (метка .cadance-config — sha1 архива).
+     */
+    static void packConfig(Install.Paths paths, File g21) throws IOException {
+        byte[] zip;
+        try {
+            zip = fromLoader(paths, "mc189/dual/config.zip");
+        } catch (IOException e) {
+            return;
+        }
+        File mark = new File(g21, ".cadance-config");
+        String sum = Install.sha1(zip);
+        if (mark.isFile() && sum.equals(new String(Install.read(mark), Install.UTF8).trim())) return;
+        String packOpts = null;
+        java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip));
+        try {
+            for (ZipEntry e; (e = z.getNextEntry()) != null; ) {
+                String n = e.getName().replace('\\', '/');
+                if (e.isDirectory() || n.contains("..") || n.startsWith("/")) continue;
+                byte[] b = Install.readAll(z);
+                if (n.equals("options.txt")) packOpts = new String(b, Install.UTF8);
+                else if (n.startsWith("config/")) Install.write(new File(g21, n), b);
+            }
+        } finally {
+            z.close();
+        }
+        if (packOpts != null) {
+            File of = new File(g21, "options.txt");
+            String own = of.isFile() ? new String(Install.read(of), Install.UTF8) : "";
+            StringBuilder s = new StringBuilder();
+            boolean api = false;
+            for (String l : packOpts.split("\r?\n")) if (!OWN_KEYS.contains(l.split(":", 2)[0])) s.append(l).append('\n');
+            for (String l : own.split("\r?\n")) {
+                String k = l.split(":", 2)[0];
+                if (OWN_KEYS.contains(k)) {
+                    s.append(l).append('\n');
+                    api |= k.equals("preferredGraphicsBackend");
+                }
+            }
+            if (!api) s.append("preferredGraphicsBackend:\"opengl\"\n");
+            Install.write(of, s.toString().getBytes(Install.UTF8));
+        }
+        Install.write(mark, sum.getBytes(Install.UTF8));
     }
 
     /**

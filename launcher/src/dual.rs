@@ -182,6 +182,9 @@ pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<
     if let Err(e) = options(paths, &g21) {
         log(p, format!("options.txt для {V21}: {e}"));
     }
+    if let Err(e) = pack_config(paths, &g21) {
+        log(p, format!("Настройки модов для {V21}: {e}"));
+    }
     for a in ["--version", V21, "--gameDir", &g21.display().to_string(), "--assetsDir", &paths.assets().display().to_string(), "--assetIndex", &id, "--accessToken", "0", "--versionType", "release"] {
         lines.push(format!("arg={a}"));
     }
@@ -226,6 +229,51 @@ fn core_mods(p: &Shared, paths: &Paths, g21: &Path) -> Res<()> {
         return Err(e);
     }
     Ok(())
+}
+
+/// Ключи options.txt, которые остаются нашими поверх настроек сборки (окно общее — только OpenGL; язык, приветствия).
+const OWN_KEYS: [&str; 8] = ["lang", "onboardAccessibility", "joinedFirstServer", "skipMultiplayerWarning", "tutorialStep", "preferredGraphicsBackend", "mouseSensitivity", "fov"];
+
+/// Настройки сборки модов (mc189/dual/config.zip, tools/dual_pack.py): config/** — в game-26.3/config, options.txt —
+/// поверх своего (кроме OWN_KEYS). Один раз на каждую новую сборку (метка .cadance-config — sha1 архива).
+fn pack_config(paths: &Paths, g21: &Path) -> Res<()> {
+    let Ok(zip) = zip_file(&paths.loader_jar(), "mc189/dual/config.zip") else { return Ok(()) };
+    let mark = g21.join(".cadance-config");
+    let sum = sha1_smol::Sha1::from(&zip).digest().to_string();
+    if std::fs::read_to_string(&mark).ok().as_deref() == Some(sum.as_str()) {
+        return Ok(());
+    }
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| e.to_string())?;
+    let mut pack_opts = None;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+        let name = e.name().replace('\\', "/");
+        if e.is_dir() || name.contains("..") || name.starts_with('/') {
+            continue;
+        }
+        let mut b = Vec::new();
+        e.read_to_end(&mut b).map_err(|e| e.to_string())?;
+        if name == "options.txt" {
+            pack_opts = Some(String::from_utf8_lossy(&b).to_string());
+        } else if name.starts_with("config/") {
+            let dst = g21.join(&name);
+            if let Some(d) = dst.parent() {
+                std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&dst, &b).map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(po) = pack_opts {
+        let own = std::fs::read_to_string(g21.join("options.txt")).unwrap_or_default();
+        let key = |l: &str| l.split(':').next().unwrap_or("").to_string();
+        let mut out: Vec<String> = po.lines().filter(|l| !OWN_KEYS.contains(&key(l).as_str())).map(str::to_string).collect();
+        out.extend(own.lines().filter(|l| OWN_KEYS.contains(&key(l).as_str())).map(str::to_string));
+        if !out.iter().any(|l| key(l) == "preferredGraphicsBackend") {
+            out.push("preferredGraphicsBackend:\"opengl\"".into());
+        }
+        std::fs::write(g21.join("options.txt"), out.join("\n") + "\n").map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&mark, sum).map_err(|e| e.to_string())
 }
 
 /// Первый запуск 26.3: без приветственных экранов, язык, чувствительность и угол обзора — как в 1.8.9.
