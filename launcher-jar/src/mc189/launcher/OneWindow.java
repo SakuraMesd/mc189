@@ -160,12 +160,53 @@ final class OneWindow {
         new File(g21, "mods").mkdirs();
         File mj = new File(g21, "mods/honoka-dual.jar");
         if (!mj.isFile() || !java.util.Arrays.equals(Install.read(mj), mod)) Install.write(mj, mod);
+        try { // ядро модов Fabric (tools/dual_mods.py): не скачались — без них (неполный набор Fabric не запустил бы)
+            coreMods(p, paths, g21);
+        } catch (IOException e) {
+            p.log("Моды Fabric для " + V21 + " не скачались: " + e.getMessage() + " — режим без них");
+        }
         options(paths, g21);
         String[] args = {"--version", V21, "--gameDir", g21.getPath(), "--assetsDir", paths.assets().getPath(), "--assetIndex", id,
                 "--accessToken", "0", "--versionType", "release"};
         for (String s : args) dual.add("arg=" + s);
         in.classpath.set(at, lw2(paths)); // только когда всё на месте: иначе обычный LWJGL 2
         in.dual = dual;
+    }
+
+    /**
+     * Свои моды в game-26.3/mods: список из загрузчика (mc189/dual/mods.json), качаем с Modrinth; что прежде ставили мы,
+     * а в списке больше нет, — убрать (список своих — .cadance-mods.txt). Моды игрока не трогаем.
+     */
+    static void coreMods(Install.Progress p, Install.Paths paths, File g21) throws IOException {
+        File dir = new File(g21, "mods"), mark = new File(dir, ".cadance-mods.txt");
+        List<String> old = new ArrayList<String>();
+        if (mark.isFile()) for (String s : new String(Install.read(mark), Install.UTF8).split("\n")) if (!s.trim().isEmpty()) old.add(s.trim());
+        JsonObject list;
+        try {
+            list = Install.json(fromLoader(paths, "mc189/dual/mods.json"));
+        } catch (IOException e) {
+            list = new JsonObject();
+        }
+        List<String> want = new ArrayList<String>();
+        List<Install.Job> jobs = new ArrayList<Install.Job>();
+        if (list.has("mods")) for (JsonElement el : list.getAsJsonArray("mods")) {
+            JsonObject m = el.getAsJsonObject();
+            String file = Install.str(m, "file");
+            if (file.contains("/") || file.contains("\\") || file.startsWith(".")) throw new IOException("mods.json: странное имя " + file);
+            want.add(file);
+            jobs.add(new Install.Job(Install.str(m, "url"), new File(dir, file), Install.optStr(m, "sha1"), Install.optLong(m, "size")));
+        }
+        for (String n : old) if (!want.contains(n)) new File(dir, n).delete();
+        StringBuilder s = new StringBuilder();
+        for (String n : want) s.append(n).append('\n');
+        Install.write(mark, s.toString().getBytes(Install.UTF8));
+        try {
+            Install.downloadAll(p, "Моды Fabric для " + V21, jobs);
+        } catch (IOException e) {
+            for (String n : want) new File(dir, n).delete();
+            mark.delete();
+            throw e;
+        }
     }
 
     /**
