@@ -2,7 +2,8 @@
 """Сборка модов для режимов на 26.3 из готовой папки-сборки (zip папки игры, например «Fabulously Optimized»): моды и
 настройки (docs/DUAL.md «Моды Fabric»).
 
-    python tools/dual_pack.py <сборка.zip>
+    python tools/dual_pack.py <сборка.zip>            — лёгкий состав (LIGHT), ради FPS
+    python tools/dual_pack.py <сборка.zip> --full     — вся сборка, кроме SKIP_MODS
 
 Что делает:
 - dual/mods.json — моды ровно тех версий, что в сборке. Найденные на Modrinth (по sha1) лаунчер качает с Modrinth; прочие —
@@ -23,6 +24,17 @@ SKIP_MODS = {
     "ixeris": "забирает у нас главный поток: 26.3 зависает при входе",
     "crash_assistant": "вторая Java на 512 МБ и окно «игра упала» при обычном выходе из 1.8.9",
 }
+# лёгкий состав (docs/DUAL.md «Лёгкая сборка»): что поднимает FPS, свои моды второго разработчика и то, чем пользуется игрок
+LIGHT = {
+    "sodium", "lithium", "entityculling", "moreculling", "immediatelyfast", "ferritecore", "modernfix", "betterblockentities",
+    "fabric-api", "cloth-config", "yet_another_config_lib_v3", "fabric-language-kotlin", "forgeconfigapiport",  # библиотеки (More Culling, Zoomify, RRLS — две последние нигде не указаны в зависимостях)
+    "sodium-extra",  # выключенные небо и звёзды — его настройка
+    "rrls",  # без экрана перезагрузки: вход в режим быстрее
+    "iris", "lambdynlights", "zoomify", "modmenu",
+    "oculusvisuals", "auraf3",
+}
+# настройки поверх сборки: меньше работы на кадр; ресурспаков сборки у нас нет, Continuity убрана
+LIGHT_OPTIONS = {"renderDistance": "6", "simulationDistance": "6", "entityDistanceScaling": "0.5", "resourcePacks": '["vanilla"]'}
 SKIP_CONFIG = (".puzzle_cache/", "sodium-fingerprint.json", "crash_assistant/")
 
 
@@ -35,6 +47,7 @@ def main():
     a = sys.argv[1:]
     if not a:
         sys.exit(__doc__)
+    full = "--full" in a
     z = zipfile.ZipFile(a[0])
     names = [i.filename for i in z.infolist()]
     top = next(n.split("/")[0] for n in names if "/mods/" in n)
@@ -46,6 +59,9 @@ def main():
             mid = json.loads(zipfile.ZipFile(io.BytesIO(b)).read("fabric.mod.json"), strict=False).get("id", "")
             if mid in SKIP_MODS:
                 print(f"НЕ БЕРУ {p[2]}: {SKIP_MODS[mid]}")
+                continue
+            if not full and mid not in LIGHT:
+                print(f"лёгкая: без {p[2]}")
                 continue
             jars[p[2]] = b
     sha = {f: hashlib.sha1(b).hexdigest() for f, b in jars.items()}
@@ -89,6 +105,9 @@ def main():
             if any(s in rel for s in SKIP_CONFIG) or "/." in rel or rel.endswith(".DS_Store"):
                 continue
             b = z.read(n)
+            if rel == "options.txt" and not full:
+                ls = [l for l in b.decode("utf-8").splitlines() if l.split(":")[0] not in LIGHT_OPTIONS]
+                b = "\n".join(ls + [f"{k}:{v}" for k, v in LIGHT_OPTIONS.items()] + [""]).encode()
             if rel == "config/dynamic_fps.json":
                 # вне фокуса 30, курсор над окном 60 кадров: в общем окне фокус мод узнаёт не всегда — выключен
                 d = json.loads(b)

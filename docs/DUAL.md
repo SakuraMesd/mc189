@@ -89,6 +89,16 @@ api-version 26.3). С 12 дек — Paper 26.3 (до этого 1.21.11 сбор
 - **Замер:** раз в 10 с в last-game.log строка `[dual] замер`: FPS, время показа кадра, фокус, синхронизация, предел кадров и его
   причина, память, сборки мусора, самые занятые потоки. Выключить: `-Dmc189.dual.probe=0`.
 
+## Лёгкая сборка (13 дек, проверяется, не выпущена)
+- `tools/dual_pack.py <FO.zip>` берёт состав `LIGHT`: 21 мод вместо 48 (с вложенными — 111 вместо 150). `--full` — прежняя сборка.
+  Оставлено: Sodium (+Extra), Lithium, Entity Culling, More Culling, ImmediatelyFast, FerriteCore, ModernFix, BBE, Iris,
+  LambDynamicLights, Zoomify, Mod Menu, RRLS, OculusVisuals, AuraF3 и библиотеки. Ресурспаков у нас нет — EMF/ETF, OptiGUI, Polytone,
+  Puzzle, Animatica работали впустую.
+- Скрытые связи (в fabric.mod.json не указаны): Zoomify → Fabric Language Kotlin, RRLS → Forge Config API Port. Убирая мод, сверять
+  ссылки в классах, а не только `depends`.
+- Настройки: дальность 6, мобы 0.5, без ресурспаков.
+- Сервер Paper: view-distance 6, монстров 28, видимость мобов 48, игроков 64, предметов 32. Откат: RU /root/rollback/paper-fps-1212-2143.
+
 ## Скорость входа (замеры 12 дек)
 - Адрес в dual.json — имя (`node.hoka.ink`), не IP: с IP игра перед подключением спрашивает обратный DNS, у адреса
   сервера имени нет — ждала 7–15 с. С именем этого запроса нет.
