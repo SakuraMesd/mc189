@@ -32,12 +32,12 @@ final class OneWindow {
             {"net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar", "0cef8519a91129d0c21fa03bb9378f0e8ca810e5"},
             {"net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar", "7c7f9831e9f27b303d5d08decb5f4258a9f03296"}};
 
-    /** Ставить ли: нужна Java 21+; на Mac пока только по желанию (-Dmc189.dual=1), там не проверено. */
+    /** Ставить ли: нужна Java 21+ (лаунчер ставит 25); -Dmc189.dual=0 или CADANCE_DUAL=0 — без режимов. На Mac не проверено в игре. */
     static boolean wanted(int javaMajor) {
         if (javaMajor < 21) return false;
         String f = System.getProperty("mc189.dual", System.getenv("CADANCE_DUAL"));
         if ("0".equals(f)) return false;
-        return Install.OS != Install.Os.MAC || "1".equals(f);
+        return true;
     }
 
     static File lw2(Install.Paths paths) { return new File(paths.libs(), "mc189/lwjgl2-onewindow.jar"); }
@@ -125,7 +125,7 @@ final class OneWindow {
             if (art == null) continue;
             String path = Install.str(art, "path");
             if (Install.OS == Install.Os.WINDOWS && (path.endsWith("-arm64.jar") || path.endsWith("-x86.jar"))) continue;
-            if (Install.OS == Install.Os.MAC && (Install.ARM ? path.endsWith("-natives-macos.jar") : path.endsWith("-natives-macos-arm64.jar"))) continue;
+            if (Install.OS == Install.Os.MAC && path.endsWith("-natives-macos-arm64.jar")) continue; // Java на Mac — x64 (Rosetta)
             File f = new File(paths.libs(), path);
             jobs.add(new Install.Job(art, f));
             dual.add((path.startsWith("org/lwjgl/") ? "lw3=" : "game=") + f);

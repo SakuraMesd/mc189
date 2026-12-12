@@ -53,7 +53,8 @@ public final class Main {
         if (c == null) c = new Config();
         if (c.server == null || c.server.trim().isEmpty() || c.server.equals("127.0.0.1:25565") || c.server.trim().equals("2.152.87.39:25590")) c.server = DEFAULT_SERVER;
         // на Mac старый LWJGL 2 надёжнее всего на Java 8; на Windows/Linux — 25
-        if (c.java == null) c.java = Install.OS == Install.Os.MAC ? 8 : 25;
+        // везде 25: режимы на 26.3 (docs/DUAL.md) идут только на ней; окно у 1.8.9 теперь своё (SDL), белого экрана Mac нет
+        if (c.java == null) c.java = 25;
         if (c.gc == null) c.gc = "zgc";
         if (c.nick == null) c.nick = "";
         if (c.key == null) c.key = "";
@@ -123,7 +124,7 @@ public final class Main {
             return;
         }
         if (av.contains("--prepare-only")) {
-            int jm = av.indexOf("--java") >= 0 ? Integer.parseInt(av.get(av.indexOf("--java") + 1)) : (Install.OS == Install.Os.MAC ? 8 : 25);
+            int jm = av.indexOf("--java") >= 0 ? Integer.parseInt(av.get(av.indexOf("--java") + 1)) : 25;
             final Install.Progress p = new Install.Progress();
             final int[] seen = {0};
             p.onChange = new Runnable() {

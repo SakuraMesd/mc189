@@ -51,7 +51,8 @@ public final class Install {
     /** платформа в манифесте Java Mojang */
     static String javaPlatform() {
         if (OS == Os.WINDOWS) return "windows-x64";
-        if (OS == Os.MAC) return ARM ? "mac-os-arm64" : "mac-os";
+        // Mac — всегда x64 (на Apple Silicon через Rosetta): у LWJGL 2 (1.8.9) под Mac есть только x64
+        if (OS == Os.MAC) return "mac-os";
         return "linux";
     }
 
