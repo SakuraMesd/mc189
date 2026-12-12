@@ -1,0 +1,337 @@
+package mc189.dual;
+
+import mc189.dual.api.Host;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GLContext;
+
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+
+/**
+ * Переход 1.8.9 → режим на 1.21.11 и назад (docs/DUAL.md). Сервер присылает MC189|Dual (адрес и пропуск) — загрузчик
+ * зовёт {@link #enter}. Цикл 1.21.11 крутится ИЗ цикла 1.8.9 (Display.update), в том же потоке: пока он идёт, 1.8.9
+ * стоит на месте. Пока 1.21.11 грузится и входит на сервер, поверх неё — заставка Cadance. Вышли с сервера — назад
+ * в лобби. Имена 1.8.9: ave Minecraft, bdb WorldClient, aya GuiMainMenu, axu GuiScreen.
+ */
+public final class Switch {
+    private static volatile boolean wanted;
+    private static boolean busy;
+    private static int count;
+    private static String host, ticket, name = "", backHost;
+    private static int port, backPort;
+    /** что сказать игроку после возврата (забирает загрузчик) */
+    private static volatile String reason;
+    /** 1.21.11 готовится заранее, пока игрок в лобби: первый вход быстрее */
+    private static Thread early;
+    private static Throwable earlyErr;
+    private static volatile boolean warm;
+
+    /** Загрузчик (MC189|Dual): войти в режим. back — куда вернуться (лобби). */
+    public static synchronized void enter(String h, int p, String t, String n, String bh, int bp) {
+        if (busy) return;
+        host = h;
+        port = p;
+        ticket = t;
+        name = n == null ? "" : n;
+        backHost = bh;
+        backPort = bp;
+        wanted = true;
+    }
+
+    /** Открыли меню режимов: 1.21.11 подготовить заранее, в фоне (первый вход быстрее). */
+    public static void warm() {
+        warm = true;
+    }
+
+    /** Окно умеет переключаться (для MC189|Caps). */
+    public static boolean available() {
+        try {
+            Boot.host();
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Причина возврата (раз). */
+    public static String takeReason() {
+        String r = reason;
+        reason = null;
+        return r;
+    }
+
+    /** Каждый кадр 1.8.9, сразу после показа. */
+    public static void tick(Host h) {
+        long now = System.currentTimeMillis();
+        if (early == null && warm) startEarly(h); // в фоне и с низким приоритетом
+        if (!wanted || busy) return;
+        wanted = false;
+        busy = true;
+        Object[] back = backHost == null ? null : new Object[] {backHost, backPort};
+        long t0 = now;
+        try {
+            System.out.println("[dual] переход " + (++count) + " → " + name + " (" + host + ":" + port + "), " + mem());
+            leaveServer();
+            Mouse.setGrabbed(false);
+            final String title = name;
+            h.cover(new Host.Cover() {
+                @Override
+                public void draw(float s) {
+                    splash(h, s, title);
+                }
+            });
+            waitEarly(h, t0);
+            System.out.println("[dual] подготовка " + (System.currentTimeMillis() - t0) + " мс");
+            h.target(host, port, ticket, name);
+            h.run21();
+            reason = h.reason();
+            System.out.println("[dual] возврат в 1.8.9" + (reason == null ? "" : " (" + reason + ")") + ", " + mem());
+        } catch (Throwable t) {
+            System.err.println("[dual] 1.21.11 не запустилась: " + t);
+            t.printStackTrace();
+            reason = "Режим не запустился: " + t;
+        } finally {
+            Keyboard.reset();
+            Mouse.reset();
+            busy = false;
+        }
+        if (h.shouldClose()) return; // окно закрыли крестиком
+        try {
+            if (back != null) game("Mc189Transfer").getMethod("reconnect", String.class, int.class).invoke(null, back);
+        } catch (Throwable t) {
+            System.err.println("[dual] не вернулись на сервер: " + t);
+        }
+    }
+
+    private static void startEarly(final Host h) {
+        early = new Thread("подготовка 1.21.11") {
+            @Override
+            public void run() {
+                try {
+                    long t0 = System.currentTimeMillis();
+                    h.prepare21();
+                    System.out.println("[dual] 1.21.11 подготовлена заранее за " + (System.currentTimeMillis() - t0) + " мс");
+                } catch (Throwable t) {
+                    earlyErr = t;
+                }
+            }
+        };
+        early.setDaemon(true);
+        early.setPriority(Thread.MIN_PRIORITY);
+        early.start();
+    }
+
+    /** Дождаться подготовки (или начать её сейчас), окно живёт: заставка. */
+    private static void waitEarly(Host h, long t0) throws Throwable {
+        if (early == null) startEarly(h);
+        early.setPriority(Thread.NORM_PRIORITY);
+        while (early.isAlive()) {
+            splash(h, (System.currentTimeMillis() - t0) / 1000f, name);
+            h.swap();
+            h.poll();
+            early.join(12);
+        }
+        if (earlyErr != null) {
+            Throwable e = earlyErr;
+            earlyErr = null;
+            early = null; // в следующий раз — попробовать снова
+            throw e;
+        }
+    }
+
+    private static Class<?> game(String n) throws Exception {
+        Class<?> launch = Class.forName("net.minecraft.launchwrapper.Launch");
+        return Class.forName(n, true, (ClassLoader) launch.getField("classLoader").get(null));
+    }
+
+    /** Отключиться от сервера (выгружает мир из памяти). */
+    private static void leaveServer() {
+        try {
+            Class<?> ave = game("ave");
+            Object mc = ave.getMethod("A").invoke(null);
+            Class<?> bdb = game("bdb");
+            Object world = ave.getField("f").get(mc);
+            if (world != null) {
+                bdb.getMethod("H").invoke(world);
+                ave.getMethod("a", bdb).invoke(mc, new Object[] {null});
+                ave.getMethod("a", game("axu")).invoke(mc, game("aya").getConstructor().newInstance());
+            }
+            Object snd = ave.getMethod("W").invoke(mc);
+            snd.getClass().getMethod("c").invoke(snd);
+        } catch (Throwable t) {
+            System.err.println("[dual] выход с сервера: " + t);
+        }
+    }
+
+    // ---------- заставка (старый контекст, LWJGL 2) ----------
+
+    private static BufferedImage bg, logo;
+    private static boolean art;
+    private static int tex = -1, texW, texH;
+    private static String texTitle;
+
+    private static BufferedImage img(String n) {
+        try {
+            InputStream in = Switch.class.getResourceAsStream(n);
+            if (in == null) return null;
+            try { return javax.imageio.ImageIO.read(in); } finally { in.close(); }
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Картинка заставки под размер окна: фон Cadance, логотип, надпись. */
+    private static BufferedImage compose(int w, int h, String title) {
+        if (!art) {
+            art = true;
+            bg = img("/mc189/dual/bg.png");
+            logo = img("/mc189/dual/logo.png");
+        }
+        BufferedImage im = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = im.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            g.setColor(new Color(5, 10, 26));
+            g.fillRect(0, 0, w, h);
+            if (bg != null) { // «cover»: заполнить окно, лишнее срезать
+                double k = Math.max(w / (double) bg.getWidth(), h / (double) bg.getHeight());
+                int bw = (int) Math.ceil(bg.getWidth() * k), bh = (int) Math.ceil(bg.getHeight() * k);
+                g.drawImage(bg, (w - bw) / 2, (h - bh) / 2, bw, bh, null);
+            }
+            g.setColor(new Color(3, 6, 18, 120));
+            g.fillRect(0, 0, w, h);
+            int y = h / 2;
+            if (logo != null) {
+                int lh = Math.max(48, h / 5), lw = logo.getWidth() * lh / Math.max(1, logo.getHeight());
+                g.drawImage(logo, (w - lw) / 2, y - lh - h / 20, lw, lh, null);
+            }
+            int fs = Math.max(14, h / 26);
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, fs));
+            FontMetrics fm = g.getFontMetrics();
+            String t = title == null || title.isEmpty() ? "Загрузка режима" : title;
+            g.setColor(new Color(0, 0, 0, 140));
+            g.drawString(t, (w - fm.stringWidth(t)) / 2 + 2, y + fs + 2);
+            g.setColor(new Color(230, 240, 255));
+            g.drawString(t, (w - fm.stringWidth(t)) / 2, y + fs);
+            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, Math.max(11, fs * 2 / 3)));
+            fm = g.getFontMetrics();
+            String s = "Подключение…";
+            g.setColor(new Color(160, 190, 235));
+            g.drawString(s, (w - fm.stringWidth(s)) / 2, y + fs * 2 + fm.getAscent() / 2);
+        } finally {
+            g.dispose();
+        }
+        return im;
+    }
+
+    private static void upload(int w, int h, String title) {
+        BufferedImage im = compose(w, h, title);
+        int[] px = im.getRGB(0, 0, w, h, null, 0, w);
+        ByteBuffer b = BufferUtils.createByteBuffer(w * h * 4);
+        for (int p : px) b.put((byte) (p >> 16)).put((byte) (p >> 8)).put((byte) p).put((byte) (p >>> 24));
+        b.flip();
+        if (tex < 0) tex = GL11.glGenTextures();
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
+        GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+        GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, w, h, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, b);
+        texW = w;
+        texH = h;
+        texTitle = title;
+    }
+
+    /** Кадр заставки в текущий (старый) контекст. */
+    static void splash(Host host, float t, String title) {
+        int[] s = host.size();
+        int w = Math.max(1, s[0]), h = Math.max(1, s[1]);
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        boolean gl20 = GLContext.getCapabilities().OpenGL20;
+        int prog = gl20 ? GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM) : 0;
+        if (prog != 0) GL20.glUseProgram(0);
+        int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glOrtho(0, w, h, 0, -1, 1);
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        GL11.glPushMatrix();
+        GL11.glLoadIdentity();
+        GL11.glViewport(0, 0, w, h);
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_FOG);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL13.glActiveTexture(GL13.GL_TEXTURE1);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL13.glActiveTexture(GL13.GL_TEXTURE0);
+        GL11.glColorMask(true, true, true, true);
+        GL11.glClearColor(0.02f, 0.04f, 0.10f, 1);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        try {
+            if (tex < 0 || texW != w || texH != h || !title.equals(texTitle)) upload(w, h, title);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+            GL11.glColor4f(1, 1, 1, 1);
+            GL11.glBegin(GL11.GL_QUADS);
+            GL11.glTexCoord2f(0, 0);
+            GL11.glVertex2f(0, 0);
+            GL11.glTexCoord2f(0, 1);
+            GL11.glVertex2f(0, h);
+            GL11.glTexCoord2f(1, 1);
+            GL11.glVertex2f(w, h);
+            GL11.glTexCoord2f(1, 0);
+            GL11.glVertex2f(w, 0);
+            GL11.glEnd();
+        } catch (Throwable e) {
+            System.err.println("[dual] заставка: " + e);
+        }
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        // бегущая полоска под надписью
+        float bw = w * 0.3f, bh = Math.max(4, h / 160f), x = (w - bw) / 2, y = h * 0.5f + Math.max(14, h / 26) * 3.2f;
+        rect(x, y, bw, bh, 0.06f, 0.12f, 0.28f);
+        float p = (t % 1.3f) / 1.3f, run = bw * 0.28f, x0 = Math.max(x, x - run + (bw + run) * p), x1 = Math.min(x + bw, x + (bw + run) * p);
+        if (x1 > x0) rect(x0, y, x1 - x0, bh, 0.36f, 0.68f, 1f);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex);
+        GL11.glPopMatrix();
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPopMatrix();
+        GL11.glPopAttrib();
+        if (prog != 0) GL20.glUseProgram(prog);
+    }
+
+    private static void rect(float x, float y, float w, float h, float r, float g, float b) {
+        GL11.glColor4f(r, g, b, 1);
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glVertex2f(x, y);
+        GL11.glVertex2f(x, y + h);
+        GL11.glVertex2f(x + w, y + h);
+        GL11.glVertex2f(x + w, y);
+        GL11.glEnd();
+    }
+
+    private static String mem() {
+        Runtime r = Runtime.getRuntime();
+        return "куча " + ((r.totalMemory() - r.freeMemory()) >> 20) + " / " + (r.totalMemory() >> 20) + " / " + (r.maxMemory() >> 20) + " МБ";
+    }
+
+    private Switch() {}
+}

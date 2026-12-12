@@ -34,6 +34,23 @@ Copy-Item -Recurse -Force "$root\loader\res\*" "$out\classes"
 $rev = (git -C "$root" rev-parse --short=10 HEAD).Trim()
 if (git -C "$root" status --porcelain -- loader) { $rev = "$rev+" }
 [IO.File]::WriteAllText("$out\classes\mc189_build.txt", "$rev-" + [DateTime]::UtcNow.ToString('yyyyMMddHHmm'))
+# «одно окно» и режимы на 1.21.11 (docs/DUAL.md): окно LWJGL 2→GLFW и сама 1.21.11 — два jar внутри загрузчика,
+# лаунчер достаёт их при установке (обновляются вместе с загрузчиком). LWJGL 3 — только для сборки, в git не кладётся.
+New-Item -ItemType Directory -Force "$out\dual2", "$out\dual3", "$out\classes\mc189\dual", "$root\dual\lib" | Out-Null
+foreach ($m in 'lwjgl', 'lwjgl-glfw', 'lwjgl-opengl') {
+    $f = "$root\dual\lib\$m-3.3.3.jar"
+    if (-not (Test-Path $f)) { Invoke-WebRequest "https://libraries.minecraft.net/org/lwjgl/$m/3.3.3/$m-3.3.3.jar" -OutFile $f }
+}
+$s2 = @(Get-ChildItem -Recurse "$root\dual\api", "$root\dual\lw2" -Filter *.java | ForEach-Object FullName)
+javac -nowarn -encoding UTF-8 --release 8 -cp $lwjgl -d "$out\dual2" @s2
+if ($LASTEXITCODE) { throw 'javac dual lw2' }
+Copy-Item -Recurse -Force "$root\dual\res\*" "$out\dual2"
+$s3 = @(Get-ChildItem -Recurse "$root\dual\lw3" -Filter *.java | ForEach-Object FullName)
+javac -nowarn -encoding UTF-8 --release 21 -cp "$root\dual\lib\lwjgl-3.3.3.jar;$root\dual\lib\lwjgl-glfw-3.3.3.jar;$root\dual\lib\lwjgl-opengl-3.3.3.jar;$lib\asm-9.8.jar;$out\dual2" -d "$out\dual3" @s3
+if ($LASTEXITCODE) { throw 'javac dual lw3' }
+jar --create --file "$out\classes\mc189\dual\lw2.jar" -C "$out\dual2" .
+jar --create --file "$out\classes\mc189\dual\lw3.jar" -C "$out\dual3" .
+if ($LASTEXITCODE) { throw 'jar dual' }
 jar --create --file "$root\launcher\assets\mc189-loader.jar" -C "$out\classes" .
 if ($LASTEXITCODE) { throw 'jar loader' }
 

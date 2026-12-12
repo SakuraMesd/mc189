@@ -1,0 +1,236 @@
+//! Режимы на настоящей 1.21.11 в том же окне (docs/DUAL.md, docs/ONE-WINDOW.md): 1.8.9 и 1.21.11 в одном процессе.
+//! Окно (jar LWJGL 2 с нашими Display/Mouse/Keyboard) и сама 1.21.11 — внутри загрузчика (mc189/dual/lw2.jar, lw3.jar):
+//! приходят с обновлением клиента. Тот же порядок — в launcher-jar OneWindow.java.
+use super::{download_all, get_json, log, rules_allow, status, str_of, Job, Paths, Res, Shared, LOADER_LIBS, MANIFEST};
+use serde_json::Value;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+pub const V21: &str = "1.21.11";
+
+/// Ставить ли: нужна Java 21+; CADANCE_DUAL=0 — выключить.
+pub fn wanted(java_major: u32) -> bool {
+    java_major >= 21 && std::env::var("CADANCE_DUAL").as_deref() != Ok("0")
+}
+
+fn lw2(paths: &Paths) -> PathBuf {
+    paths.libs().join("mc189").join("lwjgl2-onewindow.jar")
+}
+
+fn lw3(paths: &Paths) -> PathBuf {
+    paths.libs().join("mc189").join("onewindow-lw3.jar")
+}
+
+pub fn conf(paths: &Paths) -> PathBuf {
+    paths.root.join("onewindow.txt")
+}
+
+fn zip_file(jar: &Path, name: &str) -> Res<Vec<u8>> {
+    let f = std::fs::File::open(jar).map_err(|e| format!("{}: {e}", jar.display()))?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+    let mut e = z.by_name(name).map_err(|_| format!("в загрузчике нет {name} (старый загрузчик)"))?;
+    let mut b = Vec::new();
+    e.read_to_end(&mut b).map_err(|e| e.to_string())?;
+    Ok(b)
+}
+
+/// LWJGL 2 с нашими окном, мышью и клавиатурой: всё из оригинала, кроме них, плюс наш jar.
+fn merge(src: &Path, own: &[u8], dst: &Path) -> Res<()> {
+    let part = dst.with_extension("part");
+    {
+        let out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        let mut w = zip::ZipWriter::new(std::io::BufWriter::new(out));
+        let opt = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let replaced = |n: &str| {
+            ["org/lwjgl/opengl/Display", "org/lwjgl/input/Mouse", "org/lwjgl/input/Keyboard"]
+                .iter()
+                .any(|p| n == format!("{p}.class") || (n.starts_with(&format!("{p}$")) && n.ends_with(".class")))
+        };
+        let mut add = |z: &mut zip::ZipArchive<std::io::Cursor<Vec<u8>>>, base: bool| -> Res<()> {
+            for i in 0..z.len() {
+                let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+                let n = e.name().to_string();
+                // у LWJGL 2 «запечатанный» jar — свои классы в нём иначе нельзя
+                if e.is_dir() || n.starts_with("META-INF/") || (base && replaced(&n)) {
+                    continue;
+                }
+                let mut b = Vec::new();
+                e.read_to_end(&mut b).map_err(|e| e.to_string())?;
+                w.start_file(n, opt).map_err(|e| e.to_string())?;
+                w.write_all(&b).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        };
+        let a = std::fs::read(src).map_err(|e| format!("{}: {e}", src.display()))?;
+        add(&mut zip::ZipArchive::new(std::io::Cursor::new(a)).map_err(|e| e.to_string())?, true)?;
+        add(&mut zip::ZipArchive::new(std::io::Cursor::new(own.to_vec())).map_err(|e| e.to_string())?, false)?;
+        w.finish().map_err(|e| e.to_string())?;
+    }
+    let _ = std::fs::remove_file(dst);
+    std::fs::rename(&part, dst).map_err(|e| e.to_string())
+}
+
+/// Установить: окно, 1.21.11 и её ресурсы. Меняет LWJGL 2 в classpath 1.8.9 на наш; возвращает строки onewindow.txt.
+pub fn install(p: &Shared, paths: &Paths, classpath: &mut [PathBuf]) -> Res<Vec<String>> {
+    let at = classpath
+        .iter()
+        .rposition(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("lwjgl-2.") && n.ends_with(".jar")))
+        .ok_or("в описании 1.8.9 нет LWJGL 2")?;
+    let src = classpath[at].clone();
+    let own = zip_file(&paths.loader_jar(), "mc189/dual/lw2.jar")?;
+    let l3 = zip_file(&paths.loader_jar(), "mc189/dual/lw3.jar")?;
+    let mark = lw2(paths).with_extension("jar.src");
+    let want = format!("{} {}", sha1_smol::Sha1::from(&own).digest(), std::fs::metadata(&src).map(|m| m.len()).unwrap_or(0));
+    if !lw2(paths).is_file() || std::fs::read_to_string(&mark).ok().as_deref() != Some(want.as_str()) {
+        std::fs::create_dir_all(lw2(paths).parent().unwrap()).map_err(|e| e.to_string())?;
+        merge(&src, &own, &lw2(paths))?;
+        std::fs::write(&mark, &want).map_err(|e| e.to_string())?;
+    }
+    if std::fs::read(lw3(paths)).ok().as_deref() != Some(l3.as_slice()) {
+        std::fs::write(lw3(paths), &l3).map_err(|e| e.to_string())?;
+    }
+
+    status(p, format!("Minecraft {V21}: описание версии"));
+    let dir = paths.root.join("versions").join(V21);
+    let vj = dir.join(format!("{V21}.json"));
+    let v: Value = match std::fs::read(&vj).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        Some(v) => v,
+        None => {
+            let man = get_json(MANIFEST)?;
+            let url = man["versions"]
+                .as_array()
+                .and_then(|a| a.iter().find(|x| x["id"] == V21))
+                .and_then(|x| x["url"].as_str())
+                .ok_or(format!("в манифесте Mojang нет {V21}"))?
+                .to_string();
+            let v = get_json(&url)?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            std::fs::write(&vj, serde_json::to_vec(&v).unwrap()).map_err(|e| e.to_string())?;
+            v
+        }
+    };
+    let jar = dir.join(format!("{V21}.jar"));
+    let cl = &v["downloads"]["client"];
+    let mut jobs = vec![Job { url: str_of(cl, "url")?.to_string(), path: jar.clone(), sha1: cl["sha1"].as_str().map(String::from), size: cl["size"].as_u64(), stamp: false }];
+    let mut lines = vec![format!("lw3={}", lw3(paths).display()), format!("lw3={}", paths.libs().join(LOADER_LIBS[0].0).display())];
+    for lib in v["libraries"].as_array().ok_or("нет libraries")? {
+        if !rules_allow(lib) {
+            continue;
+        }
+        let Some(a) = lib["downloads"].get("artifact").filter(|a| a.is_object()) else { continue };
+        let rel = str_of(a, "path")?;
+        if rel.ends_with("-arm64.jar") || rel.ends_with("-x86.jar") {
+            continue;
+        }
+        let f = paths.libs().join(rel);
+        jobs.push(Job { url: str_of(a, "url")?.to_string(), path: f.clone(), sha1: a["sha1"].as_str().map(String::from), size: a["size"].as_u64(), stamp: false });
+        lines.push(format!("{}={}", if rel.starts_with("org/lwjgl/") { "lw3" } else { "game" }, f.display()));
+    }
+    lines.push(format!("game={}", jar.display()));
+    download_all(p, &format!("Minecraft {V21}"), jobs)?;
+
+    status(p, format!("Ресурсы {V21}: индекс"));
+    let ai = &v["assetIndex"];
+    let id = str_of(ai, "id")?.to_string();
+    let idx = paths.assets().join("indexes").join(format!("{id}.json"));
+    let ij = Job { url: str_of(ai, "url")?.to_string(), path: idx.clone(), sha1: ai["sha1"].as_str().map(String::from), size: None, stamp: true };
+    if !ij.ok() || !idx.exists() {
+        ij.fetch()?;
+    }
+    let index: Value = serde_json::from_slice(&std::fs::read(&idx).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut jobs = Vec::new();
+    for (_, o) in index["objects"].as_object().ok_or("пустой индекс ресурсов")? {
+        let h = str_of(o, "hash")?;
+        jobs.push(Job {
+            url: format!("https://resources.download.minecraft.net/{}/{h}", &h[..2]),
+            path: paths.assets().join("objects").join(&h[..2]).join(h),
+            sha1: Some(h.to_string()),
+            size: o["size"].as_u64(),
+            stamp: true,
+        });
+    }
+    download_all(p, &format!("Ресурсы {V21}"), jobs)?;
+    let g21 = paths.root.join("game-1.21.11");
+    std::fs::create_dir_all(&g21).map_err(|e| e.to_string())?;
+    if let Err(e) = options(paths, &g21) {
+        log(p, format!("options.txt для {V21}: {e}"));
+    }
+    for a in ["--version", V21, "--gameDir", &g21.display().to_string(), "--assetsDir", &paths.assets().display().to_string(), "--assetIndex", &id, "--accessToken", "0", "--versionType", "release"] {
+        lines.push(format!("arg={a}"));
+    }
+    classpath[at] = lw2(paths); // только когда всё на месте: иначе обычный LWJGL 2
+    Ok(lines)
+}
+
+/// Первый запуск 1.21.11: без приветственных экранов, язык, чувствительность и угол обзора — как в 1.8.9.
+fn options(paths: &Paths, g21: &Path) -> Res<()> {
+    let f = g21.join("options.txt");
+    if f.is_file() {
+        return Ok(());
+    }
+    let (mut lang, mut sens, mut fov) = ("ru_ru".to_string(), None, None);
+    if let Ok(t) = std::fs::read_to_string(paths.game().join("options.txt")) {
+        for l in t.lines() {
+            if let Some(v) = l.strip_prefix("lang:") {
+                lang = v.trim().to_lowercase();
+            } else if let Some(v) = l.strip_prefix("mouseSensitivity:") {
+                sens = Some(v.trim().to_string());
+            } else if let Some(v) = l.strip_prefix("fov:") {
+                fov = Some(v.trim().to_string());
+            }
+        }
+    }
+    let mut s = format!("lang:{lang}\nonboardAccessibility:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\ntutorialStep:none\nrealmsNotifications:false\nnarrator:0\nrenderDistance:8\nsimulationDistance:6\n");
+    if let Some(v) = sens {
+        s += &format!("mouseSensitivity:{v}\n");
+    }
+    if let Some(v) = fov {
+        s += &format!("fov:{v}\n");
+    }
+    std::fs::write(&f, s).map_err(|e| e.to_string())
+}
+
+pub fn write_conf(paths: &Paths, lines: &[String], nick: &str, uuid: &str) {
+    let mut s = lines.join("\n");
+    s += &format!("\narg=--username\narg={nick}\narg=--uuid\narg={uuid}\n");
+    let _ = std::fs::write(conf(paths), s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Склейка LWJGL 2: свои Display/Mouse/Keyboard вместо оригинальных, подписи META-INF выброшены.
+    #[test]
+    fn merge_replaces_classes() {
+        let dir = std::env::temp_dir().join(format!("dual-merge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = |files: &[(&str, &[u8])]| {
+            let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for (n, b) in files {
+                w.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+                w.write_all(b).unwrap();
+            }
+            w.finish().unwrap().into_inner()
+        };
+        let src = dir.join("lwjgl-2.9.4.jar");
+        std::fs::write(&src, mk(&[("org/lwjgl/opengl/Display.class", b"old"), ("org/lwjgl/opengl/Display$1.class", b"old1"), ("org/lwjgl/opengl/GL11.class", b"gl"), ("META-INF/MANIFEST.MF", b"Sealed: true")])).unwrap();
+        let own = mk(&[("org/lwjgl/opengl/Display.class", b"new"), ("mc189/dual/Switch.class", b"sw")]);
+        let dst = dir.join("out.jar");
+        merge(&src, &own, &dst).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&dst).unwrap()).unwrap();
+        let mut read = |n: &str| {
+            let mut b = Vec::new();
+            z.by_name(n).ok().map(|mut e| {
+                e.read_to_end(&mut b).unwrap();
+                b
+            })
+        };
+        assert_eq!(read("org/lwjgl/opengl/Display.class").as_deref(), Some(&b"new"[..]));
+        assert_eq!(read("org/lwjgl/opengl/GL11.class").as_deref(), Some(&b"gl"[..]));
+        assert!(read("org/lwjgl/opengl/Display$1.class").is_none());
+        assert!(read("META-INF/MANIFEST.MF").is_none());
+        assert!(read("mc189/dual/Switch.class").is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -218,6 +218,7 @@ public final class Tall {
                 sendBytes(handler, "MC189|Auth", Auth.answer(d));
                 Join.sent();
                 sendBytes(handler, "MC189|HoHello", new byte[] {1});
+                Dual.hello(handler); // умеем ли режимы на 1.21.11 (docs/DUAL.md)
                 Ships.reset(); // новое подключение — кораблей прошлого мира нет
                 Planet.reset();
                 Zone.reset();
@@ -259,6 +260,8 @@ public final class Tall {
                 Scale.onPayload(d); // рост игроков («Хамелеон»)
             } else if (ch.equals("MC189|Paint")) {
                 Paint.onPayload(handler, d); // окно раскраски («Хамелеон», docs/CHAMELEON-MODE.md §2)
+            } else if (ch.equals("MC189|Dual")) {
+                Dual.onPayload(handler, d); // режим на 1.21.11 в том же окне (docs/DUAL.md)
             } else if (ch.equals("MC189|Transfer")) {
                 Transfer.onPayload(handler, d); // переход в другой режим через прокси (docs/BRIDGE.md)
             } else if (ch.equals("MC189|Hands")) {
@@ -616,6 +619,7 @@ public final class Tall {
     static void pump() {
         Join.tick();
         Transfer.pump();
+        Dual.pump();
         Scale.pump();
         Arena.pump();
         Pose.pump();

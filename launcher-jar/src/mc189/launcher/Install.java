@@ -486,6 +486,8 @@ public final class Install {
         File logConfig;
         List<File> classpath = new ArrayList<File>();
         File clientJar;
+        /** режимы на 1.21.11 (docs/DUAL.md): библиотеки и аргументы для окна; пусто — без них */
+        List<String> dual = new ArrayList<String>();
         JsonObject version;
         File optifine;
         /** папка с текстурами блоков новой версии (в classpath) */
@@ -761,6 +763,14 @@ public final class Install {
         } catch (IOException e) {
             p.log("Текстуры новых блоков не скачались: " + e.getMessage());
         }
+        if (OneWindow.wanted(javaMajor)) {
+            try { // без 1.21.11 игра всё равно запустится, только режимы на ней будут недоступны
+                OneWindow.install(p, paths, in);
+            } catch (IOException e) {
+                in.dual.clear();
+                p.log("Режимы на 1.21.11 недоступны: " + e.getMessage());
+            }
+        }
         new File(paths.game(), "mods").mkdirs();
         p.status("Готово");
         return in;
@@ -879,8 +889,12 @@ public final class Install {
         a.add(in.java.getPath());
         // вся память сразу: Java не тратит время на расширение кучи во время игры. Без -XX:+AlwaysPreTouch: он трогал
         // каждую страницу кучи до старта — +1,1 с к каждому запуску (docs/FAST-START.md З1)
-        a.add("-Xmx" + o.ramMb + "M");
-        a.add("-Xms" + o.ramMb + "M");
+        if (in.dual.isEmpty()) {
+            a.add("-Xmx" + o.ramMb + "M");
+            a.add("-Xms" + o.ramMb + "M");
+        } else {
+            OneWindow.flags(a, paths, o); // две игры в одном процессе: память по мере надобности
+        }
         if (in.javaMajor >= 25) {
             if ("g1".equals(o.gc)) { a.add("-XX:+UseG1GC"); a.add("-XX:MaxGCPauseMillis=10"); } else a.add("-XX:+UseZGC");
             a.add("-XX:+UseCompactObjectHeaders");
@@ -911,6 +925,7 @@ public final class Install {
         a.add(cps.toString());
         a.add(LOADER_MAIN);
         String uuid = offlineUuid(o.nick);
+        if (!in.dual.isEmpty()) OneWindow.writeConf(paths, in, o.nick, uuid);
         String tmpl = optStr(in.version, "minecraftArguments");
         for (String t : (tmpl == null ? "" : tmpl).trim().split("\\s+")) {
             if (t.isEmpty()) continue;
