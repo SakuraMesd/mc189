@@ -43,7 +43,7 @@ public final class SelfTest {
         h.prepare21();
         ClassLoader l = h.knot();
         String[] patched = {"com.mojang.renderpearl.backend.opengl.GlBackend", "com.mojang.renderpearl.backend.opengl.GlDevice",
-                "com.mojang.renderpearl.backend.opengl.GlSurface", "com.mojang.blaze3d.platform.Window", "net.minecraft.client.Minecraft",
+                "com.mojang.renderpearl.backend.opengl.GlSurface", "com.mojang.renderpearl.backend.vulkan.VulkanBackend", "com.mojang.blaze3d.platform.Window", "net.minecraft.client.Minecraft",
                 "com.mojang.blaze3d.platform.ClientShutdownWatchdog", "com.mojang.blaze3d.platform.SDLEventHandler",
                 "net.minecraft.network.protocol.handshake.ClientIntentionPacket", "net.minecraft.client.gui.screens.ConnectScreen",
                 "net.minecraft.client.gui.screens.DisconnectedScreen", "net.minecraft.client.gui.screens.TitleScreen",
@@ -53,6 +53,14 @@ public final class SelfTest {
         boolean mixed = false;
         for (var m : Class.forName("net.minecraft.client.Minecraft", false, l).getDeclaredMethods()) mixed |= m.getName().contains("honoka$suspend");
         if (!mixed) throw new IllegalStateException("мод honoka-dual не применился (нет его правки в Minecraft)");
+        // OpenGL 26.3 в нашем окне: библиотека уже загружена окном — loadLibrary не падает, окно — наше
+        Object gb = Class.forName("com.mojang.renderpearl.backend.opengl.GlBackend", true, l).getConstructor().newInstance();
+        gb.getClass().getMethod("loadLibrary").invoke(gb);
+        long w = (Long) gb.getClass().getMethod("createWindow", String.class, int.class, int.class, long.class).invoke(gb, "26.3", 854, 480, 0L);
+        if (w != h.win) throw new IllegalStateException("GlBackend.createWindow дал не наше окно: " + w);
+        Object vb = Class.forName("com.mojang.renderpearl.backend.vulkan.VulkanBackend", true, l).getConstructor().newInstance();
+        long vw = (Long) vb.getClass().getMethod("createWindow", String.class, int.class, int.class, long.class).invoke(vb, "26.3", 854, 480, 0L);
+        if (vw != 0) throw new IllegalStateException("Vulkan открыл своё окно: " + vw);
         // рукопожатие: пропуск подставляется в адрес (сверка по порту)
         h.target("1.2.3.4", 25593, "hk1~x~1~y", "т");
         Class<?> pc = Class.forName("net.minecraft.network.protocol.handshake.ClientIntentionPacket", true, l);

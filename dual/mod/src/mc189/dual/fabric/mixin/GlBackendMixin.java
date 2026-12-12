@@ -13,6 +13,12 @@ public class GlBackendMixin {
         return Hook26.createWindow(title, w, h, flags);
     }
 
+    /** Библиотеку OpenGL SDL уже загрузил для нашего окна (другим путём к файлу) — второй раз не грузить. */
+    @Redirect(method = "loadLibrary", at = @At(value = "INVOKE", target = "Lorg/lwjgl/sdl/SDLVideo;SDL_GL_LoadLibrary(Ljava/lang/CharSequence;)Z"))
+    private boolean honoka$load(CharSequence path) {
+        return Hook26.loadLibrary(path);
+    }
+
     @Redirect(method = "unloadLibrary", at = @At(value = "INVOKE", target = "Lorg/lwjgl/sdl/SDLVideo;SDL_GL_UnloadLibrary()V"))
     private void honoka$unload() {
         Hook26.unloadLibrary();

@@ -36,6 +36,18 @@ public final class Hook26 {
         return h() == null ? SDLVideo.SDL_GL_DestroyContext(ctx) : true;
     }
 
+    /** SDL_GL_LoadLibrary: в режиме библиотека уже загружена (окно с OpenGL) — да. */
+    public static boolean loadLibrary(CharSequence path) {
+        return h() != null || SDLVideo.SDL_GL_LoadLibrary(path);
+    }
+
+    /** Окно для Vulkan: в режиме нельзя (было бы второе окно) — пусть игра остаётся на OpenGL. */
+    public static long vulkanWindow(CharSequence title, int w, int h, long flags) {
+        if (h() == null) return SDLVideo.SDL_CreateWindow(title, w, h, flags);
+        System.err.println("[dual] 26.3 хотела Vulkan в отдельном окне — запрещено, только OpenGL");
+        return 0;
+    }
+
     public static void unloadLibrary() {
         if (h() == null) SDLVideo.SDL_GL_UnloadLibrary();
     }
