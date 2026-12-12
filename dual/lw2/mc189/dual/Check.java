@@ -1,0 +1,43 @@
+package mc189.dual;
+
+import mc189.dual.api.Host;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.Display;
+import org.lwjgl.opengl.DisplayMode;
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.PixelFormat;
+
+import java.nio.ByteBuffer;
+
+/** Проверка окна без игры и без показа: java -Dmc189.dual.hidden=true -Dmc189.dual.conf=… mc189.dual.Check */
+public final class Check {
+    public static void main(String[] a) throws Throwable {
+        Display.setDisplayMode(new DisplayMode(640, 360));
+        Display.create(new PixelFormat().withDepthBits(24));
+        Host h = Boot.host();
+        Class<?> t = Class.forName("mc189.dual.lw3.SelfTest", true, h.getClass().getClassLoader());
+        int list = GL11.glGenLists(1);
+        GL11.glNewList(list, GL11.GL_COMPILE);
+        GL11.glColor3f(1, 0, 0);
+        GL11.glRectf(-1, -1, 1, 1);
+        GL11.glEndList();
+        boolean ok = true;
+        for (int i = 1; i <= 5; i++) {
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            GL11.glCallList(list);
+            ByteBuffer b = BufferUtils.createByteBuffer(4);
+            GL11.glReadPixels(5, 5, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, b);
+            int red = b.get(0) & 255, err = GL11.glGetError();
+            String n = (String) t.getMethod("newSide", float.class).invoke(null, 1f);
+            System.out.println("круг " + i + ": старая графика красный " + red + " ошибка " + err + " | новая: " + n);
+            ok &= red == 255 && err == 0 && n.startsWith("зелёный 255, красный 0, ошибка 0");
+            Display.update();
+        }
+        System.out.println("версий окон: " + org.lwjgl.Sys.getVersion() + ", классов 1.21.11 проверено: " + t.getMethod("link").invoke(null));
+        long t0 = System.currentTimeMillis();
+        h.prepare21();
+        System.out.println("подготовка 1.21.11: " + (System.currentTimeMillis() - t0) + " мс");
+        System.out.println(ok ? "ПРОВЕРКА ПРОЙДЕНА" : "ПРОВЕРКА НЕ ПРОЙДЕНА");
+        System.exit(ok ? 0 : 1);
+    }
+}

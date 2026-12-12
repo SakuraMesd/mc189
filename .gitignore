@@ -27,3 +27,5 @@
 /docs/planets/*_top.png
 /docs/planets/*_cut.png
 __pycache__/
+/dual/build/
+/dual/lib/
