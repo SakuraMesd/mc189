@@ -98,6 +98,7 @@ const createHero = (() => {
     gl.clearColor(0, 0, 0, 0);
 
     let bones = []; // {name, start, count, pivot, cape}
+    let drawn = false; // кадр с нынешним скином уже показан
     let ready = false, slim = false, old = false, hasCape = false;
     const yaw0 = 0.42; // разворот корпуса на главной (мышью не крутится)
     let look = [0, 0], lookT = [0, 0];
@@ -135,6 +136,7 @@ const createHero = (() => {
     };
 
     function setSkin(img, isSlim) {
+      drawn = false;
       const src = img || defaultSkin();
       old = src.height === 32;
       slim = !!isSlim && !!img;
@@ -144,6 +146,7 @@ const createHero = (() => {
     }
 
     function setCape(img) {
+      drawn = false;
       hasCape = !!img;
       if (img) upload(capeTex, img);
       if (ready) build();
@@ -166,9 +169,11 @@ const createHero = (() => {
     function frame(ms) {
       requestAnimationFrame(frame);
       if (!ready || !canvas.offsetParent) return; // страница скрыта — не рисуем
+      if (drawn && !document.hasFocus()) return; // впереди игра (или другое окно) — персонаж замирает, не отнимая у неё кадры
       const dpr = window.devicePixelRatio || 1, w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
       if (!w || !h) return;
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      drawn = true;
       gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       const t = ms / 1000, s = Math.sin;
