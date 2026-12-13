@@ -42,4 +42,4 @@
 - Windows: `dist/Launcher189.exe` (`./build.ps1`).
 - Любая ОС: `dist/MC189-Launcher.jar` — двойной клик (нужна установленная Java 8+, для игры Java он скачает сам).
   На Mac по умолчанию Java 8 (старому LWJGL 2 так надёжнее), можно переключить на 25. Данные игры:
-  `~/Library/Application Support/MC189`. OptiFine: кнопка «Скачать OptiFine», файл из «Загрузок» лаунчер найдёт сам.
+  `~/Library/Application Support/MC189`. OptiFine вшит при сборке (README «OptiFine»).

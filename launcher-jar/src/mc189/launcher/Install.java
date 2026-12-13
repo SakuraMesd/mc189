@@ -801,7 +801,10 @@ public final class Install {
         return n.startsWith("optifine") && n.contains("1.8.9") && n.endsWith(".jar") && !n.contains("ready");
     }
 
-    /** OptiFine нельзя раздавать самим (лицензия): берём jar, который игрок скачал с optifine.net (папка optifine или «Загрузки»). */
+    /** Имя вшитого OptiFine (разрешение автора получено юзером 9 дек 2026); в git его нет — кладёт build-launcher-jar. */
+    static final String OPTIFINE = "OptiFine_1.8.9_HD_U_M5.jar";
+
+    /** OptiFine игрока (папка optifine или «Загрузки»), иначе вшитый в лаунчер — тот же порядок, что в install.rs. */
     static File findOptifine(Progress p, Paths paths, File java, File clientJar) throws IOException {
         File dir = paths.optifineDir();
         dir.mkdirs();
@@ -818,6 +821,18 @@ public final class Install {
                 write(to, read(src));
                 p.log("OptiFine взят из Загрузок: " + src);
                 src = to;
+            }
+        }
+        if (src == null) {
+            InputStream in = Install.class.getResourceAsStream("/optifine.jar");
+            if (in != null) {
+                try {
+                    src = new File(dir, OPTIFINE);
+                    write(src, readAll(in));
+                } finally {
+                    in.close();
+                }
+                p.log("OptiFine: вшитый в лаунчер");
             }
         }
         if (src == null) {

@@ -56,7 +56,9 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
   как выкладку сервера. Ключ подписи — ~/.mc189-sign.key (вне git; копия honoka-ru:/root/keys), не терять и не публиковать.
 
 ## Нельзя
-- Раздавать OptiFine (лицензия): лаунчер берёт jar, скачанный игроком с optifine.net.
+- Класть OptiFine в git. Он вшит только в лаунчеры для игроков — Cadance.exe и Cadance.jar (автор OptiFine разрешил юзеру
+  по почте, 9 дек 2026; jar — по решению юзера 13 дек). Файл подкладывается при сборке из launcher-tauri/optifine/
+  (в .gitignore) или CADANCE_OPTIFINE. Launcher189.exe по-прежнему берёт jar, скачанный игроком с optifine.net.
 - Класть в git/лаунчер файлы Mojang (client.jar, текстуры): их качает лаунчер или build-loader у себя.
 - Тратить токены на многоагентные проверки (Workflow) без прямой просьбы.
 
