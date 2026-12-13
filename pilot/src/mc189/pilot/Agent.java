@@ -12,8 +12,8 @@ import java.util.*;
 import java.util.List;
 
 /**
- * Пилот на ноутбуке (docs/PILOT.md): окно с адресом и кодом; слушает домашнюю сеть и умеет только то, что нужно для
- * замеров: принять проверочный лаунчер, запустить/остановить прогон, отдать журналы и снимок, рассказать о железе.
+ * Пилот на ноутбуке (docs/PILOT.md): окно с адресом и кодом; слушает домашнюю сеть; умеет то, что нужно для
+ * замеров (сборка, прогон, журналы), и полное управление по просьбе хозяина: команды, файлы, экран, мышь и клавиатура.
  * Закрыли окно — доступа нет, игра прогона останавливается.
  */
 final class Agent {
@@ -73,14 +73,15 @@ final class Agent {
         JPanel p = new JPanel(new BorderLayout(12, 12));
         p.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
         JTextArea top = new JTextArea("Пришлите в чат эти две строки:\n\nадрес  " + String.join("  или  ", addresses()) + "\nкод    " + code
-                + "\n\nПока окно открыто, ваш ПК может запускать здесь проверки игры.\nЗакройте окно — доступ пропадёт.");
+                + "\n\nПока окно открыто, ваш ПК полностью управляет этим ноутбуком:\nкоманды, файлы, экран, мышь. Всё, что он делает, видно ниже.\nЗакройте окно — доступ пропадёт."
+                + (admin() ? "\n\nПрава администратора: есть" : "\n\nПрава администратора: нет (для них — PILOT-ADMIN.bat)"));
         top.setEditable(false);
         top.setOpaque(false);
-        top.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 15));
+        top.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 18));
         p.add(top, BorderLayout.NORTH);
         text = new JTextArea(9, 60);
         text.setEditable(false);
-        text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 15));
         p.add(new JScrollPane(text), BorderLayout.CENTER);
         JButton b = new JButton("Открыть лаунчер: войти в аккаунт и один раз запустить игру");
         b.addActionListener(new java.awt.event.ActionListener() {
@@ -94,7 +95,25 @@ final class Agent {
                 }
             }
         });
-        p.add(b, BorderLayout.SOUTH);
+        final JCheckBox auto = new JCheckBox("Открывать пилот при входе в Windows", autostart().isFile());
+        auto.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                try {
+                    if (auto.isSelected()) {
+                        String bat = new File(bundled.getParentFile(), "PILOT.bat").getPath();
+                        Files.write(autostart().toPath(), ("@echo off\r\nchcp 65001 >nul\r\ncall \"" + bat + "\"\r\n").getBytes("UTF-8"));
+                    } else Files.deleteIfExists(autostart().toPath());
+                    say(auto.isSelected() ? "Автозапуск включён" : "Автозапуск выключен");
+                } catch (IOException x) {
+                    say("Автозапуск не изменился: " + x.getMessage());
+                    auto.setSelected(autostart().isFile());
+                }
+            }
+        });
+        JPanel low = new JPanel(new BorderLayout(0, 6));
+        low.add(auto, BorderLayout.NORTH);
+        low.add(b, BorderLayout.SOUTH);
+        p.add(low, BorderLayout.SOUTH);
         f.setContentPane(p);
         f.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         f.pack();
@@ -106,6 +125,19 @@ final class Agent {
         final String l = new SimpleDateFormat("HH:mm:ss").format(new Date()) + "  " + s;
         System.out.println(l);
         if (text != null) SwingUtilities.invokeLater(new Runnable() { public void run() { text.append(l + "\n"); text.setCaretPosition(text.getDocument().getLength()); } });
+    }
+
+    private static File autostart() {
+        return new File(String.valueOf(System.getenv("APPDATA")), "Microsoft/Windows/Start Menu/Programs/Startup/cadance-pilot.bat");
+    }
+
+    /** Пилот открыт от администратора? (net session без прав отвечает ошибкой) */
+    private static boolean admin() {
+        try {
+            return new ProcessBuilder("net", "session").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static boolean home(InetAddress a) {
@@ -120,26 +152,44 @@ final class Agent {
         });
         ServerSocket ss = new ServerSocket(port, 4);
         say("Жду ПК на порту " + port);
+        final java.util.concurrent.Semaphore slots = new java.util.concurrent.Semaphore(8);
         while (true) {
-            Socket s = ss.accept();
-            try {
-                if (!home(s.getInetAddress())) continue; // не домашняя сеть
-                s.setSoTimeout(20000);
-                Link l = new Link(s, key, true);
-                String[] q = l.head();
-                try {
-                    handle(l, q);
-                } catch (IOException e) {
-                    l.send(new String[] {"ошибка", String.valueOf(e.getMessage())}, null);
-                }
-            } catch (SecurityException e) {
-                say("Отказ: " + s.getInetAddress().getHostAddress() + " — неверный код");
-                Thread.sleep(1000); // подбор кода бессмыслен
-            } catch (Exception e) {
-                say("Связь прервалась: " + e);
-            } finally {
+            final Socket s = ss.accept();
+            if (!home(s.getInetAddress()) || !slots.tryAcquire()) { // не домашняя сеть или слишком много сразу
                 s.close();
+                continue;
             }
+            Thread t = new Thread(() -> {
+                try {
+                    one(s);
+                } finally {
+                    slots.release();
+                }
+            }, "запрос ПК");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    private void one(Socket s) {
+        try {
+            s.setSoTimeout(20000);
+            Link l = new Link(s, key, true);
+            String[] q = l.head();
+            try {
+                handle(l, q);
+            } catch (SecurityException e) {
+                throw e;
+            } catch (Exception e) {
+                l.send(new String[] {"ошибка", String.valueOf(e.getMessage())}, null);
+            }
+        } catch (SecurityException e) {
+            say("Отказ: " + s.getInetAddress().getHostAddress() + " — неверный код");
+            try { Thread.sleep(1000); } catch (InterruptedException ignored) { } // подбор кода бессмыслен
+        } catch (Exception e) {
+            say("Связь прервалась: " + e);
+        } finally {
+            try { s.close(); } catch (IOException ignored) { }
         }
     }
 
@@ -189,13 +239,65 @@ final class Agent {
             InputStream in = new FileInputStream(f);
             try { l.send(new String[] {"ок", f.getName()}, in); } finally { in.close(); }
         } else if (q[0].equals("screen")) {
-            if (!alive()) throw new IOException("экран виден только во время прогона");
-            Rectangle r = GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice().getDefaultConfiguration().getBounds();
-            ByteArrayOutputStream o = new ByteArrayOutputStream();
-            javax.imageio.ImageIO.write(new Robot().createScreenCapture(r), "png", o);
-            say("ПК посмотрел экран");
-            l.send(new String[] {"ок"}, new ByteArrayInputStream(o.toByteArray()));
+            say("ПК смотрит экран");
+            l.send(new String[] {"ок"}, new ByteArrayInputStream(Hands.screen()));
+        } else if (q[0].equals("sh")) {
+            sh(l, q[1], Integer.parseInt(q[2]));
+        } else if (q[0].equals("push")) {
+            File to = new File(q[1]), part = new File(q[1] + ".part");
+            if (to.isDirectory()) throw new IOException("это папка, нужно имя файла: " + to);
+            if (to.getAbsoluteFile().getParentFile() != null) to.getAbsoluteFile().getParentFile().mkdirs();
+            OutputStream o = new FileOutputStream(part);
+            try { l.body(o); } finally { o.close(); }
+            if (!sha(part).equals(q[2])) {
+                part.delete();
+                throw new IOException("файл пришёл повреждённым");
+            }
+            Files.move(part.toPath(), to.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            say("ПК прислал файл " + to);
+            l.send(new String[] {"ок"}, null);
+        } else if (q[0].equals("pull")) {
+            File f = new File(q[1]);
+            if (!f.isFile()) throw new IOException("нет файла: " + f);
+            say("ПК забрал файл " + f);
+            InputStream in = new FileInputStream(f);
+            try { l.send(new String[] {"ок"}, in); } finally { in.close(); }
+        } else if (q[0].equals("mouse")) {
+            Hands.mouse(q[1], Integer.parseInt(q[2]), Integer.parseInt(q[3]), Integer.parseInt(q[4]));
+            say("Мышь: " + q[1] + " " + q[2] + "," + q[3]);
+            l.send(new String[] {"ок"}, null);
+        } else if (q[0].equals("type")) {
+            Hands.type(q[1]);
+            say("Ввод текста, знаков: " + q[1].length());
+            l.send(new String[] {"ок"}, null);
+        } else if (q[0].equals("key")) {
+            Hands.press(Hands.keys(q[1]));
+            say("Клавиши: " + q[1]);
+            l.send(new String[] {"ок"}, null);
         } else throw new IOException("пилот не знает: " + q[0]);
+    }
+
+    /** Команда PowerShell от имени того, кто открыл пилот; ответ — код выхода и вывод. Не уложилась в срок — снять со всеми потомками. */
+    private void sh(Link l, String script, int sec) throws Exception {
+        say("Команда: " + script.trim().replaceAll("\\s+", " "));
+        File f = File.createTempFile("cmd", ".ps1", dir), o = new File(f.getPath() + ".txt");
+        try {
+            // BOM — иначе PowerShell 5 прочтёт русские буквы неверно
+            Files.write(f.toPath(), ("\uFEFF[Console]::OutputEncoding=$OutputEncoding=New-Object Text.UTF8Encoding $false\r\n" + script).getBytes("UTF-8"));
+            Process p = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", f.getPath())
+                    .directory(new File(System.getProperty("user.home"))).redirectErrorStream(true).redirectOutput(o).start();
+            p.getOutputStream().close();
+            boolean end = p.waitFor(sec, java.util.concurrent.TimeUnit.SECONDS);
+            if (!end) {
+                p.descendants().forEach(ProcessHandle::destroyForcibly);
+                p.destroyForcibly().waitFor();
+            }
+            InputStream in = new FileInputStream(o);
+            try { l.send(new String[] {"ок", end ? String.valueOf(p.exitValue()) : "срок"}, in); } finally { in.close(); }
+        } finally {
+            f.delete();
+            o.delete();
+        }
     }
 
     /** Журнал игры — уже от этого прогона? (до запуска игры там прошлый) */

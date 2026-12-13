@@ -8,7 +8,9 @@ import java.util.*;
 
 /**
  * Без слов — пилот на ноутбуке (окно). Со словами — управление с ПК (docs/PILOT.md):
- * pair адрес код | info | put launcher.jar | run [имя прогона] [--still 90] [--turn 60] [--opt renderDistance=4] [--jvm -Xmx3000M] | state | screen | stop
+ * pair адрес код | info | put launcher.jar | run [имя прогона] [--still 90] [--turn 60] [--opt renderDistance=4] [--jvm -Xmx3000M] | state | stop
+ * sh "команда PowerShell" | sh @файл.ps1 [--sec 120] | push файл "путь на ноутбуке" | pull "путь на ноутбуке" файл
+ * screen [файл.png] | click x y | right x y | double x y | move x y | wheel x y n | type "текст" | key ctrl+s
  */
 public final class Main {
     static File pc() {
@@ -33,7 +35,7 @@ public final class Main {
         try {
             int port = Integer.getInteger("mc189.pilot.port", Link.PORT);
             s.connect(new InetSocketAddress(host, port), 6000);
-            s.setSoTimeout(60000);
+            s.setSoTimeout(q[0].equals("sh") ? (Integer.parseInt(q[2]) + 30) * 1000 : 60000);
             Link l = new Link(s, key, false);
             l.send(q, body);
             String[] r;
@@ -88,6 +90,34 @@ public final class Main {
             System.out.println("остановлено");
         } else if (c.equals("screen")) {
             fetch(new File(a.length > 1 ? a[1] : "screen.png"), "screen");
+        } else if (c.equals("sh")) {
+            String s = a[1].startsWith("@") ? new String(Files.readAllBytes(new File(a[1].substring(1)).toPath()), "UTF-8") : a[1];
+            ByteArrayOutputStream o = new ByteArrayOutputStream();
+            String r = ask(null, o, "sh", s, a.length > 3 && a[2].equals("--sec") ? a[3] : "120")[1];
+            System.out.println(o.toString("UTF-8").trim());
+            if (!r.equals("0")) throw new IOException(r.equals("срок") ? "команда не уложилась в срок и остановлена" : "код выхода " + r);
+        } else if (c.equals("push")) {
+            File f = new File(a[1]);
+            InputStream in = new FileInputStream(f);
+            try { ask(in, null, "push", a[2], Agent.sha(f)); } finally { in.close(); }
+            System.out.println("отправлено: " + a[2]);
+        } else if (c.equals("pull")) {
+            File to = new File(a[2]), part = new File(a[2] + ".part");
+            OutputStream o = new FileOutputStream(part);
+            try {
+                ask(null, o, "pull", a[1]);
+            } catch (Exception e) {
+                o.close();
+                part.delete();
+                throw e;
+            }
+            o.close();
+            Files.move(part.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("→ " + to + ", " + to.length() + " байт");
+        } else if (Arrays.asList("click", "right", "double", "move", "wheel").contains(c)) {
+            ask(null, null, "mouse", c, a[1], a[2], a.length > 3 ? a[3] : "0");
+        } else if (c.equals("type") || c.equals("key")) {
+            ask(null, null, c, a[1]);
         } else if (c.equals("run")) {
             run(a);
         } else throw new IOException("не знаю команду " + c);
