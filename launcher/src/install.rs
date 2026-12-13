@@ -395,7 +395,8 @@ impl Job {
                             continue;
                         }
                     }
-                    let tmp = self.path.with_extension("part");
+                    // java.dll и java.exe качаются разом: у каждого файла свой .part (общий java.part ломал установку)
+                    let tmp = part(&self.path);
                     std::fs::write(&tmp, &buf).map_err(|e| e.to_string())?;
                     std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
                     if let (Some(h), true) = (&self.sha1, self.stamp) {
@@ -408,6 +409,14 @@ impl Job {
         }
         Err(net_error(&self.url, &last))
     }
+}
+
+/// Временный файл рядом с path: полное имя + номер процесса и счётчик (как в jar-лаунчере).
+fn part(path: &Path) -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let mut s = path.as_os_str().to_owned();
+    s.push(format!(".{}-{}.part", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    PathBuf::from(s)
 }
 
 /// Качает список файлов в 16 потоков (уже скачанные пропускает).
@@ -1214,6 +1223,13 @@ mod tests {
     #[ignore]
     fn net_second_address() {
         assert!(get_json_from(&["https://127.0.0.1:9/x".into(), mirror(JAVA_ALL).unwrap()]).unwrap()["windows-x64"].is_object());
+    }
+
+    #[test]
+    fn part_names_differ() {
+        let (a, b) = (part(Path::new("bin/java.dll")), part(Path::new("bin/java.exe")));
+        assert_ne!(a, b);
+        assert!(a.parent() == b.parent() && a.to_string_lossy().starts_with("bin/java.dll."));
     }
 
     #[test]
