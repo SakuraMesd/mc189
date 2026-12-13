@@ -66,6 +66,7 @@ public final class HostImpl implements Host {
     private int stable;
     private final Probe probe = new Probe();
     private final Bench bench = Bench.ON ? new Bench() : null;
+    private final Auto auto = Auto.ON ? new Auto(null) : null;
 
     public HostImpl() {
         self = this;
@@ -430,6 +431,7 @@ public final class HostImpl implements Host {
         covering = cover != null;
         runAt = System.currentTimeMillis();
         probe.begin();
+        if (auto != null) auto.enter();
         if (grabbed) SDL_SetWindowRelativeMouseMode(win, false);
         try {
             t.setContextClassLoader(knot);
@@ -532,6 +534,14 @@ public final class HostImpl implements Host {
         }
     }
 
+    /** Частота экрана, если 26.3 ждёт его (вертикальная синхронизация), иначе 0. */
+    private double vsyncHz() {
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            IntBuffer i = st.mallocInt(1);
+            return SDL_GL_GetSwapInterval(i) && i.get(0) != 0 ? desktop()[2] : 0;
+        }
+    }
+
     private void push(int type) {
         try (MemoryStack st = MemoryStack.stackPush()) {
             SDL_Event e = SDL_Event.calloc(st);
@@ -571,8 +581,10 @@ public final class HostImpl implements Host {
         }
         long t0 = System.nanoTime();
         boolean r = SDL_GL_SwapWindow(win);
-        probe.frame(win, System.nanoTime() - t0);
-        if (bench != null) bench.frame(System.nanoTime());
+        long t1 = System.nanoTime();
+        probe.frame(win, t1 - t0);
+        if (bench != null) bench.frame(t1);
+        if (auto != null) auto.frame(t1, t1 - t0);
         return r;
     }
 
@@ -662,6 +674,7 @@ public final class HostImpl implements Host {
                     input(m);
                 }
                 if (stable >= 5) covering = false; // мир на экране — заставку долой
+                if (auto != null && !covering) auto.tick(m, player, screen == null && overlay == null && focused() && !iconified(), this::limit, this::vsyncHz);
                 if (bench != null && !covering) {
                     if (bench.needInput(now)) input(m);
                     if (bench.tick(m, gui, player, level, screen, now)) {

@@ -317,6 +317,31 @@ final class OneWindow {
         }
     }
 
+    /** Где игра помнит ступень автонастройки (dual/lw3 Auto). */
+    static File autoFile(Install.Paths paths) { return new File(paths.root, "game-" + V21 + "/.cadance-auto"); }
+
+    static final String[] AUTO_NAMES = {"Минимум", "Низкое", "Среднее", "Обычное", "Высокое", "Максимум"};
+
+    /** Подбор с чистого листа: игра забудет и ступень, и настройки, которые считала выбранными игроком. */
+    static void autoReset(Install.Paths paths) {
+        if (!autoFile(paths).getParentFile().isDirectory()) return; // 26.3 ещё не ставили — и так с начала
+        try {
+            Install.write(autoFile(paths), "fresh=1\n".getBytes(Install.UTF8));
+        } catch (IOException e) {
+            System.err.println("автонастройка: " + e);
+        }
+    }
+
+    /** Подобранное качество словом, null — ещё не подбиралось. */
+    static String autoLevel(Install.Paths paths) {
+        try {
+            for (String l : new String(Install.read(autoFile(paths)), Install.UTF8).split("\r?\n"))
+                if (l.startsWith("level=")) return AUTO_NAMES[Integer.parseInt(l.substring(6).trim())];
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     /** Память ПК, МБ (0 — не узнать). */
     static long physicalMb() {
         try {
@@ -346,6 +371,7 @@ final class OneWindow {
         a.add("-Xmx" + heapMb(o.ramMb, physicalMb()) + "M");
         a.add("-Xms1536M");
         a.add("-Dmc189.dual.conf=" + conf(paths).getPath());
+        if (!"0".equals(o.auto)) a.add("-Dmc189.auto=" + o.auto);
         if (g1(o.gc, Runtime.getRuntime().availableProcessors())) {
             a.add("-XX:+UseG1GC");
         } else {

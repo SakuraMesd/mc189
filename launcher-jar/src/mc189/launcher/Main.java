@@ -31,6 +31,8 @@ public final class Main {
         Integer java;
         String gc = "zgc";
         boolean jfr, renderer;
+        /** автонастройка качества режима 26.3 под компьютер (docs/DUAL.md) */
+        boolean auto = true;
         int vrd;
         /** ключ аккаунта (из пароля, см. Auth) и ник, для которого он посчитан */
         String key = "";
@@ -81,6 +83,7 @@ public final class Main {
         o.gc = c.gc;
         o.jfr = c.jfr;
         o.renderer = c.renderer;
+        o.auto = c.auto ? "1" : "0";
         o.vrd = c.vrd;
         return o;
     }

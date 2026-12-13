@@ -883,6 +883,8 @@ public final class Install {
         String nick, server, gc = "zgc";
         int ramMb = 2048, vrd;
         boolean jfr, renderer;
+        /** -Dmc189.auto: 0 — выключена, 1 — включена, 60:150 — со своими порогами (dual/lw3 Auto) */
+        String auto = "0";
     }
 
     static List<String> command(Paths paths, Installed in, Opts o) {

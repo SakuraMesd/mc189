@@ -71,6 +71,8 @@ final class Ui extends JComponent {
     String skinName, capeName;
     boolean slim;
     int ram;
+    /** что подобрала автонастройка (OneWindow.autoLevel) */
+    String autoLevel;
 
     Ui(Main m, boolean shot) {
         this.m = m;
@@ -291,6 +293,14 @@ final class Ui extends JComponent {
         refresh();
     }
 
+    /** Включили заново — подбор с чистого листа: забыть и ступень, и «выбрано игроком». */
+    void setAuto(boolean on) {
+        m.cfg.auto = on;
+        Main.saveConfig(m.cfg);
+        if (on && !shot) OneWindow.autoReset(new Install.Paths());
+        refresh();
+    }
+
     boolean java8() {
         return m.cfg.java != null && m.cfg.java == 8;
     }
@@ -380,6 +390,7 @@ final class Ui extends JComponent {
         item("java8", new Runnable() { public void run() { setJava(8); } });
         item("zgc", new Runnable() { public void run() { setGc("zgc"); } });
         item("g1", new Runnable() { public void run() { setGc("g1"); } });
+        item("auto", new Runnable() { public void run() { setAuto(!m.cfg.auto); } });
         item("folder", new Runnable() { public void run() { if (game != null) Main.open(game); } });
         item("a_go", new Runnable() { public void run() { doLogin(); } });
         item("a_register", new Runnable() { public void run() { showRegistration(true); } });
@@ -448,6 +459,7 @@ final class Ui extends JComponent {
         for (String id : new String[] {"logout", "skin_pick", "skin_clear", "cape_pick", "cape_clear", "slim"}) it(id).enabled = !busy || id.equals("logout");
 
         boolean set = main && page.equals("settings");
+        if (set && !shot) autoLevel = OneWindow.autoLevel(new Install.Paths());
         it("ram").set(197, 216, 572, 24, set);
         it("ram").cursor = busy ? Cursor.getDefaultCursor() : Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
         boolean j8 = java8();
@@ -456,8 +468,9 @@ final class Ui extends JComponent {
         it("java8").set(197, 387, jw, 49, set);
         it("zgc").set(505, 330, 264, 49, set && !j8);
         it("g1").set(505, 387, 264, 49, set && !j8);
-        for (String id : new String[] {"ram", "java25", "java8", "zgc", "g1"}) it(id).enabled = !busy;
-        it("folder").set(181, 463, 604, 46, set);
+        for (String id : new String[] {"ram", "java25", "java8", "zgc", "g1", "auto"}) it(id).enabled = !busy;
+        it("auto").set(181, 463, 604, 54, set && !j8);
+        it("folder").set(181, j8 ? 463 : 525, 604, j8 ? 46 : 40, set);
 
         double ay = authY(), ad = aMsg.isEmpty() ? 0 : msgH(aMsg, 328) + 14;
         it("a_go").set(440, ay + 318 + ad, 300, 64.2, auth);
@@ -484,8 +497,8 @@ final class Ui extends JComponent {
         logPane.setVisible(showLog);
         if (showLog) {
             int lines = Math.max(1, log.getLineCount());
-            int lh = (int) Math.ceil(Math.min(72, Math.max(40, lines * 12 * 1.0898)));
-            logPane.setBounds(181, 521, 604, lh);
+            int lh = (int) Math.ceil(Math.min(j8 ? 72 : 42, Math.max(40, lines * 12 * 1.0898)));
+            logPane.setBounds(181, j8 ? 521 : 571, 604, lh);
         }
         if (hovered != null && !hovered.vis) hovered = null;
         updateCursor();
@@ -958,10 +971,19 @@ final class Ui extends JComponent {
             choice(g, it("zgc"), "ZGC", "Ровнее", !g1);
             choice(g, it("g1"), "G1", "Выше средний FPS", g1);
         }
+        Item au = it("auto");
+        if (au.vis) {
+            box(g, au.x, au.y, au.w, au.h, 4, 2, au.hover && au.enabled ? hex(0x547fd7) : hex(0x304fa6), hex(0x101f52));
+            checkbox(g, 197, au.y + 20, m.cfg.auto);
+            text(g, "Автонастройка качества", b(16), TEXT, 220, au.y + 9);
+            String lv = shot ? "Обычное" : autoLevel;
+            text(g, !m.cfg.auto ? "Выключена: качество задаёте вы в настройках игры" : lv == null ? "Игра сама подберёт качество под этот компьютер" : "Подбирает качество под этот компьютер. Сейчас: " + lv,
+                    f(13), hex(0xb7c9f3), 220, au.y + 29);
+        }
         Item fo = it("folder");
         box(g, fo.x, fo.y, fo.w, fo.h, 4, 2, fo.hover ? ACCENT : hex(0x4575cc), fo.hover ? hex(0x1d4089) : hex(0x152b66));
         Path2D.Double ic = new Path2D.Double();
-        double ix = 414, iy = 478;
+        double ix = 414, iy = fo.y + (fo.h - 16) / 2;
         ic.moveTo(ix, iy);
         ic.lineTo(ix + 8, iy);
         ic.lineTo(ix + 8, iy + 4);
@@ -978,7 +1000,7 @@ final class Ui extends JComponent {
         g.setColor(hex(0x88d9ff));
         g.fill(new Rectangle2D.Double(ix, iy, 20, 6));
         g.setClip(clip);
-        text(g, "Папка игры", f(16), hex(0xe2efff), 445.2, 477.5);
+        text(g, "Папка игры", f(16), hex(0xe2efff), 445.2, fo.y + (fo.h - 17) / 2);
     }
 
     static Color sat(Color c, double s) {

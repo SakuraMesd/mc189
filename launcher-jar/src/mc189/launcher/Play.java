@@ -10,7 +10,7 @@ import java.util.Map;
 
 /**
  * Прогон замера без окна лаунчера (docs/PILOT.md): {@code --play [--stop-file файл] [--settle 20] [--still 90] [--turn 60]
- * [--minutes 15] [--opt renderDistance=4]… [--jvm -Xmx3000M]…}. Ник и вход — те, что в лаунчере. --opt меняет
+ * [--minutes 15] [--opt renderDistance=4]… [--jvm -Xmx3000M]… [--auto 1 | 60:150]}. Ник и вход — те, что в лаунчере. --opt меняет
  * options.txt 26.3 только на этот прогон: потом файл возвращается.
  */
 final class Play {
@@ -18,6 +18,7 @@ final class Play {
         String stop = null;
         int minutes = 15;
         StringBuilder conf = new StringBuilder("mode=paper");
+        String auto = "0"; // замеры сравнимы только при неизменном качестве
         Map<String, String> opts = new LinkedHashMap<String, String>();
         List<String> jvm = new ArrayList<String>();
         for (int i = av.indexOf("--play") + 1; i < av.size(); i += 2) {
@@ -28,6 +29,7 @@ final class Play {
             else if (k.equals("--minutes")) minutes = Integer.parseInt(v);
             else if (k.equals("--settle") || k.equals("--still") || k.equals("--turn")) conf.append(',').append(k.substring(2)).append('=').append(Integer.parseInt(v));
             else if (k.equals("--opt") && v.matches("[A-Za-z0-9_.]+=[^\r\n]*")) opts.put(v.split("=", 2)[0], v.split("=", 2)[1]);
+            else if (k.equals("--auto") && v.matches("[01]|\\d+:\\d+")) auto = v;
             else if (k.equals("--jvm") && v.startsWith("-X")) jvm.add(v);
             else return fail("не понимаю " + k + " " + v);
         }
@@ -51,7 +53,9 @@ final class Play {
         }
         if (in.dual.isEmpty()) return fail("режим 26.3 не установлен");
         Auth.write(paths.game(), cfg.nick, cfg.key);
-        List<String> cmd = flags(Install.command(paths, in, Main.opts(cfg, cfg.nick)), jvm, conf.toString());
+        Install.Opts o = Main.opts(cfg, cfg.nick);
+        o.auto = auto;
+        List<String> cmd = flags(Install.command(paths, in, o), jvm, conf.toString());
         File of = new File(paths.root, "game-" + OneWindow.V21 + "/options.txt"), keep = new File(of.getPath() + ".pilot");
         if (keep.isFile()) restore(of, keep); // прошлый прогон оборвался
         if (!opts.isEmpty()) {
