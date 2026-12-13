@@ -154,6 +154,10 @@ public final class Main {
             }
             return;
         }
+        if (av.contains("--play")) {
+            System.exit(Play.run(av));
+            return;
+        }
         SwingUtilities.invokeLater(new Runnable() {
             public void run() {
                 new Main().show();

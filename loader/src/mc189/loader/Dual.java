@@ -70,10 +70,12 @@ public final class Dual {
 
     /** Каждый кадр: вернулись из режима с причиной — показать. */
     static void pump() {
+        AutoBench.pump();
         Class<?> c = sw;
         if (c == null) return;
         try {
             String r = (String) c.getMethod("takeReason").invoke(null);
+            if (r != null) AutoBench.back(r);
             if (r != null) Notices.add("warn", lastName.isEmpty() ? "Режим" : lastName, r);
         } catch (Throwable ignored) {
         }

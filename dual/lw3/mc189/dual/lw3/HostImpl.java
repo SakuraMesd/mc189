@@ -65,6 +65,7 @@ public final class HostImpl implements Host {
     private boolean connected, sawConnect, leaving, connectAsked;
     private int stable;
     private final Probe probe = new Probe();
+    private final Bench bench = Bench.ON ? new Bench() : null;
 
     public HostImpl() {
         self = this;
@@ -571,6 +572,7 @@ public final class HostImpl implements Host {
         long t0 = System.nanoTime();
         boolean r = SDL_GL_SwapWindow(win);
         probe.frame(win, System.nanoTime() - t0);
+        if (bench != null) bench.frame(System.nanoTime());
         return r;
     }
 
@@ -639,6 +641,7 @@ public final class HostImpl implements Host {
             names();
             Object m = Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null);
             if (m == null) return;
+            if (bench != null) bench.early(m);
             Object gui = fGui.get(m);
             if (gui == null) return;
             Object level = fLevel.get(m), player = fPlayer.get(m), screen = fScreen.get(gui), overlay = fOverlay.get(gui);
@@ -659,6 +662,14 @@ public final class HostImpl implements Host {
                     input(m);
                 }
                 if (stable >= 5) covering = false; // мир на экране — заставку долой
+                if (bench != null && !covering) {
+                    if (bench.needInput(now)) input(m);
+                    if (bench.tick(m, gui, player, level, screen, now)) {
+                        System.out.println("[pilot] конец");
+                        closing = true; // вернёмся в 1.8.9 — и она закроется, как от крестика
+                        leave(m, null);
+                    }
+                }
                 return;
             }
             if (cDisc.isInstance(screen)) {
