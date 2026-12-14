@@ -27,6 +27,9 @@ import java.nio.ByteBuffer;
 public final class Switch {
     private static volatile boolean wanted;
     private static boolean busy;
+    private static Thread joining;
+    private static volatile Throwable joinErr;
+    private static volatile String joinNo;
     private static int count;
     private static String host, ticket, name = "", backHost;
     private static int port, backPort;
@@ -42,7 +45,7 @@ public final class Switch {
 
     /** Загрузчик (MC189|Dual): войти в режим. back — куда вернуться (лобби). */
     public static synchronized void enter(String h, int p, String t, String n, String bh, int bp) {
-        if (busy) return;
+        if (busy || joining != null) return;
         host = h;
         port = p;
         ticket = t;
@@ -50,6 +53,11 @@ public final class Switch {
         backHost = bh;
         backPort = bp;
         wanted = true;
+    }
+
+    /** Вход без заставки: пока режим грузится, игрок остаётся в лобби. */
+    public static boolean seamless() {
+        return Boot.host().seamless();
     }
 
     /** Открыли меню режимов: 1.21.11 подготовить заранее, в фоне (первый вход быстрее). */
@@ -86,44 +94,87 @@ public final class Switch {
             lobbyAt = Long.MAX_VALUE; // спросить один раз
             warm = h.visited();
         }
-        if (early == null && warm) startEarly(h); // в фоне и с низким приоритетом
+        if (early == null && warm && joining == null && !busy) startEarly(h); // в фоне и с низким приоритетом
         if (since != 0) {
             frames++;
             worst = Math.max(worst, now - frameAt);
-            if (!early.isAlive()) {
-                System.out.println("[dual] 1.8.9 во время загрузки 26.3: " + frames * 1000 / Math.max(1, now - since) + " fps, самый долгий кадр " + worst + " мс");
+            if (joining != null ? !joining.isAlive() : !early.isAlive()) {
+                System.out.println("[dual] 1.8.9 рядом с 26.3: " + frames * 1000 / Math.max(1, now - since) + " fps, самый долгий кадр " + worst + " мс");
                 since = 0;
             }
         }
         frameAt = now;
+        if (joining != null) {
+            if (joining.isAlive()) return;
+            joining = null;
+            Throwable e = joinErr;
+            String no = joinNo;
+            joinErr = null;
+            joinNo = null;
+            if (e != null) {
+                e.printStackTrace();
+                no = "Режим не запустился: " + e;
+            }
+            if (no != null) { // не пустили — игрок как был в лобби, так и остался
+                System.out.println("[dual] в режим не вошли: " + no);
+                reason = no;
+                return;
+            }
+            go(h, true);
+            return;
+        }
         if (!wanted || busy) return;
         wanted = false;
+        if (h.seamless()) startJoin(h);
+        else go(h, false);
+    }
+
+    /** Фоновый вход (docs/DUAL.md «Переход без заставки»): 26.3 грузится, подключается и строит мир, в окне — лобби. */
+    private static void startJoin(final Host h) {
+        System.out.println("[dual] вход в фоне → " + name + " (" + host + ":" + port + "), " + mem());
+        h.hurry();
+        h.target(host, port, ticket, name);
+        final Thread e = early;
+        if (e != null) e.setPriority(Thread.NORM_PRIORITY);
+        joining = new Thread("вход в режим") {
+            @Override
+            public void run() {
+                try {
+                    if (e != null) e.join();
+                    joinNo = h.join();
+                } catch (Throwable t) {
+                    joinErr = t;
+                }
+            }
+        };
+        joining.setDaemon(true);
+        joining.start();
+        since = frameAt = System.currentTimeMillis();
+        frames = worst = 0;
+    }
+
+    /** Сам переход: 1.8.9 останавливается, окно — у 26.3. ready — мир уже построен в фоне, заставка не нужна. */
+    private static void go(final Host h, boolean ready) {
         busy = true;
         Object[] back = backHost == null ? null : new Object[] {backHost, backPort};
-        long t0 = now;
+        long t0 = System.currentTimeMillis();
         try {
             System.out.println("[dual] переход " + (++count) + " → " + name + " (" + host + ":" + port + "), " + mem());
             leaveServer();
-            // мир 1.8.9 отпущен: убрать его из памяти сейчас, под заставкой, а не посреди игры в 26.3
-            Thread gc = new Thread("уборка 1.8.9") {
-                @Override
-                public void run() {
-                    System.gc();
-                }
-            };
-            gc.setDaemon(true);
-            gc.start();
             Mouse.setGrabbed(false);
-            final String title = name;
-            h.cover(new Host.Cover() {
-                @Override
-                public void draw(float s) {
-                    splash(h, s, title);
-                }
-            });
-            waitEarly(h, t0);
-            System.out.println("[dual] подготовка " + (System.currentTimeMillis() - t0) + " мс");
-            h.target(host, port, ticket, name);
+            if (!ready) {
+                collect();
+                final String title = name;
+                h.cover(new Host.Cover() {
+                    @Override
+                    public void draw(float s) {
+                        splash(h, s, title);
+                    }
+                });
+                waitEarly(h, t0);
+                System.out.println("[dual] подготовка " + (System.currentTimeMillis() - t0) + " мс");
+                h.target(host, port, ticket, name);
+            }
             h.run21();
             reason = h.reason();
             System.out.println("[dual] возврат в 1.8.9" + (reason == null ? "" : " (" + reason + ")") + ", " + mem());
@@ -138,10 +189,23 @@ public final class Switch {
         }
         if (h.shouldClose()) return; // окно закрыли крестиком
         try {
+            startHold(h.lastFrame());
             if (back != null) game("Mc189Transfer").getMethod("reconnect", String.class, int.class).invoke(null, back);
         } catch (Throwable t) {
             System.err.println("[dual] не вернулись на сервер: " + t);
         }
+    }
+
+    /** Мир 1.8.9 отпущен: убрать его из памяти под заставкой. Без заставки не зовём — полная уборка остановила бы кадры. */
+    private static void collect() {
+        Thread gc = new Thread("уборка 1.8.9") {
+            @Override
+            public void run() {
+                System.gc();
+            }
+        };
+        gc.setDaemon(true);
+        gc.start();
     }
 
     private static void startEarly(final Host h) {
@@ -282,6 +346,13 @@ public final class Switch {
         b.flip();
         if (tex < 0) tex = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+        pixels(w, h, b);
+        texW = w;
+        texH = h;
+        texTitle = title;
+    }
+
+    private static void pixels(int w, int h, ByteBuffer b) {
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
@@ -289,20 +360,98 @@ public final class Switch {
         GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
         GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, w, h, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, b);
-        texW = w;
-        texH = h;
-        texTitle = title;
     }
 
     /** Кадр заставки в текущий (старый) контекст. */
     static void splash(Host host, float t, String title) {
         int[] s = host.size();
         int w = Math.max(1, s[0]), h = Math.max(1, s[1]);
-        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        int prog = begin(w, h);
+        GL11.glClearColor(0.02f, 0.04f, 0.10f, 1);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        try {
+            if (tex < 0 || texW != w || texH != h || !title.equals(texTitle)) upload(w, h, title);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+            GL11.glColor4f(1, 1, 1, 1);
+            quad(w, h, false);
+        } catch (Throwable e) {
+            System.err.println("[dual] заставка: " + e);
+        }
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        // бегущая полоска под надписью
+        float bw = w * 0.3f, bh = Math.max(4, h / 160f), x = (w - bw) / 2, y = h * 0.5f + Math.max(14, h / 26) * 3.2f;
+        rect(x, y, bw, bh, 0.06f, 0.12f, 0.28f);
+        float p = (t % 1.3f) / 1.3f, run = bw * 0.28f, x0 = Math.max(x, x - run + (bw + run) * p), x1 = Math.min(x + bw, x + (bw + run) * p);
+        if (x1 > x0) rect(x0, y, x1 - x0, bh, 0.36f, 0.68f, 1f);
+        end(prog);
+    }
+
+    // ---------- возврат: последний кадр режима, пока 1.8.9 входит в лобби ----------
+
+    private static int holdTex = -1;
+    private static long holdAt, openAt;
+    private static final long FADE = 250, LIMIT = 8000;
+
+    static void startHold(Object[] f) {
+        if (f == null) return;
+        int w = (Integer) f[1], h = (Integer) f[2];
+        if (holdTex < 0) holdTex = GL11.glGenTextures();
+        int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, holdTex);
+        pixels(w, h, (ByteBuffer) f[0]);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
+        holdAt = System.currentTimeMillis();
+        openAt = 0;
+    }
+
+    /** Перед каждым показом кадра 1.8.9: сверху — последний кадр режима; лобби открылось — растворить. */
+    public static void hold(Host h) {
+        if (holdAt == 0) return;
+        long now = System.currentTimeMillis();
+        try {
+            if (openAt == 0 && (inWorld() || now - holdAt > LIMIT)) openAt = now + 300; // ближние чанки приходят следом
+            float a = openAt == 0 ? 1 : 1 - (now - openAt) / (float) FADE;
+            if (a <= 0) {
+                long began = holdAt;
+                holdAt = 0;
+                GL11.glDeleteTextures(holdTex);
+                holdTex = -1;
+                System.out.println("[dual] лобби на экране через " + (now - began) + " мс после выхода");
+                return;
+            }
+            int[] s = h.size();
+            int prog = begin(s[0], s[1]);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, holdTex);
+            GL11.glColor4f(1, 1, 1, Math.min(1, a));
+            quad(s[0], s[1], true);
+            end(prog);
+        } catch (Throwable t) {
+            holdAt = 0;
+            System.err.println("[dual] кадр возврата: " + t);
+        }
+    }
+
+    private static boolean inWorld() throws Exception {
+        Class<?> ave;
+        try {
+            ave = game("ave");
+        } catch (ClassNotFoundException e) {
+            return false; // проверка без игры (Check)
+        }
+        Object mc = ave.getMethod("A").invoke(null);
+        return ave.getField("f").get(mc) != null && ave.getField("h").get(mc) != null && ave.getField("m").get(mc) == null;
+    }
+
+    /** Рисовать поверх всего окна в точках: состояние 1.8.9 сохранить. Возвращает её программу — для end. */
+    private static int begin(int w, int h) {
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS); // и привязка текстуры
         boolean gl20 = GLContext.getCapabilities().OpenGL20;
         int prog = gl20 ? GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM) : 0;
         if (prog != 0) GL20.glUseProgram(0);
-        int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         GL11.glMatrixMode(GL11.GL_PROJECTION);
         GL11.glPushMatrix();
         GL11.glLoadIdentity();
@@ -322,38 +471,29 @@ public final class Switch {
         GL11.glDisable(GL11.GL_TEXTURE_2D);
         GL13.glActiveTexture(GL13.GL_TEXTURE0);
         GL11.glColorMask(true, true, true, true);
-        GL11.glClearColor(0.02f, 0.04f, 0.10f, 1);
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-        try {
-            if (tex < 0 || texW != w || texH != h || !title.equals(texTitle)) upload(w, h, title);
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
-            GL11.glColor4f(1, 1, 1, 1);
-            GL11.glBegin(GL11.GL_QUADS);
-            GL11.glTexCoord2f(0, 0);
-            GL11.glVertex2f(0, 0);
-            GL11.glTexCoord2f(0, 1);
-            GL11.glVertex2f(0, h);
-            GL11.glTexCoord2f(1, 1);
-            GL11.glVertex2f(w, h);
-            GL11.glTexCoord2f(1, 0);
-            GL11.glVertex2f(w, 0);
-            GL11.glEnd();
-        } catch (Throwable e) {
-            System.err.println("[dual] заставка: " + e);
-        }
-        GL11.glDisable(GL11.GL_TEXTURE_2D);
-        // бегущая полоска под надписью
-        float bw = w * 0.3f, bh = Math.max(4, h / 160f), x = (w - bw) / 2, y = h * 0.5f + Math.max(14, h / 26) * 3.2f;
-        rect(x, y, bw, bh, 0.06f, 0.12f, 0.28f);
-        float p = (t % 1.3f) / 1.3f, run = bw * 0.28f, x0 = Math.max(x, x - run + (bw + run) * p), x1 = Math.min(x + bw, x + (bw + run) * p);
-        if (x1 > x0) rect(x0, y, x1 - x0, bh, 0.36f, 0.68f, 1f);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prevTex);
+        return prog;
+    }
+
+    private static void end(int prog) {
+        GL11.glMatrixMode(GL11.GL_MODELVIEW);
         GL11.glPopMatrix();
         GL11.glMatrixMode(GL11.GL_PROJECTION);
         GL11.glPopMatrix();
         GL11.glPopAttrib();
         if (prog != 0) GL20.glUseProgram(prog);
+    }
+
+    private static void quad(int w, int h, boolean up) {
+        GL11.glBegin(GL11.GL_QUADS);
+        GL11.glTexCoord2f(0, up ? 1 : 0);
+        GL11.glVertex2f(0, 0);
+        GL11.glTexCoord2f(0, up ? 0 : 1);
+        GL11.glVertex2f(0, h);
+        GL11.glTexCoord2f(1, up ? 0 : 1);
+        GL11.glVertex2f(w, h);
+        GL11.glTexCoord2f(1, up ? 1 : 0);
+        GL11.glVertex2f(w, 0);
+        GL11.glEnd();
     }
 
     private static void rect(float x, float y, float w, float h, float r, float g, float b) {

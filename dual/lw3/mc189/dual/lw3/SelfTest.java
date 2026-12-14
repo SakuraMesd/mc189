@@ -34,6 +34,29 @@ public final class SelfTest {
         return r;
     }
 
+    /** Последний кадр режима: в окне — сверху синий, снизу зелёный; снять передний буфер. */
+    public static Object[] front() {
+        HostImpl h = HostImpl.self;
+        SDLVideo.SDL_GL_MakeCurrent(h.win, h.ctxNew);
+        GL.setCapabilities(caps);
+        int[] s = h.size();
+        for (int i = 0; i < 2; i++) {
+            GL33C.glEnable(GL33C.GL_SCISSOR_TEST);
+            GL33C.glScissor(0, 0, s[0], s[1] / 2);
+            GL33C.glClearColor(0, 1, 0, 1);
+            GL33C.glClear(GL33C.GL_COLOR_BUFFER_BIT);
+            GL33C.glScissor(0, s[1] / 2, s[0], s[1] - s[1] / 2);
+            GL33C.glClearColor(0, 0, 1, 1);
+            GL33C.glClear(GL33C.GL_COLOR_BUFFER_BIT);
+            GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
+            SDLVideo.SDL_GL_SwapWindow(h.win);
+        }
+        Object[] f = h.front();
+        SDLVideo.SDL_GL_MakeCurrent(h.win, h.ctxOld);
+        GL.setCapabilities(null);
+        return f;
+    }
+
     private static volatile String bg;
     private static int fbo;
 
@@ -110,6 +133,13 @@ public final class SelfTest {
         boolean mixed = false;
         for (var m : Class.forName("net.minecraft.client.Minecraft", false, l).getDeclaredMethods()) mixed |= m.getName().contains("honoka$suspend");
         if (!mixed) throw new IllegalStateException("мод honoka-dual не применился (нет его правки в Minecraft)");
+        // то, что ищем по именам при входе без заставки
+        Class<?> mcC = Class.forName("net.minecraft.client.Minecraft", false, l);
+        mcC.getField("levelRenderer").getType().getMethod("hasRenderedAllSections");
+        for (String n : new String[] {"releaseMouse", "grabMouse"}) mcC.getField("mouseHandler").getType().getMethod(n);
+        mcC.getDeclaredField("running");
+        mcC.getMethod("getWindow").getReturnType().getDeclaredField("focused");
+        Class.forName("com.mojang.blaze3d.systems.RenderSystem", false, l).getDeclaredField("renderThread");
         // OpenGL 26.3 в нашем окне: библиотека уже загружена окном — loadLibrary не падает, окно — наше
         Object gb = Class.forName("com.mojang.renderpearl.backend.opengl.GlBackend", true, l).getConstructor().newInstance();
         gb.getClass().getMethod("loadLibrary").invoke(gb);

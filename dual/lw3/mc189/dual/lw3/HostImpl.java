@@ -4,6 +4,7 @@ import mc189.dual.api.Host;
 import mc189.dual.api.Sink;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL33C;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.sdl.*;
 import org.lwjgl.system.MemoryStack;
@@ -329,7 +330,6 @@ public final class HostImpl implements Host {
     /** 26.3 грузится в фоновом потоке, в окне — 1.8.9: окно, мышь и события не трогать, кадры не показывать */
     volatile boolean preloading;
     private volatile boolean hurry;
-    private boolean preloaded;
     /** функции OpenGL контекста 26.3: у LWJGL они свои на каждый поток */
     private GLCapabilities capsNew;
     private int calm;
@@ -362,6 +362,7 @@ public final class HostImpl implements Host {
     @Override
     public void hurry() {
         hurry = true;
+        askedAt = System.currentTimeMillis();
     }
 
     /** Почему не грузить заранее; null — можно. */
@@ -389,41 +390,184 @@ public final class HostImpl implements Host {
             System.out.println("[dual] загрузка 26.3 заранее: нет (" + no + ")");
             return false;
         }
+        background();
+        if (mc == null) throw new IllegalStateException("26.3 закрылась во время загрузки заранее");
+        mark(false);
+        return true;
+    }
+
+    /** Крутить 26.3 в этом (фоновом) потоке — запустить или разбудить — пока её не остановят prePolled или polled. */
+    private void background() throws Throwable {
         Thread t = Thread.currentThread();
         ClassLoader ccl = t.getContextClassLoader();
         String[] saved = props();
         PrintStream out = System.out, err = System.err;
-        seenW = curW;
-        seenH = curH;
-        started = preloading = true;
+        preloading = true;
         try {
             t.setContextClassLoader(knot);
             System.clearProperty("log4j.configurationFile");
             System.setProperty("fabric.debug.disableClassPathIsolation", "true");
-            Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
+            if (mc == null) {
+                if (started) throw new IllegalStateException("26.3 в этом запуске уже не стартовала — перезапустите игру");
+                started = true;
+                seenW = curW;
+                seenH = curH;
+                Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
+            } else {
+                take();
+                loop();
+            }
             capsNew = GL.getCapabilities();
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw e.getCause();
         } finally {
             GL.setCapabilities(null);
-            SDL_GL_MakeCurrent(0, 0); // контекст свободен — его возьмёт главный поток
+            SDL_GL_MakeCurrent(0, 0); // контекст свободен — его возьмёт другой поток
             props(saved);
             System.setOut(out);
             System.setErr(err);
             t.setContextClassLoader(ccl);
             preloading = false;
         }
-        if (mc == null) throw new IllegalStateException("26.3 закрылась во время загрузки заранее");
-        preloaded = true;
-        mark(false);
-        return true;
     }
 
-    /** Первый вход после загрузки заранее: контекст и «поток рисования» 26.3 теперь — главный поток. */
-    private void adopt() throws Exception {
-        if (!preloaded) return;
-        preloaded = false;
-        GL.setCapabilities(capsNew);
+    /** Главный цикл спавшей 26.3. */
+    private void loop() throws Exception {
+        Field running = mc.getClass().getDeclaredField("running");
+        running.setAccessible(true);
+        running.setBoolean(mc, true);
+        mc.getClass().getMethod("run").invoke(mc);
+    }
+
+    // ---------- вход без заставки (docs/DUAL.md «Переход без заставки») ----------
+
+    /** фоновый вход: 26.3 подключается и строит мир; joined — мир готов, показать его осталось главному потоку */
+    private volatile boolean joining;
+    private boolean joined;
+    private long readyAt;
+
+    @Override
+    public boolean seamless() {
+        return Platform.get() == Platform.WINDOWS && !"0".equals(System.getProperty("mc189.dual.seamless"));
+    }
+
+    private void fresh() {
+        reason = null;
+        connected = sawConnect = leaving = connectAsked = joined = false;
+        stable = 0;
+        loadedAt = readyAt = 0;
+        runAt = System.currentTimeMillis();
+        frame = null;
+        blank = false;
+    }
+
+    @Override
+    public String join() throws Throwable {
+        prepare21();
+        fresh();
+        workers(false);
+        joining = true;
+        try {
+            background();
+        } finally {
+            joining = false;
+            tTicket = null; // пропуск одноразовый
+        }
+        return joined ? null : reason != null ? reason : "Не удалось войти в режим";
+    }
+
+    /** Мир виден 26.3: подождать, пока построятся видимые куски (не дольше 2,5 с), — и остановиться до показа. */
+    private void settle(Object m, long now) throws Exception {
+        if (stable < 5) return;
+        if (readyAt == 0) readyAt = now;
+        Object lr = m.getClass().getField("levelRenderer").get(m);
+        boolean all = now - readyAt > 300 && (Boolean) lr.getClass().getMethod("hasRenderedAllSections").invoke(lr);
+        if (!all && now - readyAt < 2500) return;
+        joined = true;
+        System.out.println("[dual] мир готов в фоне за " + (now - runAt) + " мс" + (all ? "" : " (не все куски)"));
+        m.getClass().getMethod("stop").invoke(m);
+    }
+
+    /** Мышь 26.3 «взяла» ещё в фоне, по-настоящему её держала 1.8.9: взять заново. */
+    private void regrab() throws Exception {
+        Object mh = mc.getClass().getField("mouseHandler").get(mc);
+        mh.getClass().getMethod("releaseMouse").invoke(mh);
+        active(mc, focused()); // не в фокусе — не возьмёт, возьмёт сама по щелчку
+        if (fScreen.get(fGui.get(mc)) == null) mh.getClass().getMethod("grabMouse").invoke(mh);
+    }
+
+    /** Window.focused 26.3 (обычно — из событий окна): в фоне считать, что окно в фокусе, — иначе она встанет на паузу. */
+    private static void active(Object m, boolean on) throws Exception {
+        Object w = m.getClass().getMethod("getWindow").invoke(m);
+        Field f = w.getClass().getDeclaredField("focused");
+        f.setAccessible(true);
+        f.setBoolean(w, on);
+    }
+
+    private Object[] frame;
+    private boolean blank;
+
+    @Override
+    public Object[] lastFrame() {
+        Object[] f = frame;
+        frame = null;
+        return f;
+    }
+
+    /** Режим кончился (мира уже нет) — «Отключено» и меню 26.3 не показывать, оставить последний кадр мира; он же — для 1.8.9. */
+    private boolean gone() {
+        try {
+            if (!connected) return false;
+            Object m = Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null);
+            if (fLevel.get(m) != null) {
+                blank = false;
+                return false;
+            }
+            if (!blank) {
+                blank = true;
+                frame = front();
+            }
+            return true;
+        } catch (Throwable t) {
+            System.err.println("[dual] последний кадр: " + t);
+            return false;
+        }
+    }
+
+    /** То, что сейчас в окне (передний буфер). null — драйвер не отдал (чёрное). */
+    Object[] front() {
+        int[] s = size();
+        int w = s[0], h = s[1];
+        if (w <= 0 || h <= 0) return null;
+        int fb = GL33C.glGetInteger(GL33C.GL_READ_FRAMEBUFFER_BINDING), pbo = GL33C.glGetInteger(GL33C.GL_PIXEL_PACK_BUFFER_BINDING);
+        int[] names = {GL33C.GL_PACK_ALIGNMENT, GL33C.GL_PACK_ROW_LENGTH, GL33C.GL_PACK_SKIP_ROWS, GL33C.GL_PACK_SKIP_PIXELS}, was = new int[4];
+        for (int i = 0; i < 4; i++) {
+            was[i] = GL33C.glGetInteger(names[i]);
+            GL33C.glPixelStorei(names[i], i == 0 ? 4 : 0);
+        }
+        GL33C.glBindFramebuffer(GL33C.GL_READ_FRAMEBUFFER, 0);
+        GL33C.glBindBuffer(GL33C.GL_PIXEL_PACK_BUFFER, 0);
+        int rb = GL33C.glGetInteger(GL33C.GL_READ_BUFFER);
+        GL33C.glReadBuffer(GL33C.GL_FRONT);
+        ByteBuffer b = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
+        GL33C.glReadPixels(0, 0, w, h, GL33C.GL_RGBA, GL33C.GL_UNSIGNED_BYTE, b);
+        GL33C.glReadBuffer(rb);
+        GL33C.glBindBuffer(GL33C.GL_PIXEL_PACK_BUFFER, pbo);
+        GL33C.glBindFramebuffer(GL33C.GL_READ_FRAMEBUFFER, fb);
+        for (int i = 0; i < 4; i++) GL33C.glPixelStorei(names[i], was[i]);
+        while (GL33C.glGetError() != 0) { /* своё за собой убрать */ }
+        long sum = 0;
+        for (int i = 0; i < 400; i++) {
+            int at = (int) ((long) i * (w * h - 1) / 399) * 4;
+            sum += (b.get(at) & 255) + (b.get(at + 1) & 255) + (b.get(at + 2) & 255);
+        }
+        return sum < 400 ? null : new Object[] {b, w, h};
+    }
+
+    /** Контекст и «поток рисования» 26.3 теперь — этот поток. */
+    private void take() throws Exception {
+        check(SDL_GL_MakeCurrent(win, ctxNew), "контекст OpenGL 26.3");
+        if (capsNew != null) GL.setCapabilities(capsNew);
         Field f = Class.forName("com.mojang.blaze3d.systems.RenderSystem", false, knot).getDeclaredField("renderThread");
         f.setAccessible(true);
         f.set(null, Thread.currentThread());
@@ -540,7 +684,6 @@ public final class HostImpl implements Host {
 
     @Override
     public void cover(Cover c) {
-        askedAt = System.currentTimeMillis();
         cover = c;
     }
 
@@ -556,7 +699,7 @@ public final class HostImpl implements Host {
      * строку адреса игра может взять из обратного DNS (у IP-адреса это имя хостера, а не то, что мы дали).
      */
     String handshakeHost(String h, int port) {
-        if (in21 && tTicket != null && port == tPort) return tTicket;
+        if ((in21 || joining) && tTicket != null && port == tPort) return tTicket;
         return h;
     }
 
@@ -571,13 +714,15 @@ public final class HostImpl implements Host {
         String[] saved = props();
         PrintStream out = System.out, err = System.err;
         boolean wasGrabbed = grabbed;
+        boolean ready = joined; // мир уже построен в фоне (join) — показать сразу
+        fresh();
         in21 = true;
-        reason = null;
-        connected = sawConnect = leaving = connectAsked = false;
-        stable = 0;
-        loadedAt = 0;
-        covering = cover != null;
-        runAt = System.currentTimeMillis();
+        covering = cover != null && !ready;
+        if (ready) {
+            connected = connectAsked = true;
+            stable = 4; // на следующем опросе событий — «мир на экране»
+            loadedAt = runAt;
+        }
         probe.begin();
         if (auto != null) auto.enter();
         if (grabbed) SDL_SetWindowRelativeMouseMode(win, false);
@@ -595,24 +740,23 @@ public final class HostImpl implements Host {
                 Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
             } else {
                 if (ctxNew != 0) {
-                    check(SDL_GL_MakeCurrent(win, ctxNew), "контекст OpenGL 26.3");
-                    adopt();
+                    take();
                     // синхронизацию 26.3 задаёт один раз (GlSurface.configure), а 1.8.9 поставила в то же окно свою
                     SDL_GL_SetSwapInterval(newInterval);
                 }
                 tellSize();
                 tellState();
-                Class<?> m = mc.getClass();
-                Field running = m.getDeclaredField("running");
-                running.setAccessible(true);
-                running.setBoolean(mc, true);
-                m.getMethod("run").invoke(mc);
-                m.getMethod("exitWorldAndClose").invoke(mc); // перехвачен (suspend): сама игра не закрывается
+                if (ready) regrab();
+                loop();
+                mc.getClass().getMethod("exitWorldAndClose").invoke(mc); // перехвачен (suspend): сама игра не закрывается
             }
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw e.getCause();
         } finally {
             if (ctxNew != 0) {
+                try {
+                    capsNew = GL.getCapabilities();
+                } catch (IllegalStateException e) { /* до OpenGL 26.3 не дошла */ }
                 try (MemoryStack st = MemoryStack.stackPush()) {
                     IntBuffer i = st.mallocInt(1);
                     if (SDL_GL_GetSwapInterval(i)) newInterval = i.get(0);
@@ -738,7 +882,7 @@ public final class HostImpl implements Host {
     /** Показ кадра 26.3 (пока идёт вход — вместо него заставка из 1.8.9). */
     boolean swapNew() {
         if (preloading) { // в окне — 1.8.9; лишние кадры под неё не рисовать
-            if (!hurry) java.util.concurrent.locks.LockSupport.parkNanos(30_000_000L);
+            java.util.concurrent.locks.LockSupport.parkNanos(joining ? 8_000_000L : hurry ? 0 : 30_000_000L);
             return true;
         }
         if (covering && cover != null) {
@@ -752,6 +896,10 @@ public final class HostImpl implements Host {
             boolean r = SDL_GL_SwapWindow(win);
             SDL_GL_MakeCurrent(win, ctxNew);
             return r;
+        }
+        if (gone()) {
+            java.util.concurrent.locks.LockSupport.parkNanos(5_000_000L);
+            return true;
         }
         long t0 = System.nanoTime();
         boolean r = SDL_GL_SwapWindow(win);
@@ -822,16 +970,18 @@ public final class HostImpl implements Host {
 
     /** После каждого опроса событий в 26.3: зайти на сервер, убрать заставку, заметить отключение (назад в 1.8.9). */
     void polled() {
-        if (preloading) {
+        if (preloading && !joining) {
             prePolled();
             return;
         }
-        if (!in21 || knot == null) return;
+        if (!in21 && !joining || knot == null) return;
         try {
             names();
+            if (joining && Thread.currentThread().getPriority() > Thread.NORM_PRIORITY) Thread.currentThread().setPriority(Thread.NORM_PRIORITY); // в окне играет 1.8.9
             Object m = Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null);
             if (m == null) return;
-            if (bench != null) bench.early(m);
+            if (bench != null && !joining) bench.early(m);
+            if (joining) active(m, true);
             Object gui = fGui.get(m);
             if (gui == null) return;
             Object level = fLevel.get(m), player = fPlayer.get(m), screen = fScreen.get(gui), overlay = fOverlay.get(gui);
@@ -847,6 +997,10 @@ public final class HostImpl implements Host {
             if (level != null && player != null) {
                 connected = true;
                 stable = screen == null && overlay == null ? stable + 1 : 0;
+                if (joining) {
+                    if (!joined) settle(m, now);
+                    return;
+                }
                 if (stable == 5) {
                     System.out.println("[dual] мир виден через " + (System.currentTimeMillis() - askedAt) + " мс после выбора");
                     if (!visited()) Files.writeString(mark(".cadance-visited"), "1");
