@@ -25,6 +25,8 @@ public final class Assets {
     static final Map<String, Integer> retries = new ConcurrentHashMap<String, Integer>();
     static final long STALL = 5000;
     static final Map<String, Boolean> bad = new ConcurrentHashMap<String, Boolean>();
+    /** не из ресурсов ядра, а у модуля canvas (формат запроса и ответа тот же) */
+    static final Map<String, Boolean> via = new ConcurrentHashMap<String, Boolean>();
     /** каталог кэша (без игры — задаёт проверка) */
     public static volatile File dir;
 
@@ -82,11 +84,6 @@ public final class Assets {
 
     static void request(String sha, int offset) {
         try {
-            Object h = Tall.session == null ? null : Tall.session.get();
-            if (h == null) {
-                loading.remove(sha);
-                return;
-            }
             ByteArrayOutputStream o = new ByteArrayOutputStream();
             o.write(1);
             byte[] s = sha.getBytes(UTF8);
@@ -96,6 +93,15 @@ public final class Assets {
             o.write(offset >>> 16);
             o.write(offset >>> 8);
             o.write(offset);
+            if (via.containsKey(sha)) { // картинка меню — у модуля canvas
+                Canvas.sendRaw(o.toByteArray());
+                return;
+            }
+            Object h = Tall.session == null ? null : Tall.session.get();
+            if (h == null) {
+                loading.remove(sha);
+                return;
+            }
             Tall.sendBytes(h, "MC189|AssetC", o.toByteArray());
         } catch (Throwable t) {
             loading.remove(sha);
@@ -152,6 +158,29 @@ public final class Assets {
         } catch (Throwable t) {
             System.err.println("[assets] кусок: " + t);
         }
+    }
+
+    /** Положить свои байты (картинка черновика меню) в кэш; sha. */
+    static String keep(byte[] d) throws java.io.IOException {
+        String sha;
+        try {
+            sha = hex(d);
+        } catch (Exception e) {
+            throw new java.io.IOException(e);
+        }
+        ready.put(sha, d);
+        bad.remove(sha);
+        dir().mkdirs();
+        Files.write(new File(dir(), sha).toPath(), d);
+        return sha;
+    }
+
+    /** Байты, которые уже есть здесь (без загрузки с сервера); null — нет. */
+    static byte[] local(String sha) throws java.io.IOException {
+        if (!validSha(sha)) return null;
+        byte[] d = ready.get(sha);
+        File f = new File(dir(), sha);
+        return d != null || !f.isFile() ? d : Files.readAllBytes(f.toPath());
     }
 
     /** Новое подключение: незаконченные загрузки — заново. */

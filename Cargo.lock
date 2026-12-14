@@ -465,6 +465,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "canvas"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "cases"
 version = "0.1.0"
 dependencies = [

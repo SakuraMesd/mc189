@@ -387,6 +387,11 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // «провод» для проверки меню-холстов (docs/GPT-MENU.md): --canvas-relay <порт> <ник>
+    if std::env::args().nth(2).as_deref() == Some("--canvas-relay") {
+        let port = std::env::args().nth(3).context("порт")?;
+        return canvas_relay(&addr, &port, &std::env::args().nth(4).context("ник")?).await;
+    }
     // только меню выбора режима (modes.rs, docs/MODES-MENU.md)
     if std::env::args().nth(2).as_deref() == Some("--modes") {
         tokio::time::timeout(std::time::Duration::from_secs(60), modes_step(&addr)).await??;
@@ -6358,6 +6363,65 @@ async fn dual_step(addr: &str) -> Result<()> {
         bail!("D) неизвестный режим выдал пропуск");
     }
     Ok(())
+}
+
+/// Бот входит на сервер и передаёт туда-сюда пакеты холста между сервером и стендом tools/gpt-menu/test/CanvasLab.java.
+/// Кадр: u32 длина, байт вид, данные. От стенда: 0 — MC189|CanvasC, 1 — чат/команда. Стенду: 0 — MC189|Canvas, 1 — чат, 2 — MC189|Asset.
+async fn canvas_relay(addr: &str, port: &str, name: &str) -> Result<()> {
+    let l = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}")).await?;
+    let (s, _) = l.accept().await?;
+    let (mut lr, mut lw) = s.into_split();
+    let mut a = Bot::login(addr, name).await?;
+    let mut st = Stats::default();
+    let pl = a.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+    a.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(u8, Vec<u8>)>(64);
+    tokio::spawn(async move {
+        loop {
+            let Ok(n) = lr.read_u32().await else { return };
+            let mut b = vec![0; n as usize];
+            if n == 0 || lr.read_exact(&mut b).await.is_err() {
+                return;
+            }
+            if tx.send((b[0], b[1..].to_vec())).await.is_err() {
+                return;
+            }
+        }
+    });
+    let mut beat = tokio::time::interval(Duration::from_millis(50));
+    loop {
+        tokio::select! {
+            _ = beat.tick() => a.send(Buf::packet(0x03).u8(1).take()).await?,
+            m = rx.recv() => match m {
+                None => return Ok(()),
+                Some((0, d)) => a.send(Buf::packet(0x17).string("MC189|CanvasC").bytes(&d).take()).await?,
+                Some((_, d)) => a.send(Buf::packet(0x01).string(&String::from_utf8_lossy(&d)).take()).await?,
+            },
+            p = a.rd.packet(a.comp.is_some()) => {
+                let p = p?;
+                let mut r = Reader::new(&p);
+                let (kind, d) = match r.varint()? {
+                    0x00 => { // keep-alive
+                        let id = r.varint()?;
+                        a.send(Buf::packet(0x00).varint(id).take()).await?;
+                        continue;
+                    }
+                    0x02 => (1u8, r.string(32767)?.into_bytes()),
+                    0x3F => match r.string(20)?.as_str() {
+                        "MC189|Canvas" => (0, r.rest().to_vec()),
+                        "MC189|Asset" => (2, r.rest().to_vec()),
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+                lw.write_u32(d.len() as u32 + 1).await?;
+                lw.write_u8(kind).await?;
+                lw.write_all(&d).await?;
+            }
+        }
+    }
 }
 
 async fn modes_step(addr: &str) -> Result<()> {

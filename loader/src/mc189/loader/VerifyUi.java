@@ -684,7 +684,7 @@ final class VerifyUi {
             wheelOk &= handOk;
             boolean paintOk = paPx >= 0 && wheelOk;
             System.out.println("VERIFY: окно раскраски нарисовано → game/ui-paint.png (подложки " + paPx + ")" + (paintOk ? " — верно" : " — НЕВЕРНО"));
-            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk && npcEdOk && paintOk;
+            boolean ok = a[0] > 300 && a[1] > 20000 && b[0] > 300 && b[1] > 20000 && selOk && edPx > 20000 && modesOk && npcEdOk && paintOk & VerifyCanvas.run(W, H);
             System.out.println("VERIFY: ui окна нарисованы → game/ui-hangar-test.png (синих " + a[0] + ", подложки " + a[1] + "), game/ui-navigator-test.png (синих "
                     + b[0] + ", подложки " + b[1] + ", выбрана «" + nv.selKey + "», прокрутка " + nv.listOver() + ")" + (ok ? " — верно" : " — НЕВЕРНО"));
             return ok;
