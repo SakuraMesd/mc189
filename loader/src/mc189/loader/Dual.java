@@ -79,6 +79,17 @@ public final class Dual {
         }
     }
 
+    /** Рядом грузится 26.3 или идёт переход: кадры 1.8.9 сейчас не показательны. */
+    static boolean heavy() {
+        Class<?> c = sw;
+        if (c == null) return false;
+        try {
+            return (Boolean) c.getMethod("heavy").invoke(null);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** Каждый кадр: вернулись из режима с причиной — показать. */
     static void pump() {
         AutoBench.pump();

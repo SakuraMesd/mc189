@@ -78,6 +78,12 @@ public final class Switch {
         return s == null ? "Запускаем Minecraft 26.3" : s;
     }
 
+    /** Рядом грузится 26.3 или идёт переход (автонастройке 1.8.9: этим кадрам не верить). */
+    public static boolean heavy() {
+        Thread e = early;
+        return joining != null || over != 0 || e != null && e.isAlive();
+    }
+
     /** Окно умеет переключаться (для MC189|Caps). */
     public static boolean available() {
         try {

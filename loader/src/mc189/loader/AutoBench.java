@@ -12,6 +12,10 @@ final class AutoBench {
     private static int asked;
     private static boolean chosen, failed;
 
+    static boolean on() {
+        return CONF != null;
+    }
+
     static String opt(String k, String def) {
         for (String s : CONF.split(",")) if (s.startsWith(k + "=")) return s.substring(k.length() + 1);
         return def;

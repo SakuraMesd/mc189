@@ -371,7 +371,7 @@ final class OneWindow {
         a.add("-Xmx" + heapMb(o.ramMb, physicalMb()) + "M");
         a.add("-Xms1536M");
         a.add("-Dmc189.dual.conf=" + conf(paths).getPath());
-        if (!"0".equals(o.auto)) a.add("-Dmc189.auto=" + o.auto);
+        a.add("-Dmc189.auto=" + o.auto); // 26.3 (dual/lw3 Auto) и 1.8.9 (loader Quality: без флага — включена)
         if (g1(o.gc, Runtime.getRuntime().availableProcessors())) {
             a.add("-XX:+UseG1GC");
         } else {

@@ -27,7 +27,7 @@ public final class Perf {
         final String name;
         final Node parent;
         final HashMap<String, Node> kids = new HashMap<String, Node>();
-        long total, start, lastTotal, benchStart;
+        long total, start, lastTotal, benchStart, logStart;
 
         Node(String name, Node parent) { this.name = name; this.parent = parent; }
     }
@@ -106,6 +106,7 @@ public final class Perf {
             if (now - benchBegin >= BENCH_NS) finishBench();
         }
         draws = 0;
+        Quality.frame(now, ft);
         if (now - secStart >= 1_000_000_000L) second(now);
         keys();
         Tall.pump(); // новые секции после сдвига окна — понемногу
@@ -239,6 +240,29 @@ public final class Perf {
             }
             sections(k, depth + 1, frames, out); // всегда — чтобы обновить lastTotal
         }
+    }
+
+    /** Для строки «[fps]»: самые дорогие секции с прошлого вызова, мс на кадр (без общих обёрток). */
+    static String top(int frames) {
+        final List<Object[]> all = new ArrayList<Object[]>();
+        collect(ROOT, "", Math.max(1, frames), all);
+        Collections.sort(all, new Comparator<Object[]>() {
+            public int compare(Object[] a, Object[] b) { return Double.compare((Double) b[1], (Double) a[1]); }
+        });
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < Math.min(8, all.size()); i++) s.append(i == 0 ? "" : ", ").append(String.format(Locale.ROOT, "%s %.2f", all.get(i)[0], all.get(i)[1]));
+        return s.toString();
+    }
+
+    /** Своё время секции — без вложенных: видно, где именно. */
+    private static void collect(Node n, String path, int frames, List<Object[]> out) {
+        long own = n.total - n.logStart;
+        for (Node k : n.kids.values()) {
+            own -= k.total - k.logStart;
+            collect(k, n == ROOT || n.parent == ROOT ? k.name : n.name + "/" + k.name, frames, out);
+        }
+        n.logStart = n.total;
+        if (n != ROOT && own > 0) out.add(new Object[] {path, own / 1e6 / frames});
     }
 
     // ---------- запись замера ----------
