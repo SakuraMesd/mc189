@@ -49,6 +49,8 @@ final class Update {
 
     static String base() {
         if ("0".equals(System.getenv("CADANCE_UPD"))) return null;
+        // проверочный jar (MC189_LAUNCHER_TEST=1 при сборке): только вшитый клиент, выпуск с хоста его не подменит
+        if (Update.class.getResource("/launcher_test.txt") != null) return null;
         String b = System.getenv("CADANCE_UPD_BASE");
         if (b == null || b.isEmpty()) b = BASE;
         return b.endsWith("/") ? b : b + "/";

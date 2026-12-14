@@ -6,7 +6,8 @@
 //!   S→C MC189|Hello: случайное число (16 байт) + есть ли аккаунт (u8)
 //!   C→S MC189|Auth:  аккаунт есть — HMAC-SHA256(ключ, число ‖ ник строчными) (32 байта);
 //!                    аккаунта нет — сам ключ (32 байта): так ник регистрируется.
-//! Сервер хранит только ключи (accounts.json, MC189_ACCOUNTS), сам пароль никогда не видит.
+//! Сервер хранит только ключи (accounts.json, MC189_ACCOUNTS), сам пароль никогда не видит. База общая на все режимы —
+//! в прокси (docs/ACCOUNTS.md), здесь её копия на случай, если прокси не отвечает.
 //!
 //! Профиль (players/<ник>.json, MC189_PLAYERS): мир, место, взгляд, режим игры, кредиты, здоровье, инвентарь.
 //! Точка появления новичков и после смерти — spawn.json (MC189_SPAWN), ставится /setspawn.
@@ -18,7 +19,67 @@ use std::path::PathBuf;
 
 type HmacSha256 = Hmac<Sha256>;
 
+/// Общая база аккаунтов в прокси (docs/ACCOUNTS.md): accounts_remote.json {"addr": "172.22.0.1:25690", "secret": "…"}.
+/// Нет файла — аккаунты только свои, как раньше. База не ответила — свои же: здесь копия всех, кто заходил.
+struct Remote {
+    addr: String,
+    secret: String,
+}
+
+impl Remote {
+    fn load() -> Option<Remote> {
+        let p = std::env::var("MC189_ACCOUNTS_REMOTE").unwrap_or_else(|_| "accounts_remote.json".into());
+        let v: Value = serde_json::from_slice(&std::fs::read(p).ok()?).ok()?;
+        Some(Remote { addr: v["addr"].as_str()?.into(), secret: v["secret"].as_str()?.into() })
+    }
+
+    /// POST /internal/<op>; Err — не ответила. Прокси на той же машине: обычно меньше миллисекунды.
+    fn call(&self, op: &str, body: Value) -> Result<Value, String> {
+        use std::io::{Read, Write};
+        use std::net::ToSocketAddrs;
+        let t = std::time::Duration::from_millis(1500);
+        let run = || -> std::io::Result<Vec<u8>> {
+            let a = self.addr.to_socket_addrs()?.next().ok_or(std::io::ErrorKind::AddrNotAvailable)?;
+            let mut c = std::net::TcpStream::connect_timeout(&a, t)?;
+            c.set_read_timeout(Some(t))?;
+            c.set_write_timeout(Some(t))?;
+            let b = body.to_string();
+            write!(c, "POST /internal/{op} HTTP/1.1\r\nHost: accounts\r\nX-Secret: {}\r\nContent-Length: {}\r\n\r\n{b}", self.secret, b.len())?;
+            let mut r = Vec::new();
+            c.take(65536).read_to_end(&mut r)?;
+            Ok(r)
+        };
+        let r = run().map_err(|e| e.to_string())?;
+        let at = r.windows(4).position(|w| w == b"\r\n\r\n").ok_or("ответ без заголовка")?;
+        let v: Value = serde_json::from_slice(&r[at + 4..]).map_err(|e| e.to_string())?;
+        if v["error"] == "secret" {
+            return Err("секрет не подходит (accounts_remote.json)".into());
+        }
+        Ok(v)
+    }
+}
+
+/// Пароль → ключ: тот же расчёт, что у лаунчеров.
+pub fn key_of(name: &str, password: &str) -> [u8; 32] {
+    let mut k = [0u8; 32];
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), format!("mc189:{}", name.to_lowercase()).as_bytes(), 100_000, &mut k);
+    k
+}
+
+/// Временный пароль: без похожих знаков (0/O, 1/l/I) — его диктуют игроку.
+pub fn temp_password() -> String {
+    const ABC: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789"; // 31 знак
+    let mut out = String::new();
+    while out.len() < 8 {
+        // 248 = 31 · 8: остальное отбросить, чтобы все знаки были равновероятны
+        out.extend(nonce().iter().filter(|b| **b < 248).map(|b| ABC[*b as usize % ABC.len()] as char));
+    }
+    out.truncate(8);
+    out
+}
+
 pub struct Accounts {
+    remote: Option<Remote>,
     path: PathBuf,
     /// ник строчными → {"key": hex, "created": unix}
     map: Map<String, Value>,
@@ -28,7 +89,7 @@ impl Accounts {
     pub fn load() -> Self {
         let path = PathBuf::from(std::env::var("MC189_ACCOUNTS").unwrap_or_else(|_| "accounts.json".into()));
         let map = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.as_object().cloned()).unwrap_or_default();
-        Accounts { path, map }
+        Accounts { remote: Remote::load(), path, map }
     }
 
     fn save(&self) {
@@ -38,29 +99,86 @@ impl Accounts {
         }
     }
 
-    pub fn key(&self, name: &str) -> Option<[u8; 32]> {
+    /// Спросить общую базу: None — её нет или она молчит (тогда — своя копия).
+    fn ask(&self, op: &str, body: Value) -> Option<Value> {
+        match self.remote.as_ref()?.call(op, body) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                println!("!! общая база аккаунтов: {e} — беру свою копию");
+                None
+            }
+        }
+    }
+
+    /// Ключ ника: из общей базы (и запомнить), иначе — свой.
+    pub fn key(&mut self, name: &str) -> Option<[u8; 32]> {
+        let Some(v) = self.ask("key", json!({"nick": name})) else { return self.own(name) };
+        let h = v["key"].as_str()?.to_string();
+        if self.map.get(&name.to_lowercase()).map(|a| a["key"] != h).unwrap_or(true) {
+            self.put(name, &h);
+        }
+        unhex(&h)?.try_into().ok()
+    }
+
+    fn own(&self, name: &str) -> Option<[u8; 32]> {
         let h = self.map.get(&name.to_lowercase())?["key"].as_str()?;
         let v = unhex(h)?;
         v.try_into().ok()
     }
 
-    pub fn register(&mut self, name: &str, key: &[u8; 32]) {
+    fn put(&mut self, name: &str, key: &str) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        self.map.insert(name.to_lowercase(), json!({"key": hex(key), "created": now}));
+        let a = self.map.entry(name.to_lowercase()).or_insert_with(|| json!({"created": now}));
+        a["key"] = json!(key);
         self.save();
     }
 
-    /// Сбросить аккаунт (консоль): следующий вход с этим ником зарегистрирует его заново.
-    pub fn reset(&mut self, name: &str) -> bool {
-        let r = self.map.remove(&name.to_lowercase()).is_some();
-        if r {
+    /// false — ник уже занят (кто-то успел между вызовом и ответом).
+    pub fn register(&mut self, name: &str, key: &[u8; 32]) -> bool {
+        if let Some(v) = self.ask("register", json!({"nick": name, "key": hex(key)})) {
+            if v["ok"] != true {
+                return false;
+            }
+        }
+        self.put(name, &hex(key));
+        true
+    }
+
+    /// Сменить пароль игроку (консоль). Err — почему нет.
+    pub fn set_password(&mut self, name: &str, password: &str) -> Result<(), String> {
+        let key = hex(&key_of(name, password));
+        match &self.remote {
+            // без базы менять нельзя: она потом вернула бы старый ключ
+            Some(r) => match r.call("set", json!({"nick": name, "key": key}))? {
+                v if v["ok"] == true => {}
+                v if v["error"] == "none" => return Err("такого аккаунта нет".into()),
+                v => return Err(format!("база ответила {v}")),
+            },
+            None if !self.map.contains_key(&name.to_lowercase()) => return Err("такого аккаунта нет".into()),
+            None => {}
+        }
+        self.put(name, &key);
+        Ok(())
+    }
+
+    /// Удалить аккаунт (консоль): ник освобождается, занять его сможет любой.
+    pub fn delete(&mut self, name: &str) -> Result<(), String> {
+        let own = self.map.remove(&name.to_lowercase()).is_some();
+        if own {
             self.save();
         }
-        r
+        match &self.remote {
+            Some(r) => match r.call("delete", json!({"nick": name}))? {
+                v if v["ok"] == true => Ok(()),
+                _ => Err("такого аккаунта нет".into()),
+            },
+            None if own => Ok(()),
+            None => Err("такого аккаунта нет".into()),
+        }
     }
 
     pub fn count(&self) -> usize {
-        self.map.len()
+        self.ask("count", json!({})).and_then(|v| v["count"].as_u64()).map(|n| n as usize).unwrap_or(self.map.len())
     }
 }
 
@@ -288,6 +406,30 @@ pub fn set_hub(wid: usize, x: f64, y: f64, z: f64, yaw: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passwords() {
+        // то же считает лаунчер (launcher/src/auth.rs, mc189.launcher.Auth)
+        assert_eq!(key_of("Takuyamov", "secret"), key_of("takuyamov", "secret"));
+        assert_ne!(key_of("Takuyamov", "secret"), key_of("Takuyamov", "Secret"));
+        println!("Takuyamov/secret → {}", hex(&key_of("Takuyamov", "secret")));
+        let (a, b) = (temp_password(), temp_password());
+        assert!(a.len() == 8 && a != b && a.bytes().all(|c| c.is_ascii_alphanumeric()));
+        let p = std::env::temp_dir().join(format!("mc189-own-{}.json", std::process::id()));
+        let mut acc = Accounts { remote: None, path: p.clone(), map: Map::new() };
+        assert!(acc.set_password("Bob", "новый").is_err());
+        assert!(acc.register("Bob", &key_of("Bob", "раз")));
+        acc.set_password("bob", "два").unwrap();
+        assert_eq!(acc.key("BOB").unwrap(), key_of("Bob", "два"));
+        acc.delete("Bob").unwrap();
+        assert!(acc.key("Bob").is_none() && acc.delete("Bob").is_err());
+        // база молчит — своя копия; менять пароль при этом нельзя
+        acc.register("Bob", &key_of("Bob", "раз"));
+        acc.remote = Some(Remote { addr: "127.0.0.1:1".into(), secret: "x".into() });
+        assert_eq!(acc.key("Bob").unwrap(), key_of("Bob", "раз"));
+        assert!(acc.set_password("Bob", "два").is_err());
+        let _ = std::fs::remove_file(p);
+    }
 
     /// Тот же расчёт, что у лаунчера (Rust: pbkdf2, Java: PBKDF2WithHmacSHA256) — сверка на известном значении.
     #[test]

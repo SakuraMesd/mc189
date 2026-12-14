@@ -24,8 +24,8 @@
 Проверка: `mc189.loader.Log4jCheck` (см. историю тестов).
 
 ## OptiFine
-Лицензия OptiFine запрещает его раздавать, поэтому лаунчер берёт jar, скачанный игроком с optifine.net
-(`OptiFine_1.8.9_HD_U_M5.jar`): из `%LOCALAPPDATA%\MC189\optifine` или из «Загрузок».
+Вшит в Cadance.exe и Cadance.jar с разрешения автора (в git файла нет: `launcher-tauri/optifine/` или `CADANCE_OPTIFINE`
+при сборке). Свой jar игрока (`%LOCALAPPDATA%\MC189\optifine`, «Загрузки») главнее; Launcher189.exe берёт только его.
 Подключается нашим загрузчиком как твикер `optifine.OptiFineTweaker`. Без OptiFine — обычная 1.8.9.
 
 ## Загрузчик модов (`loader/`, mc189-loader)
@@ -349,7 +349,7 @@
 - Сервер в MC189|Hello шлёт случайное число (16 байт) + «аккаунт есть» (u8). Загрузчик (`Auth.java`) первым делом
   отвечает MC189|Auth: аккаунт есть — HMAC-SHA256(ключ, число ‖ ник строчными), нет — сам ключ (регистрация ника).
   Нет ответа за 15 с (старый лаунчер, обычный клиент) — выкидывает; неверный — «Неверный пароль».
-  Сервер хранит только ключи: `accounts.json` (`MC189_ACCOUNTS`). Консоль: `accounts`, `account reset <ник>`.
+  Сервер хранит только ключи: `accounts.json` (`MC189_ACCOUNTS`). Консоль: `account reset|pass|delete`, `accounts`; база общая на все режимы — docs/ACCOUNTS.md.
 - Профиль игрока `players/<ник>.json` (`MC189_PLAYERS`): мир, место, взгляд, режим, кредиты — при выходе и раз в 30 с.
 - Новички, /spawn и упавшие из мира — на станцию-хаб: `spawn.json` (`MC189_SPAWN`), ставится `/setspawn` (право setspawn).
   Мир «Земля» — только для проверок: `/earth` требует права `earth` (у обычных игроков нет).

@@ -33,7 +33,10 @@ Copy-Item -Recurse -Force "$root\loader\res\*" "$out\classes"
 # метка выпуска загрузчика (docs/CLIENT-UPDATES.md): коммит (+ правки) и время сборки — сервер сверяет с client_build.txt
 $rev = (git -C "$root" rev-parse --short=10 HEAD).Trim()
 if (git -C "$root" status --porcelain -- loader) { $rev = "$rev+" }
-[IO.File]::WriteAllText("$out\classes\mc189_build.txt", "$rev-" + [DateTime]::UtcNow.ToString('yyyyMMddHHmm'))
+$tag = "$rev-" + [DateTime]::UtcNow.ToString('yyyyMMddHHmm')
+# проверочная сборка новее выпуска: метка выпуска (client_build.txt сервера) — чтобы сервер не звал «перезапустить лаунчер»
+if ($env:MC189_LAUNCHER_TEST -and $env:MC189_BUILD_TAG) { $tag = $env:MC189_BUILD_TAG }
+[IO.File]::WriteAllText("$out\classes\mc189_build.txt", $tag)
 # «одно окно» и режимы на 26.3 (docs/DUAL.md): окно на SDL, 26.3 через Fabric с нашим модом — три jar внутри загрузчика,
 # лаунчер достаёт их при установке (обновляются вместе с загрузчиком). Библиотеки ниже — только для сборки, в git не кладутся.
 New-Item -ItemType Directory -Force "$out\dual2", "$out\dual3", "$out\dualmod", "$out\classes\mc189\dual", "$root\dual\lib" | Out-Null

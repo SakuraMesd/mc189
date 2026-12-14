@@ -32,10 +32,21 @@ public final class Dual {
 
     /** MC189|Hello: сказать серверу, умеем ли входить в режимы на 1.21.11. */
     static void hello(Object handler) {
+        lobby();
         try {
             Tall.sendBytes(handler, "MC189|Caps", ("{\"dual\":" + (sw() != null ? 1 : 0) + "}").getBytes(Items.UTF8));
         } catch (Throwable t) {
             System.err.println("[dual] Caps: " + t);
+        }
+    }
+
+    /** Вошли в лобби: бывалому игроку 26.3 грузится заранее (docs/DUAL.md «Загрузка заранее»). */
+    private static void lobby() {
+        Class<?> c = sw();
+        if (c == null) return;
+        try {
+            c.getMethod("lobby").invoke(null);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -68,12 +79,27 @@ public final class Dual {
         }
     }
 
+    /** Рядом грузится 26.3 или идёт переход: кадры 1.8.9 сейчас не показательны. */
+    static boolean heavy() {
+        Class<?> c = sw;
+        if (c == null) return false;
+        try {
+            return (Boolean) c.getMethod("heavy").invoke(null);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** Каждый кадр: вернулись из режима с причиной — показать. */
     static void pump() {
+        AutoBench.pump();
         Class<?> c = sw;
         if (c == null) return;
         try {
+            String st = (String) c.getMethod("stage").invoke(null); // режим готовится — крутится, пока не пустит
+            Notices.busy(lastName.isEmpty() ? "Режим" : lastName, st == null ? null : st + "… Пока можно играть здесь");
             String r = (String) c.getMethod("takeReason").invoke(null);
+            if (r != null) AutoBench.back(r);
             if (r != null) Notices.add("warn", lastName.isEmpty() ? "Режим" : lastName, r);
         } catch (Throwable ignored) {
         }

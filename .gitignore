@@ -33,3 +33,5 @@ __pycache__/
 /dual/build/
 /dual/lib/
 /dual/extra/
+/pilot/build/
+/bench/

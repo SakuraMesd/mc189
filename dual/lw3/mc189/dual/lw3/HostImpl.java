@@ -3,6 +3,8 @@ package mc189.dual.lw3;
 import mc189.dual.api.Host;
 import mc189.dual.api.Sink;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.sdl.*;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Platform;
@@ -10,6 +12,7 @@ import org.lwjgl.system.Platform;
 import java.io.File;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
@@ -20,6 +23,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.FutureTask;
 
 import static org.lwjgl.sdl.SDLEvents.*;
 import static org.lwjgl.sdl.SDLInit.*;
@@ -65,6 +70,8 @@ public final class HostImpl implements Host {
     private boolean connected, sawConnect, leaving, connectAsked;
     private int stable;
     private final Probe probe = new Probe();
+    private final Bench bench = Bench.ON ? new Bench() : null;
+    private final Auto auto = Auto.ON ? new Auto(null) : null;
 
     public HostImpl() {
         self = this;
@@ -110,6 +117,7 @@ public final class HostImpl implements Host {
 
     @Override
     public void poll() {
+        for (Runnable r; (r = onMain.poll()) != null; ) r.run();
         try (MemoryStack st = MemoryStack.stackPush()) {
             SDL_Event e = SDL_Event.malloc(st);
             while (SDL_PollEvent(e)) handle(e);
@@ -290,6 +298,7 @@ public final class HostImpl implements Host {
 
     @Override
     public void destroy() {
+        if (preloading) mark(false); // закрыли окно сами — это не сбой загрузки
         SDL_HideWindow(win); // процесс завершается сразу после этого
     }
 
@@ -315,6 +324,360 @@ public final class HostImpl implements Host {
     }
 
     private static final String[] PROPS = {"log4j.configurationFile", "java.awt.headless", "java.class.path", "fabric.debug.disableClassPathIsolation"};
+
+    // ---------- 26.3 заранее, в фоне (docs/DUAL.md «Загрузка заранее») ----------
+
+    /** 26.3 грузится в фоновом потоке, в окне — 1.8.9: окно, мышь и события не трогать, кадры не показывать */
+    volatile boolean preloading;
+    private volatile boolean hurry;
+    /** функции OpenGL контекста 26.3: у LWJGL они свои на каждый поток */
+    private GLCapabilities capsNew;
+    private int calm;
+    private long askedAt;
+    private final ConcurrentLinkedQueue<Runnable> onMain = new ConcurrentLinkedQueue<>();
+
+    private static Path mark(String n) {
+        return Path.of(System.getProperty("mc189.dual.conf")).resolveSibling("game-26.3").resolve(n);
+    }
+
+    /** Метка «загрузка заранее идёт»: осталась — в прошлый раз на ней всё упало. Два раза подряд — больше не пробуем. */
+    private static int mark(boolean begin) {
+        Path p = mark(".cadance-preload");
+        try {
+            if (Files.isRegularFile(p) && System.currentTimeMillis() - Files.getLastModifiedTime(p).toMillis() > 7L * 86400000) Files.delete(p); // через неделю — ещё попытка
+            int n = Files.isRegularFile(p) ? Integer.parseInt(Files.readString(p).trim()) : 0;
+            if (!begin) Files.deleteIfExists(p);
+            else if (n < 2) Files.writeString(p, String.valueOf(n + 1));
+            return n;
+        } catch (Exception e) {
+            return begin ? 2 : 0;
+        }
+    }
+
+    @Override
+    public boolean visited() {
+        return Files.isRegularFile(mark(".cadance-visited"));
+    }
+
+    @Override
+    public void hurry() {
+        hurry = true;
+        askedAt = System.currentTimeMillis();
+    }
+
+    /** адрес сервера режима, найденный заранее (имя внутри есть — обратного DNS не будет) */
+    private volatile java.net.InetAddress known;
+
+    InetSocketAddress address(String host, int port) {
+        if (!in21 && !joining || port != tPort || !host.equals(tHost)) return null;
+        try {
+            long t0 = System.currentTimeMillis();
+            java.net.InetAddress a = known;
+            if (a == null || !a.getHostName().equals(host)) a = saved(host);
+            if (a == null) a = java.net.InetAddress.getByName(host);
+            known = a;
+            System.out.println("[dual] адрес сервера режима за " + (System.currentTimeMillis() - t0) + " мс");
+            return new InetSocketAddress(a, port);
+        } catch (java.net.UnknownHostException e) {
+            return null; // игра попробует сама и покажет свою ошибку
+        }
+    }
+
+    /** Адрес из прошлого входа (.cadance-visited: «имя адрес»): у игрока с плохим DNS поиск имени занимал 5 с. null — нет. */
+    private static java.net.InetAddress saved(String host) {
+        try {
+            String[] v = Files.readString(mark(".cadance-visited")).trim().split(" ");
+            if (v.length != 2 || !v[0].equals(host) || !v[1].matches("\\d{1,3}(\\.\\d{1,3}){3}")) return null;
+            return java.net.InetAddress.getByAddress(host, java.net.InetAddress.getByName(v[1]).getAddress());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Сервер по запомненному адресу не ответил: в следующий раз искать заново. */
+    private void lost() {
+        known = null;
+        try {
+            if (tHost != null && visited()) Files.writeString(mark(".cadance-visited"), tHost);
+        } catch (java.io.IOException e) { /* поищем и так */ }
+    }
+
+    /** Имя сервера из прошлого раза — найти свежий адрес, пока игрок в лобби: DNS у него может думать секундами. */
+    private void lookup() {
+        try {
+            String h = Files.readString(mark(".cadance-visited")).trim().split(" ")[0];
+            if (h.contains(".")) known = java.net.InetAddress.getByName(h);
+        } catch (Exception e) { /* найдём при входе */ }
+    }
+
+    /** Почему не грузить заранее; null — можно. */
+    private String refuse() {
+        String o = System.getProperty("mc189.dual.preload", "");
+        if (o.equals("0")) return "выключена";
+        if (Platform.get() != Platform.WINDOWS) return "только Windows"; // на Mac окно и контексты живут в главном потоке
+        if (hurry) return "игрок уже ждёт";
+        if (o.equals("1")) return null;
+        long free = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean()).getFreeMemorySize() >> 20;
+        return free < 2500 ? "мало свободной памяти: " + free + " МБ" : null;
+    }
+
+    /**
+     * Запустить 26.3 целиком в этом (фоновом) потоке и усыпить, как после выхода из режима: потом run21 разбудит её в
+     * главном. Поток в 26.3 помнят Minecraft.gameThread (run() ставит сам) и RenderSystem.renderThread (ставим мы).
+     */
+    @Override
+    public boolean preload() throws Throwable {
+        prepare21();
+        if (mc != null || started) return false;
+        String no = refuse();
+        if (no == null && mark(true) >= 2) no = "дважды не удалась";
+        if (no != null) {
+            System.out.println("[dual] загрузка 26.3 заранее: нет (" + no + ")");
+            return false;
+        }
+        lookup();
+        background();
+        if (mc == null) throw new IllegalStateException("26.3 закрылась во время загрузки заранее");
+        mark(false);
+        return true;
+    }
+
+    /** Крутить 26.3 в этом (фоновом) потоке — запустить или разбудить — пока её не остановят prePolled или polled. */
+    private void background() throws Throwable {
+        Thread t = Thread.currentThread();
+        ClassLoader ccl = t.getContextClassLoader();
+        String[] saved = props();
+        PrintStream out = System.out, err = System.err;
+        preloading = true;
+        try {
+            t.setContextClassLoader(knot);
+            System.clearProperty("log4j.configurationFile");
+            System.setProperty("fabric.debug.disableClassPathIsolation", "true");
+            if (mc == null) {
+                if (started) throw new IllegalStateException("26.3 в этом запуске уже не стартовала — перезапустите игру");
+                started = true;
+                owner = t;
+                seenW = curW;
+                seenH = curH;
+                Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
+            } else {
+                take();
+                loop();
+            }
+            capsNew = GL.getCapabilities();
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause();
+        } finally {
+            GL.setCapabilities(null);
+            SDL_GL_MakeCurrent(0, 0); // контекст свободен — его возьмёт другой поток
+            props(saved);
+            System.setOut(out);
+            System.setErr(err);
+            t.setContextClassLoader(ccl);
+            preloading = false;
+        }
+    }
+
+    /** Главный цикл спавшей 26.3. */
+    private void loop() throws Exception {
+        Field running = mc.getClass().getDeclaredField("running");
+        running.setAccessible(true);
+        running.setBoolean(mc, true);
+        culling();
+        mc.getClass().getMethod("run").invoke(mc);
+    }
+
+    // ---------- вход без заставки (docs/DUAL.md «Переход без заставки») ----------
+
+    /** фоновый вход: 26.3 подключается и строит мир; joined — мир готов, показать его осталось главному потоку */
+    private volatile boolean joining;
+    private boolean joined;
+    /** мир показан: картинка растворяется с этого времени */
+    private long revealAt;
+    private static final long REVEAL = 250;
+    private long readyAt;
+
+    @Override
+    public boolean seamless() {
+        return Platform.get() == Platform.WINDOWS && !"0".equals(System.getProperty("mc189.dual.seamless"));
+    }
+
+    private void fresh() {
+        reason = null;
+        connected = sawConnect = leaving = connectAsked = joined = false;
+        stable = 0;
+        loadedAt = readyAt = 0;
+        runAt = System.currentTimeMillis();
+        revealAt = 0;
+    }
+
+    @Override
+    public String join() throws Throwable {
+        stage = "Запускаем Minecraft 26.3";
+        prepare21();
+        fresh();
+        workers(false);
+        joining = true;
+        stage = mc == null ? "Запускаем Minecraft 26.3" : "Подключаемся к серверу";
+        try {
+            background();
+        } finally {
+            joining = false;
+            stage = null;
+            tTicket = null; // пропуск одноразовый
+        }
+        return joined ? null : reason != null ? reason : "Не удалось войти в режим";
+    }
+
+    /** Мир виден 26.3: подождать, пока построятся видимые куски (не дольше 2,5 с), — и остановиться до показа. */
+    private void settle(Object m, long now) throws Exception {
+        stage = "Строим мир вокруг тебя";
+        if (stable < 5) return;
+        if (readyAt == 0) readyAt = now;
+        Object lr = m.getClass().getField("levelRenderer").get(m);
+        boolean all = now - readyAt > 300 && (Boolean) lr.getClass().getMethod("hasRenderedAllSections").invoke(lr);
+        if (!all && now - readyAt < 2500) return;
+        joined = true;
+        System.out.println("[dual] мир готов в фоне за " + (now - runAt) + " мс" + (all ? "" : " (не все куски)"));
+        m.getClass().getMethod("stop").invoke(m);
+    }
+
+    /** Мышь 26.3 «взяла» ещё в фоне, по-настоящему её держала 1.8.9: взять заново. */
+    private void regrab() throws Exception {
+        Object mh = mc.getClass().getField("mouseHandler").get(mc);
+        mh.getClass().getMethod("releaseMouse").invoke(mh);
+        active(mc, focused()); // не в фокусе — не возьмёт, возьмёт сама по щелчку
+        if (fScreen.get(fGui.get(mc)) == null) mh.getClass().getMethod("grabMouse").invoke(mh);
+    }
+
+    /** Window.focused 26.3 (обычно — из событий окна): в фоне считать, что окно в фокусе, — иначе она встанет на паузу. */
+    private static void active(Object m, boolean on) throws Exception {
+        Object w = m.getClass().getMethod("getWindow").invoke(m);
+        Field f = w.getClass().getDeclaredField("focused");
+        f.setAccessible(true);
+        f.setBoolean(w, on);
+    }
+
+    /** Что сейчас делает фоновый вход — игроку в уведомление. */
+    private volatile String stage;
+
+    @Override
+    public String stage() {
+        return stage;
+    }
+
+    /** Режим кончился: мира уже нет — её «Отключено» и меню не показывать, вместо них наша картинка. */
+    private boolean gone() {
+        try {
+            return connected && fLevel.get(Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null)) == null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** поток, который 26.3 считает своим главным */
+    private Thread owner;
+
+    /** Контекст и «главный поток» 26.3 теперь — этот поток. */
+    private void take() throws Exception {
+        check(SDL_GL_MakeCurrent(win, ctxNew), "контекст OpenGL 26.3");
+        if (capsNew != null) GL.setCapabilities(capsNew);
+        Thread now = Thread.currentThread();
+        if (owner == now) return;
+        Field f = Class.forName("com.mojang.blaze3d.systems.RenderSystem", false, knot).getDeclaredField("renderThread");
+        f.setAccessible(true);
+        f.set(null, now);
+        System.out.println("[dual] главный поток 26.3 — «" + now.getName() + "»: " + rethread(mc, owner, now, knot));
+        owner = now;
+    }
+
+    /**
+     * Все поля Thread, где 26.3 помнит прежний главный поток: у самой Minecraft и у того, до чего от неё два шага
+     * (PacketProcessor.runningThread — иначе «Ошибка сетевого протокола», Level.thread — его сверяет Lithium…).
+     */
+    static List<String> rethread(Object root, Thread was, Thread now, ClassLoader game) throws Exception {
+        List<String> done = new ArrayList<>();
+        java.util.Set<Object> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        List<Object> step = List.of(root);
+        for (int depth = 0; depth <= 2; depth++) {
+            List<Object> next = new ArrayList<>();
+            for (Object o : step) {
+                if (!seen.add(o)) continue;
+                for (Class<?> c = o.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                    if (c.getClassLoader() != game) continue;
+                    for (Field f : c.getDeclaredFields()) {
+                        if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) continue;
+                        f.setAccessible(true);
+                        Object v = f.get(o);
+                        if (v == null) continue;
+                        if (v == was) {
+                            f.set(o, now);
+                            done.add(c.getSimpleName() + "." + f.getName());
+                        } else if (v.getClass().getClassLoader() == game) {
+                            next.add(v);
+                        }
+                    }
+                }
+            }
+            step = next;
+        }
+        return done;
+    }
+
+    /** Entity Culling гасит свой поток, когда игра «закрывается» (у нас — засыпает): при пробуждении запустить снова. */
+    private void culling() {
+        try {
+            Class<?> c = Class.forName("dev.tr7zw.entityculling.EntityCullingModBase", false, knot);
+            Object mod = c.getField("instance").get(null);
+            Field f = c.getSuperclass().getDeclaredField("cullThread");
+            f.setAccessible(true);
+            Thread was = mod == null ? null : (Thread) f.get(mod);
+            if (was == null || was.isAlive()) return; // жив — не заметил короткой остановки и работает дальше
+            Thread t = new Thread((Runnable) c.getField("cullTask").get(mod), "CullThread");
+            t.setDaemon(true);
+            t.setUncaughtExceptionHandler((th, e) -> System.err.println("[dual] Entity Culling: " + e));
+            f.set(mod, t);
+            t.start();
+        } catch (ClassNotFoundException e) { /* мода нет */
+        } catch (Throwable e) {
+            System.err.println("[dual] Entity Culling не перезапущен: " + e);
+        }
+    }
+
+    /** Потоки, рождённые в фоновой подготовке, унаследовали низший приоритет; low — держать таким, иначе вернуть обычный. */
+    private static void workers(boolean low) {
+        Thread[] a = new Thread[Thread.activeCount() + 64];
+        int n = Thread.enumerate(a);
+        for (int i = 0; i < n; i++) {
+            String s = a[i].getName();
+            if (!s.startsWith("Worker-") && !s.startsWith("IO-Worker-") && !s.startsWith("Download-")) continue;
+            int p = a[i].getPriority();
+            if (low ? p > Thread.MIN_PRIORITY : p < Thread.NORM_PRIORITY) a[i].setPriority(low ? Thread.MIN_PRIORITY : Thread.NORM_PRIORITY);
+        }
+    }
+
+    /** Опрос событий 26.3 при загрузке заранее: дошла до своего меню — усыпить. */
+    private void prePolled() {
+        try {
+            Thread.currentThread().setPriority(hurry ? Thread.NORM_PRIORITY : Thread.MIN_PRIORITY); // run() ставит высший
+            workers(!hurry);
+            names();
+            Object m = Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null);
+            Object gui = m == null ? null : fGui.get(m);
+            if (gui == null) return;
+            calm = fOverlay.get(gui) == null && fScreen.get(gui) != null ? calm + 1 : 0;
+            if (calm == 5) m.getClass().getMethod("stop").invoke(m);
+        } catch (Throwable e) {
+            System.err.println("[dual] загрузка заранее: " + e);
+        }
+    }
+
+    /** GlSurface.configure: при загрузке заранее в окне 1.8.9 — её синхронизацию не менять, просьбу запомнить. */
+    boolean swapInterval(int i) {
+        if (!preloading) return SDL_GL_SetSwapInterval(i);
+        newInterval = i;
+        return true;
+    }
 
     private static String[] props() {
         String[] r = new String[PROPS.length];
@@ -407,13 +770,14 @@ public final class HostImpl implements Host {
      * строку адреса игра может взять из обратного DNS (у IP-адреса это имя хостера, а не то, что мы дали).
      */
     String handshakeHost(String h, int port) {
-        if (in21 && tTicket != null && port == tPort) return tTicket;
+        if ((in21 || joining) && tTicket != null && port == tPort) return tTicket;
         return h;
     }
 
     @Override
     public void run21() throws Throwable {
         prepare21();
+        workers(false);
         Thread t = Thread.currentThread();
         ClassLoader ccl = t.getContextClassLoader();
         String name = t.getName();
@@ -421,14 +785,17 @@ public final class HostImpl implements Host {
         String[] saved = props();
         PrintStream out = System.out, err = System.err;
         boolean wasGrabbed = grabbed;
+        boolean ready = joined; // мир уже построен в фоне (join) — показать сразу
+        fresh();
         in21 = true;
-        reason = null;
-        connected = sawConnect = leaving = connectAsked = false;
-        stable = 0;
-        loadedAt = 0;
         covering = cover != null;
-        runAt = System.currentTimeMillis();
+        if (ready) {
+            connected = connectAsked = true;
+            stable = 4; // на следующем опросе событий — «мир на экране»
+            loadedAt = runAt;
+        }
         probe.begin();
+        if (auto != null) auto.enter();
         if (grabbed) SDL_SetWindowRelativeMouseMode(win, false);
         try {
             t.setContextClassLoader(knot);
@@ -437,6 +804,7 @@ public final class HostImpl implements Host {
             if (mc == null) {
                 if (started) throw new IllegalStateException("26.3 в этом запуске уже не стартовала — перезапустите игру");
                 started = true;
+                owner = t;
                 int[] s = size();
                 seenW = s[0];
                 seenH = s[1];
@@ -444,23 +812,23 @@ public final class HostImpl implements Host {
                 Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
             } else {
                 if (ctxNew != 0) {
-                    SDL_GL_MakeCurrent(win, ctxNew);
+                    take();
                     // синхронизацию 26.3 задаёт один раз (GlSurface.configure), а 1.8.9 поставила в то же окно свою
                     SDL_GL_SetSwapInterval(newInterval);
                 }
                 tellSize();
                 tellState();
-                Class<?> m = mc.getClass();
-                Field running = m.getDeclaredField("running");
-                running.setAccessible(true);
-                running.setBoolean(mc, true);
-                m.getMethod("run").invoke(mc);
-                m.getMethod("exitWorldAndClose").invoke(mc); // перехвачен (suspend): сама игра не закрывается
+                if (ready) regrab();
+                loop();
+                mc.getClass().getMethod("exitWorldAndClose").invoke(mc); // перехвачен (suspend): сама игра не закрывается
             }
         } catch (java.lang.reflect.InvocationTargetException e) {
             throw e.getCause();
         } finally {
             if (ctxNew != 0) {
+                try {
+                    capsNew = GL.getCapabilities();
+                } catch (IllegalStateException e) { /* до OpenGL 26.3 не дошла */ }
                 try (MemoryStack st = MemoryStack.stackPush()) {
                     IntBuffer i = st.mallocInt(1);
                     if (SDL_GL_GetSwapInterval(i)) newInterval = i.get(0);
@@ -531,6 +899,14 @@ public final class HostImpl implements Host {
         }
     }
 
+    /** Частота экрана, если 26.3 ждёт его (вертикальная синхронизация), иначе 0. */
+    private double vsyncHz() {
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            IntBuffer i = st.mallocInt(1);
+            return SDL_GL_GetSwapInterval(i) && i.get(0) != 0 ? desktop()[2] : 0;
+        }
+    }
+
     private void push(int type) {
         try (MemoryStack st = MemoryStack.stackPush()) {
             SDL_Event e = SDL_Event.calloc(st);
@@ -543,6 +919,29 @@ public final class HostImpl implements Host {
 
     /** SDL_GL_CreateContext от 26.3: настоящий (на нашем окне) — один раз, дальше тот же. */
     long createContext(long w) {
+        if (preloading) { // создаёт главный поток (там живёт окно), а пользуется им пока фоновый
+            FutureTask<Long> f = new FutureTask<>(() -> {
+                try {
+                    newContext();
+                } finally {
+                    SDL_GL_MakeCurrent(win, ctxOld);
+                }
+                return ctxNew;
+            });
+            onMain.add(f);
+            try {
+                f.get();
+            } catch (Exception e) {
+                throw new IllegalStateException("контекст OpenGL для 26.3", e);
+            }
+        } else {
+            newContext();
+        }
+        check(SDL_GL_MakeCurrent(win, ctxNew), "контекст OpenGL 26.3");
+        return ctxNew;
+    }
+
+    private void newContext() {
         if (ctxNew == 0) {
             // сглаживание окна могла попросить 1.8.9 (OptiFine); 26.3 рисует в свой буфер — ей оно только лишняя работа
             SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
@@ -550,27 +949,36 @@ public final class HostImpl implements Host {
             ctxNew = SDL_GL_CreateContext(win);
             check(ctxNew != 0, "контекст OpenGL для 26.3 не создан");
         }
-        SDL_GL_MakeCurrent(win, ctxNew);
-        return ctxNew;
     }
 
     /** Показ кадра 26.3 (пока идёт вход — вместо него заставка из 1.8.9). */
     boolean swapNew() {
-        if (covering && cover != null) {
+        if (preloading) { // в окне — 1.8.9; лишние кадры под неё не рисовать
+            java.util.concurrent.locks.LockSupport.parkNanos(joining ? 8_000_000L : hurry ? 0 : 30_000_000L);
+            return true;
+        }
+        long ms = System.currentTimeMillis();
+        boolean back = cover != null && !covering && gone();
+        float a = cover == null ? 0 : covering || back ? 1 : revealAt == 0 ? 0 : 1 - (ms - revealAt) / (float) REVEAL;
+        if (a > 0) { // наша картинка поверх кадра 26.3: рисует 1.8.9 своим контекстом в то же окно
             SDL_GL_MakeCurrent(win, ctxOld);
             try {
-                cover.draw((System.currentTimeMillis() - runAt) / 1000f);
+                cover.draw((ms - runAt) / 1000f, a, back);
             } catch (Throwable t) {
                 System.err.println("[dual] заставка: " + t);
-                covering = false;
+                cover = null;
             }
             boolean r = SDL_GL_SwapWindow(win);
             SDL_GL_MakeCurrent(win, ctxNew);
             return r;
         }
+        revealAt = 0;
         long t0 = System.nanoTime();
         boolean r = SDL_GL_SwapWindow(win);
-        probe.frame(win, System.nanoTime() - t0);
+        long t1 = System.nanoTime();
+        probe.frame(win, t1 - t0);
+        if (bench != null) bench.frame(t1);
+        if (auto != null) auto.frame(t1, t1 - t0);
         return r;
     }
 
@@ -634,11 +1042,18 @@ public final class HostImpl implements Host {
 
     /** После каждого опроса событий в 26.3: зайти на сервер, убрать заставку, заметить отключение (назад в 1.8.9). */
     void polled() {
-        if (!in21 || knot == null) return;
+        if (preloading && !joining) {
+            prePolled();
+            return;
+        }
+        if (!in21 && !joining || knot == null) return;
         try {
             names();
+            if (joining && Thread.currentThread().getPriority() > Thread.NORM_PRIORITY) Thread.currentThread().setPriority(Thread.NORM_PRIORITY); // в окне играет 1.8.9
             Object m = Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null);
             if (m == null) return;
+            if (bench != null && !joining) bench.early(m);
+            if (joining) active(m, true);
             Object gui = fGui.get(m);
             if (gui == null) return;
             Object level = fLevel.get(m), player = fPlayer.get(m), screen = fScreen.get(gui), overlay = fOverlay.get(gui);
@@ -647,6 +1062,7 @@ public final class HostImpl implements Host {
             // загрузилась (или проснулась) — сразу на сервер режима, минуя меню (оно под заставкой)
             if (!connectAsked && overlay == null && tHost != null && level == null && !cConnect.isInstance(screen)) {
                 connectAsked = true;
+                if (joining) stage = "Подключаемся к серверу";
                 connect(m);
                 return;
             }
@@ -654,14 +1070,36 @@ public final class HostImpl implements Host {
             if (level != null && player != null) {
                 connected = true;
                 stable = screen == null && overlay == null ? stable + 1 : 0;
+                if (joining) {
+                    if (!joined) settle(m, now);
+                    return;
+                }
                 if (stable == 5) {
+                    if (askedAt != 0) System.out.println("[dual] мир виден через " + (System.currentTimeMillis() - askedAt) + " мс после выбора");
+                    askedAt = 0; // дальше — закрытые меню, не вход
+                    java.net.InetAddress a = known;
+                    if (tHost != null) Files.writeString(mark(".cadance-visited"), a instanceof java.net.Inet4Address ? tHost + " " + a.getHostAddress() : tHost);
                     tellState(); // загрузка могла идти долго: состояние окна — заново, уже всем модам
                     input(m);
                 }
-                if (stable >= 5) covering = false; // мир на экране — заставку долой
+                if (stable == 10 || stable == 600) culling(); // поток мог доумирать, когда проверяли в первый раз
+                if (stable >= 5 && covering) { // мир на экране — картинку растворить
+                    covering = false;
+                    revealAt = now;
+                }
+                if (auto != null && !covering) auto.tick(m, player, screen == null && overlay == null && focused() && !iconified(), this::limit, this::vsyncHz);
+                if (bench != null && !covering) {
+                    if (bench.needInput(now)) input(m);
+                    if (bench.tick(m, gui, player, level, screen, now)) {
+                        System.out.println("[pilot] конец");
+                        closing = true; // вернёмся в 1.8.9 — и она закроется, как от крестика
+                        leave(m, null);
+                    }
+                }
                 return;
             }
             if (cDisc.isInstance(screen)) {
+                if (!connected) lost(); // и до сервера могли не достучаться по старому адресу
                 Object det = fDetails.get(screen);
                 Object c = det == null ? null : fReason.get(det);
                 String why = c == null ? "" : (String) c.getClass().getMethod("getString").invoke(c);
@@ -669,8 +1107,10 @@ public final class HostImpl implements Host {
             } else if (connected && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
                 leave(m, null); // «Отключиться» в меню
             } else if (!connected && sawConnect && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
+                lost(); // сервер мог переехать
                 leave(m, "Не удалось подключиться к режиму");
             } else if (!connected && loadedAt != 0 && now - loadedAt > 60000) {
+                lost();
                 leave(m, "Сервер режима не ответил");
             }
         } catch (Throwable e) {

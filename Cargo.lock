@@ -2946,6 +2946,7 @@ dependencies = [
  "libloading 0.8.9",
  "mc189-module-api",
  "md5",
+ "pbkdf2",
  "serde",
  "serde_json",
  "sha2 0.10.9",

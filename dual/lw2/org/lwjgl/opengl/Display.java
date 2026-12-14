@@ -121,6 +121,7 @@ public final class Display {
         if (!created) throw new IllegalStateException("Display not created");
         resized = false;
         Host o = h();
+        Switch.hold(o);
         o.swap();
         if (process) o.poll();
         Switch.tick(o);

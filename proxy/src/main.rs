@@ -7,6 +7,8 @@
 //!
 //! Пакеты игры прокси не разбирает: только рамки (длина) — чтобы поймать MC189|Go и MC189|Switch от клиента и сжатие при входе.
 //! Серверам режимов передаёт настоящий адрес игрока строкой PROXY v1 (у них MC189_PROXY_PROTOCOL=1).
+mod accounts;
+
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -44,6 +46,9 @@ pub struct Cfg {
     /// одновременных соединений с одного адреса
     #[serde(default = "per_ip")]
     pub max_per_ip: usize,
+    /// общая база аккаунтов (docs/ACCOUNTS.md); нет — прокси аккаунтами не занимается
+    #[serde(default)]
+    pub accounts: Option<accounts::Cfg>,
 }
 
 fn yes() -> bool {
@@ -567,6 +572,12 @@ async fn main() -> Result<()> {
     let path = std::env::args().nth(1).unwrap_or_else(|| "proxy.json".into());
     let text = std::fs::read_to_string(&path).with_context(|| format!("нет файла настроек {path}"))?;
     let cfg: Cfg = serde_json::from_str(&text).with_context(|| format!("{path}: не JSON"))?;
+    if let Some(a) = cfg.accounts.clone() {
+        // не поднялись — игроки всё равно играют: у серверов есть свои копии ключей
+        if let Err(e) = accounts::run(a).await {
+            eprintln!("!! аккаунты не работают: {e:#}");
+        }
+    }
     tokio::select! {
         r = run(cfg) => r,
         _ = tokio::signal::ctrl_c() => {

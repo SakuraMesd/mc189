@@ -8,9 +8,12 @@ import java.util.Locale;
 /**
  * Пароль аккаунта → ключ (как в Rust-лаунчере, launcher/src/auth.rs): PBKDF2-HMAC-SHA256, соль "mc189:" + ник
  * строчными, 100 000 повторов, 32 байта. Ключ — в launcher.json и game/mc189/auth (ник и ключ); пароль не хранится.
+ * Проверяет и регистрирует общая база (Accounts, docs/ACCOUNTS.md).
  */
 final class Auth {
     static final int MIN_LEN = 4;
+    /** для новых паролей — длиннее (старые короткие продолжают работать) */
+    static final int NEW_LEN = 6;
 
     static String key(String nick, char[] password) throws Exception {
         PBEKeySpec spec = new PBEKeySpec(password, ("mc189:" + nick.toLowerCase(Locale.ROOT)).getBytes(Install.UTF8), 100000, 256);

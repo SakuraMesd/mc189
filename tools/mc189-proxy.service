@@ -11,6 +11,10 @@ Restart=always
 RestartSec=2
 LimitNOFILE=65536
 DynamicUser=yes
+# общая база аккаунтов (docs/ACCOUNTS.md): /var/lib/mc189-proxy/accounts.json; секрет серверов режимов
+StateDirectory=mc189-proxy
+StateDirectoryMode=0700
+LoadCredential=accounts_secret:/opt/mc189-proxy/accounts_secret
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]

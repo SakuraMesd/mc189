@@ -22,6 +22,20 @@ public final class Check {
         GL11.glRectf(-1, -1, 1, 1);
         GL11.glEndList();
         boolean ok = true;
+        Thread bg = (Thread) t.getMethod("background").invoke(null);
+        int drawn = 0, bad = 0;
+        while (bg.isAlive() || drawn < 50) { // 1.8.9 рисует, пока рядом грузится 26.3
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            GL11.glCallList(list);
+            ByteBuffer b = BufferUtils.createByteBuffer(4);
+            GL11.glReadPixels(5, 5, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, b);
+            if ((b.get(0) & 255) != 255 || (b.get(2) & 255) != 0) bad++;
+            drawn++;
+            Display.update();
+        }
+        String ad = (String) t.getMethod("adopted").invoke(null);
+        System.out.println("два потока: кадров 1.8.9 " + drawn + ", испорчено " + bad + " | " + ad);
+        ok &= bad == 0 && ad.equals("контекст true, фон: ошибка 0, синий 255, ошибка 0");
         for (int i = 1; i <= 5; i++) {
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
             GL11.glCallList(list);
@@ -35,7 +49,7 @@ public final class Check {
         }
         System.out.println("версий окон: " + org.lwjgl.Sys.getVersion() + ", классов 26.3 проверено (Fabric, правки мода): " + t.getMethod("link").invoke(null));
         // заставка входа в режим (docs/DUAL.md) — снимок в файл
-        Switch.splash(h, 0.8f, "Paper 1.21.11");
+        Switch.splash(h, 0.8f, "Paper 26.3", "Открываем мир…", 1);
         int[] sz = h.size();
         ByteBuffer px = BufferUtils.createByteBuffer(sz[0] * sz[1] * 4);
         GL11.glReadPixels(0, 0, sz[0], sz[1], GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
@@ -48,6 +62,18 @@ public final class Check {
         java.io.File shot = new java.io.File("dual-splash-test.png");
         javax.imageio.ImageIO.write(im, "png", shot);
         System.out.println("заставка → " + shot.getAbsolutePath() + ", ошибка GL " + GL11.glGetError());
+        // картинка наполовину прозрачна: красное под ней просвечивает, состояние 1.8.9 цело
+        GL11.glClearColor(1, 0, 0, 1);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        Switch.splash(h, 0.8f, "Paper 26.3", "Возвращаемся в лобби…", 0);
+        ByteBuffer r0 = BufferUtils.createByteBuffer(4), r1 = BufferUtils.createByteBuffer(4);
+        GL11.glReadPixels(20, 20, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, r0);
+        Switch.splash(h, 0.8f, "Paper 26.3", "Возвращаемся в лобби…", 0.5f);
+        GL11.glReadPixels(20, 20, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, r1);
+        int c0 = r0.get(0) & 255, c1 = r1.get(0) & 255, herr = GL11.glGetError();
+        boolean fade = c0 == 255 && c1 > 120 && c1 < 250 && herr == 0;
+        System.out.println("картинка растворяется: красного " + c0 + " → " + c1 + ", ошибка " + herr + (fade ? " — верно" : " — НЕТ"));
+        ok &= fade;
         long t0 = System.currentTimeMillis();
         h.prepare21();
         System.out.println("подготовка 26.3: " + (System.currentTimeMillis() - t0) + " мс");
