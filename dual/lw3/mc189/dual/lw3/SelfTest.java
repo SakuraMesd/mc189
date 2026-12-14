@@ -86,6 +86,7 @@ public final class SelfTest {
         ByteBuffer b = BufferUtils.createByteBuffer(4);
         GL33C.glReadPixels(5, 5, 1, 1, GL33C.GL_RGBA, GL33C.GL_UNSIGNED_BYTE, b);
         GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, 0);
+        if (h.back == 0) got = false; // фоновая 26.3 должна жить на своём невидимом окне
         String r = "контекст " + got + ", фон: " + bg + ", синий " + (b.get(2) & 255) + ", ошибка " + GL33C.glGetError();
         SDLVideo.SDL_GL_MakeCurrent(h.win, h.ctxOld);
         GL.setCapabilities(null);

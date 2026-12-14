@@ -41,6 +41,12 @@ public final class HostImpl implements Host {
     static HostImpl self;
 
     long win, ctxOld, ctxNew;
+    /**
+     * Невидимое окно для 26.3, пока она работает в фоне: в видимом рисует только 1.8.9. Два контекста разных потоков на
+     * одном окне NVIDIA терпит, а на AMD игроки видели мерцание (14 дек). 0 — не получилось, тогда оба на win.
+     */
+    long back;
+    private int samples;
     private Sink sink;
     private boolean oldVsync, closing, started;
     volatile boolean in21;
@@ -86,6 +92,7 @@ public final class HostImpl implements Host {
     @Override
     public void create(int w, int h, String title, int samples, Sink sink) {
         this.sink = sink;
+        this.samples = samples;
         check(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS), "SDL не запустился");
         SDLHints.SDL_SetHint(SDLHints.SDL_HINT_MOUSE_RELATIVE_MODE_CENTER, "1");
         glAttrs(samples);
@@ -128,6 +135,7 @@ public final class HostImpl implements Host {
     private void handle(SDL_Event e) {
         Sink s = sink;
         int t = e.type();
+        if (back != 0 && t >= SDL_EVENT_WINDOW_FIRST && t <= SDL_EVENT_WINDOW_LAST && e.window().windowID() == SDL_GetWindowID(back)) return;
         if (t == SDL_EVENT_QUIT || t == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             closing = true;
         } else if (t == SDL_EVENT_KEY_DOWN || t == SDL_EVENT_KEY_UP) {
@@ -597,7 +605,7 @@ public final class HostImpl implements Host {
 
     /** Контекст и «главный поток» 26.3 теперь — этот поток. */
     private void take() throws Exception {
-        check(SDL_GL_MakeCurrent(win, ctxNew), "контекст OpenGL 26.3");
+        check(SDL_GL_MakeCurrent(surface(), ctxNew), "контекст OpenGL 26.3");
         if (capsNew != null) GL.setCapabilities(capsNew);
         Thread now = Thread.currentThread();
         if (owner == now) return;
@@ -940,6 +948,7 @@ public final class HostImpl implements Host {
             FutureTask<Long> f = new FutureTask<>(() -> {
                 try {
                     newContext();
+                    hidden();
                 } finally {
                     SDL_GL_MakeCurrent(win, ctxOld);
                 }
@@ -954,8 +963,31 @@ public final class HostImpl implements Host {
         } else {
             newContext();
         }
-        check(SDL_GL_MakeCurrent(win, ctxNew), "контекст OpenGL 26.3");
+        check(SDL_GL_MakeCurrent(surface(), ctxNew), "контекст OpenGL 26.3");
         return ctxNew;
+    }
+
+    /** Где контексту 26.3 быть сейчас: в фоне — на невидимом окне, показана — на настоящем. */
+    long surface() {
+        return preloading && back != 0 ? back : win;
+    }
+
+    /** Невидимое окно с тем же форматом пикселей, что у настоящего (иначе контекст на нём не включить). Только в главном потоке. */
+    private void hidden() {
+        if (back != 0) return;
+        int[] keys = {SDL_GL_DOUBLEBUFFER, SDL_GL_DEPTH_SIZE, SDL_GL_STENCIL_SIZE, SDL_GL_MULTISAMPLEBUFFERS, SDL_GL_MULTISAMPLESAMPLES}, was = new int[keys.length];
+        try (MemoryStack st = MemoryStack.stackPush()) {
+            IntBuffer v = st.mallocInt(1);
+            for (int i = 0; i < keys.length; i++) was[i] = SDL_GL_GetAttribute(keys[i], v) ? v.get(0) : -1;
+        }
+        glAttrs(samples);
+        long w = SDL_CreateWindow("Cadance", 64, 64, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+        if (w != 0 && SDL_GL_MakeCurrent(w, ctxNew)) back = w;
+        else {
+            System.err.println("[dual] второе окно для фоновой 26.3 не подошло: " + SDLError.SDL_GetError());
+            if (w != 0) SDL_DestroyWindow(w);
+        }
+        for (int i = 0; i < keys.length; i++) if (was[i] >= 0) SDL_GL_SetAttribute(keys[i], was[i]);
     }
 
     private void newContext() {

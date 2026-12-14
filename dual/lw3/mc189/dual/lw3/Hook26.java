@@ -21,7 +21,7 @@ public final class Hook26 {
     }
 
     public static boolean makeCurrent(long win, long ctx) {
-        return SDLVideo.SDL_GL_MakeCurrent(h() == null ? win : h().win, ctx);
+        return SDLVideo.SDL_GL_MakeCurrent(h() == null ? win : h().surface(), ctx);
     }
 
     public static boolean swap(long win) {
