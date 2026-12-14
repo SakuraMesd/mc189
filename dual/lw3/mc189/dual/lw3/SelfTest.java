@@ -6,6 +6,7 @@ import org.lwjgl.opengl.GL33C;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.sdl.SDLVideo;
 
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.List;
 
@@ -148,6 +149,23 @@ public final class SelfTest {
         Object vb = Class.forName("com.mojang.renderpearl.backend.vulkan.VulkanBackend", true, l).getConstructor().newInstance();
         long vw = (Long) vb.getClass().getMethod("createWindow", String.class, int.class, int.class, long.class).invoke(vb, "26.3", 854, 480, 0L);
         if (vw != 0) throw new IllegalStateException("Vulkan открыл своё окно: " + vw);
+        // адрес нашего сервера — без списка Mojang и без сети (DNS здесь — только «localhost»)
+        h.target("localhost", 25593, "hk1~x~1~y", "т");
+        h.in21Test(true);
+        long t0 = System.currentTimeMillis();
+        Class<?> rc = Class.forName("net.minecraft.client.multiplayer.resolver.ServerNameResolver", true, l), sa = Class.forName("net.minecraft.client.multiplayer.resolver.ServerAddress", true, l);
+        Object found = rc.getMethod("resolveAddress", sa).invoke(rc.getField("DEFAULT").get(null), sa.getConstructor(String.class, int.class).newInstance("localhost", 25593));
+        long ms = System.currentTimeMillis() - t0;
+        h.in21Test(false);
+        if (!((java.util.Optional<?>) found).isPresent()) throw new IllegalStateException("адрес режима не найден");
+        Field real = null;
+        for (Field f : rc.getDeclaredFields()) if (f.getName().equals("addressCheck")) real = f;
+        real.setAccessible(true);
+        Object lazy = real.get(rc.getField("DEFAULT").get(null));
+        Field list = lazy.getClass().getDeclaredField("real");
+        list.setAccessible(true);
+        if (list.get(lazy) != null) throw new IllegalStateException("список Mojang скачан ради нашего сервера");
+        System.out.println("адрес сервера режима: " + ms + " мс, список Mojang не качали — верно");
         // рукопожатие: пропуск подставляется в адрес (сверка по порту)
         h.target("1.2.3.4", 25593, "hk1~x~1~y", "т");
         Class<?> pc = Class.forName("net.minecraft.network.protocol.handshake.ClientIntentionPacket", true, l);

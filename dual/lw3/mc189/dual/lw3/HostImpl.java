@@ -12,6 +12,7 @@ import org.lwjgl.system.Platform;
 import java.io.File;
 import java.io.PrintStream;
 import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
@@ -364,6 +365,30 @@ public final class HostImpl implements Host {
         askedAt = System.currentTimeMillis();
     }
 
+    /** адрес сервера режима, найденный заранее (имя внутри есть — обратного DNS не будет) */
+    private volatile java.net.InetAddress known;
+
+    InetSocketAddress address(String host, int port) {
+        if (!in21 && !joining || port != tPort || !host.equals(tHost)) return null;
+        try {
+            long t0 = System.currentTimeMillis();
+            java.net.InetAddress a = known;
+            if (a == null || !a.getHostName().equals(host)) known = a = java.net.InetAddress.getByName(host);
+            System.out.println("[dual] адрес сервера режима за " + (System.currentTimeMillis() - t0) + " мс");
+            return new InetSocketAddress(a, port);
+        } catch (java.net.UnknownHostException e) {
+            return null; // игра попробует сама и покажет свою ошибку
+        }
+    }
+
+    /** Имя сервера из прошлого раза (.cadance-visited) — найти адрес, пока игрок в лобби: DNS у него может думать секундами. */
+    private void lookup() {
+        try {
+            String h = Files.readString(mark(".cadance-visited")).trim();
+            if (h.contains(".")) known = java.net.InetAddress.getByName(h);
+        } catch (Exception e) { /* найдём при входе */ }
+    }
+
     /** Почему не грузить заранее; null — можно. */
     private String refuse() {
         String o = System.getProperty("mc189.dual.preload", "");
@@ -389,6 +414,7 @@ public final class HostImpl implements Host {
             System.out.println("[dual] загрузка 26.3 заранее: нет (" + no + ")");
             return false;
         }
+        lookup();
         background();
         if (mc == null) throw new IllegalStateException("26.3 закрылась во время загрузки заранее");
         mark(false);
@@ -1029,7 +1055,7 @@ public final class HostImpl implements Host {
                 }
                 if (stable == 5) {
                     System.out.println("[dual] мир виден через " + (System.currentTimeMillis() - askedAt) + " мс после выбора");
-                    if (!visited()) Files.writeString(mark(".cadance-visited"), "1");
+                    if (tHost != null) Files.writeString(mark(".cadance-visited"), tHost);
                     tellState(); // загрузка могла идти долго: состояние окна — заново, уже всем модам
                     input(m);
                 }
@@ -1057,6 +1083,7 @@ public final class HostImpl implements Host {
             } else if (connected && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
                 leave(m, null); // «Отключиться» в меню
             } else if (!connected && sawConnect && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
+                known = null; // сервер мог переехать
                 leave(m, "Не удалось подключиться к режиму");
             } else if (!connected && loadedAt != 0 && now - loadedAt > 60000) {
                 leave(m, "Сервер режима не ответил");

@@ -87,6 +87,11 @@ public final class Hook26 {
         if (h() != null) h().polled();
     }
 
+    /** Адрес нашего сервера режима; null — сервер чужой, пусть игра ищет сама. */
+    public static java.net.InetSocketAddress address(String host, int port) {
+        return h() == null ? null : h().address(host, port);
+    }
+
     public static String host(String host, int port) {
         return h() == null ? host : h().handshakeHost(host, port);
     }
