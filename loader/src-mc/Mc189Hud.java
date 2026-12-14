@@ -48,14 +48,15 @@ final class Mc189Hud {
         }
         // Selection is drawn a pixel above and left of the bar.
         for (int y = 0; y < 22; y++) for (int x = 0; x < 24; x++) {
-            int dx = Math.min(x - 1, 21 - x), dy = Math.min(y - 1, 21 - y);
+            // Center a 22px frame in the 24px sprite. Leave the 16px item area clear.
+            int dx = Math.min(x - 1, 22 - x), dy = Math.min(y, 21 - y);
+            int edge = Math.min(dx, dy), corner = dx + dy;
             int c = 0;
-            if (dx >= 0 && dy >= 0 && dx + dy >= 2) {
-                c = 0x2afafafa;
-                if (dx == 0 || dy == 0 || dx + dy == 2) c = 0xff505050;
-                if (dx + dy <= 6 && (dx <= 1 || dy <= 1))
-                    c = dx + dy <= 3 ? 0xffffffff : 0xffe1e1e1;
-                if (dy == 0 && dx >= 9) c = 0xfff5f5f5;
+            if (edge >= 0 && corner >= 3) {
+                if (edge == 0 || corner == 3) c = 0xf51a1a1a;
+                else if (edge == 1 || corner == 4) c = 0xffffffff;
+                else if (edge == 2) c = corner <= 7 ? 0xffeeeeee : 0xff969696;
+                else c = 0x30ffffff;
             }
             img.setRGB(x, 22 + y, c);
         }
