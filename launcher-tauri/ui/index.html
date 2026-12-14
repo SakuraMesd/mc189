@@ -27,7 +27,7 @@
       <span class="slot authlogo" data-file="logo.png" data-size="256×256"><img data-src="img/logo.png" alt=""></span>
       <h2>Вход в Cadance</h2>
       <label><span class="k">Ник</span><input id="a_nick" maxlength="16" spellcheck="false"></label>
-      <label><span class="k">Пароль</span><input id="a_pass" type="password" autocomplete="off"></label>
+      <label><span class="k passrow">Пароль<button class="authlink" id="a_forget" type="button" hidden>Забыть</button></span><input id="a_pass" type="password" autocomplete="off"></label>
       <p id="a_msg" class="msg" aria-live="polite"></p>
       <button class="playbtn" id="a_go" type="submit" aria-label="Войти"><span id="a_gotext"></span></button>
       <p class="authsignup">Нет аккаунта? <button class="authlink" id="a_register" type="button">Зарегистрироваться!</button></p>
@@ -38,14 +38,14 @@
         <span class="slot authlogo" data-file="logo.png" data-size="256×256"><img data-src="img/logo.png" alt=""></span>
         <h2 id="register-title">Создать аккаунт</h2>
       </div>
-      <label>Ник<input id="r_nick" type="text" autocomplete="username" spellcheck="false"
+      <label id="r_nickrow">Ник<input id="r_nick" type="text" autocomplete="username" spellcheck="false"
         required minlength="3" maxlength="16" pattern="[A-Za-z0-9_]{3,16}" title="От 3 до 16 латинских букв, цифр или знаков подчёркивания"></label>
-      <label>Email<input id="r_email" type="email" autocomplete="email" spellcheck="false" required></label>
-      <label>Пароль<input id="r_pass" type="password" autocomplete="new-password" required></label>
-      <label>Повторите пароль<input id="r_repeat" type="password" autocomplete="new-password" required></label>
+      <label id="r_oldrow" hidden>Старый пароль<input id="r_old" type="password" autocomplete="current-password"></label>
+      <label><span id="r_passname">Пароль</span><input id="r_pass" type="password" autocomplete="new-password" required></label>
+      <label>Повтори пароль<input id="r_repeat" type="password" autocomplete="new-password" required></label>
       <p id="r_msg" class="msg" role="status"></p>
       <button class="playbtn" type="submit" aria-label="Зарегистрироваться"><span id="r_gotext" aria-hidden="true"></span></button>
-      <p class="authsignup">Уже есть аккаунт? <button class="authlink" id="r_back" type="button">Войти</button></p>
+      <p class="authsignup"><span id="r_have">Уже есть аккаунт? </span><button class="authlink" id="r_back" type="button">Войти</button></p>
     </form>
   </section>
 
@@ -77,6 +77,7 @@
               <h3 id="account-title">Аккаунт</h3>
               <div class="pidentity"><span>Ник</span><b id="acc_nick"></b></div>
               <button class="box sm" id="logout">Выйти из аккаунта</button>
+              <button class="box sm" id="passwd">Сменить пароль</button>
             </section>
             <section class="box pcard" aria-labelledby="appearance-title">
               <h3 id="appearance-title">Внешний вид</h3>

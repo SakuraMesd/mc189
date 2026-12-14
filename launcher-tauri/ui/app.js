@@ -1,7 +1,7 @@
 // Окно лаунчера Cadance. Вся работа — в командах Rust (src/main.rs): state, save, play, progress, pick_skin,
 // clear_skin, set_slim, skin_png, open, win. Без Tauri (файл открыт в браузере) — заглушка для вёрстки.
 const T = window.__TAURI__;
-const mockState = { nick: "Player", server: "127.0.0.1:25565", ram_mb: 4096, java: 25, gc: "zgc", jfr: false, vrd: 16, renderer: false, has_key: true, nick_ok: true, min_pass: 4, skin: null, cape: null, slim: false };
+const mockState = { nick: "Player", server: "127.0.0.1:25565", ram_mb: 4096, java: 25, gc: "zgc", jfr: false, vrd: 16, renderer: false, has_key: true, nick_ok: true, min_pass: 6, remembered: ["player"], skin: null, cape: null, slim: false };
 const invoke = T ? T.core.invoke : async (c) => (c === "state" ? mockState : c === "progress" ? { busy: false, status: "", done: 0, total: 0, log: [] } : null);
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -32,6 +32,8 @@ const MC = {
   "З": [".###.", "#...#", "....#", "..##.", "....#", "#...#", ".###."],
   "Е": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
   "С": [".####", "#....", "#....", "#....", "#....", "#....", ".####"],
+  "Х": ["#...#", "#...#", ".#.#.", "..#..", ".#.#.", "#...#", "#...#"],
+  "Н": ["#...#", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
   "Я": [".####", "#...#", "#...#", ".####", "..#.#", ".#..#", "#...#"],
 };
 /** Слово буквами MC, жирное как в игре (§l: буква рисуется дважды со сдвигом на точку); тень — на точку вправо-вниз. */
@@ -139,51 +141,107 @@ function showAuth(on) {
     $("#a_nick").value = st.nick || "";
     $("#a_pass").value = "";
     $("#a_msg").textContent = "";
+    nickTyped();
     setTimeout(() => (st.nick ? $("#a_pass") : $("#a_nick")).focus(), 50);
   }
 }
 
-function showRegistration(on) {
-  const form = $("#registerform");
-  $("#authform").hidden = on;
-  form.hidden = !on;
-  if (on) {
-    $("#r_pass").minLength = st.min_pass ?? mockState.min_pass;
-    $("#r_nick").focus();
-    return;
-  }
+// форма регистрации; changing — она же меняет пароль (из профиля): вместо ника — старый пароль
+let changing = false;
+let asking = false;
+function showRegistration(on, change = false) {
+  if (asking) return;
+  const form = $("#registerform"), back = !on && changing;
+  changing = on && change;
   form.reset();
   $("#r_msg").textContent = "";
   $("#r_repeat").removeAttribute("aria-invalid");
-  $("#a_register").focus();
+  $("#authform").hidden = on;
+  form.hidden = !on;
+  if (back) return showAuth(false);
+  if (!on) return $("#a_nick").focus();
+  document.body.classList.add("auth");
+  $("#register-title").textContent = change ? "Сменить пароль" : "Создать аккаунт";
+  $("#r_nickrow").hidden = change;
+  $("#r_nick").required = !change;
+  $("#r_nick").disabled = change; // пустой ник не должен мешать проверке формы
+  $("#r_oldrow").hidden = !change;
+  $("#r_old").required = change;
+  $("#r_passname").textContent = change ? "Новый пароль" : "Пароль";
+  $("#r_have").hidden = change;
+  $("#r_back").textContent = change ? "Назад" : "Войти";
+  $("#r_gotext").innerHTML = change ? mcWord("СОХРАНИТЬ", 3, "#081442", "rgba(8, 20, 66, .25)") : mcWord("ЗАРЕГИСТРИРОВАТЬСЯ", 2, "#081442", "rgba(8, 20, 66, .25)");
+  $("#r_pass").minLength = st.min_pass ?? mockState.min_pass;
+  if (!change) $("#r_nick").value = $("#a_nick").value.trim(); // ник уже набрали на экране входа
+  (change ? $("#r_old") : $("#r_nick").value ? $("#r_pass") : $("#r_nick")).focus();
 }
 
-function previewRegistration(e) {
+/** Запрос к базе аккаунтов: кнопка ждёт, второй раз не нажать. Ошибка — в msg, тогда false. */
+async function ask(form, msg, cmd, args) {
+  if (asking) return false;
+  asking = true;
+  msg.textContent = "";
+  const btn = form.querySelector(".playbtn"), all = form.querySelectorAll("input, button"), off = [...all].filter((e) => e.disabled);
+  const label = btn.firstElementChild, was = label.innerHTML;
+  btn.classList.add("busy");
+  label.textContent = "Проверяем…";
+  all.forEach((e) => (e.disabled = true));
+  let err = null;
+  try {
+    await invoke(cmd, args);
+  } catch (e) {
+    err = String(e);
+  }
+  asking = false;
+  all.forEach((e) => (e.disabled = off.includes(e)));
+  btn.classList.remove("busy");
+  label.innerHTML = was;
+  if (err !== null) msg.textContent = err;
+  return err === null;
+}
+
+async function entered() {
+  st = (await invoke("state")) || st;
+  fill();
+  heroSkin();
+  $("#prof_msg").textContent = "";
+  page("home");
+  showAuth(false);
+}
+
+async function doRegister(e) {
   e.preventDefault();
-  const repeat = $("#r_repeat");
-  if ($("#r_pass").value !== repeat.value) {
+  const repeat = $("#r_repeat"), pass = $("#r_pass").value;
+  if (pass !== repeat.value) {
     $("#r_msg").textContent = "Пароли не совпадают.";
     repeat.setAttribute("aria-invalid", "true");
     repeat.focus();
     return;
   }
-  $("#r_msg").textContent = "Создание аккаунта пока недоступно в лаунчере.";
+  const change = changing;
+  const ok = await ask($("#registerform"), $("#r_msg"), change ? "change_pass" : "register", change ? { old: $("#r_old").value, pass } : { nick: $("#r_nick").value.trim(), pass });
+  if (!ok) return;
+  showRegistration(false);
+  if (!change) return entered();
+  const pm = $("#prof_msg");
+  pm.className = "msg ok";
+  pm.textContent = "Пароль изменён.";
+}
+
+/** Пароль набранного ника запомнен на этом компьютере — вводить не нужно. */
+function nickTyped() {
+  const known = (st.remembered || []).includes($("#a_nick").value.trim().toLowerCase());
+  $("#a_pass").placeholder = known ? "Пароль запомнен" : "";
+  $("#a_forget").hidden = !known;
 }
 
 async function doLogin(e) {
   e.preventDefault();
-  const nick = $("#a_nick").value.trim(), pass = $("#a_pass").value;
-  try {
-    await invoke("login", { nick, pass });
-  } catch (err) {
-    $("#a_msg").textContent = String(err);
-    return;
-  }
-  st = (await invoke("state")) || st;
-  fill();
-  heroSkin();
-  page("home");
-  showAuth(false);
+  const ok = await ask($("#authform"), $("#a_msg"), "login", { nick: $("#a_nick").value.trim(), pass: $("#a_pass").value });
+  if (ok) return entered();
+  st = (await invoke("state")) || st; // запомненный пароль мог оказаться старым
+  nickTyped();
+  $("#a_pass").focus();
 }
 async function doLogout() {
   try {
@@ -289,16 +347,23 @@ async function init() {
   };
 
   $("#a_gotext").innerHTML = mcWord("ВОЙТИ", 4, "#081442", "rgba(8, 20, 66, .25)");
-  $("#r_gotext").innerHTML = mcWord("ЗАРЕГИСТРИРОВАТЬСЯ", 2, "#081442", "rgba(8, 20, 66, .25)");
   $("#authform").addEventListener("submit", doLogin);
   $("#a_register").onclick = () => showRegistration(true);
   $("#r_back").onclick = () => showRegistration(false);
-  $("#registerform").addEventListener("submit", previewRegistration);
+  $("#registerform").addEventListener("submit", doRegister);
   $("#registerform").addEventListener("input", () => {
     $("#r_msg").textContent = "";
     $("#r_repeat").removeAttribute("aria-invalid");
   });
   $("#logout").onclick = doLogout;
+  $("#passwd").onclick = () => showRegistration(true, true);
+  $("#a_nick").addEventListener("input", nickTyped);
+  $("#a_forget").onclick = async () => {
+    await invoke("forget", { nick: $("#a_nick").value });
+    st = (await invoke("state")) || st;
+    nickTyped();
+    $("#a_pass").focus();
+  };
 
   st = (await invoke("state")) || mockState;
   fill();

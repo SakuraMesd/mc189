@@ -341,6 +341,11 @@ body.auth #nav, body.auth #stage, body.auth #foot, body.auth #servers { display:
   transition: border-color .15s, box-shadow .15s;
 }
 .authbox input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(58, 128, 255, .22); }
+.authbox label[hidden], .authlink[hidden] { display: none; }
+.passrow { display: flex; justify-content: space-between; align-items: baseline; }
+.authbox input::placeholder { color: #8fa6dc; opacity: 1; }
+.authbox input:disabled { opacity: .6; }
+.authbox .playbtn.busy { filter: saturate(.45) brightness(.9); cursor: default; font-size: 22px; color: #081442; }
 .authbox .msg { text-align: center; }
 .authbox .msg:empty { display: none; }
 .authsignup {

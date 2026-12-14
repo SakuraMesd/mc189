@@ -3,6 +3,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(dead_code)]
 
+#[path = "../../launcher/src/accounts.rs"]
+mod accounts;
 #[path = "../../launcher/src/auth.rs"]
 mod auth;
 #[path = "../../launcher/src/install.rs"]
@@ -77,6 +79,12 @@ struct Config {
     key: String,
     #[serde(default)]
     key_nick: String,
+    /// запомненные входы: ник строчными → ключ
+    #[serde(default)]
+    accounts: std::collections::BTreeMap<String, String>,
+    /// поля jar-лаунчера (автонастройка и будущие) — не терять
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
 }
 
 fn d_java() -> u32 {
@@ -90,7 +98,7 @@ const DEFAULT_SERVER: &str = "2.152.87.39:25591";
 
 impl Default for Config {
     fn default() -> Self {
-        Self { nick: String::new(), server: DEFAULT_SERVER.into(), ram_mb: 2048, java: 25, gc: d_gc(), jfr: false, vrd: 0, renderer: false, key: String::new(), key_nick: String::new() }
+        Self { nick: String::new(), server: DEFAULT_SERVER.into(), ram_mb: 2048, java: 25, gc: d_gc(), jfr: false, vrd: 0, renderer: false, key: String::new(), key_nick: String::new(), accounts: Default::default(), other: Default::default() }
     }
 }
 
@@ -100,6 +108,9 @@ fn config_path() -> PathBuf {
 
 fn load_config() -> Config {
     let mut c: Config = std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if has_key(&c) {
+        c.accounts.insert(c.nick.to_lowercase(), c.key.clone()); // вошёл ещё до «запомненных»
+    }
     if c.server.trim().is_empty() || c.server == "127.0.0.1:25565" || c.server == "2.152.87.39:25590" {
         c.server = DEFAULT_SERVER.into();
     }
@@ -144,7 +155,7 @@ fn state() -> serde_json::Value {
     let g = Paths::new().game();
     json!({
         "nick": c.nick, "server": c.server, "ram_mb": c.ram_mb, "java": c.java, "gc": c.gc, "jfr": c.jfr, "vrd": c.vrd,
-        "renderer": c.renderer, "has_key": has_key(&c), "nick_ok": valid_nick(&c.nick), "min_pass": auth::MIN_LEN,
+        "renderer": c.renderer, "has_key": has_key(&c), "nick_ok": valid_nick(&c.nick), "min_pass": auth::NEW_LEN, "remembered": c.accounts.keys().collect::<Vec<_>>(),
         "skin": skin::current(&g, false), "cape": skin::current(&g, true), "slim": skin::is_slim(&g),
     })
 }
@@ -161,27 +172,89 @@ struct Settable {
     renderer: bool,
 }
 
-/// Вход (отдельный экран): ник + пароль → ключ аккаунта в launcher.json. Сам пароль не хранится.
-/// Проверяет пароль сервер при заходе в игру (первый вход с новым ником его регистрирует) — здесь только формат.
-#[tauri::command]
-fn login(nick: String, pass: String) -> Result<(), String> {
-    let nick = nick.trim().to_string();
-    if !valid_nick(&nick) {
-        return Err("Ник: 3–16 символов, латиница, цифры, _".into());
-    }
-    if pass.chars().count() < auth::MIN_LEN {
-        return Err(format!("Пароль: не короче {} символов", auth::MIN_LEN));
-    }
-    let mut c = load_config();
-    c.key = auth::key(&nick, &pass);
+/// Записать вход: ключ — в launcher.json (и в запомненные), ник и ключ — игре.
+fn enter(mut c: Config, nick: String, key: String) {
+    c.accounts.insert(nick.to_lowercase(), key.clone());
+    c.key = key;
     c.key_nick = nick.clone();
     c.nick = nick;
     auth::write(&Paths::new().game(), &c.nick, &c.key);
     save_config(&c);
+}
+
+const BAD_NICK: &str = "Ник: от 3 до 16 латинских букв, цифр или _";
+
+/// Вход: пароль сверяет общая база (docs/ACCOUNTS.md); пустой пароль — запомненный на этом компьютере.
+#[tauri::command(async)]
+fn login(nick: String, pass: String) -> Result<(), String> {
+    let nick = nick.trim().to_string();
+    if !valid_nick(&nick) {
+        return Err(BAD_NICK.into());
+    }
+    let mut c = load_config();
+    let saved = c.accounts.get(&nick.to_lowercase()).cloned().filter(|_| pass.is_empty());
+    if saved.is_none() && pass.chars().count() < auth::MIN_LEN {
+        return Err(if pass.is_empty() { "Введи пароль".into() } else { format!("Пароль: не короче {} символов", auth::MIN_LEN) });
+    }
+    let old = saved.is_some();
+    let key = saved.unwrap_or_else(|| auth::key(&nick, &pass));
+    match accounts::ask("login", json!({"nick": nick, "key": key})) {
+        Ok(()) => {}
+        Err(e) if old && e == "net" => {} // вход запомнен, а базы не слышно — пароль проверит сервер игры
+        Err(e) => {
+            if old && (e == "wrong" || e == "none") {
+                c.accounts.remove(&nick.to_lowercase());
+                save_config(&c);
+                if e == "wrong" {
+                    return Err("Пароль этого аккаунта сменили — введи новый.".into());
+                }
+            }
+            return Err(accounts::text(&e));
+        }
+    }
+    enter(c, nick, key);
     Ok(())
 }
 
-/// Выйти из аккаунта на этом компьютере: забыть ключ (ник остаётся подсказкой на экране входа).
+/// Регистрация: ник занимается сразу, в общей базе всех режимов.
+#[tauri::command(async)]
+fn register(nick: String, pass: String) -> Result<(), String> {
+    let nick = nick.trim().to_string();
+    if !valid_nick(&nick) {
+        return Err(BAD_NICK.into());
+    }
+    if pass.chars().count() < auth::NEW_LEN {
+        return Err(format!("Пароль: не короче {} символов", auth::NEW_LEN));
+    }
+    let key = auth::key(&nick, &pass);
+    accounts::ask("register", json!({"nick": nick, "key": key})).map_err(|e| accounts::text(&e))?;
+    enter(load_config(), nick, key);
+    Ok(())
+}
+
+/// Сменить пароль своего аккаунта (профиль).
+#[tauri::command(async)]
+fn change_pass(old: String, pass: String) -> Result<(), String> {
+    if pass.chars().count() < auth::NEW_LEN {
+        return Err(format!("Новый пароль: не короче {} символов", auth::NEW_LEN));
+    }
+    let c = load_config();
+    let (nick, key) = (c.nick.clone(), auth::key(&c.nick, &pass));
+    accounts::ask("change", json!({"nick": nick, "key": auth::key(&nick, &old), "new": key}))
+        .map_err(|e| if e == "wrong" { "Старый пароль неверный.".into() } else { accounts::text(&e) })?;
+    enter(c, nick, key);
+    Ok(())
+}
+
+/// Забыть запомненный пароль этого ника.
+#[tauri::command]
+fn forget(nick: String) {
+    let mut c = load_config();
+    c.accounts.remove(&nick.trim().to_lowercase());
+    save_config(&c);
+}
+
+/// Выйти: ник и пароль остаются запомненными на экране входа; забыть — там же (forget).
 #[tauri::command]
 fn logout(st: tauri::State<St>) -> Result<(), String> {
     if *st.busy.lock().unwrap() {
@@ -443,13 +516,38 @@ fn main() {
     std::thread::spawn(self_update);
     tauri::Builder::default()
         .manage(St { prog: Arc::new(Mutex::new(Progress::default())), busy: Arc::new(Mutex::new(false)), wait: Default::default() })
-        .invoke_handler(tauri::generate_handler![state, login, logout, save, play, progress, pick_skin, clear_skin, set_slim, skin_png, cape_png, open, win])
+        .invoke_handler(tauri::generate_handler![state, login, register, change_pass, forget, logout, save, play, progress, pick_skin, clear_skin, set_slim, skin_png, cape_png, open, win])
         .run(tauri::generate_context!())
         .expect("окно лаунчера");
 }
 
 #[cfg(test)]
 mod tests {
+
+    /// Регистрация, вход, запоминание, смена — на живой базе: CADANCE_ACCOUNTS=http://127.0.0.1:25690/account/ и пустая
+    /// LOCALAPPDATA; cargo test -- --ignored accounts_flow (docs/ACCOUNTS.md)
+    #[test]
+    #[ignore]
+    fn accounts_flow() {
+        let nick = format!("Exe{}", std::process::id() % 1_000_000);
+        let (n, p) = (|| nick.clone(), |s: &str| s.to_string());
+        assert!(super::login(n(), p("secret1")).unwrap_err().contains("Такого аккаунта нет"));
+        super::register(n(), p("secret1")).unwrap();
+        assert!(super::register(n().to_lowercase(), p("secret2")).unwrap_err().contains("занят"));
+        assert!(super::has_key(&super::load_config()));
+        super::login(n(), p("")).unwrap(); // запомнен
+        assert!(super::login(n(), p("чужой-пароль")).unwrap_err().contains("Неверный"));
+        assert!(super::change_pass(p("не тот"), p("secret3")).unwrap_err().contains("Старый"));
+        super::change_pass(p("secret1"), p("secret3")).unwrap();
+        assert!(super::login(n(), p("secret1")).is_err());
+        super::login(n(), p("secret3")).unwrap();
+        // поля jar-лаунчера не теряются
+        let mut c = super::load_config();
+        c.other.insert("auto".into(), serde_json::json!(false));
+        super::save_config(&c);
+        super::login(n(), p("")).unwrap();
+        assert_eq!(super::load_config().other["auto"], serde_json::json!(false));
+    }
     use super::watch_join;
     use std::sync::{Arc, Mutex};
 

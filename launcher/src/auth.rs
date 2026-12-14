@@ -4,6 +4,8 @@
 use std::path::Path;
 
 pub const MIN_LEN: usize = 4;
+/// для новых паролей — длиннее (старые короткие продолжают работать)
+pub const NEW_LEN: usize = 6;
 
 pub fn key(nick: &str, password: &str) -> String {
     let mut k = [0u8; 32];
