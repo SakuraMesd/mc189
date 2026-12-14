@@ -3,6 +3,8 @@ package mc189.dual.lw3;
 import mc189.dual.api.Host;
 import mc189.dual.api.Sink;
 import org.lwjgl.PointerBuffer;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.sdl.*;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.Platform;
@@ -20,6 +22,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.FutureTask;
 
 import static org.lwjgl.sdl.SDLEvents.*;
 import static org.lwjgl.sdl.SDLInit.*;
@@ -112,6 +116,7 @@ public final class HostImpl implements Host {
 
     @Override
     public void poll() {
+        for (Runnable r; (r = onMain.poll()) != null; ) r.run();
         try (MemoryStack st = MemoryStack.stackPush()) {
             SDL_Event e = SDL_Event.malloc(st);
             while (SDL_PollEvent(e)) handle(e);
@@ -292,6 +297,7 @@ public final class HostImpl implements Host {
 
     @Override
     public void destroy() {
+        if (preloading) mark(false); // закрыли окно сами — это не сбой загрузки
         SDL_HideWindow(win); // процесс завершается сразу после этого
     }
 
@@ -317,6 +323,146 @@ public final class HostImpl implements Host {
     }
 
     private static final String[] PROPS = {"log4j.configurationFile", "java.awt.headless", "java.class.path", "fabric.debug.disableClassPathIsolation"};
+
+    // ---------- 26.3 заранее, в фоне (docs/DUAL.md «Загрузка заранее») ----------
+
+    /** 26.3 грузится в фоновом потоке, в окне — 1.8.9: окно, мышь и события не трогать, кадры не показывать */
+    volatile boolean preloading;
+    private volatile boolean hurry;
+    private boolean preloaded;
+    /** функции OpenGL контекста 26.3: у LWJGL они свои на каждый поток */
+    private GLCapabilities capsNew;
+    private int calm;
+    private long askedAt;
+    private final ConcurrentLinkedQueue<Runnable> onMain = new ConcurrentLinkedQueue<>();
+
+    private static Path mark(String n) {
+        return Path.of(System.getProperty("mc189.dual.conf")).resolveSibling("game-26.3").resolve(n);
+    }
+
+    /** Метка «загрузка заранее идёт»: осталась — в прошлый раз на ней всё упало. Два раза подряд — больше не пробуем. */
+    private static int mark(boolean begin) {
+        Path p = mark(".cadance-preload");
+        try {
+            if (Files.isRegularFile(p) && System.currentTimeMillis() - Files.getLastModifiedTime(p).toMillis() > 7L * 86400000) Files.delete(p); // через неделю — ещё попытка
+            int n = Files.isRegularFile(p) ? Integer.parseInt(Files.readString(p).trim()) : 0;
+            if (!begin) Files.deleteIfExists(p);
+            else if (n < 2) Files.writeString(p, String.valueOf(n + 1));
+            return n;
+        } catch (Exception e) {
+            return begin ? 2 : 0;
+        }
+    }
+
+    @Override
+    public boolean visited() {
+        return Files.isRegularFile(mark(".cadance-visited"));
+    }
+
+    @Override
+    public void hurry() {
+        hurry = true;
+    }
+
+    /** Почему не грузить заранее; null — можно. */
+    private String refuse() {
+        String o = System.getProperty("mc189.dual.preload", "");
+        if (o.equals("0")) return "выключена";
+        if (Platform.get() != Platform.WINDOWS) return "только Windows"; // на Mac окно и контексты живут в главном потоке
+        if (hurry) return "игрок уже ждёт";
+        if (o.equals("1")) return null;
+        long free = ((com.sun.management.OperatingSystemMXBean) java.lang.management.ManagementFactory.getOperatingSystemMXBean()).getFreeMemorySize() >> 20;
+        return free < 2500 ? "мало свободной памяти: " + free + " МБ" : null;
+    }
+
+    /**
+     * Запустить 26.3 целиком в этом (фоновом) потоке и усыпить, как после выхода из режима: потом run21 разбудит её в
+     * главном. Поток в 26.3 помнят Minecraft.gameThread (run() ставит сам) и RenderSystem.renderThread (ставим мы).
+     */
+    @Override
+    public boolean preload() throws Throwable {
+        prepare21();
+        if (mc != null || started) return false;
+        String no = refuse();
+        if (no == null && mark(true) >= 2) no = "дважды не удалась";
+        if (no != null) {
+            System.out.println("[dual] загрузка 26.3 заранее: нет (" + no + ")");
+            return false;
+        }
+        Thread t = Thread.currentThread();
+        ClassLoader ccl = t.getContextClassLoader();
+        String[] saved = props();
+        PrintStream out = System.out, err = System.err;
+        seenW = curW;
+        seenH = curH;
+        started = preloading = true;
+        try {
+            t.setContextClassLoader(knot);
+            System.clearProperty("log4j.configurationFile");
+            System.setProperty("fabric.debug.disableClassPathIsolation", "true");
+            Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
+            capsNew = GL.getCapabilities();
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause();
+        } finally {
+            GL.setCapabilities(null);
+            SDL_GL_MakeCurrent(0, 0); // контекст свободен — его возьмёт главный поток
+            props(saved);
+            System.setOut(out);
+            System.setErr(err);
+            t.setContextClassLoader(ccl);
+            preloading = false;
+        }
+        if (mc == null) throw new IllegalStateException("26.3 закрылась во время загрузки заранее");
+        preloaded = true;
+        mark(false);
+        return true;
+    }
+
+    /** Первый вход после загрузки заранее: контекст и «поток рисования» 26.3 теперь — главный поток. */
+    private void adopt() throws Exception {
+        if (!preloaded) return;
+        preloaded = false;
+        GL.setCapabilities(capsNew);
+        Field f = Class.forName("com.mojang.blaze3d.systems.RenderSystem", false, knot).getDeclaredField("renderThread");
+        f.setAccessible(true);
+        f.set(null, Thread.currentThread());
+    }
+
+    /** Потоки, рождённые в фоновой подготовке, унаследовали низший приоритет; low — держать таким, иначе вернуть обычный. */
+    private static void workers(boolean low) {
+        Thread[] a = new Thread[Thread.activeCount() + 64];
+        int n = Thread.enumerate(a);
+        for (int i = 0; i < n; i++) {
+            String s = a[i].getName();
+            if (!s.startsWith("Worker-") && !s.startsWith("IO-Worker-") && !s.startsWith("Download-")) continue;
+            int p = a[i].getPriority();
+            if (low ? p > Thread.MIN_PRIORITY : p < Thread.NORM_PRIORITY) a[i].setPriority(low ? Thread.MIN_PRIORITY : Thread.NORM_PRIORITY);
+        }
+    }
+
+    /** Опрос событий 26.3 при загрузке заранее: дошла до своего меню — усыпить. */
+    private void prePolled() {
+        try {
+            Thread.currentThread().setPriority(hurry ? Thread.NORM_PRIORITY : Thread.MIN_PRIORITY); // run() ставит высший
+            workers(!hurry);
+            names();
+            Object m = Class.forName("net.minecraft.client.Minecraft", false, knot).getMethod("getInstance").invoke(null);
+            Object gui = m == null ? null : fGui.get(m);
+            if (gui == null) return;
+            calm = fOverlay.get(gui) == null && fScreen.get(gui) != null ? calm + 1 : 0;
+            if (calm == 5) m.getClass().getMethod("stop").invoke(m);
+        } catch (Throwable e) {
+            System.err.println("[dual] загрузка заранее: " + e);
+        }
+    }
+
+    /** GlSurface.configure: при загрузке заранее в окне 1.8.9 — её синхронизацию не менять, просьбу запомнить. */
+    boolean swapInterval(int i) {
+        if (!preloading) return SDL_GL_SetSwapInterval(i);
+        newInterval = i;
+        return true;
+    }
 
     private static String[] props() {
         String[] r = new String[PROPS.length];
@@ -394,6 +540,7 @@ public final class HostImpl implements Host {
 
     @Override
     public void cover(Cover c) {
+        askedAt = System.currentTimeMillis();
         cover = c;
     }
 
@@ -416,6 +563,7 @@ public final class HostImpl implements Host {
     @Override
     public void run21() throws Throwable {
         prepare21();
+        workers(false);
         Thread t = Thread.currentThread();
         ClassLoader ccl = t.getContextClassLoader();
         String name = t.getName();
@@ -447,7 +595,8 @@ public final class HostImpl implements Host {
                 Class.forName("net.fabricmc.loader.impl.game.GameProvider", false, fabric).getMethod("launch", ClassLoader.class).invoke(provider, knot);
             } else {
                 if (ctxNew != 0) {
-                    SDL_GL_MakeCurrent(win, ctxNew);
+                    check(SDL_GL_MakeCurrent(win, ctxNew), "контекст OpenGL 26.3");
+                    adopt();
                     // синхронизацию 26.3 задаёт один раз (GlSurface.configure), а 1.8.9 поставила в то же окно свою
                     SDL_GL_SetSwapInterval(newInterval);
                 }
@@ -554,6 +703,29 @@ public final class HostImpl implements Host {
 
     /** SDL_GL_CreateContext от 26.3: настоящий (на нашем окне) — один раз, дальше тот же. */
     long createContext(long w) {
+        if (preloading) { // создаёт главный поток (там живёт окно), а пользуется им пока фоновый
+            FutureTask<Long> f = new FutureTask<>(() -> {
+                try {
+                    newContext();
+                } finally {
+                    SDL_GL_MakeCurrent(win, ctxOld);
+                }
+                return ctxNew;
+            });
+            onMain.add(f);
+            try {
+                f.get();
+            } catch (Exception e) {
+                throw new IllegalStateException("контекст OpenGL для 26.3", e);
+            }
+        } else {
+            newContext();
+        }
+        check(SDL_GL_MakeCurrent(win, ctxNew), "контекст OpenGL 26.3");
+        return ctxNew;
+    }
+
+    private void newContext() {
         if (ctxNew == 0) {
             // сглаживание окна могла попросить 1.8.9 (OptiFine); 26.3 рисует в свой буфер — ей оно только лишняя работа
             SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
@@ -561,12 +733,14 @@ public final class HostImpl implements Host {
             ctxNew = SDL_GL_CreateContext(win);
             check(ctxNew != 0, "контекст OpenGL для 26.3 не создан");
         }
-        SDL_GL_MakeCurrent(win, ctxNew);
-        return ctxNew;
     }
 
     /** Показ кадра 26.3 (пока идёт вход — вместо него заставка из 1.8.9). */
     boolean swapNew() {
+        if (preloading) { // в окне — 1.8.9; лишние кадры под неё не рисовать
+            if (!hurry) java.util.concurrent.locks.LockSupport.parkNanos(30_000_000L);
+            return true;
+        }
         if (covering && cover != null) {
             SDL_GL_MakeCurrent(win, ctxOld);
             try {
@@ -648,6 +822,10 @@ public final class HostImpl implements Host {
 
     /** После каждого опроса событий в 26.3: зайти на сервер, убрать заставку, заметить отключение (назад в 1.8.9). */
     void polled() {
+        if (preloading) {
+            prePolled();
+            return;
+        }
         if (!in21 || knot == null) return;
         try {
             names();
@@ -670,6 +848,8 @@ public final class HostImpl implements Host {
                 connected = true;
                 stable = screen == null && overlay == null ? stable + 1 : 0;
                 if (stable == 5) {
+                    System.out.println("[dual] мир виден через " + (System.currentTimeMillis() - askedAt) + " мс после выбора");
+                    if (!visited()) Files.writeString(mark(".cadance-visited"), "1");
                     tellState(); // загрузка могла идти долго: состояние окна — заново, уже всем модам
                     input(m);
                 }

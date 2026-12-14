@@ -34,6 +34,62 @@ public final class SelfTest {
         return r;
     }
 
+    private static volatile String bg;
+    private static int fbo;
+
+    /** Загрузка заранее: контекст 26.3 создаёт главный поток по просьбе фонового, тот рисует в свой буфер, пока главный рисует 1.8.9. */
+    public static Thread background() {
+        HostImpl h = HostImpl.self;
+        SDLVideo.SDL_GL_SetAttribute(SDLVideo.SDL_GL_CONTEXT_PROFILE_MASK, SDLVideo.SDL_GL_CONTEXT_PROFILE_CORE);
+        SDLVideo.SDL_GL_SetAttribute(SDLVideo.SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDLVideo.SDL_GL_SetAttribute(SDLVideo.SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        h.preloading = true;
+        Thread t = new Thread("проверка") {
+            @Override
+            public void run() {
+                try {
+                    h.createContext(h.win);
+                    caps = GL.createCapabilities();
+                    int tex = GL33C.glGenTextures();
+                    GL33C.glBindTexture(GL33C.GL_TEXTURE_2D, tex);
+                    GL33C.glTexImage2D(GL33C.GL_TEXTURE_2D, 0, GL33C.GL_RGBA8, 64, 64, 0, GL33C.GL_RGBA, GL33C.GL_UNSIGNED_BYTE, (ByteBuffer) null);
+                    fbo = GL33C.glGenFramebuffers();
+                    GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, fbo);
+                    GL33C.glFramebufferTexture2D(GL33C.GL_FRAMEBUFFER, GL33C.GL_COLOR_ATTACHMENT0, GL33C.GL_TEXTURE_2D, tex, 0);
+                    for (int i = 0; i < 2000; i++) {
+                        GL33C.glClearColor(0, 0, i / 1999f, 1);
+                        GL33C.glClear(GL33C.GL_COLOR_BUFFER_BIT);
+                        if (i % 100 == 0) GL33C.glFinish();
+                    }
+                    bg = "ошибка " + GL33C.glGetError();
+                } catch (Throwable e) {
+                    bg = String.valueOf(e);
+                } finally {
+                    GL.setCapabilities(null);
+                    SDLVideo.SDL_GL_MakeCurrent(0, 0);
+                    h.preloading = false;
+                }
+            }
+        };
+        t.start();
+        return t;
+    }
+
+    /** Главный поток забрал контекст: картинка фонового на месте. */
+    public static String adopted() {
+        HostImpl h = HostImpl.self;
+        boolean got = SDLVideo.SDL_GL_MakeCurrent(h.win, h.ctxNew);
+        GL.setCapabilities(caps);
+        GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, fbo);
+        ByteBuffer b = BufferUtils.createByteBuffer(4);
+        GL33C.glReadPixels(5, 5, 1, 1, GL33C.GL_RGBA, GL33C.GL_UNSIGNED_BYTE, b);
+        GL33C.glBindFramebuffer(GL33C.GL_FRAMEBUFFER, 0);
+        String r = "контекст " + got + ", фон: " + bg + ", синий " + (b.get(2) & 255) + ", ошибка " + GL33C.glGetError();
+        SDLVideo.SDL_GL_MakeCurrent(h.win, h.ctxOld);
+        GL.setCapabilities(null);
+        return r;
+    }
+
     /**
      * Fabric (Knot) с модом honoka-dual: загрузить классы, которые правит Mixin (ошибка правки — исключение здесь),
      * и проверить пропуск в рукопожатии. Возвращает число проверенных классов.
@@ -47,7 +103,8 @@ public final class SelfTest {
                 "com.mojang.blaze3d.platform.ClientShutdownWatchdog", "com.mojang.blaze3d.platform.SDLEventHandler",
                 "net.minecraft.network.protocol.handshake.ClientIntentionPacket", "net.minecraft.client.gui.screens.ConnectScreen",
                 "net.minecraft.client.gui.screens.DisconnectedScreen", "net.minecraft.client.gui.screens.TitleScreen",
-                "net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen", "net.minecraft.client.gui.Gui"};
+                "net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen", "net.minecraft.client.gui.Gui",
+                "com.mojang.blaze3d.platform.InputConstants", "com.mojang.blaze3d.platform.cursor.CursorType", "com.mojang.blaze3d.platform.TextInputManager"};
         for (String c : patched) Class.forName(c, true, l);
         // мод применился: в Minecraft есть метод из MinecraftMixin
         boolean mixed = false;

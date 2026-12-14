@@ -19,7 +19,7 @@
 2. Ноутбук: распаковать, `PILOT.bat`, разрешить Java в брандмауэре (частные сети), кнопкой открыть лаунчер и один раз войти — **отдельным ником**:
    тот же ник на ПК вылетит из игры.
 3. ПК: `java -jar dist\pilot.jar pair <адрес> <код>`; `info`; `put dist\MC189-Launcher.jar`;
-   `run <имя> [--still 90] [--turn 60] [--settle 20] [--minutes 15] [--opt renderDistance=4] [--jvm -Xmx3000M] [--auto 1]`; `state`, `screen файл.png`, `stop`.
+   `run <имя> [--still 90] [--turn 60] [--settle 20] [--minutes 15] [--opt renderDistance=4] [--jvm -Xmx3000M] [--auto 1] [--wait 60] [--preload 0|1]`; `state`, `screen файл.png`, `stop`.
    Итоги — `bench/<время>-<имя>/`: журнал игры, журнал лаунчера, снимок.
 
 ## Полное управление

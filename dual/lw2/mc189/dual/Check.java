@@ -22,6 +22,20 @@ public final class Check {
         GL11.glRectf(-1, -1, 1, 1);
         GL11.glEndList();
         boolean ok = true;
+        Thread bg = (Thread) t.getMethod("background").invoke(null);
+        int drawn = 0, bad = 0;
+        while (bg.isAlive() || drawn < 50) { // 1.8.9 рисует, пока рядом грузится 26.3
+            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+            GL11.glCallList(list);
+            ByteBuffer b = BufferUtils.createByteBuffer(4);
+            GL11.glReadPixels(5, 5, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, b);
+            if ((b.get(0) & 255) != 255 || (b.get(2) & 255) != 0) bad++;
+            drawn++;
+            Display.update();
+        }
+        String ad = (String) t.getMethod("adopted").invoke(null);
+        System.out.println("два потока: кадров 1.8.9 " + drawn + ", испорчено " + bad + " | " + ad);
+        ok &= bad == 0 && ad.equals("контекст true, фон: ошибка 0, синий 255, ошибка 0");
         for (int i = 1; i <= 5; i++) {
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
             GL11.glCallList(list);

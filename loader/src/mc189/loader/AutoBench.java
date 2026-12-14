@@ -6,6 +6,8 @@ package mc189.loader;
  */
 final class AutoBench {
     private static final String CONF = System.getProperty("mc189.pilot");
+    /** сколько стоять в лобби до выбора режима: --wait (проверка загрузки заранее) */
+    private static final long WAIT = CONF == null ? 0 : Long.parseLong(opt("wait", "4")) * 1000;
     private static long worldAt, next;
     private static int asked;
     private static boolean chosen, failed;
@@ -32,7 +34,7 @@ final class AutoBench {
                 System.out.println("[pilot] в лобби");
                 return;
             }
-            if (chosen || now - worldAt < 4000) return;
+            if (chosen || now - worldAt < WAIT) return;
             String id = opt("mode", "paper");
             for (ModeSelect.Mode m : ModeSelect.INSTANCE.modes) {
                 if (!m.id.equals(id)) continue;

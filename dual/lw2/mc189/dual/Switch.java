@@ -36,6 +36,9 @@ public final class Switch {
     private static Thread early;
     private static Throwable earlyErr;
     private static volatile boolean warm;
+    private static volatile long lobbyAt;
+    /** как жилось 1.8.9, пока рядом грузилась 26.3: кадров, самый долгий (мс), начало */
+    private static long frameAt, worst, frames, since;
 
     /** Загрузчик (MC189|Dual): войти в режим. back — куда вернуться (лобби). */
     public static synchronized void enter(String h, int p, String t, String n, String bh, int bp) {
@@ -52,6 +55,11 @@ public final class Switch {
     /** Открыли меню режимов: 1.21.11 подготовить заранее, в фоне (первый вход быстрее). */
     public static void warm() {
         warm = true;
+    }
+
+    /** Вошли в лобби: кто уже бывал в режиме, тому 26.3 грузить сразу, не дожидаясь меню. */
+    public static void lobby() {
+        if (lobbyAt == 0) lobbyAt = System.currentTimeMillis();
     }
 
     /** Окно умеет переключаться (для MC189|Caps). */
@@ -74,7 +82,20 @@ public final class Switch {
     /** Каждый кадр 1.8.9, сразу после показа. */
     public static void tick(Host h) {
         long now = System.currentTimeMillis();
+        if (early == null && !warm && lobbyAt != 0 && now - lobbyAt > 6000) {
+            lobbyAt = Long.MAX_VALUE; // спросить один раз
+            warm = h.visited();
+        }
         if (early == null && warm) startEarly(h); // в фоне и с низким приоритетом
+        if (since != 0) {
+            frames++;
+            worst = Math.max(worst, now - frameAt);
+            if (!early.isAlive()) {
+                System.out.println("[dual] 1.8.9 во время загрузки 26.3: " + frames * 1000 / Math.max(1, now - since) + " fps, самый долгий кадр " + worst + " мс");
+                since = 0;
+            }
+        }
+        frameAt = now;
         if (!wanted || busy) return;
         wanted = false;
         busy = true;
@@ -131,7 +152,10 @@ public final class Switch {
                     long t0 = System.currentTimeMillis();
                     h.prepare21();
                     System.out.println("[dual] 26.3 подготовлена заранее за " + (System.currentTimeMillis() - t0) + " мс");
+                    long t1 = System.currentTimeMillis();
+                    if (h.preload()) System.out.println("[dual] 26.3 загружена заранее за " + (System.currentTimeMillis() - t1) + " мс, " + mem());
                 } catch (Throwable t) {
+                    System.err.println("[dual] подготовка 26.3: " + t);
                     earlyErr = t;
                 }
             }
@@ -139,17 +163,22 @@ public final class Switch {
         early.setDaemon(true);
         early.setPriority(Thread.MIN_PRIORITY);
         early.start();
+        since = frameAt = System.currentTimeMillis();
+        frames = worst = 0;
     }
 
     /** Дождаться подготовки (или начать её сейчас), окно живёт: заставка. */
     private static void waitEarly(Host h, long t0) throws Throwable {
         if (early == null) startEarly(h);
+        since = 0;
+        h.hurry();
         early.setPriority(Thread.NORM_PRIORITY);
         while (early.isAlive()) {
             splash(h, (System.currentTimeMillis() - t0) / 1000f, name);
             h.swap();
             h.poll();
             early.join(12);
+            if (System.currentTimeMillis() - t0 > 120000) throw new IllegalStateException("26.3 не загрузилась за две минуты — перезапустите игру");
         }
         if (earlyErr != null) {
             Throwable e = earlyErr;

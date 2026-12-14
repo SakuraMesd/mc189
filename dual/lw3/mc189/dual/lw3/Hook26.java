@@ -66,8 +66,18 @@ public final class Hook26 {
         return h() != null;
     }
 
+    /** 26.3 грузится заранее, в окне — 1.8.9: окно, мышь, ввод текста не трогать. */
+    public static boolean preloading() {
+        return h() != null && h().preloading;
+    }
+
+    public static boolean swapInterval(int i) {
+        return h() == null ? SDLVideo.SDL_GL_SetSwapInterval(i) : h().swapInterval(i);
+    }
+
     /** SDL_PollEvent игры: заметить закрытие окна (нужно и 1.8.9). */
     public static boolean poll(SDL_Event e) {
+        if (preloading()) return false; // события — 1.8.9
         boolean r = org.lwjgl.sdl.SDLEvents.SDL_PollEvent(e);
         if (r && h() != null && (e.type() == org.lwjgl.sdl.SDLEvents.SDL_EVENT_QUIT || e.type() == org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_CLOSE_REQUESTED)) h().closeRequested();
         return r;

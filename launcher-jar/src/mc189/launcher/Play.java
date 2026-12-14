@@ -10,7 +10,7 @@ import java.util.Map;
 
 /**
  * Прогон замера без окна лаунчера (docs/PILOT.md): {@code --play [--stop-file файл] [--settle 20] [--still 90] [--turn 60]
- * [--minutes 15] [--opt renderDistance=4]… [--jvm -Xmx3000M]… [--auto 1 | 60:150]}. Ник и вход — те, что в лаунчере. --opt меняет
+ * [--minutes 15] [--wait 4] [--preload 0|1] [--opt renderDistance=4]… [--jvm -Xmx3000M]… [--auto 1 | 60:150]}. Ник и вход — те, что в лаунчере. --opt меняет
  * options.txt 26.3 только на этот прогон: потом файл возвращается.
  */
 final class Play {
@@ -27,9 +27,10 @@ final class Play {
             String v = av.get(i + 1);
             if (k.equals("--stop-file")) stop = v;
             else if (k.equals("--minutes")) minutes = Integer.parseInt(v);
-            else if (k.equals("--settle") || k.equals("--still") || k.equals("--turn")) conf.append(',').append(k.substring(2)).append('=').append(Integer.parseInt(v));
+            else if (k.equals("--wait") || k.equals("--settle") || k.equals("--still") || k.equals("--turn")) conf.append(',').append(k.substring(2)).append('=').append(Integer.parseInt(v));
             else if (k.equals("--opt") && v.matches("[A-Za-z0-9_.]+=[^\r\n]*")) opts.put(v.split("=", 2)[0], v.split("=", 2)[1]);
             else if (k.equals("--auto") && v.matches("[01]|\\d+:\\d+")) auto = v;
+            else if (k.equals("--preload") && v.matches("[01]")) jvm.add("-Dmc189.dual.preload=" + v);
             else if (k.equals("--jvm") && v.startsWith("-X")) jvm.add(v);
             else return fail("не понимаю " + k + " " + v);
         }

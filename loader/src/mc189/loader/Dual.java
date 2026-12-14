@@ -32,10 +32,21 @@ public final class Dual {
 
     /** MC189|Hello: сказать серверу, умеем ли входить в режимы на 1.21.11. */
     static void hello(Object handler) {
+        lobby();
         try {
             Tall.sendBytes(handler, "MC189|Caps", ("{\"dual\":" + (sw() != null ? 1 : 0) + "}").getBytes(Items.UTF8));
         } catch (Throwable t) {
             System.err.println("[dual] Caps: " + t);
+        }
+    }
+
+    /** Вошли в лобби: бывалому игроку 26.3 грузится заранее (docs/DUAL.md «Загрузка заранее»). */
+    private static void lobby() {
+        Class<?> c = sw();
+        if (c == null) return;
+        try {
+            c.getMethod("lobby").invoke(null);
+        } catch (Throwable ignored) {
         }
     }
 
