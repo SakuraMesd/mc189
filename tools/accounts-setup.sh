@@ -19,6 +19,7 @@ for n in sorted(set(a) & set(b)):
 m = dict(b); m.update(a)
 json.dump(m, open(sys.argv[3], "w"), indent=2); print("в общей базе:", len(m))
 PY
+  chown --reference=/var/lib/mc189-proxy/ "$ST"; chmod 600 "$ST"   # у службы свой пользователь (DynamicUser)
 fi
 python3 - "$P/proxy.json" <<'PY'
 import json, sys
