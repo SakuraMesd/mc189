@@ -80,6 +80,7 @@ public class HookTransformer implements IClassTransformer {
             if (renderItem) changed |= patchItemOverlay(cn);
             if (mc) changed |= patchRefresh(cn);
             if (font) changed |= patchFont(cn);
+            if ("avo".equals(transformedName)) changed |= patchHud(cn);
             if (shipCls) changed |= patchShips(cn);
             if (mc) changed |= patchShipClicks(cn);
             if (resizable) changed |= patchResizable(cn);
@@ -1168,4 +1169,30 @@ public class HookTransformer implements IClassTransformer {
     }
 
     static Map<String, Integer> sites() { return Collections.unmodifiableMap(new HashMap<String, Integer>(glSites)); }
+
+    // GuiIngame 1.8.9: keep status updates and other bars, including the mount's health.
+    private static boolean patchHud(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            boolean overlay = m.name.equals("a") && m.desc.equals("(F)V");
+            boolean stats = m.name.equals("d") && m.desc.equals("(Lavr;)V");
+            if (!overlay && !stats) continue;
+            boolean hearts = false;
+            for (AbstractInsnNode n : m.instructions.toArray()) {
+                if (stats && n instanceof LdcInsnNode && ((LdcInsnNode) n).cst instanceof String)
+                    hearts = "health".equals(((LdcInsnNode) n).cst);
+                if (n.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+                MethodInsnNode call = (MethodInsnNode) n;
+                if (!call.owner.equals(cn.name) || !call.name.equals("b")) continue;
+                boolean xp = overlay && call.desc.equals("(Lavr;I)V"); // bar and level
+                if (!xp && !(hearts && call.desc.equals("(IIIIII)V"))) continue;
+                // Discard the arguments in pairs, then the receiver. Stack frames stay valid.
+                for (int i = 0; i < (xp ? 1 : 3); i++)
+                    m.instructions.insertBefore(n, new InsnNode(Opcodes.POP2));
+                m.instructions.set(n, new InsnNode(Opcodes.POP));
+                changed = true;
+            }
+        }
+        return changed;
+    }
 }
