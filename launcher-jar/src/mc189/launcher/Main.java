@@ -37,6 +37,8 @@ public final class Main {
         /** ключ аккаунта (из пароля, см. Auth) и ник, для которого он посчитан */
         String key = "";
         String key_nick = "";
+        /** выбранный режим (Modes) */
+        String mode = "sao";
         /** запомненные входы: ник строчными → ключ (пароль на экране входа вводить не нужно) */
         java.util.Map<String, String> accounts = new java.util.TreeMap<String, String>();
     }
@@ -63,6 +65,7 @@ public final class Main {
         if (c.nick == null) c.nick = "";
         if (c.key == null) c.key = "";
         if (c.key_nick == null) c.key_nick = "";
+        if (c.mode == null) c.mode = "sao";
         if (c.accounts == null) c.accounts = new java.util.TreeMap<String, String>();
         if (!c.key.isEmpty() && c.key_nick.equalsIgnoreCase(c.nick)) c.accounts.put(low(c.nick), c.key);
         return c;
@@ -227,6 +230,7 @@ public final class Main {
             }
         };
         if (!logged()) ui.showAuth();
+        ui.watchModes();
         frame.setVisible(true);
         SelfUpdate.checkLater(this); // обновление самого лаунчера — фоном
     }
@@ -412,6 +416,30 @@ public final class Main {
         t.start();
     }
 
+    /** «Проверить файлы» в настройках: сверить всё и скачать испорченное, игру не запускать. */
+    void repair() {
+        if (busy) return;
+        busy = true;
+        prog.status("Проверяю файлы игры…");
+        ui.refresh();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    Install.Paths paths = new Install.Paths();
+                    Install.distrust(paths);
+                    prog.fetched.set(0);
+                    Install.install(prog, paths, cfg.java);
+                    int n = prog.fetched.get();
+                    prog.status(n == 0 ? "Файлы проверены: всё в порядке" : "Файлы проверены: исправлено " + n);
+                } catch (Exception e) {
+                    prog.status("Ошибка: " + e.getMessage());
+                }
+                busy = false;
+                SwingUtilities.invokeLater(new Runnable() { public void run() { ui.refresh(); } });
+            }
+        }, "проверка файлов").start();
+    }
+
     void play() {
         if (busy) return;
         if (!logged()) {
@@ -425,10 +453,16 @@ public final class Main {
         new Thread(new Runnable() {
             public void run() {
                 Install.Paths paths = new Install.Paths();
+                Modes.Mode mode = ui.mode();
                 long clicked = System.currentTimeMillis();
                 try {
                     Install.Installed in = Install.install(prog, paths, cfg.java);
-                    List<String> cmd = Install.command(paths, in, opts(cfg, cfg.nick));
+                    Install.Opts o = opts(cfg, cfg.nick);
+                    if (mode != null && cfg.server.trim().equals(DEFAULT_SERVER)) { // свой адрес в launcher.json важнее
+                        o.server = mode.server;
+                        o.go = mode.go;
+                    }
+                    List<String> cmd = Install.command(paths, in, o);
                     File logf = new File(paths.root, "last-game.log");
                     paths.game().mkdirs();
                     // отметки времени запуска (docs/FAST-START.md З4): те же часы, что [boot]/[join] загрузчика и log4j

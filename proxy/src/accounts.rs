@@ -13,6 +13,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+/// GET /account/status — режимы и онлайн для лаунчера (status.rs).
+pub type Answer = Arc<dyn Fn() -> Value + Send + Sync>;
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Cfg {
     /// где слушать: 127.0.0.1:25690 (nginx) и адрес моста docker — для серверов в контейнерах
@@ -23,6 +26,13 @@ pub struct Cfg {
     /// файл с общим секретом серверов; нет пути — относительно $CREDENTIALS_DIRECTORY (systemd)
     #[serde(default = "secret_name")]
     pub secret_file: String,
+    /// режимы в лаунчере (docs/LAUNCHER-MODES.md)
+    #[serde(default = "modes_name")]
+    pub modes_file: String,
+}
+
+fn modes_name() -> String {
+    "launcher-modes.json".into()
 }
 
 fn file_name() -> String {
@@ -234,7 +244,7 @@ impl Store {
 }
 
 /// Один запрос POST с JSON; соединение закрывается после ответа.
-async fn serve(st: Arc<Store>, mut c: TcpStream, peer: IpAddr) -> Result<()> {
+async fn serve(st: Arc<Store>, mut c: TcpStream, peer: IpAddr, status: Answer) -> Result<()> {
     let mut b = Vec::with_capacity(1024);
     let (path, secret, ip, start, len) = loop {
         let mut t = [0u8; 1024];
@@ -248,6 +258,12 @@ async fn serve(st: Arc<Store>, mut c: TcpStream, peer: IpAddr) -> Result<()> {
         let mut lines = head.split("\r\n");
         let first: Vec<&str> = lines.next().unwrap_or("").split(' ').collect();
         let h: HashMap<String, String> = lines.filter_map(|l| l.split_once(':')).map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string())).collect();
+        if first.len() >= 2 && first[0] == "GET" && first[1] == "/account/status" {
+            let body = status().to_string();
+            c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-cache\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await?;
+            c.shutdown().await.ok();
+            return Ok(());
+        }
         if first.len() < 2 || first[0] != "POST" {
             c.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return Ok(());
@@ -276,12 +292,12 @@ async fn serve(st: Arc<Store>, mut c: TcpStream, peer: IpAddr) -> Result<()> {
     Ok(())
 }
 
-pub async fn run(cfg: Cfg) -> Result<()> {
+pub async fn run(cfg: Cfg, status: Answer) -> Result<()> {
     let st = Arc::new(Store::open(&cfg)?);
     println!("аккаунты: {} шт., {}", st.map.lock().unwrap().len(), st.path.display());
     for a in &cfg.listen {
         let l = TcpListener::bind(a).await.with_context(|| format!("аккаунты: {a}"))?;
-        let st = st.clone();
+        let (st, status) = (st.clone(), status.clone());
         println!("аккаунты: слушаю {a}");
         tokio::spawn(async move {
             loop {
@@ -289,9 +305,9 @@ pub async fn run(cfg: Cfg) -> Result<()> {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
-                let st = st.clone();
+                let (st, status) = (st.clone(), status.clone());
                 tokio::spawn(async move {
-                    let _ = tokio::time::timeout(Duration::from_secs(10), serve(st, c, peer.ip())).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(10), serve(st, c, peer.ip(), status)).await;
                 });
             }
         });
@@ -308,7 +324,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("secret"), "s".repeat(64)).unwrap();
-        Store::open(&Cfg { listen: vec![], file: d.join("a.json").to_str().unwrap().into(), secret_file: d.join("secret").to_str().unwrap().into() }).unwrap()
+        Store::open(&Cfg { listen: vec![], file: d.join("a.json").to_str().unwrap().into(), secret_file: d.join("secret").to_str().unwrap().into(), modes_file: String::new() }).unwrap()
     }
 
     fn post(s: &Store, path: &str, v: Value) -> Value {
@@ -331,11 +347,11 @@ mod tests {
         assert_eq!(post(&s, "/account/register", json!({"nick": "плохой", "key": a}))["error"], "nick");
         assert_eq!(post(&s, "/account/register", json!({"nick": "Other", "key": "12"}))["error"], "key");
         // с диска — то же самое
-        let again = Store::open(&Cfg { listen: vec![], file: s.path.to_str().unwrap().into(), secret_file: s.path.with_file_name("secret").to_str().unwrap().into() }).unwrap();
+        let again = Store::open(&Cfg { listen: vec![], file: s.path.to_str().unwrap().into(), secret_file: s.path.with_file_name("secret").to_str().unwrap().into(), modes_file: String::new() }).unwrap();
         assert_eq!(again.key("test_1").unwrap(), b);
         // испорченный файл — отказ, а не пустая база
         std::fs::write(&s.path, b"{").unwrap();
-        assert!(Store::open(&Cfg { listen: vec![], file: s.path.to_str().unwrap().into(), secret_file: s.path.with_file_name("secret").to_str().unwrap().into() }).is_err());
+        assert!(Store::open(&Cfg { listen: vec![], file: s.path.to_str().unwrap().into(), secret_file: s.path.with_file_name("secret").to_str().unwrap().into(), modes_file: String::new() }).is_err());
     }
 
     #[test]

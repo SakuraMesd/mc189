@@ -73,7 +73,11 @@ final class Ui extends JComponent {
     boolean changing;
     /** ждём ответа базы аккаунтов */
     boolean asking;
-    boolean profOk, odysseyOn;
+    boolean profOk;
+    /** настройки: страница «Дополнительно» */
+    boolean advanced;
+    /** режимы справа и выбранный (Modes) */
+    volatile java.util.List<Modes.Mode> modes = Modes.builtin();
     String skinName, capeName;
     boolean slim;
     int ram;
@@ -259,6 +263,7 @@ final class Ui extends JComponent {
 
     void page(String p) {
         page = p;
+        advanced = false;
         refresh();
     }
 
@@ -484,7 +489,19 @@ final class Ui extends JComponent {
         item("w_close", new Runnable() { public void run() { System.exit(0); } }).cursor = Cursor.getDefaultCursor();
         for (final String p : new String[] {"home", "profile", "settings"}) item("nav_" + p, new Runnable() { public void run() { page(p); } });
         item("play", new Runnable() { public void run() { play(); } });
-        item("odyssey", new Runnable() { public void run() { odysseyOn = true; page("home"); } });
+        for (int i = 0; i < Modes.MAX; i++) {
+            final int n = i;
+            item("srv" + i, new Runnable() {
+                public void run() {
+                    if (n >= modes.size()) return;
+                    m.cfg.mode = modes.get(n).id;
+                    Main.saveConfig(m.cfg);
+                    page("home");
+                }
+            });
+        }
+        item("adv", new Runnable() { public void run() { advanced = !advanced; refresh(); } });
+        item("repair", new Runnable() { public void run() { page("home"); m.repair(); } });
         item("logout", new Runnable() { public void run() { doLogout(); } });
         item("skin_pick", new Runnable() { public void run() { pickSkin(false); } });
         item("skin_clear", new Runnable() { public void run() { clearSkin(false); } });
@@ -556,7 +573,7 @@ final class Ui extends JComponent {
         Item play = it("play");
         play.set(283, 539.4, 400, 85.6, main && page.equals("home"));
         play.enabled = !busy;
-        it("odyssey").set(873, 126, 286, 204, main);
+        for (int i = 0; i < Modes.MAX; i++) it("srv" + i).set(873, 126 + 172 * i, 286, 160, main && i < modes.size());
 
         boolean prof = main && page.equals("profile");
         it("logout").set(421, 252, 174.7, 29, prof);
@@ -569,17 +586,20 @@ final class Ui extends JComponent {
 
         boolean set = main && page.equals("settings");
         if (set && !shot) autoLevel = OneWindow.autoLevel(new Install.Paths());
-        it("ram").set(197, 216, 572, 24, set);
+        boolean j8 = java8(), plain = set && !advanced, adv = set && advanced;
+        it("ram").set(197, 216, 572, 24, plain);
         it("ram").cursor = busy ? Cursor.getDefaultCursor() : Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
-        boolean j8 = java8();
+        it("auto").set(181, 284, 604, 54, plain && !j8);
+        double by = j8 ? 284 : 350;
+        it("folder").set(181, by, 296, 46, plain);
+        it("repair").set(489, by, 296, 46, plain);
+        it("adv").set(181, adv ? 352 : by + 60, width(f(15), adv ? "Назад" : "Дополнительно"), 20, set);
         double jw = j8 ? 572 : 264;
-        it("java25").set(197, 330, jw, 49, set);
-        it("java8").set(197, 387, jw, 49, set);
-        it("zgc").set(505, 330, 264, 49, set && !j8);
-        it("g1").set(505, 387, 264, 49, set && !j8);
-        for (String id : new String[] {"ram", "java25", "java8", "zgc", "g1", "auto"}) it(id).enabled = !busy;
-        it("auto").set(181, 463, 604, 54, set && !j8);
-        it("folder").set(181, j8 ? 463 : 525, 604, j8 ? 46 : 40, set);
+        it("java25").set(197, 216, jw, 49, adv);
+        it("java8").set(197, 273, jw, 49, adv);
+        it("zgc").set(505, 216, 264, 49, adv && !j8);
+        it("g1").set(505, 273, 264, 49, adv && !j8);
+        for (String id : new String[] {"ram", "java25", "java8", "zgc", "g1", "auto", "repair"}) it(id).enabled = !busy;
 
         double ay = authY(), ad = aMsg.isEmpty() ? 0 : msgH(aMsg, 328) + 14;
         it("a_go").set(440, ay + 318 + ad, 300, 64.2, auth);
@@ -607,12 +627,10 @@ final class Ui extends JComponent {
         homeBox.setVisible(home);
         overlay.setVisible(home);
         profHero.setVisible(prof);
-        boolean showLog = set && !log.getText().isEmpty();
+        boolean showLog = adv && !log.getText().isEmpty();
         logPane.setVisible(showLog);
         if (showLog) {
-            int lines = Math.max(1, log.getLineCount());
-            int lh = (int) Math.ceil(Math.min(j8 ? 72 : 42, Math.max(40, lines * 12 * 1.0898)));
-            logPane.setBounds(181, j8 ? 521 : 571, 604, lh);
+            logPane.setBounds(181, 388, 604, 206);
         }
         if (hovered != null && !hovered.vis) hovered = null;
         updateCursor();
@@ -729,7 +747,7 @@ final class Ui extends JComponent {
                 ta = !on ? 0 : it.down ? 0.375f : it.hover ? 1f : 0f;
                 tb = on && it.hover ? 1 : 0;
                 dur = it.down ? 0.08f : 0.22f;
-            } else if (it.id.equals("odyssey")) {
+            } else if (it.id.startsWith("srv")) {
                 ta = it.hover ? 1 : 0;
                 tb = 0;
                 dur = 0.15f;
@@ -1052,8 +1070,25 @@ final class Ui extends JComponent {
     // ---- настройки ----
 
     void paintSettings(Graphics2D g) {
-        boolean busy = m.busy;
-        text(g, "Настройки", b(30), Color.WHITE, 181, 120);
+        boolean busy = m.busy, j8 = java8();
+        text(g, advanced ? "Дополнительно" : "Настройки", b(30), Color.WHITE, 181, 120);
+        Item ad = it("adv");
+        if (advanced) {
+            double jw = j8 ? 604 : 296;
+            card(g, 181, 170, jw, 167);
+            text(g, "Java", b(19), ACCENT, 197, 186);
+            choice(g, it("java25"), "Java 25", "Быстрее", !j8);
+            choice(g, it("java8"), "Java 8", "Запасная, без режима 26.3", j8);
+            if (!j8) {
+                card(g, 489, 170, 296, 167);
+                text(g, "Сборщик", b(19), ACCENT, 505, 186);
+                boolean g1 = "g1".equals(m.cfg.gc);
+                choice(g, it("zgc"), "ZGC", "Ровнее", !g1);
+                choice(g, it("g1"), "G1", "Выше средний FPS", g1);
+            }
+            link(g, ad, "Назад", ad.x, ad.y, f(15));
+            return;
+        }
         card(g, 181, 170, 604, 102);
         text(g, "Память", b(19), ACCENT, 197, 186);
         String rv = ram + " МБ";
@@ -1075,32 +1110,22 @@ final class Ui extends JComponent {
         text(g, "1 ГБ", f(13), MUTED, 197, 243);
         text(g, "8 ГБ", f(13), MUTED, 769 - width(f(13), "8 ГБ"), 243);
 
-        boolean j8 = java8();
-        double jw = j8 ? 604 : 296;
-        card(g, 181, 284, jw, 167);
-        text(g, "Java", b(19), ACCENT, 197, 300);
-        choice(g, it("java25"), "Java 25", "Быстрее", !j8);
-        choice(g, it("java8"), "Java 8", "Запасная", j8);
-        if (!j8) {
-            card(g, 489, 284, 296, 167);
-            text(g, "Сборщик", b(19), ACCENT, 505, 300);
-            boolean g1 = "g1".equals(m.cfg.gc);
-            choice(g, it("zgc"), "ZGC", "Ровнее", !g1);
-            choice(g, it("g1"), "G1", "Выше средний FPS", g1);
-        }
         Item au = it("auto");
         if (au.vis) {
             box(g, au.x, au.y, au.w, au.h, 4, 2, au.hover && au.enabled ? hex(0x547fd7) : hex(0x304fa6), hex(0x101f52));
             checkbox(g, 197, au.y + 20, m.cfg.auto);
             text(g, "Автонастройка качества", b(16), TEXT, 220, au.y + 9);
             String lv = shot ? "Обычное" : autoLevel;
-            text(g, !m.cfg.auto ? "Выключена: качество задаёте вы в настройках игры" : lv == null ? "Игра сама подберёт качество под этот компьютер" : "Подбирает качество под этот компьютер. Сейчас: " + lv,
+            text(g, !m.cfg.auto ? "Выключена: качество задаёшь ты в настройках игры" : lv == null ? "Игра сама подберёт качество под этот компьютер" : "Подбирает качество под этот компьютер. Сейчас: " + lv,
                     f(13), hex(0xb7c9f3), 220, au.y + 29);
         }
-        Item fo = it("folder");
-        box(g, fo.x, fo.y, fo.w, fo.h, 4, 2, fo.hover ? ACCENT : hex(0x4575cc), fo.hover ? hex(0x1d4089) : hex(0x152b66));
+        Item fo = it("folder"), rp = it("repair");
+        for (Item b : new Item[] {fo, rp}) {
+            boolean h = b.hover && b.enabled;
+            box(g, b.x, b.y, b.w, b.h, 4, 2, h ? ACCENT : hex(0x4575cc), h ? hex(0x1d4089) : hex(0x152b66));
+        }
         Path2D.Double ic = new Path2D.Double();
-        double ix = 414, iy = fo.y + (fo.h - 16) / 2;
+        double ix = fo.x + 85, iy = fo.y + (fo.h - 16) / 2;
         ic.moveTo(ix, iy);
         ic.lineTo(ix + 8, iy);
         ic.lineTo(ix + 8, iy + 4);
@@ -1117,7 +1142,10 @@ final class Ui extends JComponent {
         g.setColor(hex(0x88d9ff));
         g.fill(new Rectangle2D.Double(ix, iy, 20, 6));
         g.setClip(clip);
-        text(g, "Папка игры", f(16), hex(0xe2efff), 445.2, fo.y + (fo.h - 17) / 2);
+        text(g, "Папка игры", f(16), hex(0xe2efff), fo.x + 115, fo.y + (fo.h - 17) / 2);
+        center(g, "Проверить файлы", f(16), rp.enabled ? hex(0xe2efff) : MUTED, rp.x, rp.w, rp.y + (rp.h - 17) / 2);
+        link(g, ad, "Дополнительно", ad.x, ad.y, f(15));
+        text(g, "Игра не запускается или что-то сломалось — нажми «Проверить файлы».", f(13), MUTED, 181, ad.y + 34);
     }
 
     static Color sat(Color c, double s) {
@@ -1141,51 +1169,83 @@ final class Ui extends JComponent {
     void paintServers(Graphics2D g) {
         g.setColor(VEIL);
         g.fillRect(857, 59, 318, 600);
-        text(g, "Сервера", b(30), Color.WHITE, 873, 78);
-        Item od = it("odyssey");
+        text(g, "Режимы", b(30), Color.WHITE, 873, 78);
         double s = scaleOf(g);
-        BufferedImage card = serverCard("odyssey", 286, 204, s);
-        float a = shot ? 0 : od.a;
-        if (a > 0) card = filter(card, 1 + 0.14 * a, 1);
-        drawDevice(g, card, 873, 126, s);
-        drawDevice(g, serverCard("nebula", 286, 126, s), 873, 342, s);
-        drawDevice(g, serverCard("outpost", 286, 126, s), 873, 480, s);
+        Modes.Mode on = mode();
+        java.util.List<Modes.Mode> l = modes;
+        for (int i = 0; i < Math.min(Modes.MAX, l.size()); i++) {
+            Modes.Mode md = l.get(i);
+            Item it = it("srv" + i);
+            BufferedImage c = serverCard(md, md == on, 286, 160, s);
+            if (!shot && it.a > 0) c = filter(c, 1 + 0.14 * it.a, 1);
+            drawDevice(g, c, it.x, it.y, s);
+        }
+    }
+
+    /** Режим, в который ведёт «Играть». */
+    Modes.Mode mode() {
+        return Modes.pick(modes, m.cfg.mode);
+    }
+
+    /** Раз в 30 с — свежие имена и онлайн; пока окно свёрнуто или идёт игра — не спрашивать. */
+    void watchModes() {
+        Thread t = new Thread("режимы") {
+            @Override
+            public void run() {
+                modes = Modes.start();
+                while (true) {
+                    if (!HeroView.paused) {
+                        java.util.List<Modes.Mode> l = Modes.ask();
+                        modes = l != null ? l : Modes.offline(new java.util.ArrayList<Modes.Mode>(modes));
+                        SwingUtilities.invokeLater(new Runnable() { public void run() { refresh(); } });
+                    }
+                    try {
+                        Thread.sleep(30000);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }
+        };
+        t.setDaemon(true);
+        t.start();
     }
 
     final Map<String, BufferedImage> cards = new HashMap<String, BufferedImage>();
 
     /** Карточка сервера (рамка-градиент, картинка, затемнение снизу, подпись) — картинкой, чтобы наведение светлило её целиком. */
-    BufferedImage serverCard(String id, int w, int h, double s) {
-        boolean ody = id.equals("odyssey");
-        String k = id + (ody && odysseyOn ? "+" : "") + "@" + s;
+    BufferedImage serverCard(Modes.Mode md, boolean on, int w, int h, double s) {
+        String k = md.id + "|" + md.name + "|" + md.desc + "|" + md.image + "|" + md.online + (on ? "+" : "") + "@" + s;
         BufferedImage c = cards.get(k);
         if (c != null) return c;
+        if (cards.size() > 40) cards.clear(); // онлайн меняется — старые картинки не копить
         c = new BufferedImage((int) Math.round(w * s), (int) Math.round(h * s), BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D g = c.createGraphics();
         g.scale(s, s);
         hints(g);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON); // фон прозрачный: без субпикселей
-        int fs = ody ? 4 : 3;
-        Color light = ody ? (odysseyOn ? hex(0xddfaff) : hex(0x92cdff)) : hex(0x649ded), dark = ody ? (odysseyOn ? hex(0x54baff) : hex(0x4368d8)) : hex(0x3453a0);
+        int fs = 4;
+        Color light = on ? hex(0xddfaff) : hex(0x649ded), dark = on ? hex(0x54baff) : hex(0x3453a0);
         g.setPaint(linear(150, 0, 0, w, h, new float[] {0, .58f, 1}, new Color[] {light, dark, light}));
         g.fill(step(0, 0, w, h, 5));
         Shape in = step(fs, fs, w - 2 * fs, h - 2 * fs, 5);
         g.clip(in);
-        BufferedImage img = ody ? srvOdyssey : id.equals("nebula") ? srvNebula : srvOutpost;
-        if (img != null) {
-            if (!ody) img = dim(img);
-            cover(g, img, fs, fs, w - 2 * fs, h - 2 * fs, .5, .42);
-        }
+        BufferedImage img = md.image.equals("nebula") ? srvNebula : md.image.equals("outpost") ? srvOutpost : srvOdyssey;
+        if (img != null) cover(g, on ? img : dim(img), fs, fs, w - 2 * fs, h - 2 * fs, .5, .42);
         g.setPaint(new LinearGradientPaint(0, fs, 0, h - fs, new float[] {0, .2f, 1}, new Color[] {rgba(0x070d2c, .06), rgba(0x070d2c, .06), rgba(0x070d2c, .96)}));
         g.fill(in);
-        if (ody) {
-            text(g, "Cadance Odyssey", b(22), NAVY, 16 + 2, 137.5 + 2);
-            text(g, "Cadance Odyssey", b(22), Color.WHITE, 16, 137.5);
-            Color sc = odysseyOn ? hex(0x9ce7ff) : hex(0xbed6ff);
-            g.setColor(sc);
-            g.fill(stateIcon(16, 165.5 + (22.5 - 14) / 2, odysseyOn));
-            text(g, odysseyOn ? "Выбрано" : "Выбрать", f(18), sc, 38, 167.5);
-        } else text(g, "Скоро…", f(18), hex(0xc9d9fb), 15, 92);
+        Font nf = b(20);
+        for (int z = 19; z > 13 && width(nf, md.name) > w - 30; z--) nf = b(z); // длинное имя — мельче, а не обрезать
+        text(g, md.name, nf, NAVY, 17, 92);
+        text(g, md.name, nf, Color.WHITE, 15, 90);
+        text(g, ellipsis(f(13), md.desc, w - 30), f(13), hex(0xc9d9fb), 15, 115);
+        // онлайн: зелёная точка — отвечает; серая — не слышно
+        boolean up = md.online >= 0;
+        g.setColor(up ? hex(0x58d86a) : hex(0x6f7fae));
+        g.fill(new Rectangle2D.Double(15, 137, 8, 8));
+        text(g, up ? "В игре: " + md.online : "Нет данных", f(13), up ? hex(0xbff3c8) : MUTED, 29, 134);
+        String st = on ? "Выбрано" : "Выбрать";
+        text(g, st, f(13), on ? hex(0x9ce7ff) : hex(0xbed6ff), w - 15 - width(f(13), st), 134);
         g.dispose();
         cards.put(k, c);
         return c;
@@ -1290,10 +1350,14 @@ final class Ui extends JComponent {
     }
 
     void link(Graphics2D g, Item it, String s, double x, double top) {
+        link(g, it, s, x, top, f(14));
+    }
+
+    void link(Graphics2D g, Item it, String s, double x, double top, Font font) {
         Color c = it.hover ? Color.WHITE : ACCENT;
-        text(g, s, f(14), c, x, top);
+        text(g, s, font, c, x, top);
         g.setColor(c);
-        g.fill(new Rectangle2D.Double(x, Math.round(top + 14 * ASC + 2), width(f(14), s), 1));
+        g.fill(new Rectangle2D.Double(x, Math.round(top + font.getSize() * ASC + 2), width(font, s), 1));
     }
 
     void paintRegister(Graphics2D g) {
@@ -1481,6 +1545,11 @@ final class Ui extends JComponent {
             showAuth();
         } else if (p.equals("change")) {
             showChange();
+        } else if (p.equals("advanced")) {
+            screen = Screen.MAIN;
+            page = "settings";
+            advanced = true;
+            refresh();
         } else {
             screen = Screen.MAIN;
             page = p.equals("профиль") || p.equals("profile") ? "profile" : p.equals("настройки") || p.equals("settings") ? "settings" : "home";

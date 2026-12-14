@@ -8,6 +8,7 @@
 //! Пакеты игры прокси не разбирает: только рамки (длина) — чтобы поймать MC189|Go и MC189|Switch от клиента и сжатие при входе.
 //! Серверам режимов передаёт настоящий адрес игрока строкой PROXY v1 (у них MC189_PROXY_PROTOCOL=1).
 mod accounts;
+mod status;
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -499,10 +500,9 @@ fn world_reset(join: &[u8]) -> Option<[Vec<u8>; 2]> {
     Some([a, r])
 }
 
-pub async fn run(cfg: Cfg) -> Result<()> {
+pub async fn run(cfg: Cfg, st: Arc<State>) -> Result<()> {
     cfg.check()?;
     let cfg = Arc::new(cfg);
-    let st = Arc::new(State::default());
     let mut tasks = Vec::new();
     for l in cfg.listen.clone() {
         let lis = TcpListener::bind(&l.addr).await.with_context(|| format!("не занять {}", l.addr))?;
@@ -572,14 +572,18 @@ async fn main() -> Result<()> {
     let path = std::env::args().nth(1).unwrap_or_else(|| "proxy.json".into());
     let text = std::fs::read_to_string(&path).with_context(|| format!("нет файла настроек {path}"))?;
     let cfg: Cfg = serde_json::from_str(&text).with_context(|| format!("{path}: не JSON"))?;
+    let st = Arc::new(State::default());
     if let Some(a) = cfg.accounts.clone() {
+        let (modes, st) = (status::Status::new(&a.modes_file), st.clone());
+        tokio::spawn(modes.clone().watch());
+        let answer: accounts::Answer = Arc::new(move || modes.json(&st.online.lock().unwrap()));
         // не поднялись — игроки всё равно играют: у серверов есть свои копии ключей
-        if let Err(e) = accounts::run(a).await {
+        if let Err(e) = accounts::run(a, answer).await {
             eprintln!("!! аккаунты не работают: {e:#}");
         }
     }
     tokio::select! {
-        r = run(cfg) => r,
+        r = run(cfg, st) => r,
         _ = tokio::signal::ctrl_c() => {
             println!("mc189-proxy: остановка");
             Ok(())

@@ -13,6 +13,8 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -61,7 +63,10 @@ public final class Install {
     /** Что видит окно лаунчера. */
     static final class Progress {
         volatile String status = "";
+        /** ход загрузки: байты (в КБ) или файлы */
         volatile int done, total;
+        /** сколько файлов скачано за эту установку (починка: сколько исправлено) */
+        final AtomicInteger fetched = new AtomicInteger();
         final List<String> log = Collections.synchronizedList(new ArrayList<String>());
         Runnable onChange = new Runnable() { public void run() {} };
 
@@ -118,12 +123,37 @@ public final class Install {
                 c.setRequestProperty("User-Agent", "mc189-launcher");
                 if (c.getResponseCode() != 200) throw new IOException(url + ": HTTP " + c.getResponseCode());
                 InputStream in = c.getInputStream();
-                try { return readAll(in); } finally { in.close(); }
+                try {
+                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                    byte[] b = new byte[65536];
+                    for (int n; (n = in.read(b)) > 0; ) {
+                        bo.write(b, 0, n);
+                        NET.addAndGet(n);
+                    }
+                    return bo.toByteArray();
+                } finally {
+                    in.close();
+                }
             } catch (IOException e) {
                 last = e;
             }
         }
         throw last;
+    }
+
+    /** Всего принято по сети, байт — для скорости загрузки. */
+    static final AtomicLong NET = new AtomicLong();
+
+    /** «312 из 590 МБ · 8,4 МБ/с · ещё 35 с»; bps 0 — скорость ещё не ясна. */
+    static String speed(long got, long all, double bps) {
+        java.util.Locale ru = new java.util.Locale("ru");
+        StringBuilder s = new StringBuilder(String.format(ru, all < 10 << 20 ? "%.1f из %.1f МБ" : "%.0f из %.0f МБ", got / 1048576.0, all / 1048576.0));
+        if (bps < 1024) return s.toString();
+        s.append(bps >= 1048576 ? String.format(ru, " · %.1f МБ/с", bps / 1048576) : String.format(ru, " · %.0f КБ/с", bps / 1024));
+        long left = Math.round(Math.max(0, all - got) / bps);
+        if (left < 2) return s.toString();
+        s.append(" · ещё ").append(left < 60 ? left + " с" : left < 3600 ? (left + 30) / 60 + " мин" : left / 3600 + " ч " + left % 3600 / 60 + " мин");
+        return s.toString();
     }
 
     static byte[] readAll(InputStream in) throws IOException {
@@ -398,10 +428,39 @@ public final class Install {
         for (Job j : all) if (seen.add(j.path.getAbsolutePath()) && !j.ok()) jobs.add(j);
         if (jobs.isEmpty()) return;
         p.log(what + ": скачиваю " + jobs.size() + " файлов");
-        p.total = jobs.size();
+        long sum = 0;
+        for (Job j : jobs) sum += Math.max(0, j.size);
+        final long bytes = sum, net0 = NET.get();
+        final boolean big = bytes > 3 << 20; // мелочь — по числу файлов
+        p.total = big ? (int) (bytes >> 10) : jobs.size();
         p.done = 0;
-        p.status = what + ": 0/" + jobs.size();
+        p.status = what + (big ? "…" : ": 0/" + jobs.size());
         final AtomicInteger done = new AtomicInteger();
+        final AtomicBoolean end = new AtomicBoolean();
+        if (big) {
+            Thread t = new Thread("скорость загрузки") {
+                @Override
+                public void run() {
+                    java.util.ArrayDeque<long[]> w = new java.util.ArrayDeque<long[]>(); // последние 6 с: время, байты
+                    while (!end.get()) {
+                        long got = Math.min(bytes, NET.get() - net0), now = System.nanoTime();
+                        w.add(new long[] {now, got});
+                        while (w.size() > 2 && now - w.peek()[0] > 6_000_000_000L) w.poll();
+                        double dt = (now - w.peek()[0]) / 1e9;
+                        p.done = (int) (got >> 10);
+                        p.status = what + ": " + speed(got, bytes, dt < 0.9 ? 0 : (got - w.peek()[1]) / dt);
+                        p.onChange.run();
+                        try {
+                            Thread.sleep(400);
+                        } catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                }
+            };
+            t.setDaemon(true);
+            t.start();
+        }
         final AtomicReference<IOException> err = new AtomicReference<IOException>();
         ExecutorService ex = Executors.newFixedThreadPool(16);
         for (final Job j : jobs) {
@@ -411,6 +470,8 @@ public final class Install {
                     try {
                         j.fetch();
                         int n = done.incrementAndGet();
+                        p.fetched.incrementAndGet();
+                        if (big) return;
                         p.done = n;
                         p.status = what + ": " + n + "/" + jobs.size();
                         p.onChange.run();
@@ -421,7 +482,7 @@ public final class Install {
             });
         }
         ex.shutdown();
-        try { ex.awaitTermination(1, TimeUnit.DAYS); } catch (InterruptedException e) { throw new IOException(e); }
+        try { ex.awaitTermination(1, TimeUnit.DAYS); } catch (InterruptedException e) { throw new IOException(e); } finally { end.set(true); }
         if (err.get() != null) throw err.get();
     }
 
@@ -592,7 +653,9 @@ public final class Install {
         File jar = new File(new File(paths.sys(), "modern"), MODERN + "-client.jar");
         List<Job> one = new ArrayList<Job>();
         one.add(new Job(MODERN_URL, jar, MODERN_SHA1, -1));
+        int was = p.fetched.get();
         downloadAll(p, "Блоки " + MODERN, one);
+        p.fetched.set(was); // не починка: из этого файла только достают картинки
         p.status("Блоки " + MODERN + ": текстуры");
         int n = 0;
         ZipFile z = new ZipFile(jar);
@@ -646,7 +709,9 @@ public final class Install {
         File jar = new File(new File(paths.sys(), "modern"), "1.21.11-client.jar");
         List<Job> one = new ArrayList<Job>();
         one.add(new Job("https://piston-data.mojang.com/v1/objects/" + OFFHAND_SHA1 + "/client.jar", jar, OFFHAND_SHA1, -1));
+        int was = p.fetched.get();
         downloadAll(p, "Ресурсы 1.21.11", one);
+        p.fetched.set(was); // не починка: из этого файла только достают картинки
         ZipFile z = new ZipFile(jar);
         try {
             for (String[] asset : OFFHAND_ASSETS) {
@@ -901,6 +966,25 @@ public final class Install {
         }
     }
 
+    /**
+     * «Проверить файлы»: забыть всё, чему верили на слово (штампы, отметки «установлено»), — установка сверит каждый файл и
+     * скачает испорченные. Настройки и снимки игрока не трогает.
+     */
+    static void distrust(Paths paths) {
+        List<File> marks = new ArrayList<File>();
+        marks.add(new File(paths.sys(), Stamps.FILE));
+        for (String d : new String[] {"runtime", "modern"}) {
+            File[] l = new File(paths.sys(), d).listFiles();
+            if (l != null) for (File f : l) {
+                marks.add(new File(f, ".ok"));
+                marks.add(new File(f, ".done"));
+            }
+        }
+        marks.add(new File(paths.optifineDir(), "OptiFine-1.8.9-ready.jar"));
+        marks.add(new File(paths.libs(), "mc189/lwjgl2-onewindow.jar.src"));
+        for (File f : marks) f.delete();
+    }
+
     /** Запуск игры: без чужих переменных, через которые в Java подсовывают свой код (-javaagent). */
     static ProcessBuilder process(List<String> cmd, Paths paths) {
         ProcessBuilder b = new ProcessBuilder(cmd).directory(paths.game());
@@ -909,7 +993,7 @@ public final class Install {
     }
 
     static final class Opts {
-        String nick, server, gc = "zgc";
+        String nick, server, gc = "zgc", go = "";
         int ramMb = 2048, vrd;
         boolean jfr, renderer;
         /** -Dmc189.auto: 0 — выключена, 1 — включена, 60:150 — со своими порогами (dual/lw3 Auto) */
@@ -965,6 +1049,7 @@ public final class Install {
         a.add("-Dlog4j2.formatMsgNoLookups=true");
         a.add("-Dfile.encoding=UTF-8");
         a.add("-Dmc189.vrd=" + o.vrd);
+        if (!o.go.isEmpty()) a.add("-Dmc189.go=" + o.go); // режим, выбранный в лаунчере: из лобби — сразу в него (loader Dual.go)
         if (o.renderer) a.add("-Dmc189.renderer=1");
         if (in.javaMajor >= 25) { a.add("-Dstdout.encoding=UTF-8"); a.add("-Dstderr.encoding=UTF-8"); }
         a.add("-Djava.library.path=" + paths.natives().getPath());

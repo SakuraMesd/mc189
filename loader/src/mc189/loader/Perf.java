@@ -64,7 +64,8 @@ public final class Perf {
     static long drawsSec;
     static long[] secTimes = new long[4096];
 
-    static boolean overlay = true, f7Was, f6Was;
+    /** панель замера: у игрока скрыта, F7 — показать */
+    static boolean overlay = "1".equals(System.getProperty("mc189.perf")), f7Was, f6Was;
     static List<String[]> lines = new ArrayList<String[]>();
 
     // память / GC

@@ -90,9 +90,35 @@ public final class Dual {
         }
     }
 
+    /** Режим, выбранный в лаунчере (-Dmc189.go=paper): войти в него сразу из лобби. Один раз за запуск. */
+    private static String go = System.getProperty("mc189.go", "");
+    private static long goAt;
+
+    private static void go() {
+        if (go.isEmpty()) return;
+        Object h = Tall.session == null ? null : Tall.session.get();
+        long now = System.currentTimeMillis();
+        if (h == null || Tall.mcWorld() == null) {
+            goAt = 0;
+            return;
+        }
+        if (goAt == 0) goAt = now + 1500; // лобби только открылось
+        if (now < goAt) return;
+        String id = go;
+        go = "";
+        if (sw() == null || !id.matches("[a-z0-9_-]{1,32}")) return;
+        try {
+            Tall.mSend.invoke(h, Class.forName("ie", true, Items.cl()).getConstructor(String.class).newInstance("/dual " + id));
+            System.out.println("[dual] режим «" + id + "» выбран в лаунчере");
+        } catch (Throwable t) {
+            System.err.println("[dual] выбранный режим: " + t);
+        }
+    }
+
     /** Каждый кадр: вернулись из режима с причиной — показать. */
     static void pump() {
         AutoBench.pump();
+        go();
         Class<?> c = sw;
         if (c == null) return;
         try {

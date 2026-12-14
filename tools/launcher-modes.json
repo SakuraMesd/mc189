@@ -1,0 +1,8 @@
+{
+ "_": "Режимы в лаунчере (docs/LAUNCHER-MODES.md): /opt/mc189-proxy/launcher-modes.json, правка действует сразу. online: имя сервера в proxy.json или ping:адрес",
+ "modes": [
+  {"id": "sao", "name": "SAO: Bullet Ascension", "desc": "РПГ с огнестрелом", "image": "odyssey", "server": "2.152.87.39:25591", "online": "sao"},
+  {"id": "cham", "name": "Хамелеон", "desc": "Прятки с раскраской", "image": "nebula", "server": "2.152.87.39:25592", "online": "cham"},
+  {"id": "paper", "name": "Minecraft 26.3", "desc": "Выживание на новой версии", "image": "outpost", "server": "2.152.87.39:25591", "go": "paper", "online": "ping:2.152.87.39:25593"}
+ ]
+}

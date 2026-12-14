@@ -30,6 +30,8 @@ if [ "$TARGET" = proxy ]; then
   install -m 755 target/release/mc189-proxy /opt/mc189-proxy/mc189-proxy.new && mv -f /opt/mc189-proxy/mc189-proxy.new /opt/mc189-proxy/mc189-proxy
   # секрет базы аккаунтов (docs/ACCOUNTS.md): тот же — в accounts_remote.json серверов режимов
   [ -s /opt/mc189-proxy/accounts_secret ] || (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /opt/mc189-proxy/accounts_secret)
+  # режимы в лаунчере (docs/LAUNCHER-MODES.md): первый раз — образец, дальше правят на месте
+  [ -s /opt/mc189-proxy/launcher-modes.json ] || install -m 644 tools/launcher-modes.json /opt/mc189-proxy/launcher-modes.json
   install -m 644 tools/mc189-proxy.service /etc/systemd/system/mc189-proxy.service
   # адреса из настроек: заняты чужим процессом — не запускать (прокси бы падал и перезапускался по кругу)
   PORTS=$(grep -o '"addr"[^,}]*' /opt/mc189-proxy/proxy.json | grep -o '[0-9]*"' | tr -d '"')
@@ -58,7 +60,7 @@ git -C "$SRC" fetch -q origin '+refs/heads/*:refs/remotes/origin/*'
 git -C "$SRC" checkout -q -f "$REV"
 echo "== сборка $(git -C "$SRC" log -1 --format='%h %s' "$REV")"
 cd "$SRC"
-MODS=$(ls modules)
+MODS=$(ls modules | grep -vx hello)   # hello — пример для разработчика, игрокам не нужен
 ARGS=""; for m in $MODS; do ARGS="$ARGS -p $m"; done
 ~/.cargo/bin/cargo build --release -q -p mc189-server $ARGS
 
