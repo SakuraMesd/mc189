@@ -11,7 +11,8 @@ public class Mc189ItemPack implements bnk {
 
     static byte[] get(jy loc) {
         if (loc == null || !"minecraft".equals(loc.b())) return null;
-        return files.get(loc.a());
+        byte[] data = files.get(loc.a());
+        return data != null ? data : Mc189Hud.texture(loc.a());
     }
 
     public java.io.InputStream a(jy loc) throws java.io.IOException {
