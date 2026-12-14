@@ -57,7 +57,7 @@ final class Play {
         Install.Opts o = Main.opts(cfg, cfg.nick);
         o.auto = auto;
         List<String> cmd = flags(Install.command(paths, in, o), jvm, conf.toString());
-        File of = new File(paths.root, "game-" + OneWindow.V21 + "/options.txt"), keep = new File(of.getPath() + ".pilot");
+        File of = new File(paths.game26(), "options.txt"), keep = new File(of.getPath() + ".pilot");
         if (keep.isFile()) restore(of, keep); // прошлый прогон оборвался
         if (!opts.isEmpty()) {
             byte[] was = Install.read(of);
@@ -66,7 +66,7 @@ final class Play {
         }
         File log = new File(paths.root, "last-game.log");
         new FileOutputStream(log).close();
-        Process g = new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start();
+        Process g = Install.process(cmd, paths).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start();
         say("игра запущена: " + conf + " " + opts + " " + jvm);
         int r;
         try {

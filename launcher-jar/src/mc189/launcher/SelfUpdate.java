@@ -125,7 +125,7 @@ final class SelfUpdate {
         long own = ownSeq();
         try {
             if (Update.base() == null) return null;
-            File root = new Install.Paths().root;
+            File root = new Install.Paths().sys();
             Update.Manifest man = Update.fetch(root);
             if (man.entry("launcher_jar") == null || man.seq <= Math.max(own, installedSeq())) return null;
             byte[] b = Update.file(root, man, "launcher_jar");

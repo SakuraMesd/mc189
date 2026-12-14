@@ -316,6 +316,7 @@ public final class HostImpl implements Host {
                 if (l.startsWith("fab=")) fab.add(Path.of(l.substring(4)).toUri().toURL());
                 else if (l.startsWith("game=")) gameCp.add(l.substring(5));
                 else if (l.startsWith("arg=")) args.add(l.substring(4));
+                else if (l.startsWith("mods=")) System.setProperty("fabric.modsFolder", l.substring(5)); // моды — из system/, не из папки игрока
             }
             // Fabric и его ASM/Mixin — отдельно; LWJGL и мы (Hook26) — у родителя: игра видит их оттуда
             fabric = new URLClassLoader(fab.toArray(new URL[0]), HostImpl.class.getClassLoader());
@@ -336,8 +337,24 @@ public final class HostImpl implements Host {
     private long askedAt;
     private final ConcurrentLinkedQueue<Runnable> onMain = new ConcurrentLinkedQueue<>();
 
+    private static Path home;
+
+    /** Папка игры 26.3 — из настроек лаунчера (--gameDir): у старых и новых лаунчеров она в разных местах. */
+    private static synchronized Path home() {
+        if (home == null) {
+            Path conf = Path.of(System.getProperty("mc189.dual.conf"));
+            home = conf.resolveSibling("game-26.3");
+            try {
+                List<String> l = Files.readAllLines(conf, StandardCharsets.UTF_8);
+                int i = l.indexOf("arg=--gameDir");
+                if (i >= 0 && i + 1 < l.size()) home = Path.of(l.get(i + 1).substring(4));
+            } catch (java.io.IOException e) { /* прежнее место */ }
+        }
+        return home;
+    }
+
     private static Path mark(String n) {
-        return Path.of(System.getProperty("mc189.dual.conf")).resolveSibling("game-26.3").resolve(n);
+        return home().resolve(n);
     }
 
     /** Метка «загрузка заранее идёт»: осталась — в прошлый раз на ней всё упало. Два раза подряд — больше не пробуем. */

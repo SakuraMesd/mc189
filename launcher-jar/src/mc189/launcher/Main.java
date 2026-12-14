@@ -442,7 +442,7 @@ public final class Main {
                         lo.close();
                     }
                     prog.status(STARTED);
-                    watch(new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logf)).start(), logf);
+                    watch(Install.process(cmd, paths).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logf)).start(), logf);
                     // полная проверка файлов, принятых по штампу, — пока игра грузится (docs/FAST-START.md З3)
                     if (Install.verifyLater(prog)[1] > 0) prog.status("Найдены повреждённые файлы — перезапусти игру, они скачаются заново");
                 } catch (Exception e) {

@@ -73,6 +73,8 @@ public final class Install {
 
     static final class Paths {
         final File root;
+        /** переезд в system/ пока не вышел (открыта игра) — всё на прежних местах (Home) */
+        final boolean legacy;
 
         Paths() {
             String home = System.getProperty("user.home");
@@ -84,15 +86,22 @@ public final class Install {
             } else {
                 root = new File(home, ".mc189");
             }
+            legacy = Home.legacy(root);
         }
+        /** личное игрока: настройки, снимки, паки, скин */
         File game() { return new File(root, "game"); }
-        File libs() { return new File(root, "libraries"); }
-        File assets() { return new File(root, "assets"); }
-        File versionDir() { return new File(root, "versions/" + VERSION); }
+        /** то же для 26.3 */
+        File game26() { return legacy ? new File(root, "game-" + OneWindow.V21) : new File(game(), OneWindow.V21); }
+        /** всё, чем управляет лаунчер (docs/LAUNCHER-FILES.md) */
+        File sys() { return legacy ? root : new File(root, "system"); }
+        File mods26() { return legacy ? new File(game26(), "mods") : new File(sys(), "mods"); }
+        File libs() { return new File(sys(), "libraries"); }
+        File assets() { return new File(sys(), "assets"); }
+        File versionDir() { return new File(sys(), "versions/" + VERSION); }
         File natives() { return new File(versionDir(), "natives"); }
-        File javaDir(String c) { return new File(root, "runtime/" + c); }
+        File javaDir(String c) { return new File(sys(), "runtime/" + c); }
         File loaderJar() { return new File(libs(), "mc189/mc189-loader.jar"); }
-        File optifineDir() { return new File(root, "optifine"); }
+        File optifineDir() { return new File(sys(), "optifine"); }
     }
 
     // ---------- сеть и файлы ----------
@@ -199,7 +208,13 @@ public final class Install {
          */
         boolean stamp;
 
-        Job(String url, File path, String sha1, long size) { this.url = url; this.path = path; this.sha1 = sha1; this.size = size; }
+        Job(String url, File path, String sha1, long size) {
+            this.url = url;
+            this.path = path;
+            this.sha1 = sha1;
+            this.size = size;
+            Home.KNOWN.add(Home.key(path)); // остальное в system/ — лишнее
+        }
 
         Job(JsonObject d, File path) throws IOException { this(str(d, "url"), path, optStr(d, "sha1"), optLong(d, "size")); }
 
@@ -563,7 +578,7 @@ public final class Install {
     }
 
     static File installModern(Progress p, Paths paths) throws IOException {
-        File dir = new File(new File(paths.root, "modern"), MODERN), mark = new File(dir, ".done");
+        File dir = new File(new File(paths.sys(), "modern"), MODERN), mark = new File(dir, ".done");
         String map = retexture(), want = MODERN_SHA1 + "+" + retextureHash(map) + "+items1+chest1";
         if (mark.isFile() && want.equals(new String(read(mark), "UTF-8"))) {
             try { // значки второй руки — не повод не запустить игру
@@ -574,7 +589,7 @@ public final class Install {
             sounds(p, dir);
             return dir;
         }
-        File jar = new File(new File(paths.root, "modern"), MODERN + "-client.jar");
+        File jar = new File(new File(paths.sys(), "modern"), MODERN + "-client.jar");
         List<Job> one = new ArrayList<Job>();
         one.add(new Job(MODERN_URL, jar, MODERN_SHA1, -1));
         downloadAll(p, "Блоки " + MODERN, one);
@@ -628,7 +643,7 @@ public final class Install {
         boolean installed = mark.isFile() && OFFHAND_SHA1.equals(new String(read(mark), "UTF-8"));
         for (String[] asset : OFFHAND_ASSETS) installed &= new File(dir, asset[1]).isFile();
         if (installed) return;
-        File jar = new File(new File(paths.root, "modern"), "1.21.11-client.jar");
+        File jar = new File(new File(paths.sys(), "modern"), "1.21.11-client.jar");
         List<Job> one = new ArrayList<Job>();
         one.add(new Job("https://piston-data.mojang.com/v1/objects/" + OFFHAND_SHA1 + "/client.jar", jar, OFFHAND_SHA1, -1));
         downloadAll(p, "Ресурсы 1.21.11", one);
@@ -647,7 +662,8 @@ public final class Install {
     }
 
     static Installed install(Progress p, Paths paths, int javaMajor) throws IOException {
-        Stamps.load(paths.root);
+        Stamps.load(paths.sys());
+        Home.KNOWN.clear();
         try {
             try {
                 return installInner(p, paths, javaMajor);
@@ -672,7 +688,7 @@ public final class Install {
     static Installed installInner(Progress p, Paths paths, int javaMajor) throws IOException {
         Installed in = new Installed();
         in.javaMajor = javaMajor;
-        Update.check(p, paths.root); // свежие загрузчик и списки с хоста (docs/CLIENT-UPDATES.md)
+        Update.check(p, paths.sys()); // свежие загрузчик и списки с хоста (docs/CLIENT-UPDATES.md)
         in.java = installJava(p, paths, javaMajor);
 
         p.status("Minecraft 1.8.9: описание версии");
@@ -772,7 +788,11 @@ public final class Install {
                 p.log("Режимы на 1.21.11 недоступны: " + e.getMessage());
             }
         }
-        new File(paths.game(), "mods").mkdirs();
+        p.status("Проверка файлов");
+        boolean all = in.modern != null && (!in.dual.isEmpty() || !OneWindow.wanted(javaMajor)) && OneWindow.modsOk;
+        List<String> gone = Home.clean(paths, all, javaComponent(javaMajor));
+        if (!gone.isEmpty()) p.log("Удалено лишних файлов: " + gone.size() + " — " + gone.subList(0, Math.min(12, gone.size())) + (gone.size() > 12 ? "…" : ""));
+        paths.game().mkdirs();
         p.status("Готово");
         return in;
     }
@@ -785,9 +805,11 @@ public final class Install {
                 String n = e.getName();
                 if (n.startsWith("META-INF") || e.isDirectory() || n.contains("..")) continue;
                 File out = new File(dest, n);
-                if (out.exists()) continue;
+                Home.KNOWN.add(Home.key(out));
                 InputStream in = z.getInputStream(e);
-                try { write(out, readAll(in)); } finally { in.close(); }
+                byte[] b;
+                try { b = readAll(in); } finally { in.close(); }
+                if (!out.isFile() || out.length() != b.length || !Arrays.equals(read(out), b)) write(out, b); // подменённый — вернуть
             }
         } finally {
             z.close();
@@ -877,6 +899,13 @@ public final class Install {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    /** Запуск игры: без чужих переменных, через которые в Java подсовывают свой код (-javaagent). */
+    static ProcessBuilder process(List<String> cmd, Paths paths) {
+        ProcessBuilder b = new ProcessBuilder(cmd).directory(paths.game());
+        for (String k : new String[] {"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"}) b.environment().remove(k);
+        return b;
     }
 
     static final class Opts {

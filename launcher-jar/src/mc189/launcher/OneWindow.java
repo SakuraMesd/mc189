@@ -44,7 +44,7 @@ final class OneWindow {
 
     static File lw3(Install.Paths paths) { return new File(paths.libs(), "mc189/onewindow-lw3.jar"); }
 
-    static File conf(Install.Paths paths) { return new File(paths.root, "onewindow.txt"); }
+    static File conf(Install.Paths paths) { return new File(paths.sys(), "onewindow.txt"); }
 
     /** Файл из jar загрузчика (уже записан установкой). */
     private static byte[] fromLoader(Install.Paths paths, String n) throws IOException {
@@ -58,6 +58,9 @@ final class OneWindow {
             z.close();
         }
     }
+
+    /** моды 26.3 поставлены все (или в загрузчике их нет) */
+    static boolean modsOk = true;
 
     static void install(Install.Progress p, Install.Paths paths, Install.Installed in) throws IOException {
         // LWJGL 2: окно, мышь и клавиатура — наши (через GLFW), остальное как было
@@ -76,7 +79,7 @@ final class OneWindow {
         String want = Install.sha1(own) + " " + src.length();
         boolean fresh = lw2(paths).isFile() && mark.isFile() && want.equals(new String(Install.read(mark), Install.UTF8));
         if (!fresh) {
-            File tmp = new File(paths.root, "onewindow-own.jar");
+            File tmp = new File(paths.sys(), "onewindow-own.jar");
             Install.write(tmp, own);
             lw2(paths).getParentFile().mkdirs();
             File part = new File(lw2(paths).getPath() + ".part");
@@ -100,7 +103,7 @@ final class OneWindow {
 
         // настоящая 1.21.11 от Mojang
         p.status("Minecraft " + V21 + ": описание версии");
-        File dir = new File(paths.root, "versions/" + V21), vj = new File(dir, V21 + ".json");
+        File dir = new File(paths.sys(), "versions/" + V21), vj = new File(dir, V21 + ".json");
         JsonObject v;
         try {
             v = Install.json(Install.read(vj));
@@ -156,13 +159,16 @@ final class OneWindow {
             jobs.add(j);
         }
         Install.downloadAll(p, "Ресурсы " + V21, jobs);
-        File g21 = new File(paths.root, "game-" + V21);
-        new File(g21, "mods").mkdirs();
-        File mj = new File(g21, "mods/honoka-dual.jar");
+        File g21 = paths.game26();
+        g21.mkdirs();
+        paths.mods26().mkdirs();
+        File mj = new File(paths.mods26(), "honoka-dual.jar");
+        modsOk = true;
         if (!mj.isFile() || !java.util.Arrays.equals(Install.read(mj), mod)) Install.write(mj, mod);
         try { // ядро модов Fabric (tools/dual_mods.py): не скачались — без них (неполный набор Fabric не запустил бы)
             coreMods(p, paths, g21);
         } catch (IOException e) {
+            modsOk = false; // список неполный: чужое от своего не отличить
             p.log("Моды Fabric для " + V21 + " не скачались: " + e.getMessage() + " — режим без них");
         }
         options(paths, g21);
@@ -174,6 +180,7 @@ final class OneWindow {
         String[] args = {"--version", V21, "--gameDir", g21.getPath(), "--assetsDir", paths.assets().getPath(), "--assetIndex", id,
                 "--accessToken", "0", "--versionType", "release"};
         for (String s : args) dual.add("arg=" + s);
+        dual.add("mods=" + paths.mods26().getPath()); // не game/mods: там их сверяет со списком Home.clean
         in.classpath.set(at, lw2(paths)); // только когда всё на месте: иначе обычный LWJGL 2
         in.dual = dual;
     }
@@ -183,7 +190,7 @@ final class OneWindow {
      * а в списке больше нет, — убрать (список своих — .cadance-mods.txt). Моды игрока не трогаем.
      */
     static void coreMods(Install.Progress p, Install.Paths paths, File g21) throws IOException {
-        File dir = new File(g21, "mods"), mark = new File(dir, ".cadance-mods.txt");
+        File dir = paths.mods26(), mark = new File(dir, ".cadance-mods.txt");
         List<String> old = new ArrayList<String>();
         if (mark.isFile()) for (String s : new String(Install.read(mark), Install.UTF8).split("\n")) if (!s.trim().isEmpty()) old.add(s.trim());
         JsonObject list;
@@ -318,7 +325,7 @@ final class OneWindow {
     }
 
     /** Где игра помнит ступень автонастройки (dual/lw3 Auto). */
-    static File autoFile(Install.Paths paths) { return new File(paths.root, "game-" + V21 + "/.cadance-auto"); }
+    static File autoFile(Install.Paths paths) { return new File(paths.game26(), ".cadance-auto"); }
 
     static final String[] AUTO_NAMES = {"Минимум", "Низкое", "Среднее", "Обычное", "Высокое", "Максимум"};
 

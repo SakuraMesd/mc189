@@ -52,8 +52,8 @@ public final class Main {
         Launch.blackboard.put("ArgumentList", mcArgs);
         Thread.currentThread().setContextClassLoader(lcl);
 
-        // моды из game/mods
-        List<ModInfo> mods = discover(new File(gameDir, "mods"), lcl);
+        // моды из game/mods — только разработчику (-Dmc189.mods=1): у игрока это дверь для читов, лаунчер папку удаляет
+        List<ModInfo> mods = Boolean.getBoolean("mc189.mods") || "1".equals(System.getProperty("mc189.mods")) ? discover(new File(gameDir, "mods"), lcl) : new ArrayList<ModInfo>();
         for (ModInfo m : mods) tweakNames.addAll(m.tweakers);
         Loader.setMods(mods);
 
