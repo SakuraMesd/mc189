@@ -28,6 +28,8 @@ if [ "$TARGET" = proxy ]; then
   mkdir -p /opt/mc189-proxy
   [ -f /opt/mc189-proxy/proxy.json ] || { echo "!! нет /opt/mc189-proxy/proxy.json (docs/BRIDGE.md)"; exit 1; }
   install -m 755 target/release/mc189-proxy /opt/mc189-proxy/mc189-proxy.new && mv -f /opt/mc189-proxy/mc189-proxy.new /opt/mc189-proxy/mc189-proxy
+  # секрет базы аккаунтов (docs/ACCOUNTS.md): тот же — в accounts_remote.json серверов режимов
+  [ -s /opt/mc189-proxy/accounts_secret ] || (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /opt/mc189-proxy/accounts_secret)
   install -m 644 tools/mc189-proxy.service /etc/systemd/system/mc189-proxy.service
   # адреса из настроек: заняты чужим процессом — не запускать (прокси бы падал и перезапускался по кругу)
   PORTS=$(grep -o '"addr"[^,}]*' /opt/mc189-proxy/proxy.json | grep -o '[0-9]*"' | tr -d '"')

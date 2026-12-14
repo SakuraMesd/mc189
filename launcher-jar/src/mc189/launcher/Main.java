@@ -37,6 +37,8 @@ public final class Main {
         /** ключ аккаунта (из пароля, см. Auth) и ник, для которого он посчитан */
         String key = "";
         String key_nick = "";
+        /** запомненные входы: ник строчными → ключ (пароль на экране входа вводить не нужно) */
+        java.util.Map<String, String> accounts = new java.util.TreeMap<String, String>();
     }
 
     static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -61,6 +63,8 @@ public final class Main {
         if (c.nick == null) c.nick = "";
         if (c.key == null) c.key = "";
         if (c.key_nick == null) c.key_nick = "";
+        if (c.accounts == null) c.accounts = new java.util.TreeMap<String, String>();
+        if (!c.key.isEmpty() && c.key_nick.equalsIgnoreCase(c.nick)) c.accounts.put(low(c.nick), c.key);
         return c;
     }
 
@@ -231,23 +235,85 @@ public final class Main {
         return validNick(cfg.nick) && !cfg.key.isEmpty() && cfg.key_nick.equalsIgnoreCase(cfg.nick);
     }
 
-    /** Вход (экран входа Cadance): ник + пароль → ключ аккаунта в launcher.json (пароль не хранится). Ошибка — текст. */
+    static String low(String nick) {
+        return nick.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Пароль этого ника запомнен на этом компьютере. */
+    boolean remembered(String nick) {
+        return cfg.accounts.containsKey(low(nick));
+    }
+
+    void forget(String nick) {
+        cfg.accounts.remove(low(nick));
+        saveConfig(cfg);
+    }
+
+    /** Вход: пустой пароль — запомненный. Не в потоке окна: спрашивает базу. Ошибка — текст. */
     String login(String nick, char[] pass) {
-        if (!validNick(nick)) return "Ник: 3–16 символов, латиница, цифры, _";
-        if (pass.length < Auth.MIN_LEN) return "Пароль: не короче " + Auth.MIN_LEN + " символов";
+        if (!validNick(nick)) return "Ник: от 3 до 16 латинских букв, цифр или _";
+        String saved = cfg.accounts.get(low(nick)), key;
+        boolean old = pass.length == 0 && saved != null;
+        if (!old && pass.length < Auth.MIN_LEN) return pass.length == 0 ? "Введи пароль" : "Пароль: не короче " + Auth.MIN_LEN + " символов";
         try {
-            cfg.key = Auth.key(nick, pass);
+            key = old ? saved : Auth.key(nick, pass);
         } catch (Exception e) {
             return "Ошибка пароля: " + e;
         }
-        cfg.key_nick = nick;
-        cfg.nick = nick;
-        Auth.write(new Install.Paths().game(), cfg.nick, cfg.key);
-        saveConfig(cfg);
+        String err = Accounts.ask("login", nick, key, null);
+        if (old && "net".equals(err)) err = null; // вход запомнен, а базы не слышно — пароль проверит сервер игры
+        if (err != null) {
+            if (old && (err.equals("wrong") || err.equals("none"))) {
+                forget(nick);
+                if (err.equals("wrong")) return "Пароль этого аккаунта сменили — введи новый.";
+            }
+            return Accounts.text(err);
+        }
+        enter(nick, key);
         return null;
     }
 
-    /** Выйти из аккаунта на этом компьютере: забыть ключ (ник остаётся подсказкой на экране входа). */
+    /** Регистрация: ник занимается сразу, в общей базе всех режимов. */
+    String register(String nick, char[] pass) {
+        if (!validNick(nick)) return "Ник: от 3 до 16 латинских букв, цифр или _";
+        if (pass.length < Auth.NEW_LEN) return "Пароль: не короче " + Auth.NEW_LEN + " символов";
+        String key;
+        try {
+            key = Auth.key(nick, pass);
+        } catch (Exception e) {
+            return "Ошибка пароля: " + e;
+        }
+        String err = Accounts.ask("register", nick, key, null);
+        if (err != null) return Accounts.text(err);
+        enter(nick, key);
+        return null;
+    }
+
+    /** Сменить пароль своего аккаунта (профиль). */
+    String change(char[] was, char[] pass) {
+        if (pass.length < Auth.NEW_LEN) return "Новый пароль: не короче " + Auth.NEW_LEN + " символов";
+        String key;
+        try {
+            key = Auth.key(cfg.nick, pass);
+            String err = Accounts.ask("change", cfg.nick, Auth.key(cfg.nick, was), key);
+            if (err != null) return err.equals("wrong") ? "Старый пароль неверный." : Accounts.text(err);
+        } catch (Exception e) {
+            return "Ошибка пароля: " + e;
+        }
+        enter(cfg.nick, key);
+        return null;
+    }
+
+    private void enter(String nick, String key) {
+        cfg.key = key;
+        cfg.key_nick = nick;
+        cfg.nick = nick;
+        cfg.accounts.put(low(nick), key);
+        Auth.write(new Install.Paths().game(), cfg.nick, cfg.key);
+        saveConfig(cfg);
+    }
+
+    /** Выйти: ник и пароль остаются запомненными на экране входа; забыть — там же, «Забыть». */
     String logout() {
         if (busy) return "Идёт запуск игры — подожди";
         cfg.key = "";

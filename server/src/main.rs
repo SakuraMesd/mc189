@@ -861,14 +861,28 @@ fn console(sh: &Arc<Shared>, line: &str) {
     match args.first().copied().unwrap_or("") {
         "" => {}
         "stop" | "end" | "exit" => stop(sh),
-        "help" | "?" => println!("stop, list, say <текст>, save, day|night|time set|add …, weather clear|rain, tp <кого> <к кому>|<x y z>, heal|kill|clear <ник>, gm <0-3> <ник>, kick|ban <ник> [причина], unban <ник>, banlist, op|deop <ник>, ops, group …, account reset <ник>, accounts, module list|reload [id]|load <файл>|unload <id>"),
+        "help" | "?" => println!("stop, list, say <текст>, save, day|night|time set|add …, weather clear|rain, tp <кого> <к кому>|<x y z>, heal|kill|clear <ник>, gm <0-3> <ник>, kick|ban <ник> [причина], unban <ник>, banlist, op|deop <ник>, ops, group …, account pass <ник> <пароль>|reset <ник>|delete <ник>, accounts, module list|reload [id]|load <файл>|unload <id>"),
         "accounts" => println!("аккаунтов: {}", sh.accounts.lock().unwrap().count()),
         "account" => match (args.get(1).copied(), args.get(2)) {
+            (Some("pass"), Some(n)) => match args.get(3) {
+                Some(p) if p.chars().count() >= 4 && args.len() == 4 => match sh.accounts.lock().unwrap().set_password(n, p) {
+                    Ok(()) => println!("{n}: пароль изменён"),
+                    Err(e) => println!("{n}: не вышло — {e}"),
+                },
+                _ => println!("account pass <ник> <новый пароль> — не короче 4 знаков, без пробелов"),
+            },
             (Some("reset"), Some(n)) => {
-                let ok = sh.accounts.lock().unwrap().reset(n);
-                println!("{n}: {}", if ok { "аккаунт сброшен — следующий вход задаст новый пароль" } else { "такого аккаунта нет" });
+                let p = accounts::temp_password();
+                match sh.accounts.lock().unwrap().set_password(n, &p) {
+                    Ok(()) => println!("{n}: временный пароль — {p}  (передай игроку; сменит он его в профиле лаунчера)"),
+                    Err(e) => println!("{n}: не вышло — {e}"),
+                }
             }
-            _ => println!("account reset <ник>"),
+            (Some("delete"), Some(n)) => match sh.accounts.lock().unwrap().delete(n) {
+                Ok(()) => println!("{n}: аккаунт удалён, ник свободен — занять его может любой"),
+                Err(e) => println!("{n}: не вышло — {e}"),
+            },
+            _ => println!("account pass <ник> <пароль> — сменить пароль; account reset <ник> — выдать временный; account delete <ник> — удалить аккаунт"),
         },
         "op" | "deop" => match args.get(1) {
             Some(n) => {
@@ -1612,7 +1626,7 @@ impl Conn {
         }
         // вход по паролю (accounts.rs): вызов → ответ загрузчика; до него игрок не в мире
         let nonce = accounts::nonce();
-        let registered = self.sh.accounts.lock().unwrap().key(&name).is_some();
+        let registered = tokio::task::block_in_place(|| self.sh.accounts.lock().unwrap().key(&name).is_some());
         self.send(Buf::packet(0x3F).string("MC189|Hello").bytes(&nonce).u8(registered as u8).take());
         let mut early = match self.auth(rd, &name, &nonce).await? {
             Some(e) => e,
@@ -1817,21 +1831,24 @@ impl Conn {
             self.kick("§cУкажи пароль в лаунчере");
             return Ok(None);
         }
-        let mut acc = self.sh.accounts.lock().unwrap();
-        match acc.key(name) {
-            Some(key) => {
-                if !accounts::check(&key, nonce, name, &ans) {
-                    drop(acc);
-                    println!("{name}: неверный пароль");
-                    self.kick("§cНеверный пароль");
-                    return Ok(None);
+        let ok = tokio::task::block_in_place(|| {
+            let mut acc = self.sh.accounts.lock().unwrap();
+            match acc.key(name) {
+                Some(key) => accounts::check(&key, nonce, name, &ans),
+                None => {
+                    let key: [u8; 32] = ans.try_into().unwrap();
+                    let ok = acc.register(name, &key);
+                    if ok {
+                        println!("{name}: новый аккаунт");
+                    }
+                    ok
                 }
             }
-            None => {
-                let key: [u8; 32] = ans.try_into().unwrap();
-                acc.register(name, &key);
-                println!("{name}: новый аккаунт");
-            }
+        });
+        if !ok {
+            println!("{name}: неверный пароль");
+            self.kick("§cНеверный пароль. §fВыйди из аккаунта в лаунчере и войди заново");
+            return Ok(None);
         }
         Ok(Some(early))
     }

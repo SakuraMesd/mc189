@@ -40,7 +40,9 @@ final class Ui extends JComponent {
     String page = "home";
 
     // поля ввода (настоящие Swing-поля, оформлены как input в Cadance)
-    final TF aNick = new TF(), rNick = new TF(), rEmail = new TF();
+    final TF aNick = new TF(), rNick = new TF();
+    /** старый пароль — в смене пароля (та же форма, что регистрация) */
+    final PF rOld = new PF();
     final PF aPass = new PF(), rPass = new PF(), rRepeat = new PF();
     final JTextArea log = new JTextArea();
     final JScrollPane logPane = new JScrollPane(log);
@@ -67,6 +69,10 @@ final class Ui extends JComponent {
 
     // состояние экрана
     String aMsg = "", rMsg = "", profMsg = "", notice = "";
+    /** форма регистрации сейчас — смена пароля (из профиля) */
+    boolean changing;
+    /** ждём ответа базы аккаунтов */
+    boolean asking;
     boolean profOk, odysseyOn;
     String skinName, capeName;
     boolean slim;
@@ -85,17 +91,22 @@ final class Ui extends JComponent {
         setSize(W, H);
         ram = Math.max(1024, Math.min(8192, m.cfg.ram_mb));
 
-        for (JTextField f : new JTextField[] {aNick, aPass, rNick, rEmail, rPass, rRepeat}) add(f);
+        for (JTextField f : new JTextField[] {aNick, aPass, rNick, rOld, rPass, rRepeat}) add(f);
         aNick.setBounds(426, 312, 328, 42);
         aPass.setBounds(426, 390, 328, 42);
         ((javax.swing.text.AbstractDocument) aNick.getDocument()).setDocumentFilter(new MaxLen(16));
         ((javax.swing.text.AbstractDocument) rNick.getDocument()).setDocumentFilter(new MaxLen(16));
-        for (JTextField f : new JTextField[] {rNick, rEmail, rPass, rRepeat}) f.setBorder(new EmptyBorder(7, 14, 7, 14));
+        for (JTextField f : new JTextField[] {rNick, rOld, rPass, rRepeat}) f.setBorder(new EmptyBorder(7, 14, 7, 14));
         ActionListener login = new ActionListener() { public void actionPerformed(ActionEvent e) { doLogin(); } };
         aNick.addActionListener(login);
         aPass.addActionListener(login);
-        ActionListener reg = new ActionListener() { public void actionPerformed(ActionEvent e) { previewRegistration(); } };
-        for (JTextField f : new JTextField[] {rNick, rEmail, rPass, rRepeat}) {
+        aNick.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { nickTyped(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { nickTyped(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) {}
+        });
+        ActionListener reg = new ActionListener() { public void actionPerformed(ActionEvent e) { doRegister(); } };
+        for (JTextField f : new JTextField[] {rNick, rOld, rPass, rRepeat}) {
             f.addActionListener(reg);
             f.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
                 public void insertUpdate(javax.swing.event.DocumentEvent e) { regInput(); }
@@ -170,13 +181,80 @@ final class Ui extends JComponent {
     }
 
     void showRegistration(boolean on) {
-        screen = on ? Screen.REGISTER : Screen.AUTH;
-        if (!on) {
-            for (JTextField f : new JTextField[] {rNick, rEmail, rPass, rRepeat}) f.setText("");
-            rMsg = "";
-        }
+        if (asking) return;
+        boolean back = !on && changing;
+        changing = false;
+        form(on, back);
+    }
+
+    /** Профиль → «Сменить пароль»: та же форма, вместо ника — старый пароль. */
+    void showChange() {
+        changing = true;
+        form(true, false);
+    }
+
+    private void form(boolean on, boolean toProfile) {
+        screen = on ? Screen.REGISTER : toProfile ? Screen.MAIN : Screen.AUTH;
+        for (JTextField f : new JTextField[] {rNick, rOld, rPass, rRepeat}) f.setText("");
+        if (on && !changing) rNick.setText(aNick.getText().trim()); // уже набрал ник на экране входа
+        rMsg = "";
         refresh();
-        if (!shot) (on ? rNick : aNick).requestFocusInWindow();
+        if (!shot && !toProfile) (on ? changing ? rOld : rNick.getText().isEmpty() ? rNick : rPass : aNick).requestFocusInWindow();
+    }
+
+    /** Ник на экране входа меняется: пароль этого ника запомнен — сказать об этом. */
+    void nickTyped() {
+        aPass.hint = m.remembered(aNick.getText().trim()) ? "Пароль запомнен" : "";
+        if (!asking) aMsg = "";
+        if (screen == Screen.AUTH) refresh();
+    }
+
+    void forget() {
+        m.forget(aNick.getText().trim());
+        nickTyped();
+        aPass.requestFocusInWindow();
+    }
+
+    interface Ask {
+        /** не в потоке окна; null — получилось, иначе что сказать */
+        String run();
+    }
+
+    /** Спросить базу, не подвешивая окно; done — снова в окне. */
+    void ask(final Ask q, final Runnable done) {
+        if (asking) return;
+        asking = true;
+        final boolean reg = screen == Screen.REGISTER;
+        refresh();
+        Thread t = new Thread("аккаунт") {
+            @Override
+            public void run() {
+                String r;
+                try {
+                    r = q.run();
+                } catch (Throwable e) {
+                    r = "Ошибка: " + e;
+                }
+                final String err = r;
+                SwingUtilities.invokeLater(new Runnable() {
+                    public void run() {
+                        asking = false;
+                        if (err == null) {
+                            done.run();
+                            return;
+                        }
+                        if (reg) rMsg = err;
+                        else {
+                            nickTyped(); // запомненный пароль мог оказаться старым
+                            aMsg = err;
+                        }
+                        refresh();
+                    }
+                });
+            }
+        };
+        t.setDaemon(true);
+        t.start();
     }
 
     void page(String p) {
@@ -185,15 +263,25 @@ final class Ui extends JComponent {
     }
 
     void doLogin() {
-        char[] pw = aPass.getPassword();
-        String err = m.login(aNick.getText().trim(), pw);
-        java.util.Arrays.fill(pw, '\0');
-        if (err != null) {
-            aMsg = err;
-            refresh();
-            return;
-        }
+        if (asking) return;
+        final char[] pw = aPass.getPassword();
+        final String nick = aNick.getText().trim();
+        aMsg = "";
+        ask(new Ask() {
+            public String run() {
+                try {
+                    return m.login(nick, pw);
+                } finally {
+                    java.util.Arrays.fill(pw, '\0');
+                }
+            }
+        }, new Runnable() { public void run() { entered(); } });
+    }
+
+    void entered() {
         aPass.setText("");
+        for (JTextField f : new JTextField[] {rNick, rOld, rPass, rRepeat}) f.setText("");
+        profMsg = "";
         reloadSkin();
         page = "home";
         screen = Screen.MAIN;
@@ -211,18 +299,36 @@ final class Ui extends JComponent {
         showAuth();
     }
 
-    /** Регистрация в лаунчере — пока заглушка, как в Cadance (previewRegistration); проверки — как у полей формы. */
-    void previewRegistration() {
-        String nick = rNick.getText().trim(), mail = rEmail.getText().trim();
-        String p1 = new String(rPass.getPassword()), p2 = new String(rRepeat.getPassword());
-        if (nick.isEmpty() || mail.isEmpty() || p1.isEmpty() || p2.isEmpty()) rMsg = "Заполните все поля.";
-        else if (!nick.matches("[A-Za-z0-9_]{3,16}")) rMsg = "Ник: от 3 до 16 латинских букв, цифр или _";
-        else if (!mail.matches("[^@\\s]+@[^@\\s]+")) rMsg = "Введите адрес почты.";
-        else if (p1.length() < Auth.MIN_LEN) rMsg = "Пароль: не короче " + Auth.MIN_LEN + " символов";
-        else if (!p1.equals(p2)) {
+    /** Форма регистрации и смены пароля. */
+    void doRegister() {
+        if (asking) return;
+        final String nick = rNick.getText().trim();
+        final char[] was = rOld.getPassword(), pw = rPass.getPassword();
+        if ((changing ? was.length == 0 : nick.isEmpty()) || pw.length == 0 || rRepeat.getPassword().length == 0) rMsg = "Заполни все поля.";
+        else if (!java.util.Arrays.equals(pw, rRepeat.getPassword())) {
             rMsg = "Пароли не совпадают.";
             rRepeat.requestFocusInWindow();
-        } else rMsg = "Создание аккаунта пока недоступно в лаунчере.";
+        } else {
+            rMsg = "";
+            final boolean ch = changing;
+            ask(new Ask() {
+                public String run() {
+                    return ch ? m.change(was, pw) : m.register(nick, pw);
+                }
+            }, new Runnable() {
+                public void run() {
+                    if (!ch) {
+                        entered();
+                        return;
+                    }
+                    showRegistration(false);
+                    profOk = true;
+                    profMsg = "Пароль изменён.";
+                    refresh();
+                }
+            });
+            return;
+        }
         refresh();
     }
 
@@ -392,9 +498,11 @@ final class Ui extends JComponent {
         item("g1", new Runnable() { public void run() { setGc("g1"); } });
         item("auto", new Runnable() { public void run() { setAuto(!m.cfg.auto); } });
         item("folder", new Runnable() { public void run() { if (game != null) Main.open(game); } });
+        item("a_forget", new Runnable() { public void run() { forget(); } });
+        item("passwd", new Runnable() { public void run() { showChange(); } });
         item("a_go", new Runnable() { public void run() { doLogin(); } });
         item("a_register", new Runnable() { public void run() { showRegistration(true); } });
-        item("r_go", new Runnable() { public void run() { previewRegistration(); } });
+        item("r_go", new Runnable() { public void run() { doRegister(); } });
         item("r_back", new Runnable() { public void run() { showRegistration(false); } });
     }
 
@@ -410,7 +518,7 @@ final class Ui extends JComponent {
     // ---------------------------------------------------------------- раскладка
 
     static final int HERO_X = 195, HERO_Y = 90, HERO_W = 575, HERO_H = 767;
-    static final double AUTH_BASE = 462.2, REG_BASE = 513.2;
+    static final double AUTH_BASE = 462.2, REG_BASE = 444.2;
 
     double authY() {
         return 75 + (568 - authH()) / 2;
@@ -452,6 +560,7 @@ final class Ui extends JComponent {
 
         boolean prof = main && page.equals("profile");
         it("logout").set(421, 252, 174.7, 29, prof);
+        it("passwd").set(604, 252, 148, 29, prof);
         double p1 = 354, p2 = 413 + (skinName != null ? 30 : 0);
         layoutActions("skin", p1, skinName != null, prof);
         layoutActions("cape", p2, capeName != null, prof);
@@ -474,21 +583,26 @@ final class Ui extends JComponent {
 
         double ay = authY(), ad = aMsg.isEmpty() ? 0 : msgH(aMsg, 328) + 14;
         it("a_go").set(440, ay + 318 + ad, 300, 64.2, auth);
+        it("a_forget").set(754 - width(f(14), "Забыть"), ay + 239, width(f(14), "Забыть"), 18, auth && !aPass.hint.isEmpty() && !asking);
         it("a_register").set(563.7, ay + 414.2 + ad, 183.3, 19, auth);
         double ry = regY(), rd = rMsg.isEmpty() ? 0 : msgH(rMsg, 356) + 10;
-        it("r_go").set(440, ry + 378 + rd, 300, 64.2, reg);
-        it("r_back").set(647.7, ry + 465.2 + rd, 52.7, 19, reg);
+        it("r_go").set(440, ry + 309 + rd, 300, 64.2, reg);
+        it("r_back").set(changing ? 564 : 647.7, ry + 396.2 + rd, 52.7, 19, reg);
+        for (String id : new String[] {"a_go", "r_go", "a_register", "r_back"}) it(id).enabled = !asking;
 
         // поля ввода
         aNick.setVisible(auth);
         aPass.setVisible(auth);
         aNick.setBounds(426, (int) Math.round(ay + 184), 328, 42);
         aPass.setBounds(426, (int) Math.round(ay + 262), 328, 42);
-        JTextField[] rf = {rNick, rEmail, rPass, rRepeat};
-        for (int i = 0; i < 4; i++) {
+        rNick.setVisible(reg && !changing);
+        rOld.setVisible(reg && changing);
+        JTextField[] rf = {changing ? rOld : rNick, rPass, rRepeat};
+        for (int i = 0; i < 3; i++) {
             rf[i].setVisible(reg);
             rf[i].setBounds(412, (int) Math.round(ry + 123 + 69 * i), 356, 38);
         }
+        for (JTextField f : new JTextField[] {aNick, aPass, rNick, rOld, rPass, rRepeat}) f.setEnabled(!asking);
         boolean home = main && page.equals("home");
         homeBox.setVisible(home);
         overlay.setVisible(home);
@@ -782,7 +896,9 @@ final class Ui extends JComponent {
         if (it.id.equals("play")) {
             if (busy) center(g, "Подготовка…", f(30), INK, it.x, it.w, it.y + (it.h - 2.16 - 30) / 2);
             else mcWord(g, "ИГРАТЬ", 5, INK, shadow, it.x + 97.5, it.y + 23.3);
-        } else if (it.id.equals("a_go")) mcWord(g, "ВОЙТИ", 4, INK, shadow, it.x + 82, it.y + 17.2);
+        } else if (asking) center(g, "Проверяем…", f(22), INK, it.x, it.w, it.y + (it.h - 2.16 - 22) / 2);
+        else if (it.id.equals("r_go") && changing) mcWord(g, "СОХРАНИТЬ", 3, INK, shadow, it.x + 57, it.y + 20.5);
+        else if (it.id.equals("a_go")) mcWord(g, "ВОЙТИ", 4, INK, shadow, it.x + 82, it.y + 17.2);
         else mcWord(g, "ЗАРЕГИСТРИРОВАТЬСЯ", 2, INK, shadow, it.x + 25, it.y + 24.1);
         g.dispose();
     }
@@ -845,6 +961,7 @@ final class Ui extends JComponent {
         text(g, "Ник", f(16), MUTED, 421, 222);
         text(g, ellipsis(b(21), m.cfg.nick, 300), b(21), Color.WHITE, 463, 217);
         sm(g, it("logout"), "Выйти из аккаунта", hex(0x435b9c), hex(0x132352), hex(0x263a75));
+        sm(g, it("passwd"), "Сменить пароль", hex(0x435b9c), hex(0x132352), hex(0x263a75));
 
         // внешний вид
         double ah = appearH();
@@ -1154,6 +1271,7 @@ final class Ui extends JComponent {
         center(g, "Вход в Cadance", f(29), Color.WHITE, 426, 328, by + 113);
         text(g, "Ник", f(15), hex(0xc9d9fb), 426, by + 162);
         text(g, "Пароль", f(15), hex(0xc9d9fb), 426, by + 240);
+        if (it("a_forget").vis) link(g, it("a_forget"), "Забыть", it("a_forget").x, by + 240);
         focusRing(g);
         double d = 0;
         if (!aMsg.isEmpty()) {
@@ -1164,7 +1282,7 @@ final class Ui extends JComponent {
             }
             d = msgH(aMsg, 328) + 14;
         }
-        paintPlayButton(g, it("a_go"), false, false);
+        paintPlayButton(g, it("a_go"), asking, false);
         g.setColor(rgba(0x8adeff, .24));
         g.fill(new Rectangle2D.Double(426, Math.round(by + 398.2 + d), 328, 1));
         text(g, "Нет аккаунта?", f(14), hex(0xc9d9fb), 433, by + 416.2 + d);
@@ -1183,24 +1301,28 @@ final class Ui extends JComponent {
         int by = (int) Math.round(y);
         authPanel(g, 370, by, 440, (int) Math.round(h));
         glowLogo(g, 413, by + 35, 52);
-        text(g, "Создать аккаунт", f(29), Color.WHITE, 477, by + 46);
-        String[] ls = {"Ник", "Email", "Пароль", "Повторите пароль"};
-        for (int i = 0; i < 4; i++) text(g, ls[i], f(15), hex(0xc9d9fb), 412, by + 102 + 69 * i);
+        text(g, changing ? "Сменить пароль" : "Создать аккаунт", f(29), Color.WHITE, 477, by + 46);
+        String[] ls = changing ? new String[] {"Старый пароль", "Новый пароль", "Повтори новый пароль"} : new String[] {"Ник", "Пароль", "Повтори пароль"};
+        for (int i = 0; i < 3; i++) text(g, ls[i], f(15), hex(0xc9d9fb), 412, by + 102 + 69 * i);
         focusRing(g);
         double d = 0;
         if (!rMsg.isEmpty()) {
-            double ty = by + 378;
+            double ty = by + 309;
             for (String line : wrap(f(13), rMsg, 356)) {
                 text(g, line, f(13), WARN, 412, ty + (13 * 1.0898 - 13) / 2);
                 ty += 13 * 1.0898;
             }
             d = msgH(rMsg, 356) + 10;
         }
-        paintPlayButton(g, it("r_go"), false, false);
+        paintPlayButton(g, it("r_go"), asking, false);
         g.setColor(rgba(0x8adeff, .24));
-        g.fill(new Rectangle2D.Double(412, Math.round(by + 454.2 + d), 356, 1));
-        text(g, "Уже есть аккаунт?", f(14), hex(0xc9d9fb), 479.7, by + 467.2 + d);
-        link(g, it("r_back"), "Войти", 650.7, by + 467.2 + d);
+        g.fill(new Rectangle2D.Double(412, Math.round(by + 385.2 + d), 356, 1));
+        if (changing) {
+            link(g, it("r_back"), "Назад", it("r_back").x + (52.7 - width(f(14), "Назад")) / 2, by + 398.2 + d);
+            return;
+        }
+        text(g, "Уже есть аккаунт?", f(14), hex(0xc9d9fb), 479.7, by + 398.2 + d);
+        link(g, it("r_back"), "Войти", 650.7, by + 398.2 + d);
     }
 
     /** Подсветка поля с фокусом: box-shadow 0 0 0 2px rgba(58,128,255,.22) — снаружи рамки. */
@@ -1282,6 +1404,9 @@ final class Ui extends JComponent {
             setEchoChar('•');
         }
 
+        /** бледная подсказка в пустом поле */
+        String hint = "";
+
         public boolean focused() {
             return isFocusOwner();
         }
@@ -1289,6 +1414,7 @@ final class Ui extends JComponent {
         protected void paintComponent(Graphics g) {
             paintField(this, g, focused());
             super.paintComponent(g);
+            if (!hint.isEmpty() && getDocument().getLength() == 0) Look.text((Graphics2D) g, hint, Look.f(16), MUTED, getInsets().left + 2, (getHeight() - 17) / 2.0);
         }
     }
 
@@ -1349,6 +1475,12 @@ final class Ui extends JComponent {
         } else if (p.equals("регистрация") || p.equals("register")) {
             showAuth();
             showRegistration(true);
+        } else if (p.equals("remembered")) { // вход с запомненным паролем
+            m.cfg.nick = "Takuyamov";
+            m.cfg.accounts.put("takuyamov", "0");
+            showAuth();
+        } else if (p.equals("change")) {
+            showChange();
         } else {
             screen = Screen.MAIN;
             page = p.equals("профиль") || p.equals("profile") ? "profile" : p.equals("настройки") || p.equals("settings") ? "settings" : "home";
