@@ -373,7 +373,9 @@ public final class HostImpl implements Host {
         try {
             long t0 = System.currentTimeMillis();
             java.net.InetAddress a = known;
-            if (a == null || !a.getHostName().equals(host)) known = a = java.net.InetAddress.getByName(host);
+            if (a == null || !a.getHostName().equals(host)) a = saved(host);
+            if (a == null) a = java.net.InetAddress.getByName(host);
+            known = a;
             System.out.println("[dual] адрес сервера режима за " + (System.currentTimeMillis() - t0) + " мс");
             return new InetSocketAddress(a, port);
         } catch (java.net.UnknownHostException e) {
@@ -381,10 +383,29 @@ public final class HostImpl implements Host {
         }
     }
 
-    /** Имя сервера из прошлого раза (.cadance-visited) — найти адрес, пока игрок в лобби: DNS у него может думать секундами. */
+    /** Адрес из прошлого входа (.cadance-visited: «имя адрес»): у игрока с плохим DNS поиск имени занимал 5 с. null — нет. */
+    private static java.net.InetAddress saved(String host) {
+        try {
+            String[] v = Files.readString(mark(".cadance-visited")).trim().split(" ");
+            if (v.length != 2 || !v[0].equals(host) || !v[1].matches("\\d{1,3}(\\.\\d{1,3}){3}")) return null;
+            return java.net.InetAddress.getByAddress(host, java.net.InetAddress.getByName(v[1]).getAddress());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Сервер по запомненному адресу не ответил: в следующий раз искать заново. */
+    private void lost() {
+        known = null;
+        try {
+            if (tHost != null && visited()) Files.writeString(mark(".cadance-visited"), tHost);
+        } catch (java.io.IOException e) { /* поищем и так */ }
+    }
+
+    /** Имя сервера из прошлого раза — найти свежий адрес, пока игрок в лобби: DNS у него может думать секундами. */
     private void lookup() {
         try {
-            String h = Files.readString(mark(".cadance-visited")).trim();
+            String h = Files.readString(mark(".cadance-visited")).trim().split(" ")[0];
             if (h.contains(".")) known = java.net.InetAddress.getByName(h);
         } catch (Exception e) { /* найдём при входе */ }
     }
@@ -1054,8 +1075,10 @@ public final class HostImpl implements Host {
                     return;
                 }
                 if (stable == 5) {
-                    System.out.println("[dual] мир виден через " + (System.currentTimeMillis() - askedAt) + " мс после выбора");
-                    if (tHost != null) Files.writeString(mark(".cadance-visited"), tHost);
+                    if (askedAt != 0) System.out.println("[dual] мир виден через " + (System.currentTimeMillis() - askedAt) + " мс после выбора");
+                    askedAt = 0; // дальше — закрытые меню, не вход
+                    java.net.InetAddress a = known;
+                    if (tHost != null) Files.writeString(mark(".cadance-visited"), a instanceof java.net.Inet4Address ? tHost + " " + a.getHostAddress() : tHost);
                     tellState(); // загрузка могла идти долго: состояние окна — заново, уже всем модам
                     input(m);
                 }
@@ -1076,6 +1099,7 @@ public final class HostImpl implements Host {
                 return;
             }
             if (cDisc.isInstance(screen)) {
+                if (!connected) lost(); // и до сервера могли не достучаться по старому адресу
                 Object det = fDetails.get(screen);
                 Object c = det == null ? null : fReason.get(det);
                 String why = c == null ? "" : (String) c.getClass().getMethod("getString").invoke(c);
@@ -1083,9 +1107,10 @@ public final class HostImpl implements Host {
             } else if (connected && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
                 leave(m, null); // «Отключиться» в меню
             } else if (!connected && sawConnect && overlay == null && (cTitle.isInstance(screen) || cJoin.isInstance(screen))) {
-                known = null; // сервер мог переехать
+                lost(); // сервер мог переехать
                 leave(m, "Не удалось подключиться к режиму");
             } else if (!connected && loadedAt != 0 && now - loadedAt > 60000) {
+                lost();
                 leave(m, "Сервер режима не ответил");
             }
         } catch (Throwable e) {

@@ -316,6 +316,7 @@ public final class Main {
     /** Выйти: ник и пароль остаются запомненными на экране входа; забыть — там же, «Забыть». */
     String logout() {
         if (busy) return "Идёт запуск игры — подожди";
+        if (games == 0) prog.status = ""; // прошлые надписи — не про следующий аккаунт
         cfg.key = "";
         cfg.key_nick = "";
         Auth.write(new Install.Paths().game(), cfg.nick, "");
@@ -347,15 +348,55 @@ public final class Main {
     /** «Играть»: нужен выполненный вход; дальше ход — в prog (строка состояния и журнал окна). */
     private int games;
 
-    /** Пока игра открыта, лаунчер не анимирует персонажа: весь процессор — игре (HeroView.paused). */
-    private void watch(final Process game) {
+    static final String STARTED = "Игра запущена — подключаемся к серверу", JOINED = "Вы подключены, приятной игры!";
+
+    /** Строка состояния об игре: пока своих слов (ошибка, скачивание) в ней нет. */
+    void gameStatus(String s) {
+        String now = prog.status;
+        if (!now.equals(STARTED) && !now.equals(JOINED)) return;
+        if (s.isEmpty()) {
+            prog.status = "";
+            prog.onChange.run();
+        } else prog.status(s);
+    }
+
+    /** Следить за журналом, пока игра жива: вошла — сказать (загрузчик пишет «[mc189] JOINED»). true — вошла. */
+    private boolean follow(Process game, File log) throws InterruptedException {
+        byte[] mark = "[mc189] JOINED".getBytes(Install.UTF8);
+        long at = 0;
+        while (true) {
+            boolean alive = game.isAlive();
+            try {
+                java.io.RandomAccessFile r = new java.io.RandomAccessFile(log, "r");
+                try {
+                    long from = Math.max(0, at - mark.length);
+                    byte[] b = new byte[(int) Math.min(4 << 20, Math.max(0, r.length() - from))];
+                    r.seek(from);
+                    r.readFully(b);
+                    at = from + b.length;
+                    if (new String(b, "ISO-8859-1").contains("[mc189] JOINED")) return true;
+                } finally {
+                    r.close();
+                }
+            } catch (IOException ignored) { /* журнал ещё не создан */
+            }
+            if (!alive) return false;
+            Thread.sleep(500);
+        }
+    }
+
+    /** Пока игра открыта, лаунчер не анимирует персонажа: весь процессор — игре (HeroView.paused). Закрылась — убрать надпись. */
+    private void watch(final Process game, final File log) {
         synchronized (this) {
             games++;
             HeroView.paused = true;
         }
         Thread t = new Thread(new Runnable() {
             public void run() {
+                boolean joined = false;
                 try {
+                    joined = follow(game, log);
+                    if (joined) gameStatus(JOINED);
                     game.waitFor();
                 } catch (InterruptedException ignored) {
                 }
@@ -363,6 +404,7 @@ public final class Main {
                     if (--games > 0) return;
                     HeroView.paused = false;
                 }
+                gameStatus(joined ? "" : "Игра закрылась, не успев подключиться");
                 SwingUtilities.invokeLater(new Runnable() { public void run() { ui.heroResume(); } });
             }
         }, "ждёт игру");
@@ -399,8 +441,8 @@ public final class Main {
                     } finally {
                         lo.close();
                     }
-                    watch(new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logf)).start());
-                    prog.status("Игра запущена — подключаемся к серверу");
+                    prog.status(STARTED);
+                    watch(new ProcessBuilder(cmd).directory(paths.game()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(logf)).start(), logf);
                     // полная проверка файлов, принятых по штампу, — пока игра грузится (docs/FAST-START.md З3)
                     if (Install.verifyLater(prog)[1] > 0) prog.status("Найдены повреждённые файлы — перезапусти игру, они скачаются заново");
                 } catch (Exception e) {
