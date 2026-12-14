@@ -95,7 +95,7 @@ public final class Display {
         w = s[0];
         h = s[1];
         resized = w != m.getWidth() || h != m.getHeight();
-        System.out.println("[dual] окно " + w + "x" + h + ", OpenGL 1.8.9: " + GL11.glGetString(GL11.GL_VERSION));
+        System.out.println("[dual] окно " + w + "x" + h + ", OpenGL 1.8.9: " + GL11.glGetString(GL11.GL_VERSION) + ", " + GL11.glGetString(GL11.GL_RENDERER));
     }
 
     public static boolean isCreated() { return created; }

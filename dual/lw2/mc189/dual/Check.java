@@ -48,6 +48,18 @@ public final class Check {
             Display.update();
         }
         System.out.println("версий окон: " + org.lwjgl.Sys.getVersion() + ", классов 26.3 проверено (Fabric, правки мода): " + t.getMethod("link").invoke(null));
+        // F11: окно во весь экран на пиксель шире монитора (Windows) и обратно
+        int[] f0 = h.size(), p0 = h.pos(), scr = h.desktop();
+        Display.setFullscreen(true);
+        int[] f1 = h.size(), p1 = h.pos();
+        Display.update();
+        Display.setFullscreen(false);
+        Display.update();
+        int[] f2 = h.size(), p2 = h.pos();
+        boolean win = System.getProperty("os.name").startsWith("Windows");
+        boolean fs = f2[0] == f0[0] && f2[1] == f0[1] && p2[0] == p0[0] && p2[1] == p0[1] && (!win || f1[0] == scr[0] + 1 && f1[1] == scr[1]) && GL11.glGetError() == 0;
+        System.out.println("полный экран: " + f0[0] + "x" + f0[1] + " → " + f1[0] + "x" + f1[1] + " в " + p1[0] + "," + p1[1] + " → " + f2[0] + "x" + f2[1] + (fs ? " — верно" : " — НЕТ"));
+        ok &= fs;
         // заставка входа в режим (docs/DUAL.md) — снимок в файл
         Switch.splash(h, 0.8f, "Paper 26.3", "Открываем мир…", 1);
         int[] sz = h.size();

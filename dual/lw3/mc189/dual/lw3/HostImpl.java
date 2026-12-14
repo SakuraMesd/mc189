@@ -247,8 +247,93 @@ public final class HostImpl implements Host {
 
     @Override
     public void fullscreen(boolean on, int w, int h) {
-        SDL_SetWindowFullscreen(win, on); // «рабочий стол» на весь экран: без смены режима монитора
+        if (Platform.get() == Platform.WINDOWS) borderless(on);
+        else SDL_SetWindowFullscreen(win, on); // «рабочий стол» на весь экран: без смены режима монитора
         SDL_GL_SetSwapInterval(oldVsync ? 1 : 0);
+        int[] s = size(), d = desktop();
+        System.out.println("[dual] полный экран " + (on ? "включён" : "выключен") + ": окно " + s[0] + "x" + s[1] + ", экран " + d[0] + "x" + d[1] + " " + d[2] + " Гц, верт. синхронизация " + (oldVsync ? "да" : "нет"));
+    }
+
+    /** 1.8.9 во весь экран (Windows); окно до этого: x, y, ширина, высота, развёрнуто ли */
+    private boolean full;
+    private int[] before;
+
+    /**
+     * Во весь экран на Windows — окно без рамки на пиксель шире монитора, как делает сама 26.3 (Window.BORDERLESS_FULLSCREEN_PADDING).
+     * Окну ровно в размер экрана драйвер включает прямой показ, минуя рабочий стол; у игроков на AMD в нём мигал экран (14 дек).
+     * Лишний столбец — за правым краем; высота прежняя, мышь и картинка не сдвигаются.
+     */
+    private void borderless(boolean on) {
+        if (on == full) return;
+        if (on) {
+            try (MemoryStack st = MemoryStack.stackPush()) {
+                SDL_Rect r = SDL_Rect.malloc(st);
+                if (!SDL_GetDisplayBounds(display(), r)) {
+                    SDL_SetWindowFullscreen(win, true);
+                    return;
+                }
+                boolean max = (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) != 0;
+                SDL_RestoreWindow(win); // развёрнутому окну размер не задать
+                SDL_SyncWindow(win);
+                IntBuffer a = st.mallocInt(1), b = st.mallocInt(1), c = st.mallocInt(1), d = st.mallocInt(1);
+                SDL_GetWindowPosition(win, a, b);
+                SDL_GetWindowSize(win, c, d);
+                before = new int[] {a.get(0), b.get(0), c.get(0), d.get(0), max ? 1 : 0};
+                full = true;
+                cover(r.x(), r.y(), r.w() + 1, r.h(), false);
+            }
+        } else {
+            full = false;
+            cover(before[0], before[1], before[2], before[3], true);
+            if (before[4] != 0) SDL_MaximizeWindow(win);
+        }
+        SDL_SyncWindow(win);
+    }
+
+    private void cover(int x, int y, int w, int h, boolean border) {
+        SDL_SetWindowFullscreen(win, false);
+        SDL_SetWindowBordered(win, border);
+        SDL_SetWindowSize(win, w, h);
+        SDL_SetWindowPosition(win, x, y);
+        SDL_SyncWindow(win);
+    }
+
+    /** 26.3 показана: её Window должна знать, что окно уже во весь экран (или нет), и куда вернуться по F11. */
+    private void tellFull() throws Exception {
+        if (Platform.get() != Platform.WINDOWS) return;
+        Object w = mc.getClass().getMethod("getWindow").invoke(mc);
+        for (String n : new String[] {"borderlessFullscreen", "fullscreen", "fullscreenRequested"}) field(w, n).setBoolean(w, full);
+        if (!full) return;
+        String[] n = {"windowedX", "windowedY", "windowedWidth", "windowedHeight"};
+        for (int i = 0; i < n.length; i++) field(w, n[i]).setInt(w, before[i]);
+    }
+
+    /** Вышли из 26.3: там могли нажать F11, а 1.8.9 помнит своё — вернуть окно к её виду. */
+    private void sameFull() {
+        if (Platform.get() != Platform.WINDOWS || mc == null) return;
+        try {
+            Object w = mc.getClass().getMethod("getWindow").invoke(mc);
+            boolean now = field(w, "borderlessFullscreen").getBoolean(w) || (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;
+            if (now == full) return;
+            if (full) { // окно уже обычное: запомнить его и снова на весь экран
+                full = false;
+                borderless(true);
+            } else {
+                String[] n = {"windowedX", "windowedY", "windowedWidth", "windowedHeight"};
+                before = new int[5];
+                for (int i = 0; i < n.length; i++) before[i] = field(w, n[i]).getInt(w);
+                full = true;
+                borderless(false);
+            }
+        } catch (Throwable e) {
+            System.err.println("[dual] полный экран после 26.3: " + e);
+        }
+    }
+
+    private static Field field(Object o, String name) throws Exception {
+        Field f = o.getClass().getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
     }
 
     @Override
@@ -841,6 +926,7 @@ public final class HostImpl implements Host {
                     // синхронизацию 26.3 задаёт один раз (GlSurface.configure), а 1.8.9 поставила в то же окно свою
                     SDL_GL_SetSwapInterval(newInterval);
                 }
+                tellFull();
                 tellSize();
                 tellState();
                 if (ready) regrab();
@@ -867,6 +953,7 @@ public final class HostImpl implements Host {
             SDL_ShowCursor();
             SDL_StartTextInput(win);
             SDL_GL_MakeCurrent(win, ctxOld);
+            sameFull();
             SDL_GL_SetSwapInterval(oldVsync ? 1 : 0);
             SDL_SetWindowTitle(win, "Cadance");
             grabbed = false;
