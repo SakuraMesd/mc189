@@ -11,13 +11,6 @@ import java.nio.ByteBuffer;
 
 /** Проверка окна без игры и без показа: java -Dmc189.dual.hidden=true -Dmc189.dual.conf=… mc189.dual.Check */
 public final class Check {
-    /** {RGBA снизу вверх, w, h}: верх синий, низ зелёный. */
-    private static boolean top(Object[] f) {
-        ByteBuffer b = (ByteBuffer) f[0];
-        int w = (Integer) f[1], h = (Integer) f[2], lo = (w * 10 + 10) * 4, hi = (w * (h - 10) + 10) * 4;
-        return (b.get(lo + 1) & 255) > 250 && (b.get(lo + 2) & 255) < 5 && (b.get(hi + 2) & 255) > 250 && (b.get(hi + 1) & 255) < 5;
-    }
-
     public static void main(String[] a) throws Throwable {
         Display.setDisplayMode(new DisplayMode(640, 360));
         Display.create(new PixelFormat().withDepthBits(24));
@@ -56,7 +49,7 @@ public final class Check {
         }
         System.out.println("версий окон: " + org.lwjgl.Sys.getVersion() + ", классов 26.3 проверено (Fabric, правки мода): " + t.getMethod("link").invoke(null));
         // заставка входа в режим (docs/DUAL.md) — снимок в файл
-        Switch.splash(h, 0.8f, "Paper 1.21.11");
+        Switch.splash(h, 0.8f, "Paper 26.3", "Открываем мир…", 1);
         int[] sz = h.size();
         ByteBuffer px = BufferUtils.createByteBuffer(sz[0] * sz[1] * 4);
         GL11.glReadPixels(0, 0, sz[0], sz[1], GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px);
@@ -69,26 +62,18 @@ public final class Check {
         java.io.File shot = new java.io.File("dual-splash-test.png");
         javax.imageio.ImageIO.write(im, "png", shot);
         System.out.println("заставка → " + shot.getAbsolutePath() + ", ошибка GL " + GL11.glGetError());
-        // возврат: кадр режима снят и лёг поверх 1.8.9 не вверх ногами
-        Object[] f = (Object[]) t.getMethod("front").invoke(null);
-        System.out.println("кадр режима: " + (f == null ? "драйвер не отдал (окно скрыто)" : f[1] + "x" + f[2] + (top(f) ? ", верх синий — верно" : ", НЕ ТОТ")));
-        ok &= f == null || top(f);
-        if (f == null) { // подставить такой же
-            ByteBuffer b = BufferUtils.createByteBuffer(sz[0] * sz[1] * 4);
-            for (int i = 0; i < sz[0] * sz[1]; i++) b.put((byte) 0).put((byte) (i < sz[0] * (sz[1] / 2) ? 255 : 0)).put((byte) (i < sz[0] * (sz[1] / 2) ? 0 : 255)).put((byte) 255);
-            b.flip();
-            f = new Object[] {b, sz[0], sz[1]};
-        }
-        GL11.glClearColor(0, 0, 0, 1);
+        // картинка наполовину прозрачна: красное под ней просвечивает, состояние 1.8.9 цело
+        GL11.glClearColor(1, 0, 0, 1);
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
-        Switch.startHold(f);
-        Switch.hold(h);
-        ByteBuffer hp = BufferUtils.createByteBuffer(sz[0] * sz[1] * 4);
-        GL11.glReadPixels(0, 0, sz[0], sz[1], GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, hp);
-        int herr = GL11.glGetError();
-        boolean held = top(new Object[] {hp, sz[0], sz[1]}) && herr == 0;
-        System.out.println("кадр возврата поверх 1.8.9: " + (held ? "верно" : "НЕТ, ошибка " + herr));
-        ok &= held;
+        Switch.splash(h, 0.8f, "Paper 26.3", "Возвращаемся в лобби…", 0);
+        ByteBuffer r0 = BufferUtils.createByteBuffer(4), r1 = BufferUtils.createByteBuffer(4);
+        GL11.glReadPixels(20, 20, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, r0);
+        Switch.splash(h, 0.8f, "Paper 26.3", "Возвращаемся в лобби…", 0.5f);
+        GL11.glReadPixels(20, 20, 1, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, r1);
+        int c0 = r0.get(0) & 255, c1 = r1.get(0) & 255, herr = GL11.glGetError();
+        boolean fade = c0 == 255 && c1 > 120 && c1 < 250 && herr == 0;
+        System.out.println("картинка растворяется: красного " + c0 + " → " + c1 + ", ошибка " + herr + (fade ? " — верно" : " — НЕТ"));
+        ok &= fade;
         long t0 = System.currentTimeMillis();
         h.prepare21();
         System.out.println("подготовка 26.3: " + (System.currentTimeMillis() - t0) + " мс");

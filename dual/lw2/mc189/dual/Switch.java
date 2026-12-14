@@ -45,7 +45,7 @@ public final class Switch {
 
     /** Загрузчик (MC189|Dual): войти в режим. back — куда вернуться (лобби). */
     public static synchronized void enter(String h, int p, String t, String n, String bh, int bp) {
-        if (busy || joining != null) return;
+        if (busy || joining != null || over == INTRO) return;
         host = h;
         port = p;
         ticket = t;
@@ -68,6 +68,14 @@ public final class Switch {
     /** Вошли в лобби: кто уже бывал в режиме, тому 26.3 грузить сразу, не дожидаясь меню. */
     public static void lobby() {
         if (lobbyAt == 0) lobbyAt = System.currentTimeMillis();
+    }
+
+    /** Фоновый вход идёт: что он сейчас делает — уведомлению в лобби; null — не идёт. */
+    public static String stage() {
+        if (over == INTRO) return "Открываем мир";
+        if (joining == null) return null;
+        String s = Boot.host().stage();
+        return s == null ? "Запускаем Minecraft 26.3" : s;
     }
 
     /** Окно умеет переключаться (для MC189|Caps). */
@@ -120,7 +128,12 @@ public final class Switch {
                 reason = no;
                 return;
             }
-            go(h, true);
+            over = INTRO; // лобби уходит под нашу картинку, потом go
+            overAt = now;
+            return;
+        }
+        if (over == INTRO) {
+            if (now - overAt >= FADE) go(h, true);
             return;
         }
         if (!wanted || busy) return;
@@ -156,6 +169,15 @@ public final class Switch {
     /** Сам переход: 1.8.9 останавливается, окно — у 26.3. ready — мир уже построен в фоне, заставка не нужна. */
     private static void go(final Host h, boolean ready) {
         busy = true;
+        over = FULL; // майнкрафтовских экранов («Загрузка местности», меню) при переходе не видно
+        overAt = System.currentTimeMillis();
+        final String title = name;
+        h.cover(new Host.Cover() {
+            @Override
+            public void draw(float s, float a, boolean back) {
+                splash(h, s, title, back ? BACK : OPEN, a);
+            }
+        });
         Object[] back = backHost == null ? null : new Object[] {backHost, backPort};
         long t0 = System.currentTimeMillis();
         try {
@@ -164,13 +186,6 @@ public final class Switch {
             Mouse.setGrabbed(false);
             if (!ready) {
                 collect();
-                final String title = name;
-                h.cover(new Host.Cover() {
-                    @Override
-                    public void draw(float s) {
-                        splash(h, s, title);
-                    }
-                });
                 waitEarly(h, t0);
                 System.out.println("[dual] подготовка " + (System.currentTimeMillis() - t0) + " мс");
                 h.target(host, port, ticket, name);
@@ -187,9 +202,14 @@ public final class Switch {
             Mouse.reset();
             busy = false;
         }
-        if (h.shouldClose()) return; // окно закрыли крестиком
+        if (h.shouldClose()) { // окно закрыли крестиком
+            over = 0;
+            return;
+        }
+        over = BACKWARD;
+        overAt = System.currentTimeMillis();
+        openAt = 0;
         try {
-            startHold(h.lastFrame());
             if (back != null) game("Mc189Transfer").getMethod("reconnect", String.class, int.class).invoke(null, back);
         } catch (Throwable t) {
             System.err.println("[dual] не вернулись на сервер: " + t);
@@ -238,7 +258,7 @@ public final class Switch {
         h.hurry();
         early.setPriority(Thread.NORM_PRIORITY);
         while (early.isAlive()) {
-            splash(h, (System.currentTimeMillis() - t0) / 1000f, name);
+            splash(h, (System.currentTimeMillis() - t0) / 1000f, name, OPEN, 1);
             h.swap();
             h.poll();
             early.join(12);
@@ -294,7 +314,7 @@ public final class Switch {
     }
 
     /** Картинка заставки под размер окна: фон Cadance, логотип, надпись. */
-    private static BufferedImage compose(int w, int h, String title) {
+    private static BufferedImage compose(int w, int h, String title, String s) {
         if (!art) {
             art = true;
             bg = img("/mc189/dual/bg.png");
@@ -329,7 +349,6 @@ public final class Switch {
             g.drawString(t, (w - fm.stringWidth(t)) / 2, y + fs);
             g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, Math.max(11, fs * 2 / 3)));
             fm = g.getFontMetrics();
-            String s = "Подключение…";
             g.setColor(new Color(160, 190, 235));
             g.drawString(s, (w - fm.stringWidth(s)) / 2, y + fs * 2 + fm.getAscent() / 2);
         } finally {
@@ -338,8 +357,8 @@ public final class Switch {
         return im;
     }
 
-    private static void upload(int w, int h, String title) {
-        BufferedImage im = compose(w, h, title);
+    private static void upload(int w, int h, String title, String sub) {
+        BufferedImage im = compose(w, h, title, sub);
         int[] px = im.getRGB(0, 0, w, h, null, 0, w);
         ByteBuffer b = BufferUtils.createByteBuffer(w * h * 4);
         for (int p : px) b.put((byte) (p >> 16)).put((byte) (p >> 8)).put((byte) p).put((byte) (p >>> 24));
@@ -349,7 +368,7 @@ public final class Switch {
         pixels(w, h, b);
         texW = w;
         texH = h;
-        texTitle = title;
+        texTitle = title + '\n' + sub;
     }
 
     private static void pixels(int w, int h, ByteBuffer b) {
@@ -363,75 +382,64 @@ public final class Switch {
     }
 
     /** Кадр заставки в текущий (старый) контекст. */
-    static void splash(Host host, float t, String title) {
+    static void splash(Host host, float t, String title, String sub, float alpha) {
         int[] s = host.size();
         int w = Math.max(1, s[0]), h = Math.max(1, s[1]);
         int prog = begin(w, h);
-        GL11.glClearColor(0.02f, 0.04f, 0.10f, 1);
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
         try {
-            if (tex < 0 || texW != w || texH != h || !title.equals(texTitle)) upload(w, h, title);
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
-            GL11.glColor4f(1, 1, 1, 1);
-            quad(w, h, false);
-        } catch (Throwable e) {
-            System.err.println("[dual] заставка: " + e);
-        }
-        GL11.glDisable(GL11.GL_TEXTURE_2D);
-        // бегущая полоска под надписью
-        float bw = w * 0.3f, bh = Math.max(4, h / 160f), x = (w - bw) / 2, y = h * 0.5f + Math.max(14, h / 26) * 3.2f;
-        rect(x, y, bw, bh, 0.06f, 0.12f, 0.28f);
-        float p = (t % 1.3f) / 1.3f, run = bw * 0.28f, x0 = Math.max(x, x - run + (bw + run) * p), x1 = Math.min(x + bw, x + (bw + run) * p);
-        if (x1 > x0) rect(x0, y, x1 - x0, bh, 0.36f, 0.68f, 1f);
-        end(prog);
-    }
-
-    // ---------- возврат: последний кадр режима, пока 1.8.9 входит в лобби ----------
-
-    private static int holdTex = -1;
-    private static long holdAt, openAt;
-    private static final long FADE = 250, LIMIT = 8000;
-
-    static void startHold(Object[] f) {
-        if (f == null) return;
-        int w = (Integer) f[1], h = (Integer) f[2];
-        if (holdTex < 0) holdTex = GL11.glGenTextures();
-        int prev = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, holdTex);
-        pixels(w, h, (ByteBuffer) f[0]);
-        GL11.glBindTexture(GL11.GL_TEXTURE_2D, prev);
-        holdAt = System.currentTimeMillis();
-        openAt = 0;
-    }
-
-    /** Перед каждым показом кадра 1.8.9: сверху — последний кадр режима; лобби открылось — растворить. */
-    public static void hold(Host h) {
-        if (holdAt == 0) return;
-        long now = System.currentTimeMillis();
-        try {
-            if (openAt == 0 && (inWorld() || now - holdAt > LIMIT)) openAt = now + 300; // ближние чанки приходят следом
-            float a = openAt == 0 ? 1 : 1 - (now - openAt) / (float) FADE;
-            if (a <= 0) {
-                long began = holdAt;
-                holdAt = 0;
-                GL11.glDeleteTextures(holdTex);
-                holdTex = -1;
-                System.out.println("[dual] лобби на экране через " + (now - began) + " мс после выхода");
-                return;
-            }
-            int[] s = h.size();
-            int prog = begin(s[0], s[1]);
+            if (tex < 0 || texW != w || texH != h || !(title + '\n' + sub).equals(texTitle)) upload(w, h, title, sub);
             GL11.glEnable(GL11.GL_BLEND);
             GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glEnable(GL11.GL_TEXTURE_2D);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, holdTex);
-            GL11.glColor4f(1, 1, 1, Math.min(1, a));
-            quad(s[0], s[1], true);
-            end(prog);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, tex);
+            GL11.glColor4f(1, 1, 1, alpha);
+            quad(w, h);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            // крутится по кругу, пока не готово: сколько ждать, у всех по-разному
+            int fs = Math.max(14, h / 26);
+            float r = fs * 0.95f, d = Math.max(3, fs / 4f), cx = w / 2f, cy = h / 2f + fs * 4.2f;
+            for (int i = 0; i < 8; i++) {
+                double an = Math.PI * 2 * i / 8;
+                float p = (float) ((i / 8.0 - t * 1.1) % 1 + 1) % 1, k = p * p; // яркая — впереди, за ней хвост
+                float x = cx + (float) Math.sin(an) * r, y = cy - (float) Math.cos(an) * r;
+                rect(x - d / 2, y - d / 2, d, d, 0.25f + 0.25f * k, 0.45f + 0.35f * k, 1, alpha * (0.18f + 0.82f * k));
+            }
+        } catch (Throwable e) {
+            System.err.println("[dual] заставка: " + e);
+        }
+        end(prog);
+    }
+
+    // ---------- переход: наша картинка поверх кадров 1.8.9 ----------
+
+    private static final String OPEN = "Открываем мир…", BACK = "Возвращаемся в лобби…";
+    /** 0 — нет; лобби уходит под картинку; переход; возврат — до мира лобби */
+    private static final int INTRO = 1, FULL = 2, BACKWARD = 3;
+    private static final long FADE = 250, LIMIT = 8000;
+    private static volatile int over;
+    private static long overAt, openAt;
+
+    /** Перед каждым показом кадра 1.8.9. */
+    public static void hold(Host h) {
+        if (over == 0) return;
+        long now = System.currentTimeMillis();
+        try {
+            float a = 1;
+            if (over == INTRO) {
+                a = (now - overAt) / (float) FADE;
+            } else if (over == BACKWARD) {
+                if (openAt == 0 && (inWorld() || now - overAt > LIMIT)) openAt = now + 300; // ближние чанки приходят следом
+                if (openAt != 0) a = 1 - (now - openAt) / (float) FADE;
+                if (a <= 0) {
+                    over = 0;
+                    System.out.println("[dual] лобби на экране через " + (now - overAt) + " мс после выхода");
+                    return;
+                }
+            }
+            splash(h, (now - overAt) / 1000f, name, over == BACKWARD ? BACK : OPEN, Math.max(0, Math.min(1, a)));
         } catch (Throwable t) {
-            holdAt = 0;
-            System.err.println("[dual] кадр возврата: " + t);
+            over = 0;
+            System.err.println("[dual] картинка перехода: " + t);
         }
     }
 
@@ -483,21 +491,21 @@ public final class Switch {
         if (prog != 0) GL20.glUseProgram(prog);
     }
 
-    private static void quad(int w, int h, boolean up) {
+    private static void quad(int w, int h) {
         GL11.glBegin(GL11.GL_QUADS);
-        GL11.glTexCoord2f(0, up ? 1 : 0);
+        GL11.glTexCoord2f(0, 0);
         GL11.glVertex2f(0, 0);
-        GL11.glTexCoord2f(0, up ? 0 : 1);
+        GL11.glTexCoord2f(0, 1);
         GL11.glVertex2f(0, h);
-        GL11.glTexCoord2f(1, up ? 0 : 1);
+        GL11.glTexCoord2f(1, 1);
         GL11.glVertex2f(w, h);
-        GL11.glTexCoord2f(1, up ? 1 : 0);
+        GL11.glTexCoord2f(1, 0);
         GL11.glVertex2f(w, 0);
         GL11.glEnd();
     }
 
-    private static void rect(float x, float y, float w, float h, float r, float g, float b) {
-        GL11.glColor4f(r, g, b, 1);
+    private static void rect(float x, float y, float w, float h, float r, float g, float b, float a) {
+        GL11.glColor4f(r, g, b, a);
         GL11.glBegin(GL11.GL_QUADS);
         GL11.glVertex2f(x, y);
         GL11.glVertex2f(x, y + h);

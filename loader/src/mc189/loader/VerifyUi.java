@@ -594,7 +594,39 @@ final class VerifyUi {
                 save(W, H, "ui-notices-" + k + ".png");
                 notePx += Notices.list.size();
             }
-            System.out.println("VERIFY: оповещения и панель раунда нарисованы → game/ui-notices-{0..3}.png, ui-cham-modes.png — " + (notePx == 20 && Notices.list.get(3).times == 2 ? "верно" : "НЕВЕРНО"));
+            boolean twice = Notices.list.get(3).times == 2;
+            // режим готовится: крутится и не пропадает сам
+            Notices.reset();
+            Notices.round = null;
+            Notices.busy("Paper 26.3", "Строим мир вокруг тебя… Пока можно играть здесь");
+            Notices.list.get(0).at -= 600_000; // десять минут — всё ещё висит
+            final Object f1 = Screens.testFont;
+            frame(W, H, new Window() {
+                public void size(int w, int h) {}
+                public void draw(int mx, int my, float pt) {
+                    GL11.glPushMatrix();
+                    try {
+                        Notices.draw2d(f1, 1280, 720);
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                    GL11.glPopMatrix();
+                }
+                public void click(int mx, int my, int b) {}
+                public void drag(int mx, int my) {}
+                public void release(int mx, int my) {}
+                public void wheel(int mx, int my, int d) {}
+                public void key(char c, int code) {}
+                public void close() {}
+                public String id() { return "n"; }
+            }, 0, 0, 7);
+            save(W, H, "ui-notice-busy.png");
+            boolean busyOk = Notices.list.size() == 1;
+            Notices.busy("", null);
+            busyOk &= Notices.list.get(0).life < 1000;
+            System.out.println("VERIFY: уведомление «режим готовится» → game/ui-notice-busy.png — " + (busyOk ? "верно" : "НЕВЕРНО"));
+            Notices.list.clear();
+            System.out.println("VERIFY: оповещения и панель раунда нарисованы → game/ui-notices-{0..3}.png, ui-cham-modes.png — " + (notePx == 20 && twice ? "верно" : "НЕВЕРНО"));
             Notices.reset();
             // окно раскраски «Хамелеона»: модель и развёртка с пятнами краски
             Paint pa = Paint.INSTANCE;

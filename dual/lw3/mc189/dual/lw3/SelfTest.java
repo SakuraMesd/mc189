@@ -7,6 +7,7 @@ import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.sdl.SDLVideo;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 
 /** Проверка без игры (зовёт mc189.dual.Check): второй контекст в том же окне, Fabric и правки Mixin в 26.3. */
 public final class SelfTest {
@@ -32,29 +33,6 @@ public final class SelfTest {
         SDLVideo.SDL_GL_MakeCurrent(h.win, h.ctxOld);
         GL.setCapabilities(null);
         return r;
-    }
-
-    /** Последний кадр режима: в окне — сверху синий, снизу зелёный; снять передний буфер. */
-    public static Object[] front() {
-        HostImpl h = HostImpl.self;
-        SDLVideo.SDL_GL_MakeCurrent(h.win, h.ctxNew);
-        GL.setCapabilities(caps);
-        int[] s = h.size();
-        for (int i = 0; i < 2; i++) {
-            GL33C.glEnable(GL33C.GL_SCISSOR_TEST);
-            GL33C.glScissor(0, 0, s[0], s[1] / 2);
-            GL33C.glClearColor(0, 1, 0, 1);
-            GL33C.glClear(GL33C.GL_COLOR_BUFFER_BIT);
-            GL33C.glScissor(0, s[1] / 2, s[0], s[1] - s[1] / 2);
-            GL33C.glClearColor(0, 0, 1, 1);
-            GL33C.glClear(GL33C.GL_COLOR_BUFFER_BIT);
-            GL33C.glDisable(GL33C.GL_SCISSOR_TEST);
-            SDLVideo.SDL_GL_SwapWindow(h.win);
-        }
-        Object[] f = h.front();
-        SDLVideo.SDL_GL_MakeCurrent(h.win, h.ctxOld);
-        GL.setCapabilities(null);
-        return f;
     }
 
     private static volatile String bg;
@@ -140,6 +118,19 @@ public final class SelfTest {
         mcC.getDeclaredField("running");
         mcC.getMethod("getWindow").getReturnType().getDeclaredField("focused");
         Class.forName("com.mojang.blaze3d.systems.RenderSystem", false, l).getDeclaredField("renderThread");
+        // главный поток меняется: каждый Thread, который помнит игра, должен смениться (PacketProcessor — иначе рвёт связь)
+        Class<?> pp = Class.forName("net.minecraft.network.PacketProcessor", true, l);
+        if (mcC.getDeclaredField("packetProcessor").getType() != pp) throw new IllegalStateException("Minecraft.packetProcessor — не тот");
+        Class.forName("net.minecraft.world.level.Level", false, l).getDeclaredField("thread");
+        Thread other = new Thread("чужой");
+        Object proc = pp.getConstructor(Thread.class).newInstance(other);
+        List<String> moved = HostImpl.rethread(proc, other, Thread.currentThread(), l);
+        if (!(Boolean) pp.getMethod("isSameThread").invoke(proc)) throw new IllegalStateException("PacketProcessor держит старый поток: " + moved);
+        try {
+            Class<?> ec = Class.forName("dev.tr7zw.entityculling.EntityCullingModBase", false, l);
+            ec.getSuperclass().getDeclaredField("cullThread");
+            if (!Runnable.class.isAssignableFrom(ec.getField("cullTask").getType())) throw new IllegalStateException("CullTask — не Runnable");
+        } catch (ClassNotFoundException e) { /* мода нет */ }
         // OpenGL 26.3 в нашем окне: библиотека уже загружена окном — loadLibrary не падает, окно — наше
         Object gb = Class.forName("com.mojang.renderpearl.backend.opengl.GlBackend", true, l).getConstructor().newInstance();
         gb.getClass().getMethod("loadLibrary").invoke(gb);

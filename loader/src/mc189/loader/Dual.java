@@ -74,7 +74,6 @@ public final class Dual {
             System.out.println("[dual] вход в режим " + name + " (" + host + ":" + port + ")");
             Method m = c.getMethod("enter", String.class, int.class, String.class, String.class, String.class, int.class);
             m.invoke(null, host, port, ticket, name, back == null ? null : back[0], back == null ? 0 : (Integer) back[1]);
-            if ((Boolean) c.getMethod("seamless").invoke(null)) Notices.add("info", name.isEmpty() ? "Режим" : name, "Готовим мир — переключим сами, пока можно играть здесь");
         } catch (Throwable t) {
             System.err.println("[dual] MC189|Dual: " + t);
         }
@@ -86,6 +85,8 @@ public final class Dual {
         Class<?> c = sw;
         if (c == null) return;
         try {
+            String st = (String) c.getMethod("stage").invoke(null); // режим готовится — крутится, пока не пустит
+            Notices.busy(lastName.isEmpty() ? "Режим" : lastName, st == null ? null : st + "… Пока можно играть здесь");
             String r = (String) c.getMethod("takeReason").invoke(null);
             if (r != null) AutoBench.back(r);
             if (r != null) Notices.add("warn", lastName.isEmpty() ? "Режим" : lastName, r);

@@ -24,6 +24,8 @@ public final class Notices {
         long at;
         double life = 6, y = Double.NaN;
         int times = 1;
+        /** идёт работа неизвестной длины: крутится и висит, пока её не уберут (busy) */
+        boolean busy;
         List<String> lines, heads;
         Object font;
     }
@@ -55,7 +57,39 @@ public final class Notices {
         n.at = now;
         n.life = 4.5 + Math.min(4, (title.length() + text.length()) * 0.045);
         list.add(n);
-        while (list.size() > MAX) list.remove(0);
+        while (list.size() > MAX) list.remove(list.get(0).busy ? 1 : 0);
+    }
+
+    /** Каждый кадр: режим готовится — держать крутящееся уведомление с этим текстом; text == null — убрать. */
+    static synchronized void busy(String title, String text) {
+        N n = null;
+        for (N x : list) if (x.busy && x.life == Double.MAX_VALUE) n = x;
+        long now = System.currentTimeMillis();
+        if (text == null) {
+            if (n != null) n.life = (now - n.at) / 1000.0 + OUT; // уезжает
+            return;
+        }
+        if (n == null) {
+            n = new N();
+            n.busy = true;
+            n.life = Double.MAX_VALUE;
+            n.at = now;
+            list.add(0, n);
+        }
+        if (!title.equals(n.title) || !text.equals(n.text)) {
+            n.title = title;
+            n.text = text;
+            n.lines = null; // перенести строки заново
+        }
+    }
+
+    /** Кольцо из восьми точек: бежит по кругу без конца. */
+    static void spinner(double cx, double cy, int c, double t, double alpha) {
+        Ui.flat();
+        for (int i = 0; i < 8; i++) {
+            double an = Math.PI * 2 * i / 8, p = ((i / 8.0 - t * 1.1) % 1 + 1) % 1, k = p * p;
+            Ui.rect(cx + Math.sin(an) * 7 - 1.5, cy - Math.cos(an) * 7 - 1.5, 3, 3, Look.a(Look.mix(c, 0xFFFFFF, 0.5 * k), alpha * (0.2 + 0.8 * k)));
+        }
     }
 
     static synchronized void reset() {
@@ -95,7 +129,8 @@ public final class Notices {
             double x = W0 - W - 6 + (1 - in) * (W + 10) + out * 40;
             int c = Look.color(n.kind);
             Look.box(x, n.y, W, h, Look.mix(Look.TOP, c, 0.16), Look.mix(Look.BOT, c, 0.06), Look.mix(Look.EDGE, c, 0.75), 0.95 * alpha);
-            Look.tile(n.kind, x + 6, n.y + (h - 19) / 2, alpha);
+            if (n.busy) spinner(x + 15.5, n.y + h / 2, c, t, alpha);
+            else Look.tile(n.kind, x + 6, n.y + (h - 19) / 2, alpha);
             double ty = n.y + 7 + (n.lines.isEmpty() ? (h - 14 - n.heads.size() * 10) / 2 : 0);
             for (String l : n.heads) {
                 Look.text(fr, l, x + 31, ty, Look.mix(c, 0xFFFFFF, 0.45), alpha);
@@ -112,7 +147,7 @@ public final class Notices {
             }
             // сколько ещё висеть
             Ui.flat();
-            Ui.rect(x + 4, n.y + h - 4, (W - 8) * Math.max(0, 1 - t / n.life), 1, Look.a(c, 0.9 * alpha));
+            if (!n.busy) Ui.rect(x + 4, n.y + h - 4, (W - 8) * Math.max(0, 1 - t / n.life), 1, Look.a(c, 0.9 * alpha));
             y += (h + 4) * (1 - out * 0.999);
         }
     }

@@ -35,8 +35,8 @@ public interface Host {
     boolean seamless();
     /** не в игровом потоке: войти на target и дождаться мира; null — готово (дальше run21), иначе причина отказа */
     String join() throws Throwable;
-    /** последний кадр режима: {ByteBuffer RGBA снизу вверх, ширина, высота}; null — не снялся. Забирается один раз */
-    Object[] lastFrame();
+    /** что сейчас делает join — словами для игрока; null — не идёт */
+    String stage();
     /** игрок уже бывал в режиме: 26.3 стоит грузить заранее сразу в лобби */
     boolean visited();
     /** крутить 1.21.11 в этом же потоке и окне; возвращается, когда игрок вышел назад в 1.8.9 */
@@ -49,7 +49,8 @@ public interface Host {
     void cover(Cover c);
 
     interface Cover {
-        void draw(float seconds);
+        /** alpha — насколько закрывает кадр (1 — целиком); back — возврат в лобби, а не вход */
+        void draw(float seconds, float alpha, boolean back);
     }
     void destroy();
 }
