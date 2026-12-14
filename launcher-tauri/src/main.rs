@@ -340,23 +340,28 @@ fn play(st: tauri::State<St>) -> Result<(), String> {
 }
 
 /// Ждать входа в мир: загрузчик печатает `[mc189] JOINED` в stdout игры (он пишется в last-game.log).
-/// Игра закрылась раньше — так и пишем; ждём не дольше 10 минут (медленный ПК, долгий выбор пароля).
+/// Игра закрылась — надпись убрать (или сказать, что не успела войти): раньше она висела и без игры.
 fn watch_join(mut child: std::process::Child, log: &std::path::Path, set: impl Fn(String)) {
     const MARK: &[u8] = b"[mc189] JOINED";
-    let t0 = std::time::Instant::now();
     let mut seen = 0usize;
-    while t0.elapsed() < std::time::Duration::from_secs(600) {
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        if let Ok(b) = std::fs::read(log) {
-            let from = seen.saturating_sub(MARK.len());
-            if b.len() > from && b[from..].windows(MARK.len()).any(|w| w == MARK) {
-                set("Вы подключены, приятной игры!".to_string());
-                return;
+    let mut joined = false;
+    loop {
+        // вошла — дальше ждём только её конца: журнал больше не читаем
+        std::thread::sleep(std::time::Duration::from_millis(if joined { 1000 } else { 500 }));
+        let closed = !matches!(child.try_wait(), Ok(None));
+        if !joined {
+            if let Ok(b) = std::fs::read(log) {
+                let from = seen.saturating_sub(MARK.len());
+                if b.len() > from && b[from..].windows(MARK.len()).any(|w| w == MARK) {
+                    joined = true;
+                    set("Вы подключены, приятной игры!".to_string());
+                }
+                seen = b.len();
             }
-            seen = b.len();
         }
-        if let Ok(Some(_)) = child.try_wait() {
-            set("Игра закрыта".to_string());
+        if closed {
+            // закрылась: «приятной игры» больше не к месту
+            set(if joined { String::new() } else { "Игра закрылась, не успев подключиться".to_string() });
             return;
         }
     }
@@ -576,7 +581,7 @@ mod tests {
 
     #[test]
     fn joined_and_closed() {
-        assert_eq!(run(true), vec!["Вы подключены, приятной игры!".to_string()]);
-        assert_eq!(run(false), vec!["Игра закрыта".to_string()]);
+        assert_eq!(run(true), vec!["Вы подключены, приятной игры!".to_string(), String::new()]);
+        assert_eq!(run(false), vec!["Игра закрылась, не успев подключиться".to_string()]);
     }
 }
