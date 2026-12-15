@@ -392,6 +392,12 @@ async fn main() -> Result<()> {
         let port = std::env::args().nth(3).context("порт")?;
         return canvas_relay(&addr, &port, &std::env::args().nth(4).context("ник")?).await;
     }
+    // головы с картинкой (heads.rs + модуль heads, docs/HEADS.md); нужна база heads/heads.json у сервера
+    if std::env::args().nth(2).as_deref() == Some("--heads") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), heads_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // только меню выбора режима (modes.rs, docs/MODES-MENU.md)
     if std::env::args().nth(2).as_deref() == Some("--modes") {
         tokio::time::timeout(std::time::Duration::from_secs(60), modes_step(&addr)).await??;
@@ -6363,6 +6369,167 @@ async fn dual_step(addr: &str) -> Result<()> {
         bail!("D) неизвестный режим выдал пропуск");
     }
     Ok(())
+}
+
+/// Головы (docs/HEADS.md): /heads → категории с картинками, категория → 45 голов, клик → голова в инвентаре с картинкой,
+/// поставить на пол → блок 144 и картинка (0x35), голова из творческого с новой картинкой — сервер её запоминает,
+/// сломать — блока нет. Убирает за собой: блоки, инвентарь, режим.
+async fn heads_step(addr: &str) -> Result<()> {
+    const SKIN: &str = "eyJ0ZXh0dXJlcyI6"; // base64 начала {"textures":
+    const NEW: &str = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvYWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2Nzg5YWJjZGVmMDEyMzQ1Njc4OSJ9fX0=";
+    let mut b = Bot::login(addr, "BotS").await?;
+    let mut st = Stats::default();
+    let pl = b.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let (x0, y0, z0) = (r.f64()?, r.f64()?, r.f64()?);
+    b.send(Buf::packet(0x06).f64(x0).f64(y0).f64(z0).f32(0.0).f32(0.0).bool(true).take()).await?;
+    let has = |p: &[u8], t: &str| p.windows(t.len()).any(|w| w == t.as_bytes());
+    /// пакет id, где есть строка `text` (пусто — любой), за ms; тело без id
+    async fn want(b: &mut Bot, ms: u64, id: i32, text: &str) -> Result<Option<Vec<u8>>> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            let left = Duration::from_millis(ms).saturating_sub(t0.elapsed());
+            let Ok(p) = tokio::time::timeout(left, b.recv()).await else { break };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            if r.varint()? == 0x00 {
+                let k = r.varint()?;
+                b.send(Buf::packet(0x00).varint(k).take()).await?;
+                continue;
+            }
+            let mut r = Reader::new(&p);
+            if r.varint()? == id && (text.is_empty() || p.windows(text.len()).any(|w| w == text.as_bytes())) {
+                return Ok(Some(r.rest().to_vec()));
+            }
+        }
+        Ok(None)
+    }
+    let gy = y0.floor() as i32 - 1; // блок под ногами (клиентский y)
+    let spot = (x0.floor() as i32 + 2, gy, z0.floor() as i32 + 2);
+    let spot2 = (spot.0 + 1, gy, spot.2);
+    let res: Result<()> = async {
+        b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        b.send(Buf::packet(0x01).string("/clear").take()).await?;
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        // 1) категории
+        b.send(Buf::packet(0x01).string("/heads").take()).await?;
+        let mut menu = None;
+        for _ in 0..30 {
+            if let Some(w) = want(&mut b, 1000, 0x30, SKIN).await? {
+                menu = Some(w);
+                break;
+            }
+        }
+        let menu = menu.context("H) /heads: нет окна с картинками голов (база не загрузилась?)")?;
+        let win = menu[0];
+        println!("H) /heads: категории с картинками");
+        // 2) категория «Буквы и цифры» (ячейка 10) → 45 голов
+        b.send(Buf::packet(0x0E).u8(win).i16(10).u8(0).i16(1).u8(0).i16(-1).take()).await?;
+        // сначала сервер возвращает прежнее окно (ответ на клик), потом — страница
+        let mut heads = 0;
+        let t0 = tokio::time::Instant::now();
+        while heads != 45 && t0.elapsed() < Duration::from_secs(4) {
+            let Some(page) = want(&mut b, 1000, 0x30, SKIN).await? else { continue };
+            let mut r = Reader::new(&page);
+            r.u8()?;
+            let n = r.i16()?;
+            heads = (0..n).map(|_| r.slot()).collect::<Result<Vec<_>>>()?.iter().take(45).filter(|s| s.is_some_and(|s| s.0 == 397 && s.2 == 3)).count();
+        }
+        if heads != 45 {
+            bail!("H) на странице голов {heads}, а не 45");
+        }
+        println!("H) категория: 45 голов на странице");
+        // 3) клик по первой — голова в инвентаре с картинкой
+        b.send(Buf::packet(0x0E).u8(win).i16(0).u8(0).i16(2).u8(0).i16(-1).take()).await?;
+        let mut inv = None;
+        let t0 = tokio::time::Instant::now();
+        while inv.is_none() && t0.elapsed() < Duration::from_secs(4) {
+            inv = want(&mut b, 1000, 0x30, SKIN).await?.filter(|w| w[0] == 0);
+        }
+        let inv = inv.context("H) голова не пришла в инвентарь")?;
+        let mut r = Reader::new(&inv);
+        r.u8()?;
+        let n = r.i16()?;
+        let slots = (0..n).map(|_| r.slot()).collect::<Result<Vec<_>>>()?;
+        let at = slots.iter().position(|s| s.is_some_and(|s| s.0 == 397 && s.2 == 3)).context("H) в инвентаре нет головы")?;
+        if !(36..45).contains(&at) {
+            bail!("H) голова не в хотбаре: ячейка {at}");
+        }
+        println!("H) клик: голова в ячейке {at}, с картинкой");
+        b.send(Buf::packet(0x0D).u8(win).take()).await?;
+        // 4) поставить на пол → блок и картинка
+        b.send(Buf::packet(0x09).i16((at - 36) as i16).take()).await?;
+        let mut hs = Buf::default();
+        hs.i16(397).u8(1).i16(3).u8(0);
+        b.send(Buf::packet(0x08).position(spot.0, spot.1, spot.2).u8(1).bytes(&hs.0).u8(8).u8(16).u8(8).take()).await?;
+        let mut te = None;
+        let t0 = tokio::time::Instant::now();
+        while te.is_none() && t0.elapsed() < Duration::from_secs(4) {
+            match want(&mut b, 1000, 0x35, "").await? {
+                Some(p) if has(&p, SKIN) => te = Some(p),
+                Some(p) => {
+                    let mut r = Reader::new(&p);
+                    println!("   0x35 без картинки в {:?}", r.position()?);
+                }
+                None => {}
+            }
+        }
+        let te = te.context("H) нет картинки у головы-блока (0x35)")?;
+        if !has(&te, "Owner") || !has(&te, "SkullType") {
+            bail!("H) 0x35 без Owner/SkullType");
+        }
+        println!("H) поставлена: блок и картинка (0x35)");
+        // 5) творческий: голова с новой картинкой от клиента → сервер запоминает и показывает её
+        let mut cs = Buf::default();
+        cs.i16(397).u8(1).i16(3).u8(10).u16(0);
+        cs.u8(10).u16(10).bytes(b"SkullOwner");
+        cs.u8(8).u16(4).bytes(b"Name").u16(4).bytes(b"Test");
+        cs.u8(10).u16(10).bytes(b"Properties");
+        cs.u8(9).u16(8).bytes(b"textures").u8(10).i32(1);
+        cs.u8(8).u16(5).bytes(b"Value").u16(NEW.len() as u16).bytes(NEW.as_bytes());
+        cs.u8(0).u8(0).u8(0).u8(0);
+        b.send(Buf::packet(0x10).i16(37).bytes(&cs.0).take()).await?;
+        b.send(Buf::packet(0x09).i16(1).take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        b.send(Buf::packet(0x08).position(spot2.0, spot2.1, spot2.2).u8(1).bytes(&hs.0).u8(8).u8(16).u8(8).take()).await?;
+        let mut got = None;
+        let t0 = tokio::time::Instant::now();
+        while got.is_none() && t0.elapsed() < Duration::from_secs(3) {
+            match want(&mut b, 1000, 0x35, "").await? {
+                Some(p) if has(&p, NEW) => got = Some(p),
+                Some(p) => println!("   0x35 без новой картинки: {}", String::from_utf8_lossy(&p).chars().filter(|c| !c.is_control()).collect::<String>().chars().take(160).collect::<String>()),
+                None => {}
+            }
+        }
+        got.context("H) новая картинка из творческого не запомнилась")?;
+        println!("H) творческий: новая картинка запомнена и показана");
+        // 6) выживание: сломать первую — выпадает голова с той же картинкой (метаданные предмета на земле)
+        b.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        b.send(Buf::packet(0x07).i8(0).position(spot.0, spot.1 + 1, spot.2).i8(1).take()).await?;
+        tokio::time::sleep(Duration::from_millis(1700)).await;
+        b.send(Buf::packet(0x07).i8(2).position(spot.0, spot.1 + 1, spot.2).i8(1).take()).await?;
+        want(&mut b, 4000, 0x1C, SKIN).await?.context("H) из сломанной головы не выпала голова с картинкой")?;
+        println!("H) выживание: сломанная голова выпала с картинкой");
+        b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        // 7) сломать остальное — блока нет
+        for s in [spot, spot2] {
+            b.send(Buf::packet(0x07).i8(0).position(s.0, s.1 + 1, s.2).i8(1).take()).await?;
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        println!("H) сломаны");
+        Ok(())
+    }
+    .await;
+    // уборка
+    for s in [spot, spot2] {
+        b.send(Buf::packet(0x07).i8(0).position(s.0, s.1 + 1, s.2).i8(1).take()).await?;
+    }
+    b.send(Buf::packet(0x01).string("/clear").take()).await?;
+    b.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    res
 }
 
 /// Бот входит на сервер и передаёт туда-сюда пакеты холста между сервером и стендом tools/gpt-menu/test/CanvasLab.java.

@@ -410,10 +410,11 @@ impl Conn {
             self.inv_changed(); // в выживании так нельзя — вернуть как было
             return;
         }
-        // x (редкость, свойства) — только у своих инструментов; у материалов и прочего — 0, иначе не сложатся в стопку
+        // x (редкость, свойства) — только у своих инструментов и голов с картинкой; у материалов и прочего — 0, иначе не сложатся в стопку
         let item = item.map(|i| {
             let tool = crate::items::get().def(i.0).is_some_and(|d| d.tool.is_some());
-            if tool { i } else { (i.0, i.1, i.2, 0) }
+            let head = i.0 == crate::heads::ITEM && i.2 == crate::heads::PLAYER; // x — картинка головы (heads.rs)
+            if tool || head { i } else { (i.0, i.1, i.2, 0) }
         });
         if slot == -1 {
             if let Some(it) = item {

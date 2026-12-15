@@ -121,6 +121,7 @@ fn load(file: &Path) -> Result<String, String> {
         report_hit: h_report_hit,
         set_hitbox: h_set_hitbox,
         player_op: h_player_op,
+        give_head: h_give_head,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -323,6 +324,8 @@ pub enum Pending {
     Command(String),
     /// ячейка окна, ожидаемый id (i32::MIN — не проверять, −1 — пусто), новый предмет
     Slot(usize, i32, Option<crate::inventory::Item>),
+    /// положить в инвентарь, куда влезет (ABI 8, give_head); не влезло — пропадает (место проверяют до)
+    Give(crate::inventory::Item),
 }
 
 fn slot_id(it: Option<crate::inventory::Item>) -> i32 {
@@ -338,6 +341,11 @@ pub fn apply_slots(pending: &mut Vec<Pending>, inv: &mut crate::inventory::Inv) 
                 inv.s[*slot] = *it;
             }
             out.push(crate::survival::set_slot(0, *slot as i16, inv.s[*slot]));
+            false
+        }
+        Pending::Give(it) => {
+            inv.add(*it);
+            out.push(crate::survival::window_items(inv));
             false
         }
         Pending::Damage(..) | Pending::Command(..) => true,
@@ -423,6 +431,32 @@ extern "C" fn h_report_hit(_c: *mut c_void, p: i32, h: *const Hit) -> bool {
     if q.len() < 2000 {
         q.push((p, unsafe { *h }));
     }
+    true
+}
+
+/// ABI 8: голова с картинкой в инвентарь (место проверяем по инвентарю с учётом уже отложенного).
+extern "C" fn h_give_head(_c: *mut c_void, p: i32, hash: Str, name: Str, count: u8) -> bool {
+    let (hash, name) = unsafe { (hash.as_str().to_ascii_lowercase(), name.as_str().to_string()) };
+    if !crate::heads::valid_hash(&hash) || count == 0 {
+        return false;
+    }
+    let it = (crate::heads::ITEM, count.min(64), crate::heads::PLAYER, crate::heads::learn(&hash, &name));
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    let mut inv = pl.inv.clone();
+    for op in &pl.pending {
+        match op {
+            Pending::Slot(s, _, v) => inv.s[*s] = *v,
+            Pending::Give(g) => {
+                inv.add(*g);
+            }
+            _ => {}
+        }
+    }
+    if inv.add(it) > 0 {
+        return false;
+    }
+    pl.pending.push(Pending::Give(it));
     true
 }
 

@@ -111,6 +111,12 @@ impl Conn {
                 }
             }
         }
+        // голова — с той же картинкой, что стояла (heads.rs)
+        if bid == crate::heads::BLOCK {
+            if let Some(it) = crate::heads::take_drop(&self.sh, (self.wid, x, y, z)) {
+                out = vec![it];
+            }
+        }
         if st.magnet {
             let mut rest = Vec::new();
             let mut got = false;

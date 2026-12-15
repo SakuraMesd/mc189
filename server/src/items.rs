@@ -689,6 +689,9 @@ pub fn display(d: &Def, it: Item) -> (String, Vec<String>) {
 
 /// NBT слота после (id, количество, урон): 0 — нет; у своих предметов из реестра — display + mc189.
 pub fn write_tag(b: &mut Buf, it: Item) {
+    if crate::heads::write_item_tag(b, it) {
+        return;
+    }
     if !(FIRST_ID..=LAST_ID).contains(&it.0) {
         b.u8(0);
         return;
