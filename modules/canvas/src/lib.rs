@@ -576,6 +576,14 @@ impl Module for Canvas {
     }
 
     fn plugin_message(&self, s: &Server, p: Player, channel: &str, d: &[u8]) -> bool {
+        // ядро: /modes, /menu — открыть меню «modes» из студии вместо встроенного, если оно есть и клиент умеет холст
+        if channel == "MC189|ModesOpen" {
+            if load("modes").is_none() || !self.st.lock().unwrap().able.contains(&p) {
+                return false;
+            }
+            self.show(s, p, "modes");
+            return true;
+        }
         if channel != "MC189|CanvasC" || d.is_empty() {
             return false;
         }

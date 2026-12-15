@@ -3128,7 +3128,12 @@ impl Conn {
                 Ok(n) => self.msg(&format!("§aМеню режимов перечитано: режимов {n}")),
                 Err(e) => self.msg(&format!("§cmodes.json не принят: {e} (осталось прежнее меню)")),
             },
-            "modes" | "menu" => self.modes_open(),
+            // своё меню из студии (модуль canvas, меню «modes», docs/GPT-MENU.md) — если есть и клиент умеет; иначе встроенное
+            "modes" | "menu" => {
+                if !modules::plugin_message(self.eid, "MC189|ModesOpen", &[]) {
+                    self.modes_open();
+                }
+            }
             "setspawn" => {
                 if self.wid == BUILD {
                     return self.msg("§cСтанцию-хаб нельзя ставить в мире построек");
