@@ -20,7 +20,9 @@ import java.util.Map;
  *
  *   S→C MC189|Canvas:  1 SHOW json | 2 CLOSE id | 3 STUDIO байт вкл |
  *                      4 RESULT «номер json» (ответ на запрос студии) | 5 WHO — прислать HELLO |
- *                      6 HUD json (свой HUD сервера, docs/GPT-MENU.md)
+ *                      6 HUD json (свой HUD сервера, docs/GPT-MENU.md) | 7 SHOT i32 номер, байт hud | 8 HUD-черновик json |
+ *                      9 убрать черновики | 10 COPY текст в буфер обмена (docs/DOT-STUDIO.md)
+ *   C→S MC189|CanvasC 6 снимок: i32 номер, i32 смещение, i32 всего (0 — не вышло, дальше текст), байты PNG
  *   C→S MC189|CanvasC: 0 HELLO версия | 1 GET sha i32 смещение (ответ — MC189|Asset) | 2 CLICK json {menu, el} |
  *                      3 CLOSED id | 4 REQ байт вид (0 json, 1 картинка), i32 номер, i32 смещение, i32 всего, байты
  * Строки — UTF-8 до конца пакета. Координаты элементов — в единицах холста (w×h), холст вписывается в окно игры.
@@ -684,11 +686,20 @@ final class Canvas implements Window {
             Canvas c;
             try {
                 c = parse(s, false);
+                // черновик от Dot (docs/DOT-STUDIO.md): виден только этому игроку, кнопки не нажимаются
+                c.draft = new JsonParser().parse(s).getAsJsonObject().has("draft");
             } catch (RuntimeException e) {
                 System.err.println("[canvas] меню не разобралось: " + e);
                 return;
             }
             for (El e : c.els) if (!e.img.isEmpty()) Assets.via.put(e.img, true);
+            if (c.draft) {
+                if (Screens.playerDead()) return;
+                Window w = Screens.current;
+                if (w instanceof Canvas && !((Canvas) w).draft) Screens.close(w);
+                show(c);
+                return;
+            }
             if (Screens.otherScreen()) {
                 send(3, c.id.getBytes(Nav.UTF8));
                 return;
@@ -704,6 +715,23 @@ final class Canvas implements Window {
             Studio.enable(d.length > 1 && d[1] == 1);
         } else if (op == 4) {
             Studio.result(s);
+        } else if (op == 7 && d.length >= 6) { // Dot просит снимок экрана
+            Studio.remoteShot(Tall.i32(d, 1), d[5] == 1);
+        } else if (op == 8) { // черновик HUD от Dot; пусто — убрать
+            if (s.isEmpty()) HudLayer.closePreview();
+            else {
+                try {
+                    HudLayer.preview(s);
+                } catch (RuntimeException e) {
+                    System.err.println("[canvas] HUD не разобрался: " + e);
+                }
+            }
+        } else if (op == 9) { // убрать черновики
+            HudLayer.closePreview();
+            Window w = Screens.current;
+            if (w instanceof Canvas && ((Canvas) w).draft) Screens.close(w);
+        } else if (op == 10) { // сообщение для Dot — в буфер обмена
+            Studio.copy(s);
         } else if (op == 6) { // свой HUD сервера (пусто — как по умолчанию)
             HudLayer.fromServer(s);
         } else if (op == 5) { // модуль перезагрузили: он забыл, что мы умеем

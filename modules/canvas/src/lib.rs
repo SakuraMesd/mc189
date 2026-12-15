@@ -37,8 +37,12 @@ struct St {
     parts: HashMap<(Player, i32), (u8, usize, Vec<u8>, Instant)>,
 }
 
+mod dot;
+
 #[derive(Default)]
 struct Canvas {
+    /// снимки экрана для Dot (dot.rs)
+    shots: Mutex<dot::Shots>,
     st: Mutex<St>,
     /// запись файлов — по одному
     files: Mutex<()>,
@@ -516,6 +520,8 @@ impl Module for Canvas {
         let a: Vec<&str> = args.split_whitespace().collect();
         let boss = s.has_perm(p, PERM);
         match a.as_slice() {
+            ["dot"] if boss => self.dot_key(s, p, false),
+            ["dot", "off"] if boss => self.dot_key(s, p, true),
             ["studio", v @ ("on" | "off")] if boss => {
                 let Some(n) = s.player_name(p).map(|n| n.to_lowercase()) else { return true };
                 {
@@ -546,7 +552,7 @@ impl Module for Canvas {
             ["list"] | [] if boss => {
                 let l = list();
                 s.send_message(p, &format!("§6Меню ({}): §f{}", l.len(), if l.is_empty() { "пока нет".into() } else { l.join(", ") }));
-                s.send_message(p, "§7/ui <название> — открыть | /ui delete <название> | /ui studio on|off — рисовать с GPT");
+                s.send_message(p, "§7/ui <название> — открыть | /ui delete <название> | /ui studio on|off — GPT в Codex | /ui dot — ключ для Dot");
             }
             ["delete", id] if boss => {
                 let _g = self.files.lock().unwrap();
@@ -563,6 +569,10 @@ impl Module for Canvas {
             }
         }
         true
+    }
+
+    fn http(&self, s: &Server, id: u64, method: &str, path: &str, auth: &str, body: &[u8]) -> bool {
+        self.dot_http(s, id, method, path, auth, body)
     }
 
     fn plugin_message(&self, s: &Server, p: Player, channel: &str, d: &[u8]) -> bool {
@@ -605,6 +615,7 @@ impl Module for Canvas {
                 }
             }
             4 => self.part(s, p, &d[1..]),
+            6 => self.dot_shot_part(s, p, &d[1..]),
             _ => {}
         }
         true

@@ -20,6 +20,7 @@ mod furnace;
 mod chest;
 mod signs;
 mod heads;
+mod http;
 mod bridge;
 mod repair;
 mod hands;
@@ -816,6 +817,13 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             // за прокси (docs/BRIDGE.md) — настоящий адрес игрока из строки PROXY
             let peer = bridge::real_peer(&mut stream, peer).await;
+            // запросы студии для Dot (http.rs, docs/DOT-STUDIO.md) — на том же порту
+            if http::is_http(&stream).await {
+                if let Err(e) = http::serve(stream).await {
+                    println!("{peer}: http: {e}");
+                }
+                return;
+            }
             if let Err(e) = handle(stream, sh).await {
                 let msg = e.to_string();
                 if !msg.contains("early eof") {

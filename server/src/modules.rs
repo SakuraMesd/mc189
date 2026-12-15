@@ -122,6 +122,7 @@ fn load(file: &Path) -> Result<String, String> {
         set_hitbox: h_set_hitbox,
         player_op: h_player_op,
         give_head: h_give_head,
+        http_reply: h_http_reply,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -278,6 +279,40 @@ pub fn use_item(p: i32, kind: u32, slot: usize, it: crate::inventory::Item) -> b
 /// Пакет 0x17 со своим каналом; true — кто-то из модулей обработал.
 pub fn plugin_message(p: i32, ch: &str, data: &[u8]) -> bool {
     MODS.read().unwrap().iter().any(|m| (m.vt.plugin_message)(m.vt.state, p, Str::new(ch), data.as_ptr(), data.len()))
+}
+
+/// ABI 9: ждущие ответа HTTP-запросы (http.rs): номер → куда отдать (код, тип, тело).
+pub type HttpOut = (u16, String, Vec<u8>);
+static HTTP: Mutex<Option<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<HttpOut>>>> = Mutex::new(None);
+static HTTP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// HTTP-запрос модулям (из потока для блокирующих дел); None — ни один не взялся.
+pub fn http(method: &str, path: &str, auth: &str, body: &[u8]) -> Option<tokio::sync::oneshot::Receiver<HttpOut>> {
+    let id = HTTP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    HTTP.lock().unwrap().get_or_insert_with(Default::default).insert(id, tx);
+    let taken = MODS.read().unwrap().iter().filter(|m| m.abi >= 9).any(|m| (m.vt.http)(m.vt.state, id, Str::new(method), Str::new(path), Str::new(auth), body.as_ptr(), body.len()));
+    if !taken {
+        HTTP.lock().unwrap().get_or_insert_with(Default::default).remove(&id);
+        return None;
+    }
+    Some(rx)
+}
+
+/// Запрос истёк — забыть.
+pub fn http_forget_old(keep: usize) {
+    if let Some(m) = HTTP.lock().unwrap().as_mut() {
+        m.retain(|_, tx| !tx.is_closed());
+        if m.len() > keep {
+            m.clear();
+        }
+    }
+}
+
+extern "C" fn h_http_reply(_c: *mut c_void, id: u64, status: u16, ct: Str, b: *const u8, n: usize) -> bool {
+    let Some(tx) = HTTP.lock().unwrap().as_mut().and_then(|m| m.remove(&id)) else { return false };
+    let body = if b.is_null() || n == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(b, n) }.to_vec() };
+    tx.send((status, unsafe { ct.as_str() }.to_string(), body)).is_ok()
 }
 
 /// ABI 4: клик по сущности модуля owner.

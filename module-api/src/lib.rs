@@ -32,8 +32,10 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 8;
+pub const ABI: u32 = 9;
 /// 8 — головы с картинкой (docs/HEADS.md): give_head; в меню-сундуке (menu_open) у ячейки поле "head": хэш текстуры.
+/// 9 — HTTP (docs/DOT-STUDIO.md): запросы /studio/* на порт сервера — модулю (событие http), ответ — http_reply,
+/// можно позже и из другого обработчика (до 30 с).
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -218,6 +220,9 @@ pub struct Host {
     // ---------- ABI 8 ----------
     /// голова с картинкой (хэш текстуры textures.minecraft.net, название, сколько) — в инвентарь; false — нет места или хэш плохой
     pub give_head: extern "C" fn(*mut c_void, i32, Str, Str, u8) -> bool,
+    // ---------- ABI 9 ----------
+    /// ответ на HTTP-запрос: номер, код, тип содержимого, тело; false — запроса уже нет (истёк или отвечен)
+    pub http_reply: extern "C" fn(*mut c_void, u64, u16, Str, *const u8, usize) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -254,6 +259,9 @@ pub struct ModuleVTable {
     // ---------- ABI 6 ----------
     /// попадание пули (в тике, после claim_hits): стрелок, куда
     pub bullet_hit: extern "C" fn(*mut c_void, i32, *const Hit),
+    // ---------- ABI 9 ----------
+    /// HTTP-запрос /studio/…: номер, метод, путь с запросом, заголовок Authorization, тело; true — модуль ответит (http_reply)
+    pub http: extern "C" fn(*mut c_void, u64, Str, Str, Str, *const u8, usize) -> bool,
 }
 
 /// Действие клика по сущности (entity_click, ABI 4).
@@ -478,6 +486,10 @@ impl Server {
     pub fn give_head(&self, p: Player, hash: &str, name: &str, count: u8) -> bool {
         self.h().abi >= 8 && (self.h().give_head)(self.h().ctx, p, Str::new(hash), Str::new(name), count.clamp(1, 64))
     }
+    /// ABI 9: ответ на HTTP-запрос (Module::http). false — сервер старше или запрос уже истёк.
+    pub fn http_reply(&self, id: u64, status: u16, content_type: &str, body: &[u8]) -> bool {
+        self.h().abi >= 9 && (self.h().http_reply)(self.h().ctx, id, status, Str::new(content_type), body.as_ptr(), body.len())
+    }
     /// ABI 5: показать или скрыть ник над головой игрока у всех.
     pub fn set_nametag(&self, p: Player, visible: bool) -> bool {
         self.h().abi >= 5 && (self.h().set_nametag)(self.h().ctx, p, visible)
@@ -529,6 +541,10 @@ pub trait Module: Send + Sync + 'static {
     fn tick(&self, s: &Server) {}
     /// ABI 6: пуля попала (hit.kind — блок или игрок); приходит в тике тому, кто звал claim_hits.
     fn bullet_hit(&self, s: &Server, shooter: Player, hit: &Hit) {}
+    /// ABI 9: HTTP-запрос (id — для http_reply). true — ответит этот модуль (сразу или позже).
+    fn http(&self, s: &Server, id: u64, method: &str, path: &str, auth: &str, body: &[u8]) -> bool {
+        false
+    }
 }
 
 #[doc(hidden)]
@@ -604,6 +620,12 @@ pub mod glue {
     pub extern "C" fn bullet_hit<M: Module>(st: *mut c_void, p: i32, h: *const Hit) {
         with::<M, ()>(st, (), |m, s| m.bullet_hit(s, p, unsafe { &*h }))
     }
+    pub extern "C" fn http<M: Module>(st: *mut c_void, id: u64, me: Str, pa: Str, au: Str, b: *const u8, n: usize) -> bool {
+        with::<M, bool>(st, false, |m, s| unsafe {
+            let body = if b.is_null() { &[][..] } else { std::slice::from_raw_parts(b, n) };
+            m.http(s, id, me.as_str(), pa.as_str(), au.as_str(), body)
+        })
+    }
     pub fn vtable<M: Module>(m: M, id: &'static str, version: &'static str) -> ModuleVTable {
         let st = Box::into_raw(Box::new(Holder { m, server: std::sync::OnceLock::new() })) as *mut c_void;
         ModuleVTable {
@@ -627,6 +649,7 @@ pub mod glue {
             menu_click: menu_click::<M>,
             menu_closed: menu_closed::<M>,
             tick: tick::<M>,
+            http: http::<M>,
         }
     }
 }

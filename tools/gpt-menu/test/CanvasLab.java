@@ -61,6 +61,7 @@ public final class CanvasLab {
                     final byte[] q = l.substring(4).getBytes("UTF-8");
                     start(() -> System.out.println("ОТВЕТ " + Studio.request(0, q)));
                 } else if (l.startsWith("press ")) VerifyCanvas.press(c, VerifyCanvas.find(c, l.substring(6)));
+                else if (l.equals("copied")) System.out.println("СКОПИРОВАНО " + String.valueOf(Studio.lastCopy).replace('\n', '|'));
                 else if (l.equals("hud")) {
                     Canvas h = HudLayer.doc();
                     System.out.println("HUD " + (h == null ? "-" : h.els.size()) + " скрыто=" + new java.util.TreeSet<String>(HudLayer.preview != null ? HudLayer.previewHide : HudLayer.serverHide) + " черновик=" + (HudLayer.preview != null));
@@ -78,6 +79,10 @@ public final class CanvasLab {
             if (Screens.current != null) {
                 VerifyUi.frame(1280, 720, Screens.current, 0, 0, 1);
                 Studio.afterDraw(1280, 720);
+            }
+            if (Studio.wantsHudShot()) { // в игре — конец кадра HUD (HudLayer.after)
+                VerifyUi.frame(1280, 720, new Canvas(), 0, 0, 2);
+                Studio.afterHud(1280, 720);
             }
             System.out.flush();
         }

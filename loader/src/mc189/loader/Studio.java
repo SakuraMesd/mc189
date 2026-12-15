@@ -305,6 +305,56 @@ final class Studio {
         }
     }
 
+    /** Снимок для Dot (через сервер): кадр меню или HUD → MC189|CanvasC 6 частями. */
+    static void remoteShot(final int req, final boolean hud) {
+        if (!hud && !(Screens.current instanceof Canvas)) {
+            shotFail(req, "меню на экране не открыто: игрок его закрыл");
+            return;
+        }
+        final ArrayBlockingQueue<byte[]> q = new ArrayBlockingQueue<byte[]>(1);
+        (hud ? hudShots : shots).add(q);
+        daemon("studio-remote-shot", new Runnable() {
+            public void run() {
+                try {
+                    byte[] png = q.poll(8, TimeUnit.SECONDS);
+                    if (png == null) {
+                        (hud ? hudShots : shots).remove(q);
+                        shotFail(req, hud ? "снимок не получился: игрок не в мире или HUD скрыт (F1)" : "снимок не получился: игра свёрнута?");
+                        return;
+                    }
+                    for (int at = 0; at < png.length; at += CHUNK) {
+                        int n = Math.min(CHUNK, png.length - at);
+                        ByteBuffer b = ByteBuffer.allocate(12 + n);
+                        b.putInt(req).putInt(at).putInt(png.length).put(png, at, n);
+                        Canvas.send(6, b.array());
+                    }
+                } catch (InterruptedException ignored) {
+                }
+            }
+        });
+    }
+
+    private static void shotFail(int req, String why) {
+        byte[] t = why.getBytes(Nav.UTF8);
+        ByteBuffer b = ByteBuffer.allocate(12 + t.length);
+        b.putInt(req).putInt(0).putInt(0).put(t);
+        Canvas.send(6, b.array());
+    }
+
+    /** Текст — в буфер обмена (GuiScreen.setClipboardString) и оповещение. */
+    static void copy(String text) {
+        try {
+            if (!Screens.headless) Class.forName("axu", false, net.minecraft.launchwrapper.Launch.classLoader).getMethod("e", String.class).invoke(null, text);
+            lastCopy = text;
+            Notices.add("good", "Скопировано", "Вставьте в чат Dot (Ctrl+V)");
+        } catch (Throwable t) {
+            System.err.println("[studio] буфер обмена: " + t);
+        }
+    }
+
+    /** что последним положили в буфер (для проверки без игры) */
+    static volatile String lastCopy;
+
     /** Подсказка автору черновика: что сделает кнопка после сохранения. */
     static void note(String s) {
         Notices.add("info", "Черновик", s + ". Сработает после сохранения");
