@@ -32,7 +32,8 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 7;
+pub const ABI: u32 = 8;
+/// 8 — головы с картинкой (docs/HEADS.md): give_head; в меню-сундуке (menu_open) у ячейки поле "head": хэш текстуры.
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -214,6 +215,9 @@ pub struct Host {
     /// молча сделать с игроком: 0 — вылечить (a — сколько, 0 — всё), 1 — очистить инвентарь, 2 — режим игры a,
     /// 3 — в точку a b c его мира, 4 — бессмертие (a ≠ 0: здоровье не ниже 1)
     pub player_op: extern "C" fn(*mut c_void, i32, u32, f64, f64, f64) -> bool,
+    // ---------- ABI 8 ----------
+    /// голова с картинкой (хэш текстуры textures.minecraft.net, название, сколько) — в инвентарь; false — нет места или хэш плохой
+    pub give_head: extern "C" fn(*mut c_void, i32, Str, Str, u8) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -468,6 +472,11 @@ impl Server {
     /// ABI 6: рамка игрока для лучей и пуль — коробки [x0, y0, z0, x1, y1, z1] от его ног; пусто — обычная.
     pub fn set_hitbox(&self, p: Player, boxes: &[[f64; 6]]) -> bool {
         self.h().abi >= 6 && (self.h().set_hitbox)(self.h().ctx, p, boxes.as_ptr() as *const f64, boxes.len())
+    }
+    /// ABI 8: голова с картинкой (хэш текстуры — 64 hex-цифры из базы голов, docs/HEADS.md) — игроку в инвентарь.
+    /// false — сервер старше, хэш плохой или места нет.
+    pub fn give_head(&self, p: Player, hash: &str, name: &str, count: u8) -> bool {
+        self.h().abi >= 8 && (self.h().give_head)(self.h().ctx, p, Str::new(hash), Str::new(name), count.clamp(1, 64))
     }
     /// ABI 5: показать или скрыть ник над головой игрока у всех.
     pub fn set_nametag(&self, p: Player, visible: bool) -> bool {

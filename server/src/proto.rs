@@ -22,6 +22,9 @@ impl<'a> Reader<'a> {
     pub fn remaining(&self) -> usize {
         self.buf.len() - self.pos
     }
+    fn buf_peek(&self) -> Option<u8> {
+        self.buf.get(self.pos).copied()
+    }
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
         if self.remaining() < n {
             bail!("пакет короче, чем нужно");
@@ -142,9 +145,20 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Что нашлось в NBT предмета.
+#[derive(Default)]
+struct Found {
+    x: Option<i64>,
+    skin: Option<String>,
+}
+
+/// Голова с картинкой: base64 значения текстуры → x (сервер: heads::learn; у бота не задано — x = 0).
+pub static HEAD_X: std::sync::OnceLock<fn(&str) -> u64> = std::sync::OnceLock::new();
+
 impl<'a> Reader<'a> {
-    /// Слот предмета: (id, количество, урон, x). Из NBT берётся только mc189.x (свои предметы 5000..5999,
-    /// docs/ITEMS-V1.md §4) — остальное пропускаем.
+    /// Слот предмета: (id, количество, урон, x). Из NBT берутся mc189.x (свои предметы 5000..5999,
+    /// docs/ITEMS-V1.md §4) и картинка головы 397:3 (SkullOwner.Properties.textures[].Value → x через HEAD_X,
+    /// docs/HEADS.md) — остальное пропускаем.
     pub fn slot(&mut self) -> Result<Option<(i16, u8, i16, u64)>> {
         let id = self.i16()?;
         if id < 0 {
@@ -153,47 +167,63 @@ impl<'a> Reader<'a> {
         let count = self.u8()?;
         let damage = self.i16()?;
         let tag = self.u8()?;
-        let mut x = 0u64;
+        let mut f = Found::default();
         if tag != 0 {
             let n = self.u16()? as usize;
             self.bytes(n)?;
             if tag == 10 {
-                if let Some(v) = self.nbt_mc189_x(0, false)? {
-                    x = v as u64;
-                }
+                self.nbt_find(0, &mut Vec::new(), &mut f)?;
             } else {
                 self.skip_nbt_payload(tag, 0)?;
             }
         }
-        if !(5000..=5999).contains(&id) {
-            x = 0;
-        }
+        let x = if (5000..=5999).contains(&id) {
+            f.x.unwrap_or(0) as u64
+        } else if id == 397 && damage == 3 {
+            f.skin.as_deref().and_then(|v| HEAD_X.get().map(|h| h(v))).unwrap_or(0)
+        } else {
+            0
+        };
         Ok(Some((id, count, damage, x)))
     }
 
-    /// Содержимое составного тега: ищет long "x" внутри "mc189" (на верхнем уровне), остальное пропускает.
-    fn nbt_mc189_x(&mut self, level: u32, in_mc189: bool) -> Result<Option<i64>> {
+    /// Составной тег: путь — имена тегов от корня (элементы списка — под именем списка).
+    fn nbt_find(&mut self, level: u32, path: &mut Vec<Vec<u8>>, f: &mut Found) -> Result<()> {
         if level > 32 {
             bail!("NBT слишком глубокий");
         }
-        let mut found = None;
         loop {
             let t = self.u8()?;
             if t == 0 {
-                break;
+                return Ok(());
             }
             let n = self.u16()? as usize;
-            let name = self.bytes(n)?;
-            if in_mc189 && t == 4 && name == b"x" {
-                found = Some(self.i64()?);
+            let name = self.bytes(n)?.to_vec();
+            let at = |want: &[&[u8]]| path.len() == want.len() && path.iter().zip(want).all(|(a, b)| a == b);
+            if t == 4 && name == b"x" && at(&[b"mc189"]) {
+                f.x = Some(self.i64()?);
+            } else if t == 8 && name == b"Value" && at(&[b"SkullOwner", b"Properties", b"textures"]) {
+                let n = self.u16()? as usize;
+                f.skin = Some(String::from_utf8_lossy(self.bytes(n)?).into_owned());
             } else if t == 10 {
-                let r = self.nbt_mc189_x(level + 1, level == 0 && name == b"mc189")?;
-                found = found.or(r);
+                path.push(name);
+                self.nbt_find(level + 1, path, f)?;
+                path.pop();
+            } else if t == 9 && self.remaining() >= 5 && self.buf_peek() == Some(10) {
+                self.u8()?;
+                let n = self.i32()?;
+                if n < 0 || n as usize > self.remaining() {
+                    bail!("NBT: плохой список");
+                }
+                path.push(name);
+                for _ in 0..n {
+                    self.nbt_find(level + 1, path, f)?;
+                }
+                path.pop();
             } else {
                 self.skip_nbt_payload(t, level + 1)?;
             }
         }
-        Ok(found)
     }
 }
 

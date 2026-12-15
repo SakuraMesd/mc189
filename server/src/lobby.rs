@@ -822,7 +822,11 @@ pub fn forget(player: i32) {
 
 fn menu_item(v: &Value) -> Option<(usize, MenuItem)> {
     let slot = v.get("slot")?.as_u64()? as usize;
-    let item = item_of(v)?;
+    // голова с картинкой (ABI 8, docs/HEADS.md): "head" — хэш текстуры
+    let item = match v.get("head").and_then(Value::as_str).map(str::to_ascii_lowercase).filter(|h| crate::heads::valid_hash(h)) {
+        Some(h) => (crate::heads::ITEM, 1, crate::heads::PLAYER, crate::heads::learn(&h, v.get("name").and_then(Value::as_str).unwrap_or("Голова"))),
+        None => item_of(v)?,
+    };
     let name = v.get("name").and_then(Value::as_str).map(|s| s.chars().take(256).collect());
     let lore = v.get("lore").and_then(Value::as_array).map_or_else(Vec::new, |a| {
         a.iter().take(32).map(|l| l.as_str().unwrap_or("").chars().take(256).collect()).collect()
@@ -851,6 +855,10 @@ fn write_menu_slot(b: &mut Buf, m: &Option<MenuItem>) {
     }
     b.i16(m.item.0).u8(m.item.1).i16(m.item.2);
     nbt_name(b, 10, "");
+    if let Some((hash, _)) = (m.item.0 == crate::heads::ITEM && m.item.2 == crate::heads::PLAYER && m.item.3 != 0).then(|| crate::heads::get(m.item.3)).flatten() {
+        nbt_name(b, 10, "SkullOwner");
+        crate::heads::profile(b, &hash);
+    }
     nbt_name(b, 10, "display");
     if let Some(n) = &m.name {
         nbt_name(b, 8, "Name");

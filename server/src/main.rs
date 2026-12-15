@@ -19,6 +19,7 @@ mod dual;
 mod furnace;
 mod chest;
 mod signs;
+mod heads;
 mod bridge;
 mod repair;
 mod hands;
@@ -310,6 +311,8 @@ struct Shared {
     chests: Mutex<chest::Chests>,
     /// тексты табличек 26.3 (signs.rs)
     signs: Mutex<signs::Signs>,
+    /// головы-блоки с картинкой (heads.rs)
+    skulls: Mutex<heads::Skulls>,
     /// башни ИИ (towers.rs): места миров планет, зоны, прочность. Под этим замком — никаких других
     towers: Mutex<towers::Towers>,
 }
@@ -657,6 +660,7 @@ async fn main() -> Result<()> {
     let started = std::time::Instant::now();
     // свои предметы (docs/ITEMS-V1.md): реестр, размер стопки для инвентаря
     let _ = inventory::CUSTOM_STACK.set(items::stack_of);
+    let _ = proto::HEAD_X.set(|v| heads::hash_of_value(v).map_or(0, |h| heads::learn(&h, "Голова"))); // голова с картинкой от клиента (творческий) — запомнить
     {
         let reg = items::get();
         println!("свои предметы: {} (пакет {} байт, хэш {})", reg.defs.len(), reg.bundle.len(), &reg.hash_hex()[..12]);
@@ -695,6 +699,7 @@ async fn main() -> Result<()> {
         furn: Mutex::new(furnace::Furnaces::load(world_dirs(&dir))),
         chests: Mutex::new(chest::Chests::load(world_dirs(&dir))),
         signs: Mutex::new(signs::Signs::load(world_dirs(&dir))),
+        skulls: Mutex::new(heads::Skulls::load(world_dirs(&dir))),
         towers: Mutex::new(towers::Towers::default()),
     });
     // башни ИИ: места из towers.json (новые — сверкой с миром), генератор узнаёт их до первого куба мира планеты
@@ -754,6 +759,7 @@ async fn main() -> Result<()> {
                 n += 1;
                 sh.expire_drops();
                 signs::tick(&sh, n);
+                heads::tick(&sh, n);
                 if n % 30 == 0 {
                     // башни раньше миров (docs/TOWERS-DRILL-5G.md §4)
                     if !mode::sao() {
@@ -828,6 +834,7 @@ fn stop(sh: &Shared) -> ! {
     }
     chest::save_shared(&sh.chests, true);
     signs::save_now(sh);
+    heads::save_now(sh);
     sh.save_profiles();
     let c: usize = sh.worlds.iter().map(|w| w.lock().unwrap().save()).sum();
     // sao: кораблей нет, а save_all создал бы папки всех миров
@@ -863,6 +870,7 @@ fn console(sh: &Arc<Shared>, line: &str) {
         "stop" | "end" | "exit" => stop(sh),
         "help" | "?" => println!("stop, list, say <текст>, save, day|night|time set|add …, weather clear|rain, tp <кого> <к кому>|<x y z>, heal|kill|clear <ник>, gm <0-3> <ник>, kick|ban <ник> [причина], unban <ник>, banlist, op|deop <ник>, ops, group …, account pass <ник> <пароль>|reset <ник>|delete <ник>, accounts, module list|reload [id]|load <файл>|unload <id>"),
         "accounts" => println!("аккаунтов: {}", sh.accounts.lock().unwrap().count()),
+        "heads" if args.get(1) == Some(&"reload") => println!("головы: в таблице {}", heads::reload()),
         "account" => match (args.get(1).copied(), args.get(2)) {
             (Some("pass"), Some(n)) => match args.get(3) {
                 Some(p) if p.chars().count() >= 4 && args.len() == 4 => match sh.accounts.lock().unwrap().set_password(n, p) {
@@ -984,6 +992,9 @@ fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState
     }
     if old >> 4 != b >> 4 && signs::kind(old >> 4).is_some() {
         signs::removed(sh, (wid, x, y, z));
+    }
+    if old >> 4 == heads::BLOCK && b >> 4 != heads::BLOCK {
+        heads::removed(sh, (wid, x, y, z));
     }
     if chest::is_container(old >> 4) && !chest::is_container(b >> 4) {
         chest::removed(sh, (wid, x, y, z));
@@ -2726,6 +2737,31 @@ impl Conn {
             self.place_counted(tx, ty, tz, block(id as u16, 0));
             if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
                 self.set_block(tx, ty + 1, tz, block(id as u16, 8));
+            }
+            return Ok(());
+        }
+        // голова: на пол или на стену, с картинкой (heads.rs); в 1.8.9 у блока 144 есть сущность — её шлём сами
+        if let Some(it) = item.filter(|it| it.0 == heads::ITEM && (0..=4).contains(&it.2)) {
+            // творческий: клиент мог прислать голову без картинки — тогда она из инвентаря на сервере
+            let it = match self.inv.held(self.held) {
+                Some(h) if it.3 == 0 && h.0 == it.0 && h.2 == it.2 => h,
+                _ => it,
+            };
+            let free = {
+                let w = self.sh.worlds[self.wid].lock().unwrap();
+                matches!(w.get(tx, ty, tz) >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78)
+            };
+            match heads::place(face, yaw).filter(|_| free && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty)) {
+                Some((meta, rot)) => {
+                    self.place_counted(tx, ty, tz, block(heads::BLOCK, meta));
+                    if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) == block(heads::BLOCK, meta) {
+                        heads::placed(&self.sh, (self.wid, tx, ty, tz), (it.2 as u8, if it.2 == heads::PLAYER { it.3 } else { 0 }, rot));
+                    }
+                }
+                None => {
+                    self.resync_block(tx, ty, tz);
+                    self.resync_block(x, y, z);
+                }
             }
             return Ok(());
         }
