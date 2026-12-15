@@ -629,7 +629,18 @@ final class Canvas implements Window {
             bc = mix(bc, 0xFFFFFFFF, 0.3);
         }
         if (!e.on) al *= 0.45;
-        shape(e.x, e.y, e.w, e.h, e.radius, c1, c2, e.across, e.border, bc, e.hasGlow && (lit || !e.style.equals("glow_hover")), e.glow, e.glowSize);
+        if (e.style.equals("pixel_hover")) {
+            // Same three non-overlapping rectangles as the menu's stepped tile.
+            // Transparent at rest; on hover only the existing fill changes.
+            if (lit) {
+                double step = Math.min(e.radius, Math.min(e.w, e.h) / 2);
+                Ui.rect(e.x, e.y + step, e.w, e.h - 2 * step, col(c1));
+                Ui.rect(e.x + step, e.y, e.w - 2 * step, step, col(c1));
+                Ui.rect(e.x + step, e.y + e.h - step, e.w - 2 * step, step, col(c1));
+            }
+        } else {
+            shape(e.x, e.y, e.w, e.h, e.radius, c1, c2, e.across, e.border, bc, e.hasGlow && (lit || !e.style.equals("glow_hover")), e.glow, e.glowSize);
+        }
         double tx = e.x + 4, tw = e.w - 8;
         if (!e.icon.isEmpty()) {
             double is = Math.max(4, Math.min(e.h - 6, e.text.isEmpty() ? e.h - 6 : e.size * 1.6));
