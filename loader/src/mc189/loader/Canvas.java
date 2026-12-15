@@ -55,6 +55,50 @@ final class Canvas implements Window {
     /** когда элемент появился впервые (плавное появление) */
     final Map<String, Long> born = new HashMap<String, Long>();
 
+    // A tab with an "expand" panel opens at the triggering button. The rest of
+    // the canvas stays in place. All panel children share one transform and clock.
+    static final class Expansion {
+        final long start;
+        final double x, y, dx, dy, initial;
+        Expansion(El source, El panel, long now) {
+            start = now;
+            x = panel.x + panel.w / 2;
+            y = panel.y + panel.h / 2;
+            dx = source.x + source.w / 2 - x;
+            dy = source.y + source.h / 2 - y;
+            initial = Math.min(1, Math.min(source.w / panel.w, source.h / panel.h));
+        }
+
+        double remaining(long now) {
+            double u = Math.max(0, 1 - (now - start) / 260e6);
+            return u * u * u;
+        }
+
+        void apply(double left) {
+            double scale = 1 - (1 - initial) * left;
+            GL11.glTranslated(x + dx * left, y + dy * left, 0);
+            GL11.glScaled(scale, scale, 1);
+            GL11.glTranslated(-x, -y, 0);
+        }
+    }
+
+    private Expansion expansion;
+
+    void switchTab(El source, long now) {
+        tab = source.action.substring(4);
+        expansion = null;
+        if (tab.isEmpty()) return;
+        for (El e : els) {
+            if (e.tab.equals(tab) && e.anim.equals("expand") && e.w > 0 && e.h > 0) {
+                expansion = new Expansion(source, e, now);
+                // No stagger or first-visit fade over the panel's own animation.
+                for (El item : els) if (item.tab.equals(tab)) born.put(item.id, now - 180_000_000L);
+                break;
+            }
+        }
+    }
+
+
     int dw = 1280, dh = 720;
     double sc = 1, ox, oy;
     /** прозрачность рисуемого сейчас элемента */
@@ -242,6 +286,7 @@ final class Canvas implements Window {
         h = n.h;
         dim = n.dim;
         full = n.full;
+        expansion = null;
         tab = n.tab;
         els = n.els;
         draft = n.draft;
@@ -493,6 +538,8 @@ final class Canvas implements Window {
             Object fr = Screens.font();
             double cx = (mx - ox) / sc, cy = (my - oy) / sc;
             long now = System.nanoTime();
+            double left = expansion == null ? 0 : expansion.remaining(now);
+            if (left == 0) expansion = null;
             int fresh = 0;
             for (El e : els) {
                 if (!visible(e)) continue;
@@ -505,7 +552,11 @@ final class Canvas implements Window {
                 GL11.glPushMatrix();
                 try {
                     anim(e, now);
-                    one(fr, e, e.on && e.type.equals("button") && over(e, cx, cy));
+                    if (expansion != null && !e.tab.isEmpty()) {
+                        if (e.anim.equals("veil")) al *= 1 - left;
+                        else expansion.apply(left);
+                    }
+                    one(fr, e, expansion == null && e.on && e.type.equals("button") && over(e, cx, cy));
                 } finally {
                     GL11.glPopMatrix();
                 }
@@ -598,13 +649,15 @@ final class Canvas implements Window {
     @Override
     public void click(int mx, int my, int btn) {
         if (btn != 0) return;
+        long now = System.nanoTime();
+        if (expansion != null && expansion.remaining(now) > 0) return;
         double cx = (mx - ox) / sc, cy = (my - oy) / sc;
         for (int i = els.size() - 1; i >= 0; i--) {
             El e = els.get(i);
             if (!e.type.equals("button") || !visible(e) || !over(e, cx, cy)) continue;
             if (!e.on || e.action.isEmpty()) return;
             if (e.action.startsWith("tab:")) {
-                tab = e.action.substring(4);
+                switchTab(e, now);
             } else if (e.action.equals("close")) {
                 Screens.close(this);
             } else if (draft) {

@@ -25,7 +25,22 @@ final class VerifyCanvas {
         return new String(o.toByteArray(), Nav.UTF8);
     }
 
+    static boolean expansion() {
+        Canvas c = Canvas.parse("{'tab':'list','els':["
+                + "{'id':'tile','type':'button','w':60,'h':90,'action':'tab:detail'},"
+                + "{'id':'panel','tab':'detail','anim':'expand','x':120,'y':60,'w':300,'h':140},"
+                + "{'id':'go','type':'button','tab':'detail','action':'tab:list'}]}", false);
+        Canvas.El tile = find(c, "tile"), panel = find(c, "panel");
+        Canvas.Expansion e = new Canvas.Expansion(tile, panel, 0);
+        c.switchTab(tile, 0);
+        return c.tab.equals("detail") && c.born.containsKey("go")
+                && e.x + e.dx == 30 && e.y + e.dy == 45 && e.initial == 0.2
+                && e.remaining(0) == 1 && e.remaining(130000000) == 0.125
+                && e.remaining(260000000) == 0 && e.remaining(500000000) == 0;
+    }
+
     static boolean run(int W, int H) throws Exception {
+        if (!expansion()) return false;
         boolean ok = true;
         Screens.current = null;
         Screens.sink.clear();
