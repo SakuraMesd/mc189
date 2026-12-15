@@ -94,6 +94,13 @@ def main():
         dirty = subprocess.run(["git", "status", "--porcelain", "--"] + paths, cwd=ROOT, capture_output=True, text=True).stdout.strip()
         if dirty:
             sys.exit("Есть незакоммиченные правки клиента — закоммить, потом публикуй:\n" + dirty)
+        # как у tools/deploy.sh: выпуск без чужой работы из main стёр бы её у игроков (15 дек: выпуск из ветки без
+        # студии Dot чуть не случился). Осознанно из старой ветки — MC189_PUBLISH_BRANCH=1, только по просьбе юзера.
+        if os.environ.get("MC189_PUBLISH_BRANCH") != "1":
+            subprocess.run(["git", "fetch", "-q", "origin", "main"], cwd=ROOT)
+            if subprocess.run(["git", "merge-base", "--is-ancestor", "origin/main", "HEAD"], cwd=ROOT).returncode != 0:
+                sys.exit("В этом коммите нет всего main с сервера git — выпуск стёр бы чужую работу у игроков.\n"
+                         "Сначала: git pull origin main (или git merge origin/main), проверь и закоммить, потом публикуй.")
     if "--no-build" not in a:
         build_loader()
     key = os.environ.get("MC189_SIGN_KEY", os.path.expanduser("~/.mc189-sign.key"))

@@ -54,7 +54,8 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 
 ## Обновления клиента (docs/CLIENT-UPDATES.md)
 - Игроки не перекачивают Cadance: правки клиента (loader/, списки в launcher/assets) выпускаются командой
-  `python tools/publish_client.py` (новый лаунчер — `--cadance` из ветки pc/launcher-tauri). Только по просьбе юзера,
+  `python tools/publish_client.py` (новый лаунчер — `--cadance` из ветки pc/launcher-tauri). Скрипт не выпустит коммит без всего
+  origin/main (иначе у игроков пропала бы чужая работа) — сначала влить main. Только по просьбе юзера,
   как выкладку сервера. Ключ подписи — ~/.mc189-sign.key (вне git; копия honoka-ru:/root/keys), не терять и не публиковать.
 
 ## Нельзя
