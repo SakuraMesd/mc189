@@ -21,6 +21,9 @@ const PART: usize = 256 * 1024;
 const COMMANDS: &[&str] = &[
     "ui", "menu", "modes", "hub", "spawn", "server", "dual", "cham", "case", "balance", "baltop", "credits", "info", "help", "skills", "hangar", "nav",
 ];
+/// Части HUD игры, которые можно скрыть.
+const PARTS: &[&str] = &["hotbar", "crosshair", "health", "armor", "food", "air", "mountHealth", "xp", "jump"];
+const HUD: &str = "module/canvas/hud.json";
 const TYPES: &[&str] = &["rect", "text", "image", "icon", "pixels", "line", "bar", "button"];
 
 #[derive(Default)]
@@ -151,6 +154,35 @@ fn check(doc: &Value, allowed: &[String]) -> Vec<String> {
     e
 }
 
+/// Проверка HUD: части, элементы (id меню не нужен, кнопок нет — HUD не нажимается).
+fn check_hud(doc: &Value) -> Vec<String> {
+    let mut e = Vec::new();
+    for p in doc["hide"].as_array().into_iter().flatten() {
+        if !p.as_str().is_some_and(|p| PARTS.contains(&p)) {
+            e.push(format!("hide: части «{p}» нет; есть {}", PARTS.join(", ")));
+        }
+    }
+    let els = doc["els"].as_array().cloned().unwrap_or_default();
+    if els.len() > 300 {
+        e.push(format!("элементов {} (предел 300)", els.len()));
+    }
+    let mut ids = HashSet::new();
+    for (i, el) in els.iter().enumerate() {
+        let id = el["id"].as_str().unwrap_or("");
+        if id.is_empty() || !ids.insert(id.to_string()) {
+            e.push(format!("элемент {i}: id «{id}» пустой или повторяется"));
+        }
+        let t = el["type"].as_str().unwrap_or("");
+        if !TYPES.contains(&t) || t == "button" {
+            e.push(format!("{id}: тип «{t}» в HUD нельзя; можно {}", TYPES.iter().filter(|t| **t != "button").cloned().collect::<Vec<_>>().join(", ")));
+        }
+        if t == "image" && !el["img"].as_str().is_some_and(valid_sha) {
+            e.push(format!("{id}: у image нет img"));
+        }
+    }
+    e
+}
+
 /// Картинки меню, которых ещё нет на сервере.
 fn missing(doc: &Value) -> Vec<String> {
     let mut v: Vec<String> = doc["els"].as_array().into_iter().flatten().filter_map(|el| el["img"].as_str()).filter(|s| valid_sha(s)).map(str::to_string).collect();
@@ -210,6 +242,19 @@ impl Canvas {
         }
         fill(&mut doc, &s.player_name(p).unwrap_or_default(), s.players().len());
         self.send(s, p, 1, doc.to_string().as_bytes());
+    }
+
+    /// Свой HUD сервера — одному игроку (op 6; пусто — как по умолчанию).
+    fn send_hud(&self, s: &Server, p: Player) {
+        let d = std::fs::read(HUD).unwrap_or_default();
+        self.send(s, p, 6, &d);
+    }
+
+    fn hud_all(&self, s: &Server) {
+        let able: Vec<Player> = self.st.lock().unwrap().able.iter().copied().collect();
+        for p in able {
+            self.send_hud(s, p);
+        }
     }
 
     /// Вход для плагина: автор из списка, с правом и новым клиентом.
@@ -359,6 +404,55 @@ impl Canvas {
                 s.log(&format!("{who}: меню {id} — вернул прошлое сохранение"));
                 Ok(json!({"ok": true}))
             }
+            "hud_load" => Ok(json!({"ok": true, "doc": read(HUD)})),
+            "hud_save" => {
+                let doc = &q["doc"];
+                let errors = check_hud(doc);
+                if !errors.is_empty() {
+                    return Ok(json!({"ok": false, "error": "HUD не сохранён", "errors": errors}));
+                }
+                let miss = missing(doc);
+                if !miss.is_empty() {
+                    return Ok(json!({"ok": false, "error": "нет картинок", "missing": miss}));
+                }
+                let b = serde_json::to_vec(doc).map_err(|e| e.to_string())?;
+                if b.len() > MAX_JSON {
+                    return Err("HUD слишком большой".into());
+                }
+                {
+                    let _g = self.files.lock().unwrap();
+                    if std::path::Path::new(HUD).is_file() {
+                        std::fs::copy(HUD, format!("{HUD}.bak")).map_err(|e| format!("прошлый HUD не сберечь: {e}"))?;
+                    }
+                    write(HUD, &b)?;
+                }
+                s.log(&format!("{who}: свой HUD сохранён и разослан"));
+                self.hud_all(s);
+                Ok(json!({"ok": true}))
+            }
+            "hud_reset" => {
+                {
+                    let _g = self.files.lock().unwrap();
+                    if std::path::Path::new(HUD).is_file() {
+                        std::fs::rename(HUD, format!("{HUD}.bak")).map_err(|e| e.to_string())?;
+                    }
+                }
+                s.log(&format!("{who}: HUD — как по умолчанию"));
+                self.hud_all(s);
+                Ok(json!({"ok": true}))
+            }
+            "hud_restore" => {
+                let _g = self.files.lock().unwrap();
+                let bak = std::fs::read(format!("{HUD}.bak")).map_err(|_| "прошлого HUD нет".to_string())?;
+                if let Ok(now) = std::fs::read(HUD) {
+                    write(&format!("{HUD}.bak"), &now)?;
+                }
+                write(HUD, &bak)?;
+                drop(_g);
+                s.log(&format!("{who}: HUD — вернул прошлый"));
+                self.hud_all(s);
+                Ok(json!({"ok": true}))
+            }
             "npcs" => {
                 // список ведёт модуль npc — только читаем его файл
                 let v = read("module/npc/npcs.json").unwrap_or_default();
@@ -479,6 +573,7 @@ impl Module for Canvas {
             0 => {
                 self.st.lock().unwrap().able.insert(p);
                 self.studio(s, p);
+                self.send_hud(s, p);
             }
             1 => {
                 // как MC189|AssetC у ядра: длина, sha, i32 смещение → MC189|Asset 2 PART
@@ -544,6 +639,13 @@ mod tests {
         assert_eq!(check(&doc, &allowed()), Vec::<String>::new());
         let bad = json!({"id": "Плохо", "els": [{"id": "a", "type": "rect"}, {"id": "a", "type": "круг"}, {"id": "b", "type": "button", "action": "cmd:op x"}, {"id": "c", "type": "image", "img": "../../x"}]});
         assert_eq!(check(&bad, &allowed()).len(), 5);
+    }
+
+    #[test]
+    fn hud_checked() {
+        assert!(check_hud(&json!({"hide": ["health", "xp"], "els": [{"id": "a", "type": "bar", "value": "{health}"}]})).is_empty());
+        assert!(check_hud(&json!({})).is_empty());
+        assert_eq!(check_hud(&json!({"hide": ["сердца"], "els": [{"id": "a", "type": "button"}, {"id": "a", "type": "rect"}]})).len(), 3);
     }
 
     #[test]

@@ -371,6 +371,16 @@ final class Ui {
     static final String[] ICON_HAMMER = {
             "#####...", "######..", "#####...", "...##...", "....##..", ".....##.", "......##", ".......#"};
 
+    // HUD от GPT (docs/GPT-MENU.md): сердце, еда, броня, воздух
+    static final String[] ICON_HEART = {
+            ".##..##.", "########", "########", "########", ".######.", "..####..", "...##...", "........"};
+    static final String[] ICON_FOOD = {
+            "....##..", "...#..#.", "..#....#", ".#....#.", "#.#..#..", ".#.##...", "#.#.....", "##......"};
+    static final String[] ICON_ARMOR = {
+            ".##..##.", "########", "########", ".######.", ".######.", ".######.", "..####..", "........"};
+    static final String[] ICON_BUBBLE = {
+            "..####..", ".#....#.", "#..#...#", "#.#....#", "#......#", "#......#", ".#....#.", "..####.."};
+
     /** Значок по имени из JSON окна; неизвестный — точка. */
     static String[] iconByName(String n) {
         if (n == null) return ICON_POINT;
@@ -393,6 +403,10 @@ final class Ui {
             case "gathering": case "gather": case "leaf": return ICON_LEAF;
             case "craft": case "crafting": case "engineering": case "gunsmith": case "cooking": case "chemistry": case "hammer": return ICON_HAMMER;
             case "pilot": case "piloting": return ICON_SHIP;
+            case "heart": return ICON_HEART;
+            case "food": return ICON_FOOD;
+            case "armor": return ICON_ARMOR;
+            case "bubble": case "air": return ICON_BUBBLE;
             default: return ICON_POINT;
         }
     }

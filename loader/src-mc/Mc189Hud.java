@@ -5,11 +5,24 @@ import java.io.InputStream;
 import javax.imageio.ImageIO;
 
 /** Original pixel art for the 1.8.9 GUI. Keep the rest of each local atlas intact. */
-final class Mc189Hud {
+public final class Mc189Hud {
     private static final String WIDGETS = "textures/gui/widgets.png";
 
     private static class Cache {
         static final byte[] widgets = make(WIDGETS);
+    }
+
+    /** Часть HUD игры: рисовать, если сервер её не скрыл (HookTransformer.patchHud). */
+    public static void part(avo gui, int x, int y, int u, int v, int w, int h, String name) {
+        if (mc189.loader.HudLayer.shown(name)) gui.b(x, y, u, v, w, h);
+    }
+
+    public static void xp(avo gui, avr sr, int x) {
+        if (mc189.loader.HudLayer.shown("xp")) gui.b(sr, x);
+    }
+
+    public static void jump(avo gui, avr sr, int x) {
+        if (mc189.loader.HudLayer.shown("jump")) gui.a(sr, x);
     }
 
     static byte[] texture(String path) {

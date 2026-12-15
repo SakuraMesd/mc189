@@ -1170,27 +1170,40 @@ public class HookTransformer implements IClassTransformer {
 
     static Map<String, Integer> sites() { return Collections.unmodifiableMap(new HashMap<String, Integer>(glSites)); }
 
-    // GuiIngame 1.8.9: keep status updates and other bars, including the mount's health.
+    /**
+     * GuiIngame 1.8.9 (avo): части HUD можно скрыть с сервера, а поверх — нарисовать свой слой (docs/GPT-MENU.md, HUD).
+     * Вызовы рисования частей идут через Mc189Hud: сердца, броня, голод, воздух, здоровье ездового (по разделам профайлера
+     * в renderPlayerStats d(avr)), хотбар (renderTooltip a(avr,F)), прицел (единственный b(IIIIII) в renderGameOverlay),
+     * шкала опыта с уровнем b(avr,I) и прыжка a(avr,I). Свой слой — в начале renderGameOverlay a(F), под всем игровым.
+     */
     private static boolean patchHud(ClassNode cn) {
         boolean changed = false;
+        String part = "(Lavo;IIIIIILjava/lang/String;)V";
         for (MethodNode m : cn.methods) {
             boolean overlay = m.name.equals("a") && m.desc.equals("(F)V");
             boolean stats = m.name.equals("d") && m.desc.equals("(Lavr;)V");
-            if (!overlay && !stats) continue;
-            boolean hearts = false;
+            boolean hotbar = m.name.equals("a") && m.desc.equals("(Lavr;F)V");
+            if (!overlay && !stats && !hotbar) continue;
+            String section = hotbar ? "hotbar" : overlay ? "crosshair" : null;
             for (AbstractInsnNode n : m.instructions.toArray()) {
-                if (stats && n instanceof LdcInsnNode && ((LdcInsnNode) n).cst instanceof String)
-                    hearts = "health".equals(((LdcInsnNode) n).cst);
+                if (stats && n instanceof LdcInsnNode && ((LdcInsnNode) n).cst instanceof String) section = (String) ((LdcInsnNode) n).cst;
                 if (n.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
                 MethodInsnNode call = (MethodInsnNode) n;
-                if (!call.owner.equals(cn.name) || !call.name.equals("b")) continue;
-                boolean xp = overlay && call.desc.equals("(Lavr;I)V"); // bar and level
-                if (!xp && !(hearts && call.desc.equals("(IIIIII)V"))) continue;
-                // Discard the arguments in pairs, then the receiver. Stack frames stay valid.
-                for (int i = 0; i < (xp ? 1 : 3); i++)
-                    m.instructions.insertBefore(n, new InsnNode(Opcodes.POP2));
-                m.instructions.set(n, new InsnNode(Opcodes.POP));
-                changed = true;
+                if (!call.owner.equals(cn.name)) continue;
+                if (call.name.equals("b") && call.desc.equals("(IIIIII)V") && section != null) {
+                    m.instructions.insertBefore(n, new LdcInsnNode(section));
+                    m.instructions.set(n, new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Hud", "part", part, false));
+                    changed = true;
+                } else if (overlay && call.desc.equals("(Lavr;I)V") && (call.name.equals("b") || call.name.equals("a"))) {
+                    m.instructions.set(n, new MethodInsnNode(Opcodes.INVOKESTATIC, "Mc189Hud", call.name.equals("b") ? "xp" : "jump", "(Lavo;Lavr;I)V", false));
+                    changed = true;
+                }
+            }
+            if (overlay) {
+                m.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/HudLayer", "draw", "()V", false));
+                // конец кадра HUD — снимок для плагина
+                for (AbstractInsnNode n : m.instructions.toArray())
+                    if (n.getOpcode() == Opcodes.RETURN) m.instructions.insertBefore(n, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/HudLayer", "after", "()V", false));
             }
         }
         return changed;

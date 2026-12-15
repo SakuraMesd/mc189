@@ -12,6 +12,7 @@ import java.io.InputStreamReader;
 import java.net.Socket;
 import java.nio.file.Files;
 import java.util.Base64;
+import org.lwjgl.opengl.GL11;
 
 /** Проверка холста и входа для плагина без игры (docs/GPT-MENU.md): картинка game/ui-canvas-test.png. Зовёт VerifyUi.shots. */
 final class VerifyCanvas {
@@ -75,7 +76,61 @@ final class VerifyCanvas {
         ok &= !Studio.file.exists();
         Studio.file = null;
         Assets.dir = keepDir;
+        ok &= hud(W, H);
         System.out.println("VERIFY: холст меню (вкладки, клик, обновление, вход плагина" + (bad.isEmpty() ? "" : ": " + bad) + ") → game/ui-canvas-test.png — " + (ok ? "верно" : "НЕВЕРНО"));
+        return ok;
+    }
+
+    /** HUD: выражения, повтор, условие, привязка к краю; картинка game/ui-hud-test.png. */
+    static boolean hud(int W, int H) throws Exception {
+        java.util.Map<String, Double> v = new java.util.HashMap<String, Double>();
+        v.put("health", 13.0);
+        v.put("max_health", 20.0);
+        v.put("slot", 3.0);
+        v.put("survival", 1.0);
+        boolean ok = Expr.parse("-92+{slot}*20").eval(v) == -32 && Expr.parse("{survival}==1 and {health}>6*2").eval(v) == 1
+                && Expr.parse("({health}+1)/2 >= 7").eval(v) == 1 && Expr.parse("{нет}").eval(v) == 0
+                && Expr.fill("{health} / {max_health} hp, {x}", v).equals("13 / 20 hp, {x}");
+        try {
+            Expr.parse("1 +");
+            ok = false;
+        } catch (IllegalArgumentException expected) {
+        }
+        @SuppressWarnings("unchecked") java.util.Set<String>[] hide = new java.util.Set[1];
+        String doc = "{\"hide\":[\"health\",\"hotbar\"],\"els\":["
+                + "{\"id\":\"bar\",\"type\":\"rect\",\"x\":-92,\"y\":-24,\"w\":184,\"h\":24,\"radius\":6,\"color\":\"#B0101018\",\"border\":1,\"border_color\":\"#FF2E9F\"},"
+                + "{\"id\":\"sel\",\"type\":\"rect\",\"x\":\"-92+{slot}*20+1\",\"y\":-23,\"w\":22,\"h\":22,\"radius\":5,\"color\":\"#00000000\",\"border\":2,\"border_color\":\"#FFFFFF\",\"glow\":\"#90FF2E9F\",\"glow_size\":4},"
+                + "{\"id\":\"heart\",\"type\":\"icon\",\"icon\":\"star\",\"x\":\"-91+{i}*9\",\"y\":-36,\"size\":8,\"repeat\":10,\"show_if\":\"{health}>{i}*2\",\"color\":\"#FF3B5C\"},"
+                + "{\"id\":\"hp\",\"type\":\"text\",\"anchor\":\"top_left\",\"x\":6,\"y\":6,\"text\":\"{health} / {max_health}\",\"shadow\":true}]}";
+        Canvas c = HudLayer.parse(doc, hide);
+        ok &= c.hud && hide[0].contains("hotbar") && hide[0].contains("health") && !hide[0].contains("xp");
+        HudLayer.parse("", hide);
+        ok &= hide[0].equals(HudLayer.DEFAULT_HIDE);
+        // кадр: экран интерфейса 427×240 (как 1280×720 с масштабом 3)
+        VerifyUi.frame(W, H, new Window() {
+            public void size(int w, int h) {}
+            public void draw(int mx, int my, float pt) {
+                GL11.glPushMatrix();
+                GL11.glScaled(3, 3, 1);
+                try {
+                    c.drawHud(Screens.testFont, 427, 240, 3, v);
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+                GL11.glPopMatrix();
+            }
+            public void click(int mx, int my, int b) {}
+            public void drag(int mx, int my) {}
+            public void release(int mx, int my) {}
+            public void wheel(int mx, int my, int d) {}
+            public void key(char ch, int code) {}
+            public void close() {}
+            public String id() { return "hud"; }
+        }, 0, 0, 4);
+        VerifyUi.save(W, H, "ui-hud-test.png");
+        Canvas.El sel = find(c, "sel"), last = find(c, "heart");
+        ok &= sel.x == -31 && last.x == -91 + 6 * 9 && find(c, "hp").text.equals("13 / 20");
+        System.out.println("VERIFY: HUD (выражения, повтор, условие, края) → game/ui-hud-test.png — " + (ok ? "верно" : "НЕВЕРНО"));
         return ok;
     }
 

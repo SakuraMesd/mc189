@@ -70,6 +70,7 @@ final class Studio {
                 token = null;
                 s.close();
                 file().delete();
+                HudLayer.closePreview();
                 System.out.println("[studio] вход для плагина закрыт");
                 return;
             }
@@ -207,6 +208,24 @@ final class Studio {
                     return null;
                 }
             });
+        } else if (op.equals("hud")) { // черновик HUD: видит только автор
+            final String doc = q.get("doc").toString();
+            main(new Callable<Object>() {
+                public Object call() {
+                    HudLayer.preview(doc);
+                    return null;
+                }
+            });
+        } else if (op.equals("hud_close")) {
+            HudLayer.closePreview();
+        } else if (op.equals("shot") && Canvas.b(q, "hud", false)) {
+            Thread.sleep((long) Math.max(0, Math.min(3000, Canvas.n(q, "wait", 0))));
+            ArrayBlockingQueue<byte[]> s = new ArrayBlockingQueue<byte[]>(1);
+            hudShots.add(s);
+            byte[] png = s.poll(8, TimeUnit.SECONDS);
+            hudShots.remove(s);
+            if (png == null) throw new IOException("снимок не получился: игрок не в мире, игра свёрнута или HUD скрыт (F1)");
+            r.addProperty("png", Base64.getEncoder().encodeToString(png));
         } else if (op.equals("shot")) {
             Thread.sleep((long) Math.max(0, Math.min(3000, Canvas.n(q, "wait", 0)))); // дать элементам появиться
             if (!(Screens.current instanceof Canvas)) throw new IOException("меню сейчас не открыто: его закрыли в игре");
@@ -291,11 +310,26 @@ final class Studio {
         Notices.add("info", "Черновик", s + ". Сработает после сохранения");
     }
 
+    /** ждут снимка HUD */
+    private static final Queue<ArrayBlockingQueue<byte[]>> hudShots = new ConcurrentLinkedQueue<ArrayBlockingQueue<byte[]>>();
+
+    static boolean wantsHudShot() {
+        return !hudShots.isEmpty();
+    }
+
+    static void afterHud(int w, int h) {
+        ArrayBlockingQueue<byte[]> s = hudShots.poll();
+        if (s != null && w > 0 && h > 0) snap(s, w, h);
+    }
+
     /** Кадр холста готов: снять его тому, кто ждёт (буфер кадра ещё привязан). */
     static void afterDraw(final int w, final int h) {
         tick();
         if (shots.isEmpty() || w <= 0 || h <= 0) return;
-        final ArrayBlockingQueue<byte[]> s = shots.poll();
+        snap(shots.poll(), w, h);
+    }
+
+    private static void snap(final ArrayBlockingQueue<byte[]> s, final int w, final int h) {
         final ByteBuffer b = BufferUtils.createByteBuffer(w * h * 4);
         int pack = GL11.glGetInteger(GL11.GL_PACK_ALIGNMENT);
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);

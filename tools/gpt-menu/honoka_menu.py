@@ -18,7 +18,7 @@ HOME = os.path.join(os.path.expanduser("~"), ".honoka-menu")
 DRAFT = os.path.join(HOME, "draft.json")
 TYPES = ["rect", "text", "image", "icon", "pixels", "line", "bar", "button"]
 ICONS = ["rifle", "pistol", "sword", "pickaxe", "tnt", "bed", "farm", "crafting", "cubes", "party", "island", "soon", "ic_currency", "ic_online"]
-ICONS_MONO = ["ship", "star", "planet", "station", "module", "hangar", "route", "info", "warp", "auto", "close", "skill", "melee", "blaster", "mining", "leaf", "hammer"]
+ICONS_MONO = ["heart", "food", "armor", "bubble", "ship", "star", "planet", "station", "module", "hangar", "route", "info", "warp", "auto", "close", "skill", "melee", "blaster", "mining", "leaf", "hammer"]
 
 GUIDE = f"""Ты рисуешь игровые меню прямо в Minecraft (сервер Honoka). Пользователь видит каждое изменение сразу в открытой игре.
 
@@ -31,6 +31,8 @@ GUIDE = f"""Ты рисуешь игровые меню прямо в Minecraft 
 4. menu_save — только когда пользователь попросил сохранить или доволен. До этого меню видит он один.
 Просьбы «крупнее», «другой цвет», «добавь вкладку» — правь нынешнее меню (menu_edit, menu_draw), не начинай заново.
 Не проси пользователя писать JSON и не показывай его. Отвечай коротко и по-русски.
+HUD (хотбар, сердца, полоски, всё, что всегда на экране) — инструменты hud_*, сначала hud_guide. Никогда не правь ради
+меню или HUD код игры и не выпускай обновления клиента: всё делается этими инструментами и видно сразу.
 
 ХОЛСТ. Начало координат — левый верхний угол, единицы условные: холст сам вписывается в экран. Порядок элементов — порядок
 рисования (поздние поверх). Элемент с тем же id заменяется на своём месте. Предел — 500 элементов.
@@ -119,18 +121,19 @@ def server(**req):
 # ---------- черновик ----------
 
 class Draft:
-    def __init__(self):
+    def __init__(self, path, hud=False):
+        self.path, self.hud = path, hud
         self.doc = None
         self.undo = []
         try:
-            with open(DRAFT, encoding="utf-8") as f:
+            with open(path, encoding="utf-8") as f:
                 self.doc = json.load(f)
         except (OSError, ValueError):
             pass
 
     def need(self):
         if self.doc is None:
-            raise Fail("черновика нет: начните с menu_new или menu_load")
+            raise Fail("черновика нет: начните с " + ("hud_new или hud_load" if self.hud else "menu_new или menu_load"))
         return self.doc
 
     def remember(self):
@@ -139,16 +142,31 @@ class Draft:
 
     def store(self):
         os.makedirs(HOME, exist_ok=True)
-        with open(DRAFT + ".tmp", "w", encoding="utf-8") as f:
+        with open(self.path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(self.doc, f, ensure_ascii=False)
-        os.replace(DRAFT + ".tmp", DRAFT)
+        os.replace(self.path + ".tmp", self.path)
 
     def show(self, **extra):
         self.store()
-        game("show", doc=dict(self.doc, **extra))
+        game("hud" if self.hud else "show", doc=dict(self.doc, **extra))
 
 
-D = Draft()
+D = Draft(DRAFT)
+H = Draft(os.path.join(HOME, "hud.json"), hud=True)
+PARTS = ["hotbar", "crosshair", "health", "armor", "food", "air", "mountHealth", "xp", "jump"]
+VARS = ["health", "max_health", "food", "armor", "air", "level", "xp", "slot", "survival", "screen_w", "screen_h", "i"]
+
+HUD_GUIDE = f"""HUD — то, что всегда на экране игры поверх мира (хотбар, сердца, полоски). Меняется вживую так же, как меню.
+- hud_new: начать (hide — какие части игры скрыть: {", ".join(PARTS)}). hud_load — взять нынешний HUD сервера.
+- hud_draw / hud_edit — элементы как у меню (кроме button), hud_look — снимок всего экрана игры. hud_save — всем игрокам сразу.
+Единицы — как у интерфейса игры: экран обычно ~480×270 (screen_w × screen_h). Ванильный хотбар: 182×22, его левый край
+x = -91 от середины, низ экрана; ячейки по 20, предметы игра рисует сама на своих местах — не двигай ячейки.
+anchor — от какой точки экрана считаются x, y: top_left, top, top_right, left, center, right, bottom_left, bottom (по умолчанию), bottom_right.
+Числа x, y, w, h, value, max, alpha можно писать выражением строкой: "-92+{{slot}}*20", "{{health}}/{{max_health}}*80".
+Переменные: {", ".join(VARS)} (health 0..20, food 0..20, armor 0..20, air 0..300, xp 0..1, slot 0..8, survival 1 — режим выживания).
+show_if — показать, только если выражение истинно: "{{survival}}==1", "{{air}}<300". repeat: N — нарисовать N раз, {{i}} — номер с 0.
+Пример сердец: {{"id":"heart","type":"icon","icon":"heart","anchor":"bottom","x":"-91+{{i}}*8","y":-39,"size":8,"repeat":10,"show_if":"{{survival}}==1 and {{health}}>{{i}}*2","color":"#FF3B5C"}}.
+В тексте {{переменная}} заменяется числом: "{{health}} / {{max_health}}"."""
 
 
 def warn(doc):
@@ -199,6 +217,71 @@ def t_guide(a):
     return GUIDE
 
 
+def t_hud_new(a):
+    H.remember()
+    H.doc = {"hide": a.get("hide", ["health", "xp"]), "els": []}
+    H.show()
+    return "Черновик HUD показан в игре (видите только вы). Рисуйте: hud_draw. Скрыто: " + (", ".join(H.doc["hide"]) or "ничего")
+
+
+def t_hud_look(a):
+    H.need()
+    H.show()
+    r = game("shot", hud=True, wait=400)
+    return [{"type": "image", "data": r["png"], "mimeType": "image/png"}, {"type": "text", "text": said_hud("Так выглядит экран игры с черновиком HUD.")}]
+
+
+def said_hud(text):
+    w = []
+    for e in (H.doc or {}).get("els", []):
+        if e.get("type") == "button":
+            w.append(f"{e.get('id')}: кнопки в HUD не нажимаются")
+        if e.get("anchor", "bottom") not in ("top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"):
+            w.append(f"{e.get('id')}: anchor «{e.get('anchor')}» не знаю")
+    bad = [p for p in (H.doc or {}).get("hide", []) if p not in PARTS]
+    if bad:
+        w.append("hide: нет частей " + ", ".join(bad))
+    return text + ("\nПроверьте:\n- " + "\n- ".join(w[:15]) if w else "")
+
+
+def t_hud_save(a):
+    doc = H.need()
+    for _ in range(2):
+        r = server(op="hud_save", doc=doc)
+        if r.get("ok"):
+            game("hud_close")
+            return "HUD сохранён и уже у всех игроков на сервере (у кого новый клиент). Вернуть прошлый: hud_restore."
+        if r.get("errors"):
+            raise Fail("Не сохранено, исправьте:\n- " + "\n- ".join(r["errors"]))
+        for sha in r.get("missing", []):
+            game("upload", sha=sha)
+    raise Fail(r.get("error", "не сохранено"))
+
+
+def t_hud_load(a):
+    d = server(op="hud_load").get("doc")
+    H.remember()
+    H.doc = d or {"hide": ["health", "xp"], "els": []}
+    H.show()
+    return ("Нынешний HUD сервера открыт как черновик:\n" if d else "На сервере свой HUD не задан (стандартный). Черновик пуст.\n") + json.dumps(H.doc, ensure_ascii=False)
+
+
+def t_hud_reset(a):
+    server(op="hud_reset")
+    game("hud_close")
+    return "У всех игроков стандартный HUD. Прошлый сохранён: hud_restore."
+
+
+def t_hud_restore(a):
+    server(op="hud_restore")
+    return "Возвращён прошлый HUD — уже у всех игроков."
+
+
+def t_hud_close(a):
+    game("hud_close")
+    return "Черновик HUD убран с экрана, в игре HUD сервера. Черновик цел."
+
+
 def t_new(a):
     D.remember()
     D.doc = {"id": a["id"], "title": a.get("title", ""), "w": a.get("w", 640), "h": a.get("h", 360), "els": []}
@@ -209,8 +292,10 @@ def t_new(a):
     return f"Пустой холст {D.doc['w']}×{D.doc['h']} открыт в игре. Рисуйте: menu_draw."
 
 
-def t_draw(a):
+def t_draw(a, D=D):
     doc, els = D.need(), a["elements"]
+    if D.hud and any(e.get("type") == "button" for e in els if isinstance(e, dict)):
+        raise Fail("в HUD кнопок нет: он не нажимается")
     if not isinstance(els, list) or not all(isinstance(e, dict) for e in els):
         raise Fail("elements — список объектов")
     D.remember()
@@ -230,10 +315,12 @@ def t_draw(a):
             doc["els"].append(e)
             new += 1
     D.show()
+    if D.hud:
+        return said_hud(f"В игре: добавлено {new}, заменено {len(els) - new}, всего {len(doc['els'])}.")
     return said(f"В игре: добавлено {new}, заменено {len(els) - new}, всего {len(doc['els'])}.")
 
 
-def t_edit(a):
+def t_edit(a, D=D):
     doc = D.need()
     D.remember()
     by = {e["id"]: e for e in doc["els"]}
@@ -257,13 +344,16 @@ def t_edit(a):
             if i in by:
                 for k, d in (("x", "dx"), ("y", "dy"), ("x2", "dx"), ("y2", "dy")):
                     if k in by[i]:
-                        by[i][k] = num(by[i][k]) + num(s.get(d))
+                        v = by[i][k]
+                        by[i][k] = f"({v})+{num(s.get(d))}" if isinstance(v, str) else num(v) + num(s.get(d))
             else:
                 lost.append(i)
-    for k, v in (a.get("menu") or {}).items():
-        if k in ("title", "w", "h", "full", "dim", "tab", "id", "perm"):
+    for k, v in (a.get("menu") or a.get("hud") or {}).items():
+        if k in (("hide",) if D.hud else ("title", "w", "h", "full", "dim", "tab", "id", "perm")):
             doc[k] = v
     D.show()
+    if D.hud:
+        return said_hud("Изменено в игре." + (f" Нет таких элементов: {', '.join(lost)}." if lost else ""))
     return said("Изменено в игре." + (f" Нет таких элементов: {', '.join(lost)}." if lost else ""))
 
 
@@ -293,7 +383,7 @@ def t_image(a):
     return f"Картинка в игре. Для элемента image: \"img\": \"{r['sha']}\" (размер {r['w']}×{r['h']})."
 
 
-def t_undo(a):
+def t_undo(a, D=D):
     if not D.undo or D.undo[-1] is None:
         raise Fail("отменять нечего")
     D.doc = D.undo.pop()
@@ -301,7 +391,7 @@ def t_undo(a):
     return "Последнее изменение отменено."
 
 
-def t_get(a):
+def t_get(a, D=D):
     return json.dumps(D.need(), ensure_ascii=False)
 
 
@@ -362,10 +452,11 @@ def obj(props=None, req=()):
 
 
 S, N, B = {"type": "string"}, {"type": "number"}, {"type": "boolean"}
-EL = {"type": "object", "description": "Элемент меню; поля — в menu_guide", "additionalProperties": True, "properties": {
-    "id": S, "type": {"type": "string", "enum": TYPES}, "x": N, "y": N, "w": N, "h": N, "text": S, "size": N, "color": S, "color2": S, "radius": N,
+NE = {"type": ["number", "string"], "description": "число; в HUD можно выражение строкой"}
+EL = {"type": "object", "description": "Элемент; поля — в menu_guide и hud_guide", "additionalProperties": True, "properties": {
+    "anchor": S, "show_if": S, "repeat": N, "id": S, "type": {"type": "string", "enum": TYPES}, "x": NE, "y": NE, "w": NE, "h": NE, "value": NE, "max": NE, "text": S, "size": N, "color": S, "color2": S, "radius": N,
     "border": N, "border_color": S, "glow": S, "glow_size": N, "action": S, "tab": S, "icon": S, "img": S, "align": S, "font": S, "text_color": S,
-    "hover_color": S}, "required": ["id", "type", "x", "y"]}
+    "hover_color": S}, "required": ["id", "type"]}
 # имя: (что делает, схема, функция, только чтение)
 TOOLS = {
     "menu_guide": ("Как рисовать меню: все типы элементов, поля, действия кнопок, советы. Прочитать перед первым меню.", obj(), t_guide, True),
@@ -386,6 +477,22 @@ TOOLS = {
     "menu_restore": ("Вернуть прошлое сохранение меню на сервере.", obj({"id": S}, ["id"]), t_restore, False),
     "npc_list": ("Список НПС сервера.", obj(), t_npcs, True),
     "menu_bind_npc": ("Открывать сохранённое меню по клику на НПС.", obj({"menu": S, "npc": S, "replace": dict(B, description="убрать прежние действия НПС")}, ["menu", "npc"]), t_bind, False),
+    "hud_guide": ("Как рисовать HUD (то, что всегда на экране: хотбар, сердца, полоски): привязка к краям, выражения, переменные игрока.", obj(), lambda a: HUD_GUIDE, True),
+    "hud_new": ("Начать новый HUD: черновик сразу на экране игры у автора.", obj({"hide": {"type": "array", "items": {"type": "string", "enum": PARTS}, "description": "какие части игры скрыть"}}), t_hud_new, False),
+    "hud_draw": ("Нарисовать элементы HUD (видно в игре сразу). Тот же id — замена.", obj({"elements": {"type": "array", "items": EL}}, ["elements"]), lambda a: t_draw(a, H), False),
+    "hud_edit": ("Изменить черновик HUD: поля элементов, удалить, сдвинуть, поднять; hud.hide — какие части игры скрыть.", obj({
+        "set": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": True}},
+        "remove": {"type": "array", "items": S}, "to_front": {"type": "array", "items": S},
+        "shift": obj({"ids": {"type": "array", "items": S}, "dx": N, "dy": N}),
+        "hud": obj({"hide": {"type": "array", "items": {"type": "string", "enum": PARTS}}})}), lambda a: t_edit(a, H), False),
+    "hud_look": ("Снимок всего экрана игры с черновиком HUD — проверить своими глазами.", obj(), t_hud_look, True),
+    "hud_undo": ("Отменить последнее изменение черновика HUD.", obj(), lambda a: t_undo(a, H), False),
+    "hud_get": ("Описание черновика HUD целиком.", obj(), lambda a: t_get(a, H), True),
+    "hud_save": ("Сохранить HUD на сервере: он сразу появится у всех игроков. Только по просьбе пользователя.", obj(), t_hud_save, False),
+    "hud_load": ("Взять нынешний HUD сервера как черновик.", obj(), t_hud_load, False),
+    "hud_reset": ("Вернуть всем стандартный HUD. Только по просьбе пользователя.", obj(), t_hud_reset, False),
+    "hud_restore": ("Вернуть прошлый сохранённый HUD.", obj(), t_hud_restore, False),
+    "hud_close": ("Убрать черновик HUD с экрана (останется HUD сервера).", obj(), t_hud_close, False),
     "menu_close": ("Закрыть холст в игре (черновик остаётся).", obj(), t_close, False),
 }
 

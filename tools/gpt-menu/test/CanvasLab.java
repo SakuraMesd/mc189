@@ -61,7 +61,10 @@ public final class CanvasLab {
                     final byte[] q = l.substring(4).getBytes("UTF-8");
                     start(() -> System.out.println("ОТВЕТ " + Studio.request(0, q)));
                 } else if (l.startsWith("press ")) VerifyCanvas.press(c, VerifyCanvas.find(c, l.substring(6)));
-                else if (l.equals("open")) {
+                else if (l.equals("hud")) {
+                    Canvas h = HudLayer.doc();
+                    System.out.println("HUD " + (h == null ? "-" : h.els.size()) + " скрыто=" + new java.util.TreeSet<String>(HudLayer.preview != null ? HudLayer.previewHide : HudLayer.serverHide) + " черновик=" + (HudLayer.preview != null));
+                } else if (l.equals("open")) {
                     int pics = 0;
                     if (c != null) for (Canvas.El e : c.els) if (!e.img.isEmpty() && Assets.get(e.img) != null) pics++;
                     System.out.println("ОТКРЫТО " + (c == null ? "-" : c.id + " черновик=" + c.draft + " вкладка=" + c.tab + " картинок=" + pics + " текст=" + c.els.get(0).text));

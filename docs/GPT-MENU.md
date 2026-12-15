@@ -34,5 +34,14 @@ GPT говорит с игрой на этом же компьютере, игр
 - Всё вместе без игры: `tools/gpt-menu/test/run.py` — плагин → Studio/Canvas на стенде (`CanvasLab.java`, собрать в `<папка>/cls`) → бот
   `--canvas-relay` → локальный сервер с модулями canvas и npc.
 
+## HUD (то, что всегда на экране)
+Сервер хранит один HUD (`module/canvas/hud.json`, прошлый — `.bak`) и шлёт его клиенту при входе и сразу после сохранения
+(`MC189|Canvas` 6). В нём `hide` — какие части игры не рисовать (hotbar, crosshair, health, armor, food, air, mountHealth, xp,
+jump; без HUD скрыты health и xp, как в выпуске 33) и элементы холста (без кнопок) с `anchor` (край экрана), выражениями в числах
+(`"-92+{slot}*20"`, `Expr.java`), `show_if` и `repeat` ({i}). Переменные: health, max_health, food, armor, air, level, xp, slot,
+survival, screen_w, screen_h. Единицы — как у интерфейса игры. Рисует `HudLayer` в начале GuiIngame.renderGameOverlay (под
+игровым), части игры идут через `Mc189Hud.part/xp/jump` (`HookTransformer.patchHud`). Плагин: hud_new, hud_draw, hud_edit,
+hud_look (снимок всего экрана), hud_save, hud_load, hud_reset, hud_restore. Черновик HUD видит только автор.
+
 ## Чего пока нет
 Предметов игры с их моделями в меню (есть значки, картинки, пиксельные рисунки), полей ввода, прокрутки; режима 26.3.

@@ -19,7 +19,8 @@ import java.util.Map;
  * готовое меню присылает сервер (модуль canvas), черновик — плагин GPT через {@link Studio}.
  *
  *   S→C MC189|Canvas:  1 SHOW json | 2 CLOSE id | 3 STUDIO байт вкл |
- *                      4 RESULT «номер json» (ответ на запрос студии) | 5 WHO — прислать HELLO
+ *                      4 RESULT «номер json» (ответ на запрос студии) | 5 WHO — прислать HELLO |
+ *                      6 HUD json (свой HUD сервера, docs/GPT-MENU.md)
  *   C→S MC189|CanvasC: 0 HELLO версия | 1 GET sha i32 смещение (ответ — MC189|Asset) | 2 CLICK json {menu, el} |
  *                      3 CLOSED id | 4 REQ байт вид (0 json, 1 картинка), i32 номер, i32 смещение, i32 всего, байты
  * Строки — UTF-8 до конца пакета. Координаты элементов — в единицах холста (w×h), холст вписывается в окно игры.
@@ -36,12 +37,20 @@ final class Canvas implements Window {
         boolean across, hasGlow, hasHover, shadow, wrap, smooth, on = true;
         String[] rows;
         Map<Character, Integer> pal;
+        // HUD: привязка к краю экрана, выражения вместо чисел, условие показа, повтор ({i} — номер)
+        String anchor = "bottom", textRaw = "";
+        Expr[] ex;
+        Expr showIf;
+        int repeat = 1;
     }
+
+    /** числовые поля, где в HUD можно выражение */
+    static final String[] EXPR = {"x", "y", "w", "h", "x2", "y2", "value", "max", "alpha"};
 
     String id = "", tab = "";
     double w = 640, h = 360;
     int dim = 0x66060810;
-    boolean full, draft, silent, forceTab;
+    boolean full, draft, silent, forceTab, hud;
     List<El> els = new ArrayList<El>();
     /** когда элемент появился впервые (плавное появление) */
     final Map<String, Long> born = new HashMap<String, Long>();
@@ -147,6 +156,17 @@ final class Canvas implements Window {
         e.wrap = b(o, "wrap", false);
         e.smooth = b(o, "smooth", true);
         e.on = b(o, "enabled", true);
+        e.textRaw = e.text;
+        e.anchor = s(o, "anchor", "bottom");
+        e.repeat = (int) Math.max(1, Math.min(64, n(o, "repeat", 1)));
+        for (int k = 0; k < EXPR.length; k++) {
+            JsonElement v = o.get(EXPR[k]);
+            if (v != null && v.isJsonPrimitive() && v.getAsJsonPrimitive().isString()) {
+                if (e.ex == null) e.ex = new Expr[EXPR.length];
+                e.ex[k] = Expr.parse(v.getAsString());
+            }
+        }
+        if (o.has("show_if")) e.showIf = Expr.parse(s(o, "show_if", "1"));
         if (o.has("rows") && o.get("rows").isJsonArray()) {
             JsonArray r = o.getAsJsonArray("rows");
             e.rows = new String[Math.min(64, r.size())];
@@ -160,6 +180,56 @@ final class Canvas implements Window {
                     if (p.getKey().length() == 1) e.pal.put(p.getKey().charAt(0), argb(p.getValue().getAsString(), 0xFFFF00FF));
         }
         return e;
+    }
+
+    // ---------- HUD ----------
+
+    /** Точка привязки на экране sw×sh. */
+    static double[] anchor(String a, double sw, double sh) {
+        double x = a.endsWith("left") ? 0 : a.endsWith("right") ? sw : sw / 2;
+        double y = a.startsWith("top") ? 0 : a.startsWith("bottom") ? sh : sh / 2;
+        return new double[] {x, y};
+    }
+
+    private static double val(El e, int k, double now, Map<String, Double> v) {
+        return e.ex != null && e.ex[k] != null ? e.ex[k].eval(v) : now;
+    }
+
+    /** Кадр HUD: единицы — интерфейса игры (sw×sh), матрица уже ×sf. */
+    void drawHud(Object fr, double sw, double sh, double sf, Map<String, Double> v) throws Exception {
+        sc = sf;
+        v.put("screen_w", sw);
+        v.put("screen_h", sh);
+        for (El e : els) {
+            for (int i = 0; i < e.repeat; i++) {
+                v.put("i", (double) i);
+                if (e.showIf != null && e.showIf.eval(v) == 0) continue;
+                if (e.ex != null) {
+                    e.x = val(e, 0, e.x, v);
+                    e.y = val(e, 1, e.y, v);
+                    e.w = val(e, 2, e.w, v);
+                    e.h = val(e, 3, e.h, v);
+                    e.x2 = val(e, 4, e.x2, v);
+                    e.y2 = val(e, 5, e.y2, v);
+                    e.value = val(e, 6, e.value, v);
+                    e.max = val(e, 7, e.max, v);
+                    e.alpha = Math.max(0, Math.min(1, val(e, 8, e.alpha, v)));
+                }
+                e.text = Expr.fill(e.textRaw, v);
+                double[] a = anchor(e.anchor, sw, sh);
+                al = e.alpha;
+                GL11.glPushMatrix();
+                try {
+                    GL11.glTranslated(a[0], a[1], 0);
+                    anim(e, System.nanoTime());
+                    one(fr, e, false);
+                } finally {
+                    GL11.glPopMatrix();
+                }
+            }
+        }
+        al = 1;
+        v.remove("i");
     }
 
     /** Новое описание того же меню: плавно появляются только новые элементы, выбранная вкладка остаётся. */
@@ -602,6 +672,7 @@ final class Canvas implements Window {
     /** Новое подключение: холст умеем; вход для плагина закрыт, пока сервер не разрешил. */
     static void hello(Object handler) throws Exception {
         Studio.enable(false);
+        HudLayer.reset();
         Tall.sendBytes(handler, CH, new byte[] {0, VERSION});
     }
 
@@ -633,6 +704,8 @@ final class Canvas implements Window {
             Studio.enable(d.length > 1 && d[1] == 1);
         } else if (op == 4) {
             Studio.result(s);
+        } else if (op == 6) { // свой HUD сервера (пусто — как по умолчанию)
+            HudLayer.fromServer(s);
         } else if (op == 5) { // модуль перезагрузили: он забыл, что мы умеем
             send(0, new byte[] {VERSION});
         }
