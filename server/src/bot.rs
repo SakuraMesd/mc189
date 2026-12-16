@@ -8745,6 +8745,9 @@ async fn regions_step(addr: &str) -> Result<()> {
             bail!("G) создание: {}", ws.chat);
         }
         say(&mut s, &mut ws, "/gm 0 BotT").await?;
+        // на боевом роль «Игрок» может запрещать ломать — боту это право на время проверки
+        say(&mut s, &mut ws, "/lp user BotT permission settemp world.break true 3m").await?;
+        say(&mut s, &mut ws, "/lp user BotT permission settemp world.place false 3m").await?; // и без стройки двери должны открываться
         say(&mut s, &mut ws, "/tp BotT 3009.5 101 3009.5").await?;
         look(&mut t, &mut wt, 1500).await?;
         let (_, floor, _) = wt.at.context("G) BotT не перенесён")?;
@@ -8755,12 +8758,14 @@ async fn regions_step(addr: &str) -> Result<()> {
         if wt.bar.contains("нельзя") {
             bail!("G) снаружи: {}", wt.bar);
         }
+        // режим сам никому не даёт ломать («Хамелеон»): блок вернулся молча — стройку тут не проверить
+        let locked = wt.blocks.get(&(3010, fy, 3009)) == Some(&16);
         step(&mut t, &mut wt, floor, 3008.3, 0.0, 3009.5, true).await?;
         dig(&mut t, &mut wt, 3006, fy, 3009).await?;
-        if wt.blocks.get(&(3006, fy, 3009)) != Some(&16) || !wt.bar.contains("ломать блоки") {
+        if wt.blocks.get(&(3006, fy, 3009)) != Some(&16) || !(locked || wt.bar.contains("ломать блоки")) {
             bail!("G) внутри сломал: {:?} «{}»", wt.blocks, wt.bar);
         }
-        println!("G) ломать: снаружи можно, в чужом регионе нет");
+        println!("{}", if locked { "G) ломать: режим запрещает всем — пропуск" } else { "G) ломать: снаружи можно, в чужом регионе нет" });
         // не войти: сервер возвращает на место
         say(&mut s, &mut ws, "/rg flag botzone entry deny").await?;
         step(&mut t, &mut wt, floor, 3007.2, 0.0, 3009.5, true).await?;
@@ -8789,6 +8794,8 @@ async fn regions_step(addr: &str) -> Result<()> {
         for f in ["fly", "game-mode", "walk-speed", "time-lock", "give-effects"] {
             say(&mut s, &mut ws, &format!("/rg flag botzone {f}")).await?;
         }
+        // пустая рука: в первых ячейках могут лежать предметы лобби — они забирают правую кнопку себе
+        t.send(Buf::packet(0x09).i16(5).take()).await?;
         // люк: нельзя → разрешили → можно; верстак — можно всем
         step(&mut t, &mut wt, floor, 3005.5, 0.0, 3004.5, true).await?;
         click(&mut t, &mut wt, 3003, fy + 1, 3003).await?;
@@ -8890,7 +8897,7 @@ async fn regions_step(addr: &str) -> Result<()> {
         // житель: строит сам, но флаги не его
         say(&mut s, &mut ws, "/rg addmember botzone BotT").await?;
         dig(&mut t, &mut wt, 3006, fy, 3005).await?;
-        if wt.bar.contains("нельзя") {
+        if wt.bar.contains("нельзя") || (!locked && wt.blocks.get(&(3006, fy, 3005)) == Some(&16)) {
             bail!("G) житель не сломал: {}", wt.bar);
         }
         let msg = |v: Value| Buf::packet(0x17).string("MC189|Regions").bytes(v.to_string().as_bytes()).take();
@@ -8934,6 +8941,7 @@ async fn regions_step(addr: &str) -> Result<()> {
     .await;
     ws.chat.clear();
     say(&mut s, &mut ws, "/rg show off").await?;
+    say(&mut s, &mut ws, "/lp user BotT clear").await?;
     say(&mut s, &mut ws, "/rg remove botzone").await?;
     // сломанное ботом вернёт //set воздухом: площадка висела в пустоте
     for c in ["/tp 3000.5 100 3000.5", "/rg pos1", "/tp 3012.5 102 3012.5", "/rg pos2", "//set 0"] {

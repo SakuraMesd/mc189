@@ -344,7 +344,11 @@ impl Module for Roles {
         no && !s.has_perm(p, "world.break") && s.action_bar(p, "§cТебе нельзя ломать блоки")
     }
 
-    fn block_place(&self, s: &Server, p: Player, _w: u32, _x: i32, _y: i32, _z: i32, _b: u32) -> bool {
+    fn block_place(&self, s: &Server, p: Player, w: u32, x: i32, y: i32, z: i32, b: u32) -> bool {
+        // дверь, люк, кнопка: тот же блок в другом состоянии — это не стройка
+        if b >> 4 != 0 && s.get_block(w, x, y, z) >> 4 == b >> 4 {
+            return false;
+        }
         let no = s.player_name(p).is_some_and(|n| self.st.lock().unwrap().no_place.contains(&n.to_lowercase()));
         no && !s.has_perm(p, "world.place") && s.action_bar(p, "§cТебе нельзя ставить блоки")
     }
@@ -399,7 +403,7 @@ impl Module for Roles {
     }
 }
 
-module!(Roles, "roles", "1.0.0");
+module!(Roles, "roles", "1.0.1");
 
 #[cfg(test)]
 mod tests {
