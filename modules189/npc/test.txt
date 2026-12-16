@@ -1,0 +1,23 @@
+# редактор НПС с панелью «Зона нажатия» (docs/NPC-HITBOX.md)
+msg MC189|NpcBox {"npcs":{"5":{"id":"npc1","hit":null}}}
+msg MC189|NpcEd {"op": "open", "id": "npc1", "ids": ["npc1", "slova_book"], "assets": {"models": ["lika", "slova_book"], "skins": [], "anims": {"lika": ["idle"]}}, "npc": {"world": 0, "x": 1053.8, "y": 8.0, "z": -252.1, "yaw": 304.0, "lines": ["&eЛика"], "skin_player": "", "skin_file": "", "slim": false, "look": false, "model": "lika", "model_scale": 0.5, "model_anim": "", "click_anim": "idle", "actions": ["cmd:menu"], "hand": null, "hit": {"mode": "auto", "w": 1.0, "h": 2.0, "d": 1.0, "x": 0.0, "y": 0.0, "z": 0.0}}}
+shot 1-auto
+click 90 36
+shot 2-own
+click 75 55
+drag 90 55
+release
+wheel 75 73 1
+click 175 113
+shot 3-sliders
+click 150 36
+shot 4-off
+click 90 36
+# редактор загрузчика справа живёт
+click 500 110
+shot 5-right
+size 1920 1080
+shot 6-full
+size 1280 720
+click 627 12
+shot 7-closed

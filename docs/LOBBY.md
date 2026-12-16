@@ -28,6 +28,7 @@
 `list`, `near`, `reload`. Цвета `&a`, подстановка `{online}`. Файл: `module/holograms/holograms.json`.
 
 ## 5. Модуль npc (право `npc.admin`)
+Зона нажатия (хитбокс) и её настройка — docs/NPC-HITBOX.md.
 `/npc create <id> [подпись]` (на твоём месте, смотрит как ты), `move`, `delete`, `list`, `near`, `reload`,
 `line <id> add|set <n>|remove <n> [текст]`, `skin <id> <ник>`, `skinfile <id> <файл.png> [slim]`, `look <id> on|off`,
 `hand <id>` (твой предмет в руке — ему), `model <id> <модель|-> [масштаб] [анимация]`,

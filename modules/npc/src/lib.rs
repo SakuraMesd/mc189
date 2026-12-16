@@ -13,6 +13,8 @@ const DIR: &str = "module/npc";
 const FILE: &str = "module/npc/npcs.json";
 const PERM: &str = "npc.admin";
 const CH: &str = "MC189|NpcEd";
+/// зоны нажатия всех НПС — клиентскому модулю modules189/npc (docs/NPC-HITBOX.md)
+const CH_BOX: &str = "MC189|NpcBox";
 const MAX_LINES: usize = 8;
 const MAX_LINE: usize = 64;
 const MAX_ACTIONS: usize = 16;
@@ -53,6 +55,47 @@ struct Npc {
     /// действия по ПКМ: "msg:<текст>", "cmd:<команда от игрока>", "console:<команда консоли>"; {player} — ник
     #[serde(default)]
     actions: Vec<String>,
+    /// зона нажатия; нет — по размеру модели
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hit: Option<Hitbox>,
+}
+
+/// Куда нажимать: auto — по модели, own — свои размеры (блоков; w — запад-восток, d — север-юг) и сдвиг от ног, off — как у игрока.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+struct Hitbox {
+    mode: String,
+    w: f64,
+    h: f64,
+    d: f64,
+    x: f64,
+    y: f64,
+    z: f64,
+}
+
+impl Default for Hitbox {
+    fn default() -> Self {
+        Hitbox { mode: "auto".into(), w: 1.0, h: 2.0, d: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+    }
+}
+
+impl Hitbox {
+    /// Проверить и поджать до разумного; None — обычная настройка, хранить нечего.
+    fn clean(mut self) -> Result<Option<Hitbox>, String> {
+        if !matches!(self.mode.as_str(), "auto" | "own" | "off") {
+            return Err("зона нажатия: auto, own или off".into());
+        }
+        if ![self.w, self.h, self.d, self.x, self.y, self.z].iter().all(|v| v.is_finite()) {
+            return Err("зона нажатия: нужны числа".into());
+        }
+        for v in [&mut self.w, &mut self.h, &mut self.d] {
+            *v = v.clamp(0.1, 24.0);
+        }
+        for v in [&mut self.x, &mut self.y, &mut self.z] {
+            *v = v.clamp(-24.0, 24.0);
+        }
+        Ok(Some(self).filter(|h| *h != Hitbox::default()))
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -245,6 +288,7 @@ fn npc_json(n: &Npc) -> Value {
         "model": n.model, "model_scale": n.model_scale, "model_anim": n.model_anim, "click_anim": n.click_anim,
         "actions": n.actions,
         "hand": n.hand.map(|h| h.id),
+        "hit": n.hit.clone().unwrap_or_default(),
     })
 }
 
@@ -388,6 +432,16 @@ impl Npcs {
         }
     }
 
+    /// Зоны всех НПС: номер показанного НПС → id и настройка. to — одному игроку, None — всем.
+    fn boxes(s: &Server, st: &St, to: Option<Player>) {
+        let npcs: serde_json::Map<String, Value> =
+            st.handles.iter().filter_map(|(id, h)| Some((h.to_string(), json!({ "id": id, "hit": st.npcs.get(id)?.hit })))).collect();
+        let d = json!({ "npcs": npcs }).to_string();
+        for p in to.map_or_else(|| s.players(), |p| vec![p]) {
+            s.send_plugin(p, CH_BOX, d.as_bytes());
+        }
+    }
+
     fn show_all(&self, s: &Server, st: &mut St) {
         for (_, h) in std::mem::take(&mut st.handles) {
             s.entity_remove(h);
@@ -396,10 +450,12 @@ impl Npcs {
         for id in ids {
             self.show(s, st, &id);
         }
+        Self::boxes(s, st, None);
     }
 
     fn changed(&self, s: &Server, p: Player, st: &mut St, id: &str, msg: &str) {
         self.show(s, st, id);
+        Self::boxes(s, st, None);
         match save(&st.npcs) {
             Ok(()) => s.send_message(p, &format!("§a{msg}")),
             Err(e) => s.send_message(p, &format!("§cНе сохранено: {e}")),
@@ -409,6 +465,7 @@ impl Npcs {
     /// Правка из редактора: показать и сохранить без сообщений в чат; ошибка — текстом.
     fn commit(&self, s: &Server, st: &mut St, id: &str) -> Result<(), String> {
         self.show(s, st, id);
+        Self::boxes(s, st, None);
         save(&st.npcs).map_err(|e| format!("не сохранено: {e}"))
     }
 
@@ -504,6 +561,19 @@ impl Npcs {
                     self.reply(s, p, json!({ "msg": e }));
                 }
             }
+            "hit" => {
+                let hit = match serde_json::from_value::<Hitbox>(v["hit"].clone()).map_err(|_| "зона нажатия: не разобралась".to_string()).and_then(Hitbox::clean) {
+                    Ok(h) => h,
+                    Err(e) => return self.reply(s, p, json!({ "msg": e })),
+                };
+                let Some(n) = st.npcs.get_mut(&id) else { return self.reply(s, p, json!({ "msg": "нет такого НПС" })) };
+                n.hit = hit;
+                // сам НПС не меняется — не показывать его заново
+                Self::boxes(s, &st, None);
+                if let Err(e) = save(&st.npcs) {
+                    self.reply(s, p, json!({ "msg": format!("не сохранено: {e}") }));
+                }
+            }
             "create" => {
                 let Some(pos) = s.player_pos(p) else { return };
                 let nid = Self::new_id(&st);
@@ -576,6 +646,7 @@ const HELP: &[&str] = &[
     "§e/npc action <id> add msg:|cmd:|console:<текст> §7| §e/npc action <id> list|clear",
     "§e/npc model <id> <модель|-> [масштаб] [анимация] §7— модель Blockbench (module/npc/models/<модель>.bbmodel), анимация по умолчанию idle",
     "§e/npc clickanim <id> <анимация|-> §7— проиграть анимацию модели по клику (сундук открывается и т.п.)",
+    "§e/npc hitbox <id> auto|off §7| §e/npc hitbox <id> <ширина> <высота> [глубина] §7— куда нажимать (по модели, как игрок, свои размеры)",
     "§e/npc rotate <id> <градусы|+N|-N> §7— повернуть (0 — на юг, 90 — на запад; +15 — на 15° по часовой)",
     "§7Цвета: &a … Подстановка в действиях: {player}",
 ];
@@ -619,7 +690,15 @@ impl Module for Npcs {
         true
     }
 
+    fn join(&self, s: &Server, p: Player) {
+        Self::boxes(s, &self.st.lock().unwrap(), Some(p));
+    }
+
     fn plugin_message(&self, s: &Server, p: Player, channel: &str, data: &[u8]) -> bool {
+        if channel == CH_BOX {
+            Self::boxes(s, &self.st.lock().unwrap(), Some(p)); // модуль клиента загрузился позже входа
+            return true;
+        }
         if channel != CH {
             return false;
         }
@@ -703,6 +782,28 @@ impl Module for Npcs {
                         self.changed(s, p, &mut st, id, &txt);
                     }
                     None => msg("§c/npc rotate <id> <градусы|+N|-N>"),
+                }
+            }
+            ["hitbox", id, how @ ..] if !how.is_empty() => {
+                let num = |i: usize| how.get(i).and_then(|v| v.replace(',', ".").parse::<f64>().ok());
+                let hit = match (how[0], num(0), num(1)) {
+                    (m @ ("auto" | "off"), ..) => Hitbox { mode: m.into(), ..st.npcs[*id].hit.clone().unwrap_or_default() },
+                    (_, Some(w), Some(h)) => Hitbox { mode: "own".into(), w, h, d: num(2).unwrap_or(w), ..Default::default() },
+                    _ => {
+                        msg("§c/npc hitbox <id> auto|off или <ширина> <высота> [глубина] в блоках");
+                        return true;
+                    }
+                };
+                match hit.clean() {
+                    Ok(h) => {
+                        st.npcs.get_mut(*id).unwrap().hit = h;
+                        Self::boxes(s, &st, None);
+                        match save(&st.npcs) {
+                            Ok(()) => msg("§aЗона нажатия изменена. Посмотреть рамку: /npc edit"),
+                            Err(e) => msg(&format!("§cНе сохранено: {e}")),
+                        }
+                    }
+                    Err(e) => msg(&format!("§c{e}")),
                 }
             }
             ["move", id] => {
@@ -833,7 +934,7 @@ impl Module for Npcs {
     }
 }
 
-module!(Npcs, "npc", "0.1.0");
+module!(Npcs, "npc", "0.2.0");
 
 #[cfg(test)]
 mod tests {
@@ -844,6 +945,21 @@ mod tests {
         assert_eq!(action("console:credits give {player} 5", "Bob"), Some(("console", "credits give Bob 5".into())));
         assert_eq!(action("msg:&aПривет, {player}", "Bob"), Some(("msg", "§aПривет, Bob".into())));
         assert!(action("tp 1 2 3", "Bob").is_none());
+    }
+    #[test]
+    fn hitbox_is_checked() {
+        let h = |v: Value| serde_json::from_value::<Hitbox>(v).map_err(|e| e.to_string()).and_then(Hitbox::clean);
+        assert_eq!(h(json!({ "mode": "auto" })), Ok(None)); // обычная — в файл не пишется
+        assert_eq!(h(json!({ "mode": "off" })).unwrap().unwrap().mode, "off");
+        let o = h(json!({ "mode": "own", "w": 99, "h": 3.5, "d": 0, "x": -1.25 })).unwrap().unwrap();
+        assert_eq!((o.w, o.h, o.d, o.x, o.y), (24.0, 3.5, 0.1, -1.25, 0.0));
+        assert!(h(json!({ "mode": "big" })).is_err() && h(json!({ "mode": "own", "w": "x" })).is_err());
+        // старый файл без зоны читается, правка из редактора зону не трогает
+        let mut n: Npc = serde_json::from_value(json!({ "world": 0, "x": 0, "y": 0, "z": 0 })).unwrap();
+        assert!(n.hit.is_none() && !serde_json::to_string(&n).unwrap().contains("hit"));
+        n.hit = Some(o.clone());
+        apply_edit(&mut n, &json!({ "lines": ["a"] }), &[]).unwrap();
+        assert_eq!(n.hit, Some(o));
     }
     #[test]
     fn spec_roundtrip() {

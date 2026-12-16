@@ -410,6 +410,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // зоны нажатия НПС (модуль npc, docs/NPC-HITBOX.md): убирает за собой
+    if std::env::args().nth(2).as_deref() == Some("--npc-hitbox") {
+        tokio::time::timeout(std::time::Duration::from_secs(60), npc_hitbox_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // закреплённые предметы лобби (locks.rs + модуль lobbyitems, docs/LOBBY-ITEMS.md)
     if std::env::args().nth(2).as_deref() == Some("--lobby-items") {
         tokio::time::timeout(std::time::Duration::from_secs(90), lobby_items_step(&addr)).await??;
@@ -8239,6 +8245,103 @@ async fn holo_step(addr: &str) -> Result<()> {
         if by_tag(&w, &m).is_some() {
             bail!("H) {m} не удалилась");
         }
+    }
+    res
+}
+
+/// Зоны нажатия НПС: приходят при входе и по запросу, меняются из редактора и командой; клик по номеру НПС доходит до модуля.
+async fn npc_hitbox_step(addr: &str) -> Result<()> {
+    use serde_json::{json, Value};
+    #[derive(Default)]
+    struct W {
+        boxes: Vec<Value>,
+        chat: String,
+        /// uuid НПС → номер сущности: в uuid байты 8..12 — номер НПС на сервере
+        eids: std::collections::HashMap<u32, i32>,
+    }
+    async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while let Some(left) = Duration::from_millis(ms).checked_sub(t0.elapsed()) {
+            b.send(Buf::packet(0x03).u8(1).take()).await?;
+            let Ok(p) = tokio::time::timeout(left.min(Duration::from_millis(50)), b.rd.packet(b.comp.is_some())).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x02 => w.chat += &r.string(32767)?,
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x0C => {
+                    let eid = r.varint()?;
+                    let u = r.rest();
+                    if u.starts_with(b"mc18") && u.len() > 12 {
+                        w.eids.insert(u32::from_be_bytes([u[8] & 0x3F, u[9], u[10], u[11]]), eid);
+                    }
+                }
+                0x3F if r.string(64)? == "MC189|NpcBox" => w.boxes.push(serde_json::from_slice(r.rest())?),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    fn mine(w: &W) -> Option<(u32, Value)> {
+        let m = w.boxes.last()?["npcs"].as_object()?;
+        m.iter().find(|(_, v)| v["id"] == "bothit").map(|(k, v)| (k.parse().unwrap_or(0), v["hit"].clone()))
+    }
+    let mut b = Bot::login(addr, "BotS").await?;
+    let mut w = W::default();
+    look(&mut b, &mut w, 1200).await?;
+    if w.boxes.is_empty() {
+        bail!("N) при входе зоны не пришли");
+    }
+    w.boxes.clear();
+    b.send(Buf::packet(0x17).string("MC189|NpcBox").bytes(b"?").take()).await?;
+    look(&mut b, &mut w, 400).await?;
+    if w.boxes.len() != 1 {
+        bail!("N) по запросу зоны не пришли");
+    }
+    b.send(Buf::packet(0x01).string("/npc create bothit &eТест").take()).await?;
+    look(&mut b, &mut w, 700).await?;
+    let res: Result<()> = async {
+        let (h, hit) = mine(&w).context("N) нового НПС нет в списке зон")?;
+        if !hit.is_null() {
+            bail!("N) у нового НПС зона не обычная: {hit}");
+        }
+        let ed = |v: Value| Buf::packet(0x17).string("MC189|NpcEd").bytes(v.to_string().as_bytes()).take();
+        b.send(ed(json!({ "op": "hit", "id": "bothit", "hit": { "mode": "own", "w": 4, "h": 5.5, "d": 99, "x": 1 } }))).await?;
+        look(&mut b, &mut w, 500).await?;
+        let hit = mine(&w).context("N) зоны пропали")?.1;
+        if hit["mode"] != "own" || hit["w"] != 4.0 || hit["h"] != 5.5 || hit["d"] != 24.0 || hit["x"] != 1.0 {
+            bail!("N) из редактора: {hit}");
+        }
+        b.send(Buf::packet(0x01).string("/npc hitbox bothit 2 3").take()).await?;
+        look(&mut b, &mut w, 500).await?;
+        let hit = mine(&w).context("N) зоны пропали")?.1;
+        if hit["w"] != 2.0 || hit["h"] != 3.0 || hit["d"] != 2.0 || hit["x"] != 0.0 {
+            bail!("N) командой: {hit}");
+        }
+        b.send(Buf::packet(0x01).string("/npc action bothit add msg:клик дошёл").take()).await?;
+        look(&mut b, &mut w, 500).await?;
+        let eid = *w.eids.get(&h).with_context(|| format!("N) НПС {h} не показан: {:?}", w.eids))?;
+        w.chat.clear();
+        b.send(Buf::packet(0x02).varint(eid).varint(0).take()).await?;
+        look(&mut b, &mut w, 500).await?;
+        if !w.chat.contains("клик дошёл") {
+            bail!("N) клик по НПС не сработал");
+        }
+        println!("N) зоны: при входе, по запросу, из редактора и командой; клик дошёл");
+        Ok(())
+    }
+    .await;
+    b.send(Buf::packet(0x01).string("/npc delete bothit").take()).await?;
+    look(&mut b, &mut w, 500).await?;
+    if mine(&w).is_some() {
+        bail!("N) НПС не удалился");
     }
     res
 }
