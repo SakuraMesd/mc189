@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cadance — скачать</title>
+<meta name="description" content="Лаунчер Cadance для Windows, Mac и Linux. Скачай, создай аккаунт и играй.">
+<meta property="og:title" content="Cadance">
+<meta property="og:description" content="Скачай лаунчер, создай аккаунт и играй.">
+<link rel="icon" href="moon.png">
+<style>
+@font-face { font-family: Monocraft; src: url(Monocraft.ttf) format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: Monocraft; src: url(Monocraft-Bold.ttf) format("truetype"); font-weight: 700; font-display: swap; }
+:root { --navy: #070d2c; --panel: rgba(6, 14, 50, .94); --edge: #3a80ff; --dim: #2b55b8; --accent: #8adeff; --ink: #081442; --text: #e2ecff; --muted: #a9bdee; --s: 6px; }
+* { box-sizing: border-box; }
+html { color-scheme: dark; }
+body { margin: 0; min-height: 100vh; background: linear-gradient(rgba(7, 13, 44, .62), rgba(7, 13, 44, .62)), var(--navy) url(bg.jpg) center / cover fixed; color: var(--text); font: 16px/1.6 Monocraft, "Segoe UI", sans-serif; font-variant-ligatures: none; }
+main { width: min(760px, 100% - 32px); margin: 0 auto; padding: 48px 0 40px; }
+/* ступенчатые углы, как у окон лаунчера */
+.box { --e: var(--dim); position: relative; isolation: isolate; background: var(--e); clip-path: polygon(0 var(--s), var(--s) var(--s), var(--s) 0, calc(100% - var(--s)) 0, calc(100% - var(--s)) var(--s), 100% var(--s), 100% calc(100% - var(--s)), calc(100% - var(--s)) calc(100% - var(--s)), calc(100% - var(--s)) 100%, var(--s) 100%, var(--s) calc(100% - var(--s)), 0 calc(100% - var(--s))); }
+.box::before { content: ""; position: absolute; inset: 3px; z-index: -1; background: var(--f, var(--panel)); clip-path: inherit; }
+header { display: flex; align-items: center; gap: 20px; margin-bottom: 28px; }
+header img { width: 96px; height: 96px; }
+h1 { margin: 0; font-size: 44px; line-height: 1.1; color: #fff; text-shadow: 3px 3px #1c3a96; }
+header p { margin: 6px 0 0; text-shadow: 1px 1px #050b24; }
+.card { padding: 28px 32px 30px; }
+h2 { margin: 0 0 16px; font-size: 22px; line-height: 1.3; color: #fff; }
+.get { --e: #d8f6ff; --f: #78d2fb; display: flex; align-items: center; justify-content: center; min-height: 72px; padding: 12px 20px; color: var(--ink); font-size: 24px; font-weight: 700; text-align: center; text-decoration: none; }
+.get:hover { --f: #9be2ff; }
+:focus-visible { outline: 3px solid #fff; outline-offset: -8px; }
+.size { margin: 10px 0 0; color: var(--muted); font-size: 14px; }
+ol { margin: 24px 0 0; padding: 0; list-style: none; counter-reset: n; display: grid; gap: 14px; }
+li { counter-increment: n; position: relative; padding-left: 44px; }
+li::before { content: counter(n); position: absolute; left: 0; top: 0; width: 28px; line-height: 28px; text-align: center; background: #1848e2; color: #fff; font-weight: 700; }
+li a, .other a, footer a { color: var(--accent); }
+.other { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 22px 0 0; padding-top: 18px; border-top: 2px solid #1c3a96; }
+.other button { all: unset; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.other button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.help { margin-top: 18px; padding: 22px 32px; }
+.help p { margin: 0 0 10px; }
+.help p:last-child { margin: 0; }
+[hidden] { display: none !important; }
+@media (max-width: 560px) { main { padding-top: 28px; } header img { width: 64px; height: 64px; } h1 { font-size: 32px; } .card, .help { padding: 22px 20px; } .get { font-size: 19px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="moon.png" alt="" width="96" height="96">
+    <div><h1>Cadance</h1><p>Скачай, создай аккаунт и играй.</p></div>
+  </header>
+
+  <div class="box card">
+    <section id="win">
+      <h2>Для Windows 10 и 11</h2>
+      <a class="box get" href="Cadance.exe">Скачать Cadance.exe</a>
+      <p class="size" data-size="Cadance.exe"></p>
+      <ol>
+        <li>Открой скачанный файл. Если Windows покажет синее окно, нажми «Подробнее», потом «Выполнить в любом случае».</li>
+        <li>Нажми «Зарегистрироваться» и придумай ник и пароль.</li>
+        <li>Нажми «Играть». Первый запуск скачает игру, потом будет быстро.</li>
+      </ol>
+    </section>
+    <section id="mac" hidden>
+      <h2>Для Mac</h2>
+      <a class="box get" href="Cadance.jar">Скачать Cadance.jar</a>
+      <p class="size" data-size="Cadance.jar"></p>
+      <ol>
+        <li>Если Java ещё нет, поставь её с <a href="https://adoptium.net/temurin/releases/?os=mac&amp;package=jre" rel="noopener">adoptium.net</a> (файл .pkg).</li>
+        <li>Открой Cadance.jar. Если Mac не разрешает, зайди в «Системные настройки» → «Конфиденциальность и безопасность» и нажми «Всё равно открыть».</li>
+        <li>Зарегистрируйся в лаунчере и нажми «Играть». Первый запуск скачает игру.</li>
+      </ol>
+    </section>
+    <section id="linux" hidden>
+      <h2>Для Linux</h2>
+      <a class="box get" href="Cadance.jar">Скачать Cadance.jar</a>
+      <p class="size" data-size="Cadance.jar"></p>
+      <ol>
+        <li>Поставь Java 8 или новее из магазина программ своей системы.</li>
+        <li>Открой файл или запусти в терминале: java -jar Cadance.jar</li>
+        <li>Зарегистрируйся в лаунчере и нажми «Играть». Первый запуск скачает игру.</li>
+      </ol>
+    </section>
+    <section id="phone" hidden>
+      <h2>Игра работает на компьютере</h2>
+      <p>Открой эту страницу на компьютере с Windows, Mac или Linux.</p>
+    </section>
+    <div class="other"><span>Другая система:</span><button type="button" data-os="win">Windows</button><button type="button" data-os="mac">Mac</button><button type="button" data-os="linux">Linux</button></div>
+  </div>
+
+  <div class="box help">
+    <h2>Если не запускается</h2>
+    <p>Открой в лаунчере «Настройки» и нажми «Проверить файлы».</p>
+    <p>Не помогло — нажми «Собрать отчёт» на карточке с ошибкой и пришли нам файл.</p>
+  </div>
+</main>
+<script>
+const ua = navigator.userAgent, touchMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+const guess = /Android|iPhone|iPad|Mobile/.test(ua) || touchMac ? "phone" : /Macintosh/.test(ua) ? "mac" : /Linux|X11/.test(ua) ? "linux" : "win";
+function show(os) {
+  for (const id of ["win", "mac", "linux", "phone"]) document.getElementById(id).hidden = id !== os;
+  for (const b of document.querySelectorAll("[data-os]")) b.hidden = b.dataset.os === os;
+}
+show(guess);
+for (const b of document.querySelectorAll("[data-os]")) b.onclick = () => show(b.dataset.os);
+// размер берём у самого файла: он меняется с каждым выпуском
+for (const p of document.querySelectorAll("[data-size]")) {
+  fetch(p.dataset.size, { method: "HEAD" }).then((r) => {
+    const n = +r.headers.get("content-length");
+    if (r.ok && n) p.textContent = "Размер: " + Math.round(n / 1048576) + " МБ";
+  }).catch(() => {});
+}
+</script>
+</body>
+</html>
