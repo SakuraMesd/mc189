@@ -6452,9 +6452,10 @@ async fn lobby_items_step(addr: &str) -> Result<()> {
     if w.title {
         bail!("L) при входе — надпись на весь экран");
     }
+    good(&w, "вход (тест-бот входит в творческом)")?;
     b.send(say("/gm 0")).await?;
     look(&mut b, &mut w, 600).await?;
-    good(&w, "вход, выживание")?;
+    good(&w, "выживание")?;
     if !w.raw.windows("Выбор режима".len()).any(|x| x == "Выбор режима".as_bytes()) {
         bail!("L) у компаса нет названия");
     }

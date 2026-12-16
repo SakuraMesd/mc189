@@ -295,12 +295,13 @@ impl Conn {
         }
     }
 
-    /// Закреплённые предметы лобби — на месте? (после каждого пакета клиента). `show` — описание новое: показать заново.
+    /// Закреплённые предметы лобби — на месте? (после каждого пакета клиента). `show` — вход или новое
+    /// описание: выдать в любом режиме и показать заново.
     fn locks_fix(&mut self, show: bool) {
         if self.dead || self.gamemode == 3 {
             return;
         }
-        let keep = self.survival();
+        let keep = self.survival() || show; // при входе выдаём и в творческом — там их потом можно убрать
         let (changed, out) = crate::locks::fix(&mut self.inv, &self.locks, keep);
         if changed || show {
             self.inv_changed();
