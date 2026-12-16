@@ -173,6 +173,69 @@ public class LaunchClassLoader extends URLClassLoader {
         super.addURL(url);
         sources.add(url);
         fast.add(Source.of(url));
+        index = null;
+    }
+
+    // ---------- ресурсы assets/… (docs/FAST-START.md, раунд 2) ----------
+    // Игра на старте спрашивает тысячи файлов (каждый звук, модель, картинка, .mcmeta), чаще всего — которых в jar нет.
+    // URLClassLoader на каждый вопрос обходит все ~40 jar и проверяет подписи. Указатель «путь → источник» строится один
+    // раз; порядок источников прежний — первый в classpath главнее.
+
+    /** null — ещё не строили; сбрасывается, когда classpath меняется */
+    private volatile Map<String, Source> index;
+    /** есть источник, который в указатель не внести (не файл): промах — спросить по-старому */
+    private volatile boolean blind;
+    private static final boolean INDEXED = !"0".equals(System.getProperty("mc189.resindex"));
+
+    private Map<String, Source> index() {
+        Map<String, Source> m = index;
+        if (m != null) return m;
+        synchronized (fast) {
+            if (index != null) return index;
+            long t = System.nanoTime();
+            m = new HashMap<String, Source>(32768);
+            blind = false;
+            for (Source s : fast) if (!s.list(m)) blind = true;
+            index = m;
+            System.out.println("[loader] указатель ресурсов: " + m.size() + " за " + (System.nanoTime() - t) / 1000000 + " мс");
+            return m;
+        }
+    }
+
+    /** Источник ресурса; null — нет в указателе. Имена с заглавными и «..» — по-старому. */
+    private static boolean plain(String name) {
+        if (!INDEXED || !name.startsWith("assets/")) return false;
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '/' || c == '_' || c == '-' || c == '.')) return false;
+        }
+        return !name.contains("..") && !name.contains("//");
+    }
+
+    @Override
+    public URL getResource(String name) {
+        if (!plain(name)) return super.getResource(name);
+        Source s = index().get(name);
+        if (s == null) return blind || name.endsWith("/") ? super.getResource(name) : null;
+        try {
+            return s.dir ? new File(s.file, name).toURI().toURL() : new URL("jar:" + s.url + "!/" + name);
+        } catch (java.net.MalformedURLException e) {
+            return super.getResource(name);
+        }
+    }
+
+    @Override
+    public InputStream getResourceAsStream(String name) {
+        if (!plain(name)) return super.getResourceAsStream(name);
+        Source s = index().get(name);
+        if (s == null) return blind ? super.getResourceAsStream(name) : null;
+        try {
+            byte[] b = s.read(name, this);
+            if (b != null) return new java.io.ByteArrayInputStream(b);
+        } catch (IOException e) {
+            System.err.println("[loader] " + name + ": " + e);
+        }
+        return super.getResourceAsStream(name);
     }
 
     public List<URL> getSources() { return sources; }
@@ -241,6 +304,39 @@ public class LaunchClassLoader extends URLClassLoader {
                 f = new File(u.getPath());
             }
             return new Source(u, f, f.isDirectory(), false);
+        }
+
+        /** Внести свои assets/… в указатель (что уже есть — главнее); false — перечислить нельзя. */
+        boolean list(Map<String, Source> m) {
+            if (file == null) return false;
+            if (dir) {
+                walk(new File(file, "assets"), "assets/", m);
+                return true;
+            }
+            if (!file.isFile()) return true; // нет файла — нет и ресурсов
+            JarFile j = open();
+            boolean own = j == null; // multi-release и прочее «медленное»: имена прочитать можно и так
+            try {
+                if (own) j = new JarFile(file, false);
+                for (Enumeration<java.util.jar.JarEntry> e = j.entries(); e.hasMoreElements(); ) {
+                    String n = e.nextElement().getName();
+                    if (n.startsWith("assets/") && !n.endsWith("/") && !m.containsKey(n)) m.put(n, this);
+                }
+                if (own) j.close();
+                return true;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+
+        private void walk(File d, String at, Map<String, Source> m) {
+            File[] l = d.listFiles();
+            if (l == null) return;
+            for (File f : l) {
+                String n = at + f.getName();
+                if (f.isDirectory()) walk(f, n + "/", m);
+                else if (!m.containsKey(n)) m.put(n, this);
+            }
         }
 
         byte[] read(String path, LaunchClassLoader cl) throws IOException {

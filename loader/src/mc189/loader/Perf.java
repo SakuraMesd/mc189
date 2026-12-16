@@ -114,6 +114,7 @@ public final class Perf {
         if (overlay) Overlay.draw(lines);
         Fade.frame(); // телепорт: прошлый кадр растворяется в новом месте
         Transfer.draw(); // заставка перехода между серверами — поверх всего
+        Splash.frame(); // экран загрузки — пока не покажется лобби
     }
 
     static void keys() {

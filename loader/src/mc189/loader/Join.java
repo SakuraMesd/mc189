@@ -27,13 +27,16 @@ public final class Join {
 
     /** Вшито вокруг IResourceManagerReloadListener.onResourceManagerReload в SimpleReloadableResourceManager. */
     public static void reloadStart(Object listener, Object manager) {
-        reloads.push(new Object[] {listener == null ? "?" : listener.getClass().getName(), System.nanoTime()});
+        String name = listener == null ? "?" : listener.getClass().getName();
+        reloads.push(new Object[] {name, System.nanoTime()});
+        Splash.listener(name);
     }
 
     public static void reloadEnd() {
         Object[] r = reloads.poll();
         if (r == null) return;
         long ns = System.nanoTime() - (Long) r[1];
+        Splash.listenerDone((String) r[0]);
         if (ns >= RELOAD_MIN_NS) boot("ресурсы: " + r[0] + " " + ns / 1_000_000 + " мс");
     }
 
@@ -51,7 +54,7 @@ public final class Join {
         System.out.println("[join] " + now + " +" + (now - hello) + " " + what);
     }
 
-    private static Object screen() {
+    static Object screen() {
         try {
             if (fScreen == null) {
                 fScreen = Tall.cMc.getDeclaredField("m"); // Minecraft.currentScreen

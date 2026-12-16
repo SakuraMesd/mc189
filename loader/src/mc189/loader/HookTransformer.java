@@ -62,7 +62,7 @@ public class HookTransformer implements IClassTransformer {
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc && !eyeCls && !ARENA.contains(transformedName)) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc && !eyeCls && !"bpz".equals(transformedName) && !ARENA.contains(transformedName)) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -77,6 +77,7 @@ public class HookTransformer implements IClassTransformer {
             if (skins) changed |= patchSkins(cn);
             if (bakery) changed |= patchBakery(cn);
             if (reload) changed |= patchReloadTiming(cn);
+            if ("bpz".equals(transformedName)) changed |= patchSounds(cn);
             if (renderItem) changed |= patchItemOverlay(cn);
             if (mc) changed |= patchRefresh(cn);
             if (font) changed |= patchFont(cn);
@@ -450,6 +451,7 @@ public class HookTransformer implements IClassTransformer {
                     }
                 }
             }
+            changed |= patchSplash(cn, m);
             for (AbstractInsnNode in : m.instructions.toArray()) {
                 if (in instanceof MethodInsnNode && in.getOpcode() == Opcodes.INVOKESTATIC) {
                     MethodInsnNode mi = (MethodInsnNode) in;
@@ -463,6 +465,33 @@ public class HookTransformer implements IClassTransformer {
         if (!injectedGameStarted) System.err.println("[loader] не нашёл startGame в " + cn.name);
         if (!injectedSwap) System.err.println("[loader] не нашёл Display.update в " + cn.name);
         return changed;
+    }
+
+    static volatile int injectedSplash;
+
+    /**
+     * Экран загрузки (Splash): в createDisplay после Display.create — Splash.open() перед возвратом; в drawSplashScreen
+     * (метод, где грузится «logo») — в начале «если рисуем свой, выйти».
+     */
+    private boolean patchSplash(ClassNode cn, MethodNode m) {
+        if (hasString(m, "Couldn't set pixel format")) {
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() == Opcodes.RETURN) m.instructions.insertBefore(in, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Splash", "open", "()V", false));
+            }
+            injectedSplash++;
+            return true;
+        }
+        if (!hasString(m, "Unable to load logo: ") || !m.desc.endsWith(")V")) return false;
+        LabelNode go = new LabelNode();
+        InsnList l = new InsnList();
+        l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Splash", "instead", "()Z", false));
+        l.add(new JumpInsnNode(Opcodes.IFEQ, go));
+        l.add(new InsnNode(Opcodes.RETURN));
+        l.add(go);
+        l.add(new FrameNode(Opcodes.F_NEW, 2, new Object[] {cn.name, org.objectweb.asm.Type.getArgumentTypes(m.desc)[0].getInternalName()}, 0, new Object[0]));
+        m.instructions.insert(l);
+        injectedSplash++;
+        return true;
     }
 
     private boolean patchProfiler(ClassNode cn) {
@@ -642,6 +671,11 @@ public class HookTransformer implements IClassTransformer {
     private boolean patchReloadTiming(ClassNode cn) {
         boolean changed = false;
         for (MethodNode m : cn.methods) {
+            // каждый открытый файл — повод обновить экран загрузки (сам решает, не рано ли)
+            if (m.name.equals("a") && m.desc.equals("(Ljy;)Lbnh;")) {
+                m.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Splash", "tick", "()V", false));
+                changed = true;
+            }
             for (AbstractInsnNode in : m.instructions.toArray()) {
                 if (in.getOpcode() != Opcodes.INVOKEINTERFACE) continue;
                 MethodInsnNode mi = (MethodInsnNode) in;
@@ -658,9 +692,34 @@ public class HookTransformer implements IClassTransformer {
         return changed;
     }
 
+    /**
+     * SoundHandler (bpz) a(jy, bph): manager.getResource(файл).getInputStream() — только проверка, что файл есть; вместо неё
+     * SoundFiles.check(manager, файл), который файл не открывает. Поток остаётся null: игра его лишь закрывает (closeQuietly).
+     */
+    private boolean patchSounds(ClassNode cn) {
+        if ("0".equals(System.getProperty("mc189.fastsounds"))) return false;
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Ljy;Lbph;)V")) continue;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (!(in instanceof MethodInsnNode) || !(in.getNext() instanceof MethodInsnNode)) continue;
+                MethodInsnNode get = (MethodInsnNode) in, open = (MethodInsnNode) in.getNext();
+                if (!get.owner.equals("bni") || !get.desc.equals("(Ljy;)Lbnh;") || !open.owner.equals("bnh") || !open.desc.equals("()Ljava/io/InputStream;")) continue;
+                m.instructions.set(open, new InsnNode(Opcodes.ACONST_NULL));
+                m.instructions.set(get, new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/SoundFiles", "check", "(Ljava/lang/Object;Ljava/lang/Object;)V", false));
+                return true;
+            }
+        }
+        System.err.println("[loader] проверка звуков: место в SoundHandler не нашлось — старт как раньше");
+        return false;
+    }
+
     /** ModelBakery.setupModelRegistry()IRegistry: перед return — BBModels.inject(реестр, this), реестр остаётся на стеке;
      *  в начало — отметка времени (docs/FAST-START.md З4). */
     private boolean patchBakery(ClassNode cn) {
+        for (MethodNode m : cn.methods) { // выпечка модели: файлов уже не читает — обновлять экран загрузки отсюда
+            if (m.desc.startsWith("(Lbgl;") && m.desc.endsWith(")Lboq;") && (m.access & Opcodes.ACC_STATIC) == 0)
+                m.instructions.insert(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Splash", "tick", "()V", false));
+        }
         for (MethodNode m : cn.methods) {
             if (!m.name.equals("a") || !m.desc.equals("()Ldb;")) continue;
             InsnList start = new InsnList();

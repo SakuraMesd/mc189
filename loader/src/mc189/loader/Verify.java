@@ -418,6 +418,8 @@ final class Verify {
         fail += navV2();
         if (navShotOk == Boolean.FALSE) fail++;
         fail += VerifyUi.run(lcl);
+        fail += VerifyBoot.run(lcl);
+        fail += VerifySplash.run();
         if (VerifyUi.shotOk == Boolean.FALSE) fail++;
         if (VerifyItems.shotOk == Boolean.FALSE) fail++;
         if (VerifyCreative.shotOk == Boolean.FALSE) fail++;
@@ -593,7 +595,9 @@ final class Verify {
             Object man = mm.getConstructor(tm).newInstance(tex);
             Object shapes = mm.getMethod("c").invoke(man);
             Object mb = bakery.getConstructor(Class.forName("bni", false, lcl), tm, Class.forName("bgc", false, lcl)).newInstance(res, tex, shapes);
+            long bake0 = System.nanoTime();
             Object baked = bakery.getMethod("a").invoke(mb);
+            System.out.println("VERIFY: старт — модели испечены за " + (System.nanoTime() - bake0) / 1000000 + " мс");
             java.lang.reflect.Method get = reg.getMethod("a", Object.class);
             java.lang.reflect.Constructor<?> loc = mrl.getConstructor(String.class, String.class);
             int ok = 0, all = 0;
