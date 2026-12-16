@@ -644,6 +644,11 @@ public final class HostImpl implements Host {
         stage = "Строим мир вокруг тебя";
         if (stable < 5) return;
         if (readyAt == 0) readyAt = now;
+        String busy = Hook26.modules();
+        if (busy != null && now - readyAt < 30000) { // модули режима докачиваются — показать мир уже с ними
+            stage = busy;
+            return;
+        }
         Object lr = m.getClass().getField("levelRenderer").get(m);
         boolean all = now - readyAt > 300 && (Boolean) lr.getClass().getMethod("hasRenderedAllSections").invoke(lr);
         if (!all && now - readyAt < 2500) return;

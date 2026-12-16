@@ -45,6 +45,10 @@ $get = @{
     'lwjgl-3.4.3.jar' = 'https://libraries.minecraft.net/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3.jar'
     'lwjgl-sdl-3.4.3.jar' = 'https://libraries.minecraft.net/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3.jar'
     'lwjgl-opengl-3.4.3.jar' = 'https://libraries.minecraft.net/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3.jar'
+    'fabric-loader-0.20.1.jar' = 'https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar'
+    'fabric-api-0.168.0.jar' = 'https://cdn.modrinth.com/data/P7dR8mSH/versions/MkVuWdxf/fabric-api-0.168.0%2B26.3.jar'
+    'netty-buffer-4.2.16.jar' = 'https://libraries.minecraft.net/io/netty/netty-buffer/4.2.16.Final/netty-buffer-4.2.16.Final.jar'
+    'netty-common-4.2.16.jar' = 'https://libraries.minecraft.net/io/netty/netty-common/4.2.16.Final/netty-common-4.2.16.Final.jar'
     'minecraft-26.3.jar' = 'https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar'
     'sponge-mixin-0.17.5+mixin.0.8.7.jar' = 'https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar'
 }
@@ -57,8 +61,11 @@ $l3 = "$dl\lwjgl-3.4.3.jar;$dl\lwjgl-sdl-3.4.3.jar;$dl\lwjgl-opengl-3.4.3.jar"
 $s3 = @(Get-ChildItem -Recurse "$root\dual\lw3" -Filter *.java | ForEach-Object FullName)
 javac -nowarn -encoding UTF-8 --release 21 -cp "$l3;$out\dual2" -d "$out\dual3" @s3
 if ($LASTEXITCODE) { throw 'javac dual lw3' }
+# Fabric API — набор jar внутри jar: для javac достать вложенные (модули режима на 26.3, docs/MODULES26.md)
+if (-not (Test-Path "$dl\fapi\META-INF\jars")) { New-Item -ItemType Directory -Force "$dl\fapi" | Out-Null; Push-Location "$dl\fapi"; jar xf ..\fabric-api-0.168.0.jar META-INF/jars; Pop-Location }
+$fa = "$dl\fapi\META-INF\jars\*;$dl\fabric-loader-0.20.1.jar;$dl\netty-buffer-4.2.16.jar;$dl\netty-common-4.2.16.jar;$lib\gson-2.2.4.jar"
 $sm = @(Get-ChildItem -Recurse "$root\dual\mod\src" -Filter *.java | ForEach-Object FullName)
-javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$dl\minecraft-26.3.jar;$dl\sponge-mixin-0.17.5+mixin.0.8.7.jar;$l3;$out\dual3" -d "$out\dualmod" @sm
+javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$dl\minecraft-26.3.jar;$dl\sponge-mixin-0.17.5+mixin.0.8.7.jar;$l3;$out\dual3;$fa" -d "$out\dualmod" @sm
 if ($LASTEXITCODE) { throw 'javac dual mod' }
 Copy-Item -Recurse -Force "$root\dual\mod\res\*" "$out\dualmod"
 Copy-Item -Force "$root\dual\mods.json" "$out\classes\mc189\dual\mods.json" # моды Fabric (tools/dual_mods.py или dual_pack.py)

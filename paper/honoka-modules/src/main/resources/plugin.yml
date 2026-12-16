@@ -1,0 +1,13 @@
+name: HonokaModules
+version: 1.0.0
+main: ink.hoka.modules.HonokaModules
+api-version: '26.3'
+description: Наши модули режима на 26.3 — сервер и клиент (docs/MODULES26.md)
+commands:
+  modules:
+    description: Модули режима
+    usage: /modules [reload]
+    permission: honoka.modules
+permissions:
+  honoka.modules:
+    default: op

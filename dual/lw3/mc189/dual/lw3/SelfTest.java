@@ -109,6 +109,11 @@ public final class SelfTest {
                 "net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen", "net.minecraft.client.gui.Gui",
                 "com.mojang.blaze3d.platform.InputConstants", "com.mojang.blaze3d.platform.cursor.CursorType", "com.mojang.blaze3d.platform.TextInputManager"};
         for (String c : patched) Class.forName(c, true, l);
+        // модули режима (docs/MODULES26.md): вход мода с настоящим Fabric API
+        Object start = Class.forName("ink.hoka.client.ClientStart", true, l).getDeclaredConstructor().newInstance();
+        start.getClass().getMethod("onInitializeClient").invoke(start);
+        Class<?> net = Class.forName("net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking", true, l);
+        if (!String.valueOf(net.getMethod("getGlobalReceivers").invoke(null)).contains("honoka:modules")) throw new IllegalStateException("модули 26.3 не слушают сервер");
         // мод применился: в Minecraft есть метод из MinecraftMixin
         boolean mixed = false;
         for (var m : Class.forName("net.minecraft.client.Minecraft", false, l).getDeclaredMethods()) mixed |= m.getName().contains("honoka$suspend");

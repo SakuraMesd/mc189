@@ -96,5 +96,16 @@ public final class Hook26 {
         return h() == null ? host : h().handshakeHost(host, port);
     }
 
+    /** Модули режима (docs/MODULES26.md): докачиваются — что показать игроку, null — готово. Мир пока не показываем. */
+    private static volatile String modules;
+
+    public static void modules(String busy) {
+        modules = busy;
+    }
+
+    static String modules() {
+        return modules;
+    }
+
     private Hook26() {}
 }

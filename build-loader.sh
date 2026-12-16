@@ -25,13 +25,20 @@ get() { [ -f "$D/$1" ] || curl -sSfo "$D/$1" "$2"; }
 get lwjgl-3.4.3.jar https://libraries.minecraft.net/org/lwjgl/lwjgl/3.4.3/lwjgl-3.4.3.jar
 get lwjgl-sdl-3.4.3.jar https://libraries.minecraft.net/org/lwjgl/lwjgl-sdl/3.4.3/lwjgl-sdl-3.4.3.jar
 get lwjgl-opengl-3.4.3.jar https://libraries.minecraft.net/org/lwjgl/lwjgl-opengl/3.4.3/lwjgl-opengl-3.4.3.jar
+get fabric-loader-0.20.1.jar https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar
+get fabric-api-0.168.0.jar https://cdn.modrinth.com/data/P7dR8mSH/versions/MkVuWdxf/fabric-api-0.168.0%2B26.3.jar
+get netty-buffer-4.2.16.jar https://libraries.minecraft.net/io/netty/netty-buffer/4.2.16.Final/netty-buffer-4.2.16.Final.jar
+get netty-common-4.2.16.jar https://libraries.minecraft.net/io/netty/netty-common/4.2.16.Final/netty-common-4.2.16.Final.jar
 get minecraft-26.3.jar https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar
 get sponge-mixin-0.17.5+mixin.0.8.7.jar https://maven.fabricmc.net/net/fabricmc/sponge-mixin/0.17.5+mixin.0.8.7/sponge-mixin-0.17.5+mixin.0.8.7.jar
+# Fabric API — набор jar внутри jar: для javac достать вложенные (модули режима на 26.3, docs/MODULES26.md)
+[ -d "$D/fapi/META-INF/jars" ] || (mkdir -p "$D/fapi" && cd "$D/fapi" && jar xf ../fabric-api-0.168.0.jar META-INF/jars)
+FA="$D/fapi/META-INF/jars/*:$D/fabric-loader-0.20.1.jar:$D/netty-buffer-4.2.16.jar:$D/netty-common-4.2.16.jar:loader/lib/gson-2.2.4.jar"
 L3="$D/lwjgl-3.4.3.jar:$D/lwjgl-sdl-3.4.3.jar:$D/lwjgl-opengl-3.4.3.jar"
 javac -nowarn -encoding UTF-8 --release 8 -cp "$LWJGL" -d "$OUT/dual2" $(find dual/api dual/lw2 -name '*.java')
 cp -R dual/res/. "$OUT/dual2/"
 javac -nowarn -encoding UTF-8 --release 21 -cp "$L3:$OUT/dual2" -d "$OUT/dual3" $(find dual/lw3 -name '*.java')
-javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$D/minecraft-26.3.jar:$D/sponge-mixin-0.17.5+mixin.0.8.7.jar:$L3:$OUT/dual3" -d "$OUT/dualmod" $(find dual/mod/src -name '*.java')
+javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$D/minecraft-26.3.jar:$D/sponge-mixin-0.17.5+mixin.0.8.7.jar:$L3:$OUT/dual3:$FA" -d "$OUT/dualmod" $(find dual/mod/src -name '*.java')
 cp -R dual/mod/res/. "$OUT/dualmod/"
 cp dual/mods.json "$OUT/classes/mc189/dual/mods.json" # моды Fabric (tools/dual_mods.py или dual_pack.py)
 [ -f dual/config.zip ] && cp dual/config.zip "$OUT/classes/mc189/dual/config.zip" # их настройки

@@ -17,5 +17,6 @@
 | Режимы в лаунчере | RU: /opt/mc189-proxy/launcher-modes.json | сразу |
 | «Хамелеон» | module/chameleon/config.json | /cham reload (не посреди раунда) |
 | Призон | server.properties, config/, plugins/ | перезапуск в панели |
+| Модули Призона | plugins/HonokaModules/modules/ (docs/MODULES26.md) | /modules reload |
 
 С ПК: `MC189_TARGET=sao|cham|paper tools/console.sh "команда"`.
