@@ -392,6 +392,12 @@ async fn main() -> Result<()> {
         let port = std::env::args().nth(3).context("порт")?;
         return canvas_relay(&addr, &port, &std::env::args().nth(4).context("ник")?).await;
     }
+    // мигание блоков при быстрой стройке (main.rs apply_block_ex, stream.rs Recent)
+    if std::env::args().nth(2).as_deref() == Some("--blink") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), blink_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // стойки для брони и модули клиента (lobby.rs, clientmods.rs, модуль stands; docs/STANDS.md)
     if std::env::args().nth(2).as_deref() == Some("--stands") {
         tokio::time::timeout(std::time::Duration::from_secs(90), stands_step(&addr)).await??;
@@ -7850,6 +7856,145 @@ async fn idle_step(addr: &str, name: &str, minutes: u64, say: Option<String>) ->
         }
     }
     println!("{name}: время вышло, ухожу");
+    Ok(())
+}
+
+/// Мигание при быстрой стройке: высокий клиент ставит и ломает блоки подряд, не дожидаясь ответа, и сверяет каждое сообщение сервера со
+/// своим миром. Стёр сервер то, что клиент уже поставил (или вернул сломанное), — на экране это мигнуло бы. Блоки за собой убирает.
+async fn blink_step(addr: &str) -> Result<()> {
+    use std::collections::HashMap;
+    let mut b = Bot::login(addr, "BotS").await?;
+    let mut st = Stats::default();
+    b.send(Buf::packet(0x15).string("ru_RU").i8(4).i8(0).bool(true).u8(0x7F).take()).await?;
+    let pl = b.wait_for(0x08, &mut st).await?;
+    let mut r = Reader::new(&pl);
+    let at = (r.f64()?, r.f64()?, r.f64()?);
+    b.send(Buf::packet(0x06).f64(at.0).f64(at.1).f64(at.2).f32(0.0).f32(0.0).bool(true).take()).await?;
+    b.send(Buf::packet(0x17).string("MC189|Hi").i32(2).i32(0).take()).await?;
+    let win = wait_payload(&mut b, &mut st, "MC189|Win").await?;
+    let wy = i32::from_be_bytes(win[0..4].try_into()?);
+    b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    // мир клиента: что он поставил сам и что об этих местах говорит сервер
+    struct W {
+        mine: HashMap<(i32, i32, i32), u16>,
+        pos: (f64, f64, f64),
+        blinks: usize,
+        bytes: usize,
+        single: usize,
+        cubes: usize,
+        server: HashMap<(i32, i32, i32), u16>,
+    }
+    async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while let Some(left) = Duration::from_millis(ms).checked_sub(t0.elapsed()) {
+            let Ok(p) = tokio::time::timeout(left, b.rd.packet(b.comp.is_some())).await else { break };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            let mut says: Vec<((i32, i32, i32), u16)> = Vec::new();
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x08 => {
+                    w.pos = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(w.pos.0).f64(w.pos.1).f64(w.pos.2).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x23 => {
+                    let k = r.position()?;
+                    says.push((k, r.varint()? as u16));
+                    w.single += 1;
+                    w.bytes += p.len();
+                }
+                0x3F if r.string(64)? == "MC189|Sec" => {
+                    let d = r.rest();
+                    let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
+                    for k in 0..d[8] as usize {
+                        let o = 9 + k * 8193;
+                        let cy = d[o] as i32;
+                        for &(x, y, z) in w.mine.keys() {
+                            if (x >> 4, y >> 4, z >> 4) == (cx, cy, cz) {
+                                let i = o + 1 + 2 * ((y & 15) << 8 | (z & 15) << 4 | (x & 15)) as usize;
+                                says.push(((x, y, z), u16::from_le_bytes([d[i], d[i + 1]])));
+                            }
+                        }
+                    }
+                    w.cubes += d[8] as usize;
+                    w.bytes += d.len();
+                }
+                _ => {}
+            }
+            for (k, v) in says {
+                if let Some(m) = w.mine.get(&k) {
+                    w.server.insert(k, v);
+                    if *m != v {
+                        w.blinks += 1;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut w = W { mine: HashMap::new(), pos: (0.0, 0.0, 0.0), blinks: 0, bytes: 0, single: 0, cubes: 0, server: HashMap::new() };
+    look(&mut b, &mut w, 13000).await?; // столбцы пришли давно: одиночные блоки их не обгонят
+    let (x0, y0, z0) = (w.pos.0.floor() as i32 + 2, w.pos.1.floor() as i32 + 3, w.pos.2.floor() as i32);
+    (w.bytes, w.single, w.cubes) = (0, 0, 0);
+    let slot = |id: i16, dmg: i16| {
+        let mut s = Buf::default();
+        s.i16(id).u8(64).i16(dmg).u8(0);
+        s.0
+    };
+    // столб в 6 блоков над воздухом: каждый — на предыдущий, без пауз; потом сломать снизу вверх
+    for (id, dmg) in [(1i16, 0i16), (5, 2), (1, 12)] {
+        for i in 0..6 {
+            let k = (x0, y0 + i, z0);
+            w.mine.insert(k, (id as u16) << 4 | dmg as u16);
+            b.send(Buf::packet(0x08).position(k.0, k.1 - 1, k.2).u8(1).bytes(&slot(id, dmg)).u8(8).u8(16).u8(8).take()).await?;
+        }
+        look(&mut b, &mut w, 700).await?;
+        if w.mine.iter().any(|(k, v)| w.server.get(k) != Some(v)) {
+            bail!("Bl) сервер не подтвердил блоки {id}:{dmg}: {:?}", w.server);
+        }
+        for i in 0..6 {
+            let k = (x0, y0 + i, z0);
+            w.mine.insert(k, 0);
+            b.send(Buf::packet(0x07).i8(0).position(k.0, k.1, k.2).i8(1).take()).await?;
+        }
+        look(&mut b, &mut w, 700).await?;
+        if w.mine.iter().any(|(k, v)| w.server.get(k) != Some(v)) {
+            bail!("Bl) сервер не подтвердил ломание {id}:{dmg}: {:?}", w.server);
+        }
+        println!("Bl) {id}:{dmg}: миганий {}, одиночных {}, кубов {}, байт {}", w.blinks, w.single, w.cubes, w.bytes);
+        if id != 1 || dmg == 0 {
+            if w.blinks > 0 {
+                bail!("Bl) блоки мигают при быстрой стройке");
+            }
+        } else if w.cubes == 0 {
+            bail!("Bl) вариант, которого клиент не знает, пришёл одиночным: игра бы упала");
+        }
+    }
+    // земля: закрытый со всех сторон камень клиенту не слали — вскрыли его, и приходит он сам и его сплошные соседи; дальше — по одному
+    if std::env::var("MC189_BOT_MODE").as_deref() != Ok("sao") {
+        let deep = (x0, -40 - wy, z0);
+        w.mine = HashMap::from([(deep, 0)]);
+        (w.single, w.cubes) = (0, 0);
+        b.send(Buf::packet(0x07).i8(0).position(deep.0, deep.1, deep.2).i8(1).take()).await?;
+        look(&mut b, &mut w, 900).await?;
+        if w.server.get(&deep) != Some(&0) || w.cubes != 7 {
+            bail!("Bl) вскрытый камень: кубов {} (ждали 7), одиночных {}", w.cubes, w.single);
+        }
+        look(&mut b, &mut w, 10500).await?;
+        (w.single, w.cubes) = (0, 0);
+        b.send(Buf::packet(0x08).position(deep.0, deep.1 - 1, deep.2).u8(1).bytes(&slot(1, 0)).u8(8).u8(16).u8(8).take()).await?;
+        w.mine.insert(deep, 16);
+        look(&mut b, &mut w, 900).await?;
+        if w.server.get(&deep) != Some(&16) || w.single == 0 || w.cubes > 0 {
+            bail!("Bl) камень на место: кубов {}, одиночных {}", w.cubes, w.single);
+        }
+        println!("Bl) закрытый камень: вскрыт — 7 кубов, вернули — одиночным");
+    }
+    b.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())
 }
 

@@ -48,6 +48,8 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
   `Launcher189.exe --prepare-only --verify` или `java -jar dist/MC189-Launcher.jar --prepare-only --verify`.
 - `--prepare-only` меняет установку в %LOCALAPPDATA%\MC189. Игра на этом ПК открыта (есть javaw) — не запускать: подменит файлы режима
   26.3 под ногами. Тогда — с `LOCALAPPDATA` на временную папку.
+- Правка блока высокому клиенту — одиночным 0x23, куб целиком только когда иначе нельзя (`apply_block_ex`, `stream::Recent`): куб стирает блоки,
+  которые клиент поставил следом, — они мигают. Проверка: `mc189-bot <адрес> --blink`. Новые блоки — дописать в `server/src/states.txt`.
 - Небо/двойники можно рендерить без игры (LWJGL Pbuffer) — см. README «Мир космоса».
 - Блоки новых версий: после правки генератора/моделей — `java -jar dist/MC189-Launcher.jar --prepare-only --verify --no-optifine`
   (печёт все модели как игра). id в `loader/res/mc189_blocks.txt` не менять никогда — на них стоят миры.

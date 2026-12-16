@@ -57,6 +57,35 @@ pub struct Job {
     seq: u64,
 }
 
+/// Каким столбцам клиента недавно слали рельеф. Рельеф клиент применяет из своей очереди, по несколько столбцов за кадр, а одиночный
+/// блок (0x23) — сразу: обогнал бы ещё не применённый столбец, и тот стёр бы его старым содержимым. Пока столбец «свежий», правка идёт
+/// кубом — в той же очереди. Замок — последний: держа его, других не брать.
+#[derive(Default)]
+pub struct Recent {
+    cols: Mutex<HashMap<(i32, i32), Instant>>,
+    /// байт тел рельефа в канале (уменьшает писатель после записи)
+    pending: Arc<AtomicUsize>,
+}
+
+impl Recent {
+    const FRESH: Duration = Duration::from_secs(10);
+    /// канал забит рельефом (медленная связь): посланное дойдёт не сразу
+    const SLOW: Duration = Duration::from_secs(60);
+
+    pub fn mark(&self, c: (i32, i32)) {
+        self.cols.lock().unwrap().insert(c, Instant::now());
+    }
+
+    pub fn fresh(&self, c: (i32, i32)) -> bool {
+        let t = self.cols.lock().unwrap().get(&c).map(Instant::elapsed);
+        t.is_some_and(|t| t < Self::FRESH || t < Self::SLOW && self.pending.load(Ordering::Relaxed) > 256 << 10)
+    }
+
+    fn prune(&self) {
+        self.cols.lock().unwrap().retain(|_, t| t.elapsed() < Self::SLOW);
+    }
+}
+
 /// Телепорт: сначала клиенту уходит земля вокруг цели, потом сам перенос, потом выгрузка прежнего места — игрок
 /// оказывается сразу на готовой земле, а не висит в пустоте.
 struct HeldTp {
@@ -96,8 +125,7 @@ pub struct State {
     /// телепорт ждёт ближних столбцов цели (hold_tp)
     tp: Option<HeldTp>,
     tx: Option<UnboundedSender<Out>>,
-    /// байт тел рельефа в канале (уменьшает писатель после записи)
-    pending: Arc<AtomicUsize>,
+    recent: Arc<Recent>,
 }
 
 impl State {
@@ -112,9 +140,10 @@ impl State {
     fn send_body(&self, body: Vec<u8>) {
         if let Some(tx) = &self.tx {
             let n = body.len();
-            self.pending.fetch_add(n, Ordering::Relaxed);
-            if tx.send(Out::Body(body, self.pending.clone())).is_err() {
-                self.pending.fetch_sub(n, Ordering::Relaxed);
+            let pending = &self.recent.pending;
+            pending.fetch_add(n, Ordering::Relaxed);
+            if tx.send(Out::Body(body, pending.clone())).is_err() {
+                pending.fetch_sub(n, Ordering::Relaxed);
             }
         }
     }
@@ -299,16 +328,18 @@ fn unl(c: (i32, i32)) -> Vec<u8> {
 pub struct Stream {
     st: Mutex<State>,
     wake: Notify,
+    pub recent: Arc<Recent>,
 }
 
 impl Stream {
     pub fn new(tx: UnboundedSender<Out>) -> Arc<Self> {
-        Arc::new(Self { st: Mutex::new(State { tx: Some(tx), ..Default::default() }), wake: Notify::new() })
+        let recent = Arc::new(Recent::default());
+        Arc::new(Self { st: Mutex::new(State { tx: Some(tx), recent: recent.clone(), ..Default::default() }), wake: Notify::new(), recent })
     }
 
     /// Байт тел рельефа, ещё не записанных в сокет.
     fn pending(&self) -> usize {
-        self.lock().pending.load(Ordering::Relaxed)
+        self.recent.pending.load(Ordering::Relaxed)
     }
 
     /// Замок очереди. Нельзя брать замок мира, держа этот (порядок замков: мир → очередь).
@@ -468,6 +499,8 @@ fn run_batch(sh: &Shared, s: &Stream, epoch: u64, wid: usize, jobs: Vec<((i32, i
                 entries.push((i as u8, cube));
             }
         }
+        // под замком мира: правка блока (под ним же) увидит отметку
+        st.recent.mark(*c);
         if entries.is_empty() {
             if j.col {
                 st.send_body(crate::tall_entry_msg("MC189|Col", c.0, c.1, &[]));
@@ -486,6 +519,7 @@ fn run_batch(sh: &Shared, s: &Stream, epoch: u64, wid: usize, jobs: Vec<((i32, i
         }
         SENT_SECS.fetch_add(entries.len() as u64, Ordering::Relaxed);
     }
+    st.recent.prune();
     drop(st);
     drop(w);
 }
@@ -497,6 +531,24 @@ mod tests {
 
     fn st() -> State {
         State::default()
+    }
+
+    /// Столбцу только что слали рельеф — одиночный блок его обогнал бы; другим столбцам — можно.
+    #[test]
+    fn recent_columns() {
+        let r = Recent::default();
+        assert!(!r.fresh((0, 0)));
+        r.mark((0, 0));
+        assert!(r.fresh((0, 0)) && !r.fresh((1, 0)));
+        let old = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+        r.cols.lock().unwrap().insert((2, 0), old);
+        assert!(!r.fresh((2, 0)));
+        r.pending.store(1 << 20, Ordering::Relaxed);
+        assert!(r.fresh((2, 0)));
+        r.cols.lock().unwrap().insert((2, 0), Instant::now().checked_sub(Duration::from_secs(70)).unwrap());
+        assert!(!r.fresh((2, 0)));
+        r.prune();
+        assert_eq!(r.cols.lock().unwrap().len(), 1);
     }
 
     /// Слои для столбца, чей Col ещё ждёт, вливаются в него (Col у клиента затирает столбец — Sec раньше него пропал
@@ -568,13 +620,13 @@ mod tests {
         let s = State { tx: Some(tx), ..Default::default() };
         s.send_body(vec![0u8; 1000]);
         s.send_body(vec![0u8; 500]);
-        assert_eq!(s.pending.load(Ordering::Relaxed), 1500);
+        assert_eq!(s.recent.pending.load(Ordering::Relaxed), 1500);
         while let Ok(o) = rx.try_recv() {
             if let Out::Body(b, p) = o {
                 p.fetch_sub(b.len(), Ordering::Relaxed);
             }
         }
-        assert_eq!(s.pending.load(Ordering::Relaxed), 0);
+        assert_eq!(s.recent.pending.load(Ordering::Relaxed), 0);
     }
 
     /// Кэш генератора: предел в байтах на весь сервер, не на мир — непустые кубы многих миров не растят его выше.

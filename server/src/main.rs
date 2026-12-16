@@ -142,6 +142,8 @@ struct Player {
     sneaking: bool,
     /// низ окна клиента: мировой Y = клиентский Y + wy
     wy: i32,
+    /// каким столбцам недавно слали рельеф (одиночный блок его обогнал бы)
+    recent: Arc<stream::Recent>,
     /// клиент высокого мира (окно TALL_H, секции нашими пакетами)
     tall: bool,
     /// мир: 0 — земля, 1 — космос
@@ -452,6 +454,20 @@ impl Shared {
 
 fn chat_packet(json: &str, pos: i8) -> Vec<u8> {
     Buf::packet(0x02).string(json).i8(pos).take()
+}
+
+/// Знает ли клиент такой блок: одиночный незнакомый (0x23) его уронит, в кубе незнакомый — просто воздух.
+fn client_knows(b: BlockState) -> bool {
+    static T: std::sync::OnceLock<HashMap<u16, u16>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| {
+        include_str!("states.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once(' '))
+            .filter_map(|(id, m)| Some((id.parse().ok()?, u16::from_str_radix(m.trim(), 16).ok()?)))
+            .collect()
+    });
+    b == AIR || t.get(&(b >> 4)).is_some_and(|m| m >> (b & 15) & 1 == 1)
 }
 
 fn block_change(x: i32, y: i32, z: i32, b: BlockState) -> Vec<u8> {
@@ -1002,13 +1018,16 @@ fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState
     if towers::guarded(sh, wid, x, y, z) {
         return None;
     }
-    let old = {
+    let (old, full, hidden) = {
         let mut w = sh.worlds[wid].lock().unwrap();
         // стена космоса и дно мира планеты — никому, в том числе модулям (h_set_block) и печам/кнопкам
         if w.protected(x, y, z) {
             return None;
         }
         let old = w.get(x, y, z);
+        // каким куб был до правки: закрытый со всех сторон клиенту не слали, а сплошной мог закрывать соседей
+        let full = w.is_full(x >> 4, y >> 4, z >> 4);
+        let hidden = full && w.enclosed(x >> 4, y >> 4, z >> 4);
         match drill {
             Some(want) => {
                 if old != want || !w.set_drill(x, y, z, b) {
@@ -1021,23 +1040,38 @@ fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState
                 }
             }
         }
-        old
+        (old, full, hidden)
+    };
+    let alone = client_knows(b) && !hidden;
+    // кому ушёл одиночный (решаем один раз: «свежесть» столбца меняется, пока рассылаем)
+    let told = std::cell::RefCell::new(HashSet::new());
+    let single = |v: &Player| {
+        let yes = alone && !v.recent.fresh(v.view_block(x, z).chunk(x >> 4, z >> 4));
+        if yes {
+            told.borrow_mut().insert(v.uuid);
+        }
+        yes
     };
     // у каждого зрителя — свой образ блока (замкнутый мир планеты; в остальных мирах сдвига нет)
     sh.broadcast_with(None, |v| {
         let (bx, cy, bz) = v.view_block(x, z).block(x, y, z);
-        (v.wid == wid && !v.tall && (0..v.ch).contains(&cy)).then(|| block_change(bx, cy, bz, b))
+        (v.wid == wid && (!v.tall || single(v)) && (0..v.ch).contains(&cy)).then(|| block_change(bx, cy, bz, b))
     });
-    // высокому клиенту — секция целиком и соседние сплошные (их могли не слать как закрытые)
-    let groups = {
+    // куб целиком — высокому клиенту, которому нельзя одиночный; открылся сплошной куб — ещё и его сплошные соседи (их могли не слать
+    // как закрытые). Одинаковый куб всем подряд слать нельзя: в нём ещё нет блоков, которые клиент поставил следом, и они мигали бы
+    let (own, near) = {
         let w = sh.worlds[wid].lock().unwrap();
-        changed_cubes(&w, x >> 4, y >> 4, z >> 4)
+        changed_cubes(&w, x >> 4, y >> 4, z >> 4, full)
     };
-    for ((cx, cz), cubes) in groups {
+    for (((cx, cz), cubes), main) in own.into_iter().map(|g| (g, true)).chain(near.into_iter().map(|g| (g, false))) {
         sh.broadcast_with(None, |v| {
-            if v.tall && v.wid == wid {
-                let (ccx, ccz) = v.view_block(x, z).chunk(cx, cz);
-                cubes_msg(ccx, ccz, v.wy >> 4, v.ch >> 4, &cubes)
+            if v.tall && v.wid == wid && !(main && told.borrow().contains(&v.uuid)) {
+                let c = v.view_block(x, z).chunk(cx, cz);
+                let m = cubes_msg(c.0, c.1, v.wy >> 4, v.ch >> 4, &cubes);
+                if m.is_some() {
+                    v.recent.mark(c);
+                }
+                m
             } else {
                 None
             }
@@ -1162,15 +1196,15 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
             cols.entry((cx, cz)).or_default().push((cy, c));
         }
     }
-    let viewers: Vec<(UnboundedSender<Out>, bool, i32, i32, i32, i32, i32)> = sh
+    let viewers: Vec<(UnboundedSender<Out>, bool, i32, i32, i32, i32, i32, Arc<stream::Recent>)> = sh
         .players
         .lock()
         .unwrap()
         .values()
         .filter(|p| p.wid == wid)
-        .map(|p| (p.tx.clone(), p.tall, p.wy, p.ch, (p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4, p.vd))
+        .map(|p| (p.tx.clone(), p.tall, p.wy, p.ch, (p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4, p.vd, p.recent.clone()))
         .collect();
-    for (tx, tall, wy, ch, pcx, pcz, vd) in viewers {
+    for (tx, tall, wy, ch, pcx, pcz, vd, recent) in viewers {
         for (&(cx, cz), cubes) in &cols {
             // столбец — в образе зрителя (в незамкнутом мире тот же номер)
             let (cx, cz) = (wrap::near_chunk(wid, pcx, cx), wrap::near_chunk(wid, pcz, cz));
@@ -1179,6 +1213,7 @@ fn apply_bulk(sh: &Shared, wid: usize, changes: Vec<(i32, i32, i32, BlockState)>
             }
             if tall {
                 if let Some(m) = cubes_msg(cx, cz, wy >> 4, ch >> 4, cubes) {
+                    recent.mark((cx, cz));
                     send(&tx, m);
                 }
             } else {
@@ -1658,6 +1693,7 @@ impl Conn {
             immortal: false,
             parts: 0x7F,
             vd: self.vd,
+            recent: self.stream.recent.clone(),
             skills: prof.as_ref().map_or_else(skills::Data::default, |p| skills::Data::new(p.skills.clone(), p.visited.clone())),
             back: prof.as_ref().and_then(|p| p.back.clone()),
             build_inv: prof.as_ref().and_then(|p| p.build_inv.clone()),
@@ -2974,18 +3010,23 @@ impl Conn {
     fn resync_block(&self, x: i32, y: i32, z: i32) {
         // блок — в моём ближайшем образе (позиции от клиента уже в нём; от хранилищ могут быть каноническими)
         let f = self.view(x as f64 + 0.5, z as f64 + 0.5);
-        if self.tall {
+        let (b, hidden) = {
+            let w = self.sh.worlds[self.wid].lock().unwrap();
+            (w.get(x, y, z), self.tall && w.enclosed(x >> 4, y >> 4, z >> 4))
+        };
+        let c = f.chunk(x >> 4, z >> 4);
+        // куб целиком — только когда одиночный нельзя (как в apply_block_ex): в нём нет блоков, которые клиент поставил следом
+        if self.tall && (hidden || !client_knows(b) || self.stream.recent.fresh(c)) {
             let cube = self.sh.worlds[self.wid].lock().unwrap().cube(x >> 4, y >> 4, z >> 4, &mut None);
             let cubes = vec![(y >> 4, cube.unwrap_or_else(|| vec![AIR; 4096]))];
-            let (cx, cz) = f.chunk(x >> 4, z >> 4);
-            if let Some(m) = cubes_msg(cx, cz, self.wy >> 4, self.ch >> 4, &cubes) {
+            if let Some(m) = cubes_msg(c.0, c.1, self.wy >> 4, self.ch >> 4, &cubes) {
+                self.stream.recent.mark(c);
                 self.send(m);
             }
             return;
         }
-        let b = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
         let (bx, cy, bz) = f.block(x, y, z);
-        if (0..256).contains(&cy) {
+        if (0..self.ch).contains(&cy) {
             self.send(block_change(bx, cy, bz, b));
         }
     }
@@ -3833,24 +3874,31 @@ fn tall_entry_msg(ch: &str, cx: i32, cz: i32, entries: &[(u8, &[u16])]) -> Vec<u
     p.take()
 }
 
-/// Изменённый куб и соседние сплошные (их могли не прислать как закрытые), по столбцам.
-fn changed_cubes(w: &World, cx: i32, cy: i32, cz: i32) -> Vec<((i32, i32), Vec<(i32, Vec<u16>)>)> {
-    let mut out: Vec<((i32, i32), Vec<(i32, Vec<u16>)>)> = Vec::new();
-    let mut add = |x: i32, y: i32, z: i32, always: bool| {
-        if !always && !w.is_full(x, y, z) {
+/// Кубы по столбцам: столбец и его (мировой номер по высоте, блоки).
+type Cubes = Vec<((i32, i32), Vec<(i32, Vec<u16>)>)>;
+
+/// Изменённый куб — и отдельно соседние сплошные (near: их могли не прислать как закрытые), по столбцам.
+fn changed_cubes(w: &World, cx: i32, cy: i32, cz: i32, near: bool) -> (Cubes, Cubes) {
+    let get = |x: i32, y: i32, z: i32| w.cube(x, y, z, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
+    let own = vec![((cx, cz), vec![(cy, get(cx, cy, cz))])];
+    let mut out: Cubes = Vec::new();
+    if !near {
+        return (own, out);
+    }
+    let mut add = |x: i32, y: i32, z: i32| {
+        if !w.is_full(x, y, z) {
             return;
         }
-        let c = w.cube(x, y, z, &mut None).unwrap_or_else(|| vec![AIR; 4096]);
+        let c = get(x, y, z);
         match out.iter_mut().find(|(k, _)| *k == (x, z)) {
             Some((_, v)) => v.push((y, c)),
             None => out.push(((x, z), vec![(y, c)])),
         }
     };
-    add(cx, cy, cz, true);
     for (dx, dy, dz) in [(0, 1, 0), (0, -1, 0), (1, 0, 0), (-1, 0, 0), (0, 0, 1), (0, 0, -1)] {
-        add(cx + dx, cy + dy, cz + dz, false);
+        add(cx + dx, cy + dy, cz + dz);
     }
-    out
+    (own, out)
 }
 
 /// MC189|Sec с заданными кубами (мировой номер куба по высоте) в окне получателя.
