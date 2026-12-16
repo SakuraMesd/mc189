@@ -29,6 +29,7 @@ public final class FakeModule implements ClientModule {
                 String[] q = s.split(" ");
                 for (int i = 0; i < 5; i++) Fake.cam[i] = Double.parseDouble(q[i + 1]);
             } else if (s.startsWith("tool ")) m.ed.use(m.ed.find(s.substring(5)));
+            else if (s.startsWith("cap ")) m.ed.set(s.substring(4), true);
             else if (s.startsWith("hand ")) m.build.use(s.substring(5));
             else if (s.startsWith("tab ")) m.window.tabs.tab = Integer.parseInt(s.substring(4));
             else if (s.startsWith("pal ")) {

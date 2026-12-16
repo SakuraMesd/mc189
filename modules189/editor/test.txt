@@ -56,6 +56,27 @@ msg TEST hand stack
 msg TEST do wheel
 msg TEST do wheel
 shot 11-stack
+msg TEST hand 
+msg TEST cap c.far
+msg TEST cap c.replace
+msg TEST do right
+shot 11a-replace
+msg TEST do left
+msg TEST hand sym
+msg TEST do left
+msg TEST do middle
+msg TEST hand 
+msg TEST cam 0 78 -34 18 24 1.62
+shot 11b-aim
+msg TEST do right
+msg TEST do left
+shot 11c-sym
+msg TEST hand move
+msg TEST box -6 66 4 2 71 12
+msg TEST do wheel
+msg TEST do wheel
+msg TEST do rotate
+shot 11d-move
 size 1920 1080
 msg TEST editor
 msg TEST tab 0

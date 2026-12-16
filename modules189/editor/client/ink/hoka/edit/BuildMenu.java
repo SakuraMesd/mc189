@@ -15,6 +15,7 @@ final class BuildMenu implements Window {
     private final Runnable editor;
     private final Gui g;
     private int uw, uh;
+    long since;
 
     BuildMenu(Kit k, Editor e, Build b, Keys ks, Runnable editor) {
         kit = k;
@@ -162,7 +163,7 @@ final class BuildMenu implements Window {
     @Override
     public void key(char c, int code) {
         if (g.key(c, code)) return;
-        if (code == 1 || keys.is("menu", code)) kit.close(this);
+        if (code == 1 || keys.is("menu", code) && System.currentTimeMillis() - since > 300) kit.close(this);
         else if (keys.is("open", code)) editor.run();
     }
 

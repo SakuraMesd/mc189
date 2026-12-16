@@ -22,6 +22,8 @@ final class EditWindow implements Window {
     private int w, h, mx, my;
     int uw, uh;
     boolean hidden;
+    /** когда открыли: клавиша, которой открыли, ещё может прийти и сюда */
+    long since;
     private double lScroll, lMax;
     private Tool.Hit hit;
 
@@ -600,7 +602,9 @@ final class EditWindow implements Window {
             else kit.close(this);
             return;
         }
-        if (keys.is("open", code)) kit.close(this);
+        if (keys.is("open", code)) {
+            if (System.currentTimeMillis() - since > 300) kit.close(this);
+        }
         else if (keys.is("ok", code) || code == 156) {
             if (ed.place != null) ed.confirm(kit.shift());
             else ed.tool.enter();

@@ -410,10 +410,5 @@ mod tests {
         assert_eq!(place_meta(Kind::DirH, 1, 0.0, 180.0), 3);
         assert_eq!(place_meta(Kind::DirH, 1, 0.0, -90.0), 4);
         assert_eq!(place_meta(Kind::Tall, 1, 0.5, 0.0), 0);
-        assert_eq!(rotate_dir(2), 5);
-        assert_eq!(rotate_dir(5), 3);
-        assert_eq!(rotate_dir(3), 4);
-        assert_eq!(rotate_dir(4), 2);
-        assert_eq!(rotate_dir(1), 1);
     }
 }

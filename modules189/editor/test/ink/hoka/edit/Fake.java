@@ -43,6 +43,7 @@ final class Fake extends Game {
             case "ready", "creative" -> { return (T) Boolean.TRUE; }
             case "entity" -> { return (T) Boolean.FALSE; }
             case "player" -> { return (T) cam.clone(); }
+            case "placed" -> { return (T) (Integer) (5 << 4); }
             case "held" -> { return (T) new int[] {5, 0}; }
             case "hotbar" -> {
                 int[] r = new int[27];

@@ -423,6 +423,11 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     // регионы (модуль regions + zone.rs, docs/REGIONS.md): площадка далеко от всех, убирает за собой
+    if std::env::args().nth(2).as_deref() == Some("--editor") {
+        tokio::time::timeout(std::time::Duration::from_secs(120), editor_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     if std::env::args().nth(2).as_deref() == Some("--regions") {
         tokio::time::timeout(std::time::Duration::from_secs(120), regions_step(&addr)).await??;
         println!("ВСЁ ОК");
@@ -9204,4 +9209,240 @@ async fn stands_step(addr: &str) -> Result<()> {
     }
     println!("St) щелчок открывает, удаление убирает");
     Ok(())
+}
+
+/// Редактор построек (docs/EDITOR.md): привет, правка, отмена, возврат, библиотека, чужой регион, без прав. За собой всё отменяет.
+async fn editor_step(addr: &str) -> Result<()> {
+    use serde_json::Value;
+    const ED: &str = "MC189|Ed";
+    const AT: (i32, i32, i32) = (3008, 112, 3008);
+    #[derive(Default)]
+    struct W {
+        chat: String,
+        got: Vec<Vec<u8>>,
+    }
+    async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while let Some(left) = Duration::from_millis(ms).checked_sub(t0.elapsed()) {
+            b.send(Buf::packet(0x03).u8(1).take()).await?;
+            let Ok(p) = tokio::time::timeout(left.min(Duration::from_millis(50)), b.rd.packet(b.comp.is_some())).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x02 => {
+                    let v: Value = serde_json::from_str(&r.string(32767)?)?;
+                    w.chat += v["text"].as_str().unwrap_or("");
+                    w.chat.push('\n');
+                }
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x3F => {
+                    if r.string(64)? == ED {
+                        w.got.push(r.rest().to_vec());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    async fn say(b: &mut Bot, w: &mut W, m: &str) -> Result<()> {
+        w.chat.clear();
+        b.send(Buf::packet(0x01).string(m).take()).await?;
+        look(b, w, 350).await
+    }
+    async fn send(b: &mut Bot, d: &[u8]) -> Result<()> {
+        b.send(Buf::packet(0x17).string(ED).bytes(d).take()).await
+    }
+    /// Ответ вида op, не дольше 8 с.
+    async fn wait(b: &mut Bot, w: &mut W, op: u8) -> Result<Vec<u8>> {
+        for _ in 0..80 {
+            if let Some(i) = w.got.iter().position(|d| d[0] == op) {
+                return Ok(w.got.remove(i));
+            }
+            look(b, w, 100).await?;
+        }
+        bail!("редактор: нет ответа {op}; чат: {}", w.chat)
+    }
+    /// Куб 16³ целиком из блока v на месте (cx, cy, cz)
+    fn cubes(name: &str, group: i32, list: &[(i32, i32, i32)], v: u16) -> Result<Vec<u8>> {
+        use std::io::Write;
+        let mut b = Buf::default();
+        b.string(name).i32(group).i32(list.len() as i32);
+        for c in list {
+            b.i32(c.0).i32(c.1).i32(c.2).u16(u16::MAX);
+            for _ in 0..4096 {
+                b.u16(v);
+            }
+        }
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&b.0)?;
+        Ok(z.finish()?)
+    }
+    /// Отправить правку кусками и дождаться ответа: сколько изменилось и почему отказали.
+    async fn edit(b: &mut Bot, w: &mut W, id: i32, data: &[u8]) -> Result<(u32, String)> {
+        w.got.retain(|d| d[0] != 1);
+        let n = data.len().div_ceil(20).min(3).max(1);
+        let size = data.len().div_ceil(n);
+        for (i, c) in data.chunks(size).enumerate() {
+            send(b, Buf::default().u8(1).i32(id).u16(i as u16).u16(data.chunks(size).count() as u16).bytes(c).0.as_slice()).await?;
+        }
+        let a = wait(b, w, 1).await?;
+        let mut r = Reader::new(&a[1..]);
+        if r.i32()? != id {
+            bail!("редактор: ответ не на ту правку");
+        }
+        let n = r.i32()? as u32;
+        Ok((n, String::from_utf8_lossy(r.rest()).into_owned()))
+    }
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut t = Bot::login(addr, "BotT").await?;
+    let (mut ws, mut wt) = (W::default(), W::default());
+    look(&mut t, &mut wt, 900).await?;
+    look(&mut s, &mut ws, 900).await?;
+    let mut steps = 0;
+    let res: Result<()> = async {
+        send(&mut s, &[0]).await?;
+        let h: Value = serde_json::from_slice(&wait(&mut s, &mut ws, 0).await?[1..])?;
+        if h["can"] != true || h["schem"] != true {
+            bail!("редактор: у оператора нет прав: {h}");
+        }
+        let turns = wait(&mut s, &mut ws, 3).await?;
+        println!("E) привет: права есть, таблица поворотов {} байт", turns.len());
+        send(&mut t, &[0]).await?;
+        let h: Value = serde_json::from_slice(&wait(&mut t, &mut wt, 0).await?[1..])?;
+        let one = cubes("проверка", 0, &[(AT.0 >> 4, AT.1 >> 4, AT.2 >> 4)], 16)?;
+        send(&mut t, Buf::default().u8(1).i32(1).u16(0).u16(1).bytes(&one).0.as_slice()).await?;
+        let no = wait(&mut t, &mut wt, 6).await?;
+        if h["can"] != false || no[1] != 0 {
+            bail!("редактор: обычный игрок может строить: {h}");
+        }
+        println!("E) без права edit — отказ");
+        say(&mut s, &mut ws, "/gm 1").await?;
+        say(&mut s, &mut ws, &format!("/tp {} {} {}", AT.0, AT.1 + 20, AT.2)).await?;
+        // место могло быть занято: сначала очистить (и это потом отменить)
+        let clear = edit(&mut s, &mut ws, 2, &cubes("очистить", 0, &[(AT.0 >> 4, AT.1 >> 4, AT.2 >> 4)], 0)?).await?;
+        steps += (clear.0 > 0) as u8;
+        let a = edit(&mut s, &mut ws, 3, &one).await?;
+        steps += (a.0 > 0) as u8;
+        let b = edit(&mut s, &mut ws, 4, &one).await?;
+        if a != (4096, String::new()) || b != (0, String::new()) {
+            bail!("редактор: правка {a:?}, повтор {b:?}");
+        }
+        ws.got.clear();
+        send(&mut s, &[2, 1]).await?;
+        let h: Value = serde_json::from_slice(&wait(&mut s, &mut ws, 2).await?[1..])?;
+        steps -= 1;
+        if h["redo"][0][0] != "проверка" || h["redo"][0][1] != 4096 {
+            bail!("редактор: история после отмены {h}");
+        }
+        send(&mut s, &[3, 1]).await?;
+        wait(&mut s, &mut ws, 2).await?;
+        steps += 1;
+        let c = edit(&mut s, &mut ws, 5, &one).await?;
+        if c.0 != 0 {
+            bail!("редактор: вернулось не всё: {c:?}");
+        }
+        println!("E) правка 4096 блоков, отмена, возврат — верно");
+        // мазок из двух частей — один шаг
+        let top = AT.1 / 16 + 1;
+        for (i, x) in [0, 1].into_iter().enumerate() {
+            edit(&mut s, &mut ws, 6 + i as i32, &cubes("мазок", 77, &[((AT.0 >> 4) + x, top, AT.2 >> 4)], 80)?).await?;
+        }
+        steps += 1;
+        ws.got.clear();
+        send(&mut s, &[2, 1]).await?;
+        steps -= 1;
+        let h: Value = serde_json::from_slice(&wait(&mut s, &mut ws, 2).await?[1..])?;
+        if h["redo"][0][1] != 8192 {
+            bail!("редактор: мазок отменился по частям: {h}");
+        }
+        println!("E) мазок из двух частей отменяется разом");
+        // чужой регион
+        for (n, p) in [(1, AT), (2, (AT.0 + 4, AT.1 + 4, AT.2 + 4))] {
+            say(&mut s, &mut ws, &format!("/tp {} {} {}", p.0 as f64 + 0.5, p.1, p.2 as f64 + 0.5)).await?;
+            say(&mut s, &mut ws, &format!("/rg pos{n}")).await?;
+        }
+        say(&mut s, &mut ws, "/rg define boteditor").await?;
+        let made = ws.chat.contains("создан");
+        say(&mut s, &mut ws, "/lp user BotT permission settemp edit true 3m").await?;
+        say(&mut s, &mut ws, "/gm 1 BotT").await?;
+        look(&mut t, &mut wt, 500).await?;
+        let d = edit(&mut t, &mut wt, 8, &cubes("чужое", 0, &[(AT.0 >> 4, AT.1 >> 4, AT.2 >> 4)], 32)?).await?;
+        if made && !d.1.contains("регион") {
+            bail!("редактор: правит чужой регион: {d:?}");
+        }
+        println!("{}", if made { "E) в чужом регионе — отказ" } else { "E) регионов на сервере нет — пропуск" });
+        // библиотека: сохранить, список, забрать, удалить
+        let f = {
+            use std::io::Write;
+            let mut b = Vec::new();
+            for v in [2u16, 1, 1] {
+                b.extend(v.to_be_bytes());
+            }
+            b.extend([0u8; 12]);
+            for v in [16u16, 32] {
+                b.extend(v.to_le_bytes());
+            }
+            let mut z = flate2::write::ZlibEncoder::new(b"MC189SC1".to_vec(), flate2::Compression::fast());
+            z.write_all(&b)?;
+            z.finish()?
+        };
+        // то, что собрал сам модуль клиента (modules189/editor/test Dump)
+        let dump = std::env::var("MC189_BOT_DIR").ok();
+        let f = dump.as_ref().and_then(|d| std::fs::read(format!("{d}/clip.mcs")).ok()).unwrap_or(f);
+        if let Some(e) = dump.and_then(|d| std::fs::read(format!("{d}/edit.bin")).ok()) {
+            let r = edit(&mut s, &mut ws, 12, &e).await?;
+            steps += (r.0 > 0) as u8;
+            println!("E) правка, собранная клиентом: {r:?}");
+            if r.0 != 4096 + 3 || !r.1.is_empty() {
+                bail!("редактор: сервер и клиент понимают правку по-разному");
+            }
+        }
+        send(&mut s, Buf::default().u8(6).i32(9).u16(0).u16(1).string("Проверка бота").bytes(&f).0.as_slice()).await?;
+        let m = wait(&mut s, &mut ws, 6).await?;
+        if m[1] == 1 {
+            send(&mut s, Buf::default().u8(5).string("Проверка бота").0.as_slice()).await?;
+            let p = wait(&mut s, &mut ws, 5).await?;
+            if !p.ends_with(&f) {
+                bail!("редактор: постройка вернулась другой");
+            }
+            send(&mut s, Buf::default().u8(7).string("Проверка бота").0.as_slice()).await?;
+            wait(&mut s, &mut ws, 6).await?;
+            println!("E) библиотека: сохранил, забрал, удалил");
+        } else {
+            bail!("редактор: постройка не сохранилась: {}", String::from_utf8_lossy(&m[2..]));
+        }
+        // битая посылка не роняет сервер
+        let bad = edit(&mut s, &mut ws, 10, &[1, 2, 3]).await?;
+        if bad.1.is_empty() {
+            bail!("редактор: мусор принят");
+        }
+        // большая: 64 куба — 262 144 блока
+        let list: Vec<_> = (0..64).map(|i| ((AT.0 >> 4) + i % 4, top + 1 + i / 16, (AT.2 >> 4) + i / 4 % 4)).collect();
+        let t0 = std::time::Instant::now();
+        let big = edit(&mut s, &mut ws, 11, &cubes("большая", 0, &list, 16)?).await?;
+        steps += 1;
+        if big.0 != 262_144 {
+            bail!("редактор: большая правка {big:?}");
+        }
+        println!("E) 262 144 блока за {} мс", t0.elapsed().as_millis());
+        Ok(())
+    }
+    .await;
+    if steps > 0 {
+        send(&mut s, &[2, steps]).await?;
+        look(&mut s, &mut ws, 1500).await?;
+    }
+    for c in ["/rg remove boteditor", "/lp user BotT permission unsettemp edit", "/gm 0 BotT"] {
+        say(&mut s, &mut ws, c).await?;
+    }
+    println!("E) убрал за собой");
+    res
 }

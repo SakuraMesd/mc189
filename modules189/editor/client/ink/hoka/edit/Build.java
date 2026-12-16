@@ -73,6 +73,13 @@ final class Build {
         return on("c.far") ? ed.get("reach", 128) : 5;
     }
 
+    /** Есть ли чему работать в мире: иначе не тратить кадр. */
+    boolean busy() {
+        if (!tool.isEmpty() || ed.sym.on || ed.place != null || ed.clip != null) return true;
+        for (String[] c : CAPS) if (on(c[0])) return true;
+        return false;
+    }
+
     void use(String t) {
         reset();
         tool = t;

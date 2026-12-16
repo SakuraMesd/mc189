@@ -61,6 +61,9 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Регионы — модуль `regions` (docs/REGIONS.md), `/rg`. Новое действие игрока в ядре (сесть, ударить, поджечь…) — сначала спросить
   `self.may(guard::…)`, иначе регионы его не закроют; флаг — в `modules/regions/src/flags.rs`.
 
+- Редактор построек (аналог Axiom) — модуль клиента `modules189/editor` и `server/src/editor.rs` (docs/EDITOR.md), право `edit`. Новый вид блока с
+  направлением — дописать поворот в `server/src/turn.rs`. Проверка: `mc189-bot <адрес> --editor`.
+
 - Моды Fabric на 26.3 — папка `client-mods/` сервера «Призон» на панели (docs/MODS26.md), раздаёт служба `mc189-mods26`. `dual/mods.json` в
   клиенте — только запас, когда сервер не ответил.
 

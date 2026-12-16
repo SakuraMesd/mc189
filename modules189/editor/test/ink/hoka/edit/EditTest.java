@@ -124,6 +124,7 @@ public final class EditTest {
         brushes();
         tools();
         masks();
+        symmetry();
         long t0 = System.nanoTime();
         Ctx c = new Ctx();
         Tool s = tool(c, "smooth");
@@ -445,6 +446,43 @@ public final class EditTest {
         for (double[] p : new double[][] {{0, 0}, {20, 0}, {20, 20}, {0, 20}}) l.point(p[0], p[1]);
         l.up();
         ok(c.s.count > 80, "лассо " + c.s.count);
+    }
+
+    static void symmetry() {
+        Sym s = new Sym();
+        s.at(10, 70, 20);
+        s.x = true;
+        Cells c = new Cells();
+        c.put(13, 71, 22, STONE);
+        Cells r = s.apply(c);
+        ok(r.size() == 2 && r.get(7, 71, 22) == STONE, "симметрия по x");
+        s.cx++; // середина на краю блока
+        ok(s.apply(c).get(8, 71, 22) == STONE, "симметрия по краю блока");
+        s.cx--;
+        s.z = true;
+        ok(s.apply(c).size() == 4 && s.apply(c).get(7, 71, 18) == STONE, "две оси — четыре блока");
+        s.x = s.z = false;
+        s.turn = 4;
+        r = s.apply(c); // смещение (3, 2) → (−2, 3) → (−3, −2) → (2, −3)
+        ok(r.size() == 4 && r.get(8, 71, 23) == STONE && r.get(7, 71, 18) == STONE && r.get(12, 71, 17) == STONE, "по кругу");
+        s.turn = 2;
+        ok(s.apply(c).size() == 2 && s.apply(c).get(7, 71, 18) == STONE, "напротив");
+        s.y = true;
+        ok(s.apply(c).get(13, 69, 22) == STONE, "вверх ногами");
+        s.on = false;
+        ok(s.apply(c) == c, "выключена");
+
+        // операции пореже
+        Toy w = new Toy();
+        w.c.put(0, 80, 0, 12 << 4);
+        w.c.put(0, 82, 0, 12 << 4);
+        Cells g = More.gravity(w, Sel.box(new int[] {0, 70, 0, 0, 90, 0}), true);
+        ok(g.get(0, 65, 0) == 12 << 4 && g.get(0, 66, 0) == 12 << 4 && g.get(0, 80, 0) == 0, "песок упал на землю");
+        ok(More.nearest(new Toy(), Sel.box(new int[] {0, 64, 0, 2, 68, 2}), 2).size() == 18, "ближайшим блоком на два слоя");
+        ok(More.snow(new Toy(), Sel.box(new int[] {0, 60, 0, 9, 70, 9}), 2).size() == 100, "снег на ровном");
+        Sel b = Sel.box(new int[] {0, 0, 0, 9, 9, 9});
+        ok(More.smooth(b).count < 1000 && More.smooth(b).has(5, 5, 9), "край без зазубрин");
+        ok(Math.abs(More.distort(b, 2, 6, 4).count - 1000) < 500, "волнистый край");
     }
 
     static void masks() {

@@ -139,12 +139,8 @@ final class Clip {
         o.write(MAGIC);
         DeflaterOutputStream z = new DeflaterOutputStream(o);
         byte[] b = new byte[18 + d.length * 2];
-        le(b, 0, w, 2);
-        le(b, 2, h, 2);
-        le(b, 4, l, 2);
-        le(b, 6, ox, 4);
-        le(b, 10, oy, 4);
-        le(b, 14, oz, 4);
+        // заголовок — старшим байтом вперёд, блоки — младшим (так пишет сервер, edit.rs)
+        java.nio.ByteBuffer.wrap(b).putShort((short) w).putShort((short) h).putShort((short) l).putInt(ox).putInt(oy).putInt(oz);
         for (int i = 0; i < d.length; i++) le(b, 18 + i * 2, d[i] == Cells.NONE ? 0 : d[i], 2);
         z.write(b);
         z.finish();
@@ -166,7 +162,8 @@ final class Clip {
         if (f.length > 8 && Arrays.equals(Arrays.copyOf(f, 8), MAGIC)) {
             byte[] b = new InflaterInputStream(new ByteArrayInputStream(f, 8, f.length - 8)).readNBytes(90_000_000);
             if (b.length < 18) throw new IOException("файл оборван");
-            c = new Clip(le(b, 0, 2), le(b, 2, 2), le(b, 4, 2));
+            java.nio.ByteBuffer q = java.nio.ByteBuffer.wrap(b);
+            c = new Clip(q.getShort() & 65535, q.getShort() & 65535, q.getShort() & 65535);
             if (b.length < 18 + c.d.length * 2) throw new IOException("файл оборван");
             for (int i = 0; i < c.d.length; i++) c.d[i] = (char) le(b, 18 + i * 2, 2);
         } else if (f.length > 2 && (f[0] & 255) == 0x1F && (f[1] & 255) == 0x8B) {

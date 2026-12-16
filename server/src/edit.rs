@@ -128,14 +128,14 @@ impl Clip {
             return Err("не схема MC189".into());
         }
         let mut raw = Vec::new();
-        flate2::read::ZlibDecoder::new(&b[8..]).read_to_end(&mut raw).map_err(|e| e.to_string())?;
+        flate2::read::ZlibDecoder::new(&b[8..]).take(90 << 20).read_to_end(&mut raw).map_err(|e| e.to_string())?;
         if raw.len() < 18 {
             return Err("обрезанный файл".into());
         }
         let u = |i: usize| u16::from_be_bytes([raw[i], raw[i + 1]]) as i32;
         let s = |i: usize| i32::from_be_bytes(raw[i..i + 4].try_into().unwrap());
         let (w, h, l) = (u(0), u(2), u(4));
-        let n = (w * h * l) as usize;
+        let n = w as usize * h as usize * l as usize; // постройки присылают игроки: размеры могут быть любыми
         if raw.len() != 18 + n * 2 {
             return Err("размер не сходится".into());
         }

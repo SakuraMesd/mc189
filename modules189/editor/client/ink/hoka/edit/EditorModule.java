@@ -28,7 +28,7 @@ public final class EditorModule implements ClientModule {
         Keys keys = new Keys(ed);
         build = new Build(k, ed, view, keys);
         window = new EditWindow(k, ed, view, keys);
-        menu = new BuildMenu(k, ed, build, keys, () -> k.open(window));
+        menu = new BuildMenu(k, ed, build, keys, this::editor);
         k.listen(Editor.CH, d -> {
             ed.got(d);
             if (d.length > 0 && d[0] == 0 && !want.isEmpty()) {
@@ -51,8 +51,9 @@ public final class EditorModule implements ClientModule {
         });
         k.world((w, h, pt) -> {
             if (!ed.can || !ed.game.ready()) return;
-            view.capture(w, h, ed.game.player(pt));
             boolean win = kit.current() == window;
+            if (!win && !build.busy() && ed.sel.isEmpty() && ed.waiting() == null && ((Points.Notes) ed.find("notes")).all.isEmpty()) return; // нечего показывать
+            view.capture(w, h, ed.game.player(pt));
             List<double[]> l = new ArrayList<>();
             if (!win) build.lines(l);
             view.draw(win, win ? null : build.ghost(), l);
@@ -106,12 +107,20 @@ public final class EditorModule implements ClientModule {
         ed.send(0);
     }
 
+    private void editor() {
+        window.since = System.currentTimeMillis();
+        kit.open(window);
+    }
+
     private void open(String id) {
         if (kit.busy() || kit.current() != null) return;
         if (id.equals("open")) {
             build.reset();
-            kit.open(window);
-        } else if (build.may()) kit.open(menu);
+            editor();
+        } else if (build.may()) {
+            menu.since = System.currentTimeMillis();
+            kit.open(menu);
+        }
     }
 
     @Override

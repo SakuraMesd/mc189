@@ -223,7 +223,7 @@ final class Editor implements Tool.Ctx {
     @Override
     public void place(Place p) {
         place = p;
-        say("Enter — поставить, Esc — убрать. Тащи стрелки, R — повернуть, F — отразить", false);
+        said = ""; // дальше говорит подсказка окна или стройки
     }
 
     @Override
