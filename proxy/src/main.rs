@@ -86,7 +86,8 @@ impl Cfg {
 pub struct State {
     /// ник → (режим, адрес игрока, когда): переход берёт только вход того же ника с того же адреса
     pending: Mutex<HashMap<String, (String, IpAddr, Instant)>>,
-    pub online: Mutex<HashMap<String, String>>,
+    /// соединение → игрок: один ник при перезаходе ненадолго есть дважды, старое соединение не должно стереть новое
+    pub online: Mutex<HashMap<SocketAddr, Seat>>,
     per_ip: Mutex<HashMap<IpAddr, usize>>,
 }
 
@@ -320,7 +321,6 @@ async fn client(mut c: TcpStream, peer: SocketAddr, local: SocketAddr, lis: List
     s.write_all(&pl).await?;
     s.write_all(&hs).await?;
     s.write_all(&ls).await?;
-    st.online.lock().unwrap().insert(name.clone(), sid.clone());
 
     let (cr, cw) = c.into_split();
     let cw: ToClient = Arc::new(tokio::sync::Mutex::new(BufWriter::with_capacity(1 << 16, cw)));
@@ -330,6 +330,8 @@ async fn client(mut c: TcpStream, peer: SocketAddr, local: SocketAddr, lis: List
     let comp = Arc::new(AtomicBool::new(false));
     // вход принят сервером (успех входа): до этого MC189|Go и MC189|Switch не принимаем — ник ещё никем не подтверждён
     let joined = Arc::new(AtomicBool::new(false));
+    st.online.lock().unwrap().insert(peer, Seat { name: name.clone(), server: sid.clone(), joined: joined.clone() });
+    let _seat = SeatGuard { st: st.clone(), peer };
     let mut sid = sid;
     let (mut stop, rx) = oneshot::channel();
     let mut down = tokio::spawn(down_pump(BufReader::with_capacity(1 << 16, sr), cw.clone(), rx, comp.clone(), joined.clone()));
@@ -372,7 +374,9 @@ async fn client(mut c: TcpStream, peer: SocketAddr, local: SocketAddr, lis: List
                         let (tx, rx) = oneshot::channel();
                         stop = tx;
                         down = tokio::spawn(down_pump(sr2, cw.clone(), rx, comp.clone(), joined.clone()));
-                        st.online.lock().unwrap().insert(name.clone(), id.clone());
+                        if let Some(x) = st.online.lock().unwrap().get_mut(&peer) {
+                            x.server = id.clone();
+                        }
                         sid = id;
                         gate = true;
                     }
@@ -398,13 +402,31 @@ async fn client(mut c: TcpStream, peer: SocketAddr, local: SocketAddr, lis: List
     .await;
     let _ = sw.shutdown().await;
     down.abort();
-    {
-        let mut on = st.online.lock().unwrap();
-        if on.get(&name) == Some(&sid) {
-            on.remove(&name);
-        }
-    }
     up
+}
+
+/// Игрок за прокси: ник, сервер, принят ли сервером вход (до этого в онлайн не считаем).
+pub struct Seat {
+    name: String,
+    server: String,
+    joined: Arc<AtomicBool>,
+}
+
+/// Соединение кончилось (как угодно) — убрать из онлайна только его.
+struct SeatGuard {
+    st: Arc<State>,
+    peer: SocketAddr,
+}
+
+impl Drop for SeatGuard {
+    fn drop(&mut self) {
+        self.st.online.lock().unwrap().remove(&self.peer);
+    }
+}
+
+/// Кто где: ник → сервер, каждый ник один раз.
+fn players(on: &HashMap<SocketAddr, Seat>) -> HashMap<String, String> {
+    on.values().filter(|s| s.joined.load(Ordering::Relaxed)).map(|s| (s.name.to_lowercase(), s.server.clone())).collect()
 }
 
 type ToClient = Arc<tokio::sync::Mutex<BufWriter<tokio::net::tcp::OwnedWriteHalf>>>;
@@ -549,7 +571,7 @@ pub async fn run(cfg: Cfg, st: Arc<State>) -> Result<()> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            let on = st2.online.lock().unwrap();
+            let on = players(&st2.online.lock().unwrap());
             if !on.is_empty() {
                 let mut by: HashMap<&str, usize> = HashMap::new();
                 for s in on.values() {
@@ -576,7 +598,7 @@ async fn main() -> Result<()> {
     if let Some(a) = cfg.accounts.clone() {
         let (modes, st) = (status::Status::new(&a.modes_file), st.clone());
         tokio::spawn(modes.clone().watch());
-        let answer: accounts::Answer = Arc::new(move || modes.json(&st.online.lock().unwrap()));
+        let answer: accounts::Answer = Arc::new(move || modes.json(&players(&st.online.lock().unwrap())));
         // не поднялись — игроки всё равно играют: у серверов есть свои копии ключей
         if let Err(e) = accounts::run(a, answer).await {
             eprintln!("!! аккаунты не работают: {e:#}");
@@ -658,6 +680,83 @@ mod tests {
         assert_eq!(st.take("takuyamov", other), None); // чужой адрес — не берёт и не съедает
         assert_eq!(st.take("takuyamov", me).as_deref(), Some("cham"));
         assert_eq!(st.take("takuyamov", me), None);
+    }
+
+    /// Игрок перезашёл раньше, чем закрылось старое соединение: в онлайне остаётся; не принятый сервером вход не считается.
+    #[tokio::test]
+    async fn online_survives_relogin() {
+        let back = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let front = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let j = format!(r#"{{"listen":[{{"addr":"x","default":"hub"}}],"servers":{{"sao":"{}"}},"hub":"sao"}}"#, back.local_addr().unwrap());
+        let cfg: Arc<Cfg> = Arc::new(serde_json::from_str(&j).unwrap());
+        let st = Arc::new(State::default());
+        // сервер: принимает вход всех, кроме Wait, и держит соединение
+        tokio::spawn(async move {
+            loop {
+                let (mut s, _) = back.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut b = vec![0u8; 4096];
+                    let mut got = Vec::new();
+                    while !got.windows(3).any(|w| w == b"Bob") && !got.windows(4).any(|w| w == b"Wait") {
+                        let n = s.read(&mut b).await.unwrap();
+                        assert!(n > 0);
+                        got.extend_from_slice(&b[..n]);
+                    }
+                    if got.windows(3).any(|w| w == b"Bob") {
+                        s.write_all(&frame(&pkt(2, b"ok"))).await.unwrap();
+                    }
+                    while s.read(&mut b).await.unwrap_or(0) > 0 {}
+                });
+            }
+        });
+        let to = front.local_addr().unwrap();
+        let (cfg2, st2) = (cfg.clone(), st.clone());
+        tokio::spawn(async move {
+            loop {
+                let (c, peer) = front.accept().await.unwrap();
+                tokio::spawn(client(c, peer, to, cfg2.listen[0].clone(), cfg2.clone(), st2.clone()));
+            }
+        });
+        let join = |name: &'static str| async move {
+            let mut c = TcpStream::connect(to).await.unwrap();
+            let mut hs = vec![47, 1, b'x', 0, 0];
+            put_varint(&mut hs, 2);
+            c.write_all(&frame(&pkt(0, &hs))).await.unwrap();
+            let mut l = vec![name.len() as u8];
+            l.extend_from_slice(name.as_bytes());
+            c.write_all(&frame(&pkt(0, &l))).await.unwrap();
+            c
+        };
+        let wait = |n: usize, seats: usize| {
+            let st = st.clone();
+            async move {
+                for _ in 0..200 {
+                    let on = st.online.lock().unwrap();
+                    if players(&on).len() == n && on.len() == seats {
+                        return;
+                    }
+                    drop(on);
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let on = st.online.lock().unwrap();
+                panic!("ждали {n} игроков и {seats} соединений, есть {:?} и {}", players(&on), on.len());
+            }
+        };
+        let first = join("Bob").await;
+        wait(1, 1).await;
+        let second = join("Wait").await; // сервер ещё не принял вход
+        wait(1, 2).await;
+        drop(second);
+        let again = join("Bob").await;
+        wait(1, 2).await; // один игрок, хоть соединений два
+        drop(first);
+        wait(1, 1).await; // раньше тут становилось 0
+        assert_eq!(players(&st.online.lock().unwrap()).get("bob").map(String::as_str), Some("sao"));
+        let idle = join("Wait").await;
+        wait(1, 2).await;
+        drop(idle);
+        drop(again);
+        wait(0, 0).await;
     }
 
     #[test]
