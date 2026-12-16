@@ -3,6 +3,7 @@
 
   python tools/module189.py build <id>                — modules189/<id> → dist/modules189/<id>.jar и <id>.json (подпись)
   python tools/module189.py deploy <id> [sao|cham]    — собрать и положить на сервер (module/client); подхватится сам за 4 с
+  python tools/module189.py remove <id> [sao|cham]    — убрать с сервера; у игроков снимется сам
 
 Нужны JDK 17+, собранный loader/build (build-loader) и ключ ~/.mc189-sign.key."""
 import glob, hashlib, json, os, re, subprocess, sys, tempfile
@@ -50,11 +51,17 @@ def deploy(mid, target):
     print(f"на сервере {target}: подхватится за несколько секунд")
 
 
+def remove(mid, target):
+    d = f"/var/lib/pterodactyl/volumes/{VOLUMES[target]}/module/client"
+    subprocess.run(["ssh", "honoka-ru", f"rm -f {d}/{mid}.json {d}/{mid}.jar"], check=True)
+    print(f"{mid} убран с сервера {target}")
+
+
 if __name__ == "__main__":
     a = sys.argv[1:]
     if len(a) == 2 and a[0] == "build" and re.fullmatch(r"[a-z0-9_-]{1,32}", a[1]):
         build(a[1])
-    elif len(a) in (2, 3) and a[0] == "deploy" and re.fullmatch(r"[a-z0-9_-]{1,32}", a[1]) and (a + ["sao"])[2] in VOLUMES:
-        deploy(a[1], (a + ["sao"])[2])
+    elif len(a) in (2, 3) and a[0] in ("deploy", "remove") and re.fullmatch(r"[a-z0-9_-]{1,32}", a[1]) and (a + ["sao"])[2] in VOLUMES:
+        {"deploy": deploy, "remove": remove}[a[0]](a[1], (a + ["sao"])[2])
     else:
         sys.exit(__doc__)

@@ -32,6 +32,7 @@ public final class Stands implements ClientModule {
                 if (!was) editor.opened();
                 editor.state(o);
                 kit.open(editor);
+                kit.log("редактор открыт");
             } else if (open) editor.state(o);
         });
     }
@@ -46,6 +47,7 @@ public final class Stands implements ClientModule {
         if (state.isEmpty()) return;
         again = true;
         editor.restore(state);
+        kit.log("обновился с открытым окном: " + state);
         kit.toast("ok", "Редактор стоек обновлён", "Стойка и вкладка на месте");
     }
 

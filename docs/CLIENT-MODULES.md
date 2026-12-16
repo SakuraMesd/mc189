@@ -39,6 +39,9 @@ kit.before("mc189/loader/Notices", "add", "(Ljava/lang/String;Ljava/lang/String;
 Устройство: `Agent` запоминает право, `Hot` вставляет вызов в тело метода (ASM, `retransformClasses`). Проверка — строка «правки на ходу» в
 `--verify`. 16 дек: вставки в 2200 методов 400 случайных классов игры и загрузчика — Java приняла все.
 
+Посмотреть на живом игроке: `module189.py deploy check` — к названиям панелей добавится «•», в last-game.log появятся строки `[check]`; убрать —
+`module189.py remove check`.
+
 ## Команды
 - `python tools/module189.py build <id>` → `dist/modules189/<id>.jar` и `<id>.json` (подпись ключом обновлений).
 - `python tools/module189.py deploy <id> [sao|cham]` — положить в `module/client/` сервера. Сервер заметит за 4 с и разошлёт всем, кто в игре.
