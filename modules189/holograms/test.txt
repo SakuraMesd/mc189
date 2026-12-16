@@ -1,0 +1,68 @@
+# редактор голограмм (docs/HOLO2.md)
+msg MC189|HoloEd {"op": "open", "id": "test", "ids": ["test", "vid1", "spawn"], "far": {"test": 2.4, "vid1": 17.2, "spawn": 40}, "place": [0, 12.5, 64, -3.2], "assets": {"fonts": ["Comfortaa.ttf"], "images": ["image.png"], "videos": ["nightcore_et.mjv"]}, "style": {"lines": ["<gradient:#FFE14D:#FF6B3D><b>Старая голограмма</b></gradient>", "<white>вторая <rainbow>строка</rainbow>", "{online} игроков"], "bg": {"on": true, "color": "#101a45", "alpha": 0.8, "border": 0.1, "border_color": "#3F73FF"}, "billboard": "fixed", "yaw": 0, "opacity": 1}}
+shot 01-open
+# образцы
+click 100 34
+shot 02-presets
+click 60 70
+shot 03-welcome
+# выбрать заголовок
+click 300 180
+shot 04-select
+key 15
+shot 05-world
+key 15
+# кисть
+click 293 12
+shot 06-brush
+click 200 130
+drag 250 160
+drag 300 130
+drag 380 250
+release
+shot 07-drawn
+key 1
+click 530 34
+shot 08-anim
+click 575 34
+shot 09-board
+click 615 34
+shot 10-place
+click 50 12
+shot 11-holos
+key 1
+# выбрать слой в списке, палитра
+key 1
+click 575 34
+click 480 34
+click 60 72
+click 545 240
+shot 13-picker
+click 500 90
+click 600 120
+shot 14-picked
+click 480 45
+# надпись на прозрачном месте: поставить, набрать, потянуть за угол
+click 184 12
+click 300 220
+key 30
+type Привет, мир
+shot 15-typed
+click 235 12
+click 170 100
+drag 260 150
+release
+shot 16-shape
+click 260 150
+drag 290 190
+release
+shot 17-resized
+click 220 12
+shot 18-shapes
+key 1
+click 252 12
+shot 19-images
+key 1
+click 160 345
+size 1920 1080
+shot 12-full

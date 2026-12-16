@@ -10,7 +10,7 @@
 | Свои предметы | items/ | reload items |
 | Головы | heads/ | reload heads |
 | НПС | module/npc/npcs.json | reload npc |
-| Голограммы | module/holograms/holograms.json | reload holograms |
+| Голограммы (docs/HOLO2.md) | module/holograms/holograms.json | reload holograms |
 | Предметы лобби | module/lobbyitems/config.json | reload lobbyitems |
 | Кейсы | module/cases/cases.json | reload cases |
 | Стойки для брони | module/stands/stands.json (docs/STANDS.md), удобнее — редактором `/stand` | /stand reload |

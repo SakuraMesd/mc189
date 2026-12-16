@@ -404,6 +404,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // голограммы-холсты (модуль holograms, docs/HOLO2.md): убирает за собой
+    if std::env::args().nth(2).as_deref() == Some("--holo") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), holo_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // закреплённые предметы лобби (locks.rs + модуль lobbyitems, docs/LOBBY-ITEMS.md)
     if std::env::args().nth(2).as_deref() == Some("--lobby-items") {
         tokio::time::timeout(std::time::Duration::from_secs(90), lobby_items_step(&addr)).await??;
@@ -8114,6 +8120,129 @@ async fn blink_step(addr: &str) -> Result<()> {
 
 /// Стойки и модули клиента (docs/STANDS.md, docs/CLIENT-MODULES.md): список модулей и файл, редактор от начала до конца, кто без
 /// права — мимо. Всё, что поставил, бот удаляет.
+/// Голограммы-холсты: создать из редактора, прислать рисунок, показать с картой файлов, положить на пол, копия, новое имя, удаление.
+async fn holo_step(addr: &str) -> Result<()> {
+    use serde_json::{json, Value};
+    #[derive(Default)]
+    struct W {
+        ed: Vec<Value>,
+        /// показанные голограммы: номер → (место, стиль)
+        show: std::collections::HashMap<i32, ([f64; 3], Value)>,
+        pos: (f64, f64, f64),
+        pitch: f32,
+    }
+    async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while let Some(left) = Duration::from_millis(ms).checked_sub(t0.elapsed()) {
+            b.send(Buf::packet(0x05).f32(0.0).f32(w.pitch).bool(true).take()).await?;
+            let Ok(p) = tokio::time::timeout(left.min(Duration::from_millis(50)), b.rd.packet(b.comp.is_some())).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x08 => {
+                    w.pos = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(w.pos.0).f64(w.pos.1).f64(w.pos.2).f32(0.0).f32(w.pitch).bool(true).take()).await?;
+                }
+                0x3F => match r.string(64)?.as_str() {
+                    "MC189|HoloEd" => w.ed.push(serde_json::from_slice(r.rest())?),
+                    "MC189|Holo" => {
+                        let (op, id) = (r.u8()?, r.i32()?);
+                        if op == 1 {
+                            let at = [r.f64()?, r.f64()?, r.f64()?];
+                            w.show.insert(id, (at, serde_json::from_str(&r.string(40000)?)?));
+                        } else {
+                            w.show.remove(&id);
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    async fn ask(b: &mut Bot, w: &mut W, v: Value) -> Result<Value> {
+        w.ed.clear();
+        b.send(Buf::packet(0x17).string("MC189|HoloEd").bytes(v.to_string().as_bytes()).take()).await?;
+        look(b, w, 700).await?;
+        Ok(w.ed.last().cloned().unwrap_or_default())
+    }
+    fn by_tag<'a>(w: &'a W, tag: &str) -> Option<&'a ([f64; 3], Value)> {
+        w.show.values().find(|(_, v)| v["tag"] == tag)
+    }
+    let mut b = Bot::login(addr, "BotS").await?;
+    let mut w = W::default();
+    look(&mut b, &mut w, 1500).await?;
+    let text = json!({ "id": "l1", "type": "text", "text": "Бот: {online}", "x": 10, "y": 10, "w": 180, "h": 30 });
+    let r = ask(&mut b, &mut w, json!({ "op": "create", "style": { "board": { "w": 200, "h": 100, "pages": [[text]] } } })).await?;
+    let id = r["id"].as_str().with_context(|| format!("H) не создалась: {r}"))?.to_string();
+    let mut mine = vec![id.clone()];
+    let res: Result<()> = async {
+        let (at, v) = by_tag(&w, &id).context("H) холст не показан")?;
+        let far = ((at[0] - w.pos.0).powi(2) + (at[2] - w.pos.2).powi(2)).sqrt();
+        if v["board"]["pages"][0][0]["text"] != "Бот: {online}" || v["online"].as_u64().unwrap_or(0) < 1 || v["opacity"] != 0 || (far - 2.5).abs() > 0.2 {
+            bail!("H) показан не так: {far} {v}");
+        }
+        println!("H) холст {id} создан перед игроком, онлайн {}", v["online"]);
+        // рисунок двумя кусками: PNG 1×1
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let name = format!("paint_{id}_l2.png");
+        let part = |at: usize, d: &str| json!({ "op": "upload", "name": name, "at": at, "all": png.len(), "data": d });
+        ask(&mut b, &mut w, part(0, &png[..40])).await?;
+        let r = ask(&mut b, &mut w, part(40, &png[40..])).await?;
+        if r["op"] != "uploaded" {
+            bail!("H) рисунок не принят: {r}");
+        }
+        let r = ask(&mut b, &mut w, json!({ "op": "upload", "name": "../../x.png", "at": 0, "all": 4, "data": "AAAA" })).await?;
+        if r["op"] == "uploaded" {
+            bail!("H) принято имя с чужой папкой");
+        }
+        let paint = json!({ "id": "l2", "type": "paint", "src": name, "w": 200, "h": 100 });
+        ask(&mut b, &mut w, json!({ "op": "save", "id": id, "style": { "board": { "w": 200, "h": 100, "pages": [[paint, text]] } } })).await?;
+        let sha = by_tag(&w, &id).and_then(|(_, v)| v["assets"][format!("images/{name}")].as_str()).context("H) рисунка нет в карте файлов")?;
+        println!("H) рисунок принят и показан: {}…", &sha[..8]);
+        // смотрим в пол — голограмма ложится на него
+        w.pitch = 90.0;
+        look(&mut b, &mut w, 300).await?;
+        let r = ask(&mut b, &mut w, json!({ "op": "wall", "id": id })).await?;
+        let o = &r["style"]["board"];
+        if r["turn"] != true || o["pitch"].as_f64() != Some(90.0) || o["anchor"] != "center" || r["far"][&id].as_f64().unwrap_or(99.0) > 1.0 {
+            bail!("H) на пол: {r}");
+        }
+        println!("H) легла на пол");
+        let r = ask(&mut b, &mut w, json!({ "op": "dup", "id": id })).await?;
+        let two = r["id"].as_str().context("H) копии нет")?.to_string();
+        mine.push(two.clone());
+        if r["style"]["board"]["pages"][0][0]["src"] != format!("paint_{two}_l2.png") {
+            bail!("H) у копии чужой рисунок: {r}");
+        }
+        let r = ask(&mut b, &mut w, json!({ "op": "rename", "id": two, "to": "botholo" })).await?;
+        if r["id"] != "botholo" || by_tag(&w, &two).is_some() || by_tag(&w, "botholo").is_none() {
+            bail!("H) переименование: {r}");
+        }
+        mine.push("botholo".into());
+        println!("H) копия и новое имя — со своими рисунками");
+        let [x, y, z] = by_tag(&w, &id).context("H) пропала")?.0; // высота мира, а не клиента
+        ask(&mut b, &mut w, json!({ "op": "place", "id": id, "x": x, "y": y + 3.0, "z": z })).await?;
+        if by_tag(&w, &id).is_none_or(|(at, _)| (at[1] - y - 3.0).abs() > 0.01) {
+            bail!("H) не переехала");
+        }
+        Ok(())
+    }
+    .await;
+    for m in mine {
+        ask(&mut b, &mut w, json!({ "op": "delete", "id": m })).await?;
+        if by_tag(&w, &m).is_some() {
+            bail!("H) {m} не удалилась");
+        }
+    }
+    res
+}
+
 async fn stands_step(addr: &str) -> Result<()> {
     use serde_json::{json, Value};
     use sha2::Digest;

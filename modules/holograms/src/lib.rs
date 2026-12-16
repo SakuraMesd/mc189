@@ -2,11 +2,13 @@
 //! фон (цвет, рамка, картинка), картинки в тексте, видео, анимации, поворот к игроку или неподвижно, страницы.
 //! Хранятся в module/holograms/holograms.json; ресурсы — module/holograms/{fonts,images,videos}/ (TTF/OTF, PNG/JPG,
 //! .mjv — tools/holo_video.py). Редактор в игре — /holo edit (MC189|HoloEd, право holograms.admin).
+//! Холсты (style.board, docs/HOLO2.md): слои где угодно, рисунки кистью. Рисует их клиентский модуль modules189/holograms;
+//! ядру и старым клиентам холст показан пустой панелью. Рисунки редактор присылает частями — images/paint_<id>_<слой>.png.
 //! Подстановка в тексте: {online} — игроков онлайн (обновляется раз в секунду).
 use mc189_module_api::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 const DIR: &str = "module/holograms";
@@ -14,7 +16,10 @@ const FILE: &str = "module/holograms/holograms.json";
 const PERM: &str = "holograms.admin";
 const CH: &str = "MC189|HoloEd";
 const MAX_LINES: usize = 32;
-const MAX_STYLE: usize = 24000;
+const MAX_STYLE: usize = 25000;
+const MAX_UPLOAD: usize = 12 << 20;
+/// высота холста, если не записана (Board.java)
+const BOARD_H: f64 = 160.0;
 
 #[derive(Serialize, Deserialize, Clone)]
 struct Holo {
@@ -36,6 +41,14 @@ struct St {
     handles: BTreeMap<String, u32>,
     online: usize,
     ticks: u64,
+    /// недокачанные картинки редактора: игрок → файл
+    up: HashMap<Player, Up>,
+}
+
+struct Up {
+    name: String,
+    all: usize,
+    data: String,
 }
 
 #[derive(Default)]
@@ -73,8 +86,169 @@ fn subst(v: &mut Value, online: usize) {
     }
 }
 
+fn board(style: &Value) -> Option<&Value> {
+    style.get("board").filter(|b| b.is_object())
+}
+
+/// Слои всех страниц холста.
+fn layers(board: &Value) -> impl Iterator<Item = &Value> {
+    board["pages"].as_array().into_iter().flatten().flat_map(|p| p.as_array().into_iter().flatten())
+}
+
+/// Панель холста для ядра: сам холст, а файлы — там, где ядро ищет их в прежнем формате (строки второй страницы, которая не показывается).
+fn board_panel(b: &Value, online: usize) -> Value {
+    let (mut refs, mut video) = (Vec::new(), None);
+    let mut add = |t: String| {
+        if !refs.contains(&t) {
+            refs.push(t);
+        }
+    };
+    for l in layers(b) {
+        let src = l["src"].as_str().unwrap_or("");
+        match l["type"].as_str().unwrap_or("shape") {
+            "image" | "paint" if !src.is_empty() => add(format!("<img:{src}>")),
+            "video" if !src.is_empty() => video = Some(src.to_string()),
+            "text" => {
+                if let Some(f) = l["font"].as_str().filter(|f| !f.is_empty()) {
+                    add(format!("<font:{f}>"));
+                }
+                for tag in ["<img:", "<font:"] {
+                    for q in l["text"].as_str().unwrap_or("").split(tag).skip(1) {
+                        add(format!("{tag}{}>", q.split(['>', ':']).next().unwrap_or("").trim()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut p = json!({ "board": b, "online": online, "opacity": 0, "pages": [[], refs], "page_time": 1e9 });
+    if let Some(v) = video {
+        p["video"] = json!({ "src": v });
+    }
+    p
+}
+
+/// Куда повёрнута: в холсте и в прежнем стиле ключи разные.
+fn pose(style: &mut Value, yaw: f64, pitch: f64, center: bool) {
+    let yaw = ((yaw + 180.0).rem_euclid(360.0) - 180.0).round();
+    if !style.is_object() {
+        *style = json!({});
+    }
+    let is_board = board(style).is_some();
+    let o = if is_board { &mut style["board"] } else { style };
+    o[if is_board { "look" } else { "billboard" }] = json!("fixed");
+    o["yaw"] = json!(yaw);
+    o["pitch"] = json!(pitch);
+    if is_board {
+        o["roll"] = json!(0);
+    }
+    if center {
+        o["anchor"] = json!("center");
+    }
+}
+
+/// Сколько от точки голограммы до её середины.
+fn half(style: &Value) -> f64 {
+    let Some(b) = board(style) else { return if style["anchor"] == "center" { 0.0 } else { 0.4 } };
+    if b["anchor"].as_str() == Some("bottom") {
+        b["h"].as_f64().unwrap_or(BOARD_H) / b["ppb"].as_f64().unwrap_or(100.0).max(1.0) / 2.0
+    } else {
+        0.0
+    }
+}
+
+fn dir(yaw: f64, pitch: f64) -> [f64; 3] {
+    let (y, p) = (yaw.to_radians(), pitch.to_radians());
+    [-y.sin() * p.cos(), -p.sin(), y.cos() * p.cos()]
+}
+
+/// Сторона поверхности по трём соседним точкам попадания (ступеньки и плиты — не кубы); None — край, не поймёшь.
+fn normal(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3]) -> Option<[f64; 3]> {
+    // одна координата у всех трёх точек общая — поперёк неё и стоит поверхность
+    let i = (0..3).find(|&i| d[i].abs() > 1e-6 && (b[i] - a[i]).abs() < 1e-6 && (c[i] - a[i]).abs() < 1e-6)?;
+    let mut r = [0.0; 3];
+    r[i] = -d[i].signum();
+    Some(r)
+}
+
+/// Поворот голограммы, лежащей на поверхности: стены — по стороне, пол и потолок — как стоит игрок.
+fn on_side(n: [f64; 3], yaw: f64) -> (f64, f64) {
+    if n[1] != 0.0 {
+        ((yaw / 90.0).round() * 90.0, 90.0 * n[1])
+    } else if n[0] != 0.0 {
+        (90.0 * n[0], 0.0)
+    } else {
+        (if n[2] > 0.0 { 180.0 } else { 0.0 }, 0.0)
+    }
+}
+
+/// Имя картинки от редактора: только свои приставки — файлы, положенные на сервер руками, редактор не перезапишет.
+fn upload_name(n: &str) -> bool {
+    let l = n.to_ascii_lowercase();
+    n.len() <= 90
+        && ["paint_", "pic_", "paste_"].iter().any(|p| n.starts_with(p))
+        && [".png", ".jpg"].iter().any(|e| l.ends_with(e))
+        && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        && !n.contains("..")
+}
+
+fn base64(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim_end_matches('=');
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for b in s.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = acc << 6 | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// У копии и у переименованной — свои файлы рисунков.
+fn own_paints(style: &mut Value, id: &str) {
+    let Some(pages) = style.pointer_mut("/board/pages").and_then(Value::as_array_mut) else { return };
+    for l in pages.iter_mut().filter_map(Value::as_array_mut).flatten() {
+        if l["type"] != "paint" {
+            continue;
+        }
+        let Some(src) = l["src"].as_str().filter(|s| upload_name(s)).map(str::to_string) else { continue };
+        let to = format!("paint_{id}_{}.png", l["id"].as_str().unwrap_or("l"));
+        if to != src && upload_name(&to) && std::fs::copy(format!("{DIR}/images/{src}"), format!("{DIR}/images/{to}")).is_ok() {
+            l["src"] = json!(to);
+        }
+    }
+}
+
+/// Рисунки, которых неделю нет ни на одной голограмме (удалены, отменены), — убрать.
+fn sweep(holos: &BTreeMap<String, Holo>) {
+    let used: HashSet<&str> = holos.values().filter_map(|h| board(&h.style)).flat_map(layers).filter_map(|l| l["src"].as_str()).collect();
+    for n in files("images", &[".png"]).iter().filter(|n| n.starts_with("paint_") && !used.contains(n.as_str())) {
+        let p = format!("{DIR}/images/{n}");
+        let old = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+        if old.is_some_and(|d| d.as_secs() > 7 * 86400) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 fn spec(id: &str, h: &Holo, online: usize) -> String {
-    let mut p = if h.style.is_object() { h.style.clone() } else { json!({}) };
+    let mut p = match board(&h.style) {
+        Some(b) => board_panel(b, if uses_online(h) { online } else { 0 }),
+        None if h.style.is_object() => h.style.clone(),
+        None => json!({}),
+    };
     for k in ["lines", "pages"] {
         if let Some(v) = p.get_mut(k) {
             subst(v, online);
@@ -206,17 +380,86 @@ impl Holograms {
         }
     }
 
-    fn state(&self, st: &St, op: &str, sel: Option<&str>) -> Value {
+    fn state(&self, s: &Server, p: Player, st: &St, op: &str, sel: Option<&str>) -> Value {
         let mut v = json!({ "op": op, "ids": st.holos.keys().collect::<Vec<_>>(), "assets": assets() });
         if let Some(id) = sel.filter(|id| st.holos.contains_key(*id)) {
             v["id"] = json!(id);
-            v["style"] = st.holos[id].style.clone();
+            let h = &st.holos[id];
+            v["style"] = h.style.clone();
+            v["place"] = json!([h.world, h.x, h.y, h.z]);
+        }
+        if let Some(pos) = s.player_pos(p) {
+            let far = |h: &Holo| (((h.x - pos.x).powi(2) + (h.y - pos.y).powi(2) + (h.z - pos.z).powi(2)).sqrt() * 10.0).round() / 10.0;
+            v["far"] = st.holos.iter().filter(|(_, h)| h.world == pos.world).map(|(id, h)| (id.clone(), json!(far(h)))).collect::<serde_json::Map<_, _>>().into();
         }
         v
     }
 
     fn here(s: &Server, p: Player) -> Option<(u32, f64, f64, f64, f32)> {
         s.player_pos(p).map(|pos| (pos.world, pos.x, pos.y + 2.4, pos.z, pos.yaw))
+    }
+
+    /// Перед глазами, в двух с половиной блоках: (мир, точка, куда смотрит игрок).
+    fn front(s: &Server, p: Player) -> Option<(u32, [f64; 3], f64)> {
+        let pos = s.player_pos(p)?;
+        let d = dir(pos.yaw as f64, 0.0);
+        Some((pos.world, [pos.x + d[0] * 2.5, pos.y + 1.6, pos.z + d[2] * 2.5], pos.yaw as f64))
+    }
+
+    /// Поверхность в прицеле: (мир, точка, сторона, поворот игрока).
+    fn surface(s: &Server, p: Player) -> Option<(u32, [f64; 3], [f64; 3], f64)> {
+        let pos = s.player_pos(p)?;
+        let (from, d) = ([pos.x, pos.y + 1.62, pos.z], dir(pos.yaw as f64, pos.pitch as f64));
+        let ray = |d: [f64; 3]| Some(s.raycast(pos.world, from, d, 48.0, Some(p))).filter(|h| h.kind == 1);
+        let h = ray(d)?;
+        let at = [h.x, h.y, h.z];
+        // два соседних луча: вбок и вверх
+        let (a, b) = (dir(pos.yaw as f64 + 0.15, pos.pitch as f64), dir(pos.yaw as f64, pos.pitch as f64 + if pos.pitch > 0.0 { -0.15 } else { 0.15 }));
+        let pt = |h: Hit| [h.x, h.y, h.z];
+        let n = ray(a).zip(ray(b)).and_then(|(a, b)| normal(at, pt(a), pt(b), d)).unwrap_or_else(|| {
+            let o = [at[0] - h.bx as f64, at[1] - h.by as f64, at[2] - h.bz as f64];
+            let gap = |i: usize| if d[i] > 0.0 { o[i].abs() } else { (1.0 - o[i]).abs() };
+            let i = (0..3).filter(|&i| d[i] != 0.0).min_by(|&a, &b| gap(a).total_cmp(&gap(b))).unwrap_or(2);
+            let mut n = [0.0; 3];
+            n[i] = -d[i].signum();
+            n
+        });
+        Some((pos.world, at, n, pos.yaw as f64))
+    }
+
+    /// Кусок картинки от редактора; последний — сохранить и показать.
+    fn upload(&self, s: &Server, p: Player, st: &mut St, v: &Value) {
+        let (name, all, at) = (v["name"].as_str().unwrap_or(""), v["all"].as_u64().unwrap_or(0) as usize, v["at"].as_u64().unwrap_or(0) as usize);
+        let data = v["data"].as_str().unwrap_or("");
+        if !upload_name(name) || all == 0 || all > MAX_UPLOAD {
+            return self.reply(s, p, json!({ "msg": "картинка не принята: имя или размер" }));
+        }
+        if at == 0 {
+            st.up.insert(p, Up { name: name.to_string(), all, data: String::new() });
+        }
+        let Some(u) = st.up.get_mut(&p).filter(|u| u.name == name && u.all == all && u.data.len() == at && at + data.len() <= all) else {
+            st.up.remove(&p);
+            return self.reply(s, p, json!({ "msg": "картинка сбилась при отправке, попробуй ещё раз" }));
+        };
+        u.data.push_str(data);
+        if u.data.len() < all {
+            return;
+        }
+        let u = st.up.remove(&p).unwrap();
+        let Some(d) = base64(&u.data).filter(|d| d.starts_with(b"\x89PNG") || d.starts_with(&[0xFF, 0xD8, 0xFF])) else {
+            return self.reply(s, p, json!({ "msg": "это не PNG и не JPG" }));
+        };
+        let path = format!("{DIR}/images/{name}");
+        let _ = std::fs::create_dir_all(format!("{DIR}/images"));
+        if let Err(e) = std::fs::write(format!("{path}.tmp"), d).and_then(|_| std::fs::rename(format!("{path}.tmp"), &path)) {
+            return self.reply(s, p, json!({ "msg": format!("картинка не сохранилась: {e}") }));
+        }
+        // тот же файл на голограммах — показать новый
+        let ids: Vec<String> = st.holos.iter().filter(|(_, h)| board(&h.style).is_some_and(|b| layers(b).any(|l| l["src"] == name))).map(|(k, _)| k.clone()).collect();
+        for id in ids {
+            self.show(s, st, &id);
+        }
+        self.reply(s, p, json!({ "op": "uploaded", "name": name }));
     }
 
     fn new_id(st: &St) -> String {
@@ -229,12 +472,12 @@ impl Holograms {
         let id = v["id"].as_str().unwrap_or("").to_string();
         let mut st = self.st.lock().unwrap();
         match op {
-            "list" => self.reply(s, p, self.state(&st, "state", None)),
-            "get" => self.reply(s, p, self.state(&st, "style", Some(&id))),
+            "list" => self.reply(s, p, self.state(s, p, &st, "state", None)),
+            "get" => self.reply(s, p, self.state(s, p, &st, "style", Some(&id))),
             "save" => {
                 let style = v["style"].clone();
                 if !style.is_object() || style.to_string().len() > MAX_STYLE {
-                    return self.reply(s, p, json!({ "msg": "стиль не сохранён: не объект или больше 24 КБ" }));
+                    return self.reply(s, p, json!({ "msg": "не сохранено: голограмма слишком большая" }));
                 }
                 let Some(h) = st.holos.get_mut(&id) else { return self.reply(s, p, json!({ "msg": "нет такой голограммы" })) };
                 h.style = style;
@@ -243,18 +486,100 @@ impl Holograms {
                 }
             }
             "create" => {
-                let Some((world, x, y, z, _)) = Self::here(s, p) else { return };
                 let nid = Self::new_id(&st);
-                let style = json!({ "lines": ["<gradient:#7a5cff:#2ee6ff>Новая голограмма</gradient>"], "bg": { "alpha": 0.3 } });
-                st.holos.insert(nid.clone(), Holo { world, x, y, z, style, lines: Vec::new() });
+                let given = Some(&v["style"]).filter(|x| board(x).is_some() && x.to_string().len() <= MAX_STYLE);
+                let h = if let Some(style) = given {
+                    let Some((world, at, yaw)) = Self::front(s, p) else { return };
+                    let mut style = style.clone();
+                    pose(&mut style, yaw, 0.0, false);
+                    Holo { world, x: at[0], y: at[1] - half(&style), z: at[2], style, lines: Vec::new() }
+                } else {
+                    let Some((world, x, y, z, _)) = Self::here(s, p) else { return };
+                    let style = json!({ "lines": ["<gradient:#7a5cff:#2ee6ff>Новая голограмма</gradient>"], "bg": { "alpha": 0.3 } });
+                    Holo { world, x, y, z, style, lines: Vec::new() }
+                };
+                st.holos.insert(nid.clone(), h);
                 self.commit(s, p, &mut st, &nid);
-                self.reply(s, p, self.state(&st, "state", Some(&nid)));
+                self.reply(s, p, self.state(s, p, &st, "state", Some(&nid)));
             }
             "delete" => {
                 st.holos.remove(&id);
                 self.commit(s, p, &mut st, &id);
                 let next = st.holos.keys().next().cloned();
-                self.reply(s, p, self.state(&st, "state", next.as_deref()));
+                self.reply(s, p, self.state(s, p, &st, "state", next.as_deref()));
+            }
+            "upload" => self.upload(s, p, &mut st, v),
+            "dup" => {
+                let Some(mut h) = st.holos.get(&id).cloned() else { return };
+                let nid = Self::new_id(&st);
+                own_paints(&mut h.style, &nid);
+                // рядом: вправо от зрителя
+                let yaw = board(&h.style).map_or(&h.style, |b| b)["yaw"].as_f64().unwrap_or(0.0).to_radians();
+                let w = board(&h.style).map_or(2.0, |b| b["w"].as_f64().unwrap_or(240.0) / b["ppb"].as_f64().unwrap_or(100.0).max(1.0)) + 0.3;
+                h.x -= yaw.cos() * w;
+                h.z -= yaw.sin() * w;
+                st.holos.insert(nid.clone(), h);
+                self.commit(s, p, &mut st, &nid);
+                let mut r = self.state(s, p, &st, "state", Some(&nid));
+                (r["msg"], r["ok"]) = (json!(format!("Копия — {nid}, рядом справа")), json!(true));
+                self.reply(s, p, r);
+            }
+            "rename" => {
+                let to = v["to"].as_str().unwrap_or("").to_string();
+                if !valid_id(&to) {
+                    return self.reply(s, p, json!({ "msg": "Название: латиница, цифры, _ и -, до 32" }));
+                }
+                if st.holos.contains_key(&to) {
+                    return self.reply(s, p, json!({ "msg": "Такое название уже есть" }));
+                }
+                let Some(mut h) = st.holos.remove(&id) else { return };
+                own_paints(&mut h.style, &to);
+                st.holos.insert(to.clone(), h);
+                self.show(s, &mut st, &id);
+                self.commit(s, p, &mut st, &to);
+                let mut r = self.state(s, p, &st, "state", Some(&to));
+                (r["msg"], r["ok"]) = (json!("Переименована"), json!(true));
+                self.reply(s, p, r);
+            }
+            "place" => {
+                let Some(h) = st.holos.get_mut(&id) else { return };
+                let (Some(x), Some(y), Some(z)) = (v["x"].as_f64(), v["y"].as_f64(), v["z"].as_f64()) else { return };
+                if ![x, y, z].iter().all(|c| c.is_finite() && c.abs() < 3e7) {
+                    return;
+                }
+                (h.x, h.y, h.z) = (x, y, z);
+                self.commit(s, p, &mut st, &id);
+            }
+            "wall" | "front" => {
+                let Some(h) = st.holos.get_mut(&id) else { return };
+                if op == "wall" {
+                    let Some((world, at, n, yaw)) = Self::surface(s, p) else {
+                        return self.reply(s, p, json!({ "msg": "Прицел ни на что не смотрит: закрой окно, наведись на стену и открой снова" }));
+                    };
+                    let (yaw, pitch) = on_side(n, yaw);
+                    pose(&mut h.style, yaw, pitch, true);
+                    (h.world, h.x, h.y, h.z) = (world, at[0] + n[0] * 0.02, at[1] + n[1] * 0.02, at[2] + n[2] * 0.02);
+                } else {
+                    let Some((world, at, yaw)) = Self::front(s, p) else { return };
+                    pose(&mut h.style, yaw, 0.0, false);
+                    (h.world, h.x, h.y, h.z) = (world, at[0], at[1] - half(&h.style), at[2]);
+                }
+                self.commit(s, p, &mut st, &id);
+                let mut r = self.state(s, p, &st, "style", Some(&id));
+                r["turn"] = json!(true);
+                self.reply(s, p, r);
+            }
+            "goto" => {
+                let Some(h) = st.holos.get(&id) else { return };
+                let r = if s.player_pos(p).is_some_and(|q| q.world == h.world) {
+                    let yaw = board(&h.style).map_or(&h.style, |b| b)["yaw"].as_f64().unwrap_or(0.0);
+                    let d = dir(yaw, 0.0);
+                    s.move_to(p, h.x - d[0] * 3.0, h.y, h.z - d[2] * 3.0);
+                    json!({ "msg": "Ты у голограммы", "ok": true })
+                } else {
+                    json!({ "msg": "Она в другом мире" })
+                };
+                self.reply(s, p, r);
             }
             "movehere" | "face" | "nudge" => {
                 let me = Self::here(s, p);
@@ -267,13 +592,8 @@ impl Holograms {
                     }
                     "face" => {
                         if let Some((.., yaw)) = me {
-                            if !h.style.is_object() {
-                                h.style = json!({});
-                            }
                             // неподвижно, лицом к тому, кто нажал (как «к игроку по горизонтали» в этот момент)
-                            h.style["billboard"] = json!("fixed");
-                            h.style["yaw"] = json!(((yaw as f64 + 180.0).rem_euclid(360.0) - 180.0).round());
-                            h.style["pitch"] = json!(0);
+                            pose(&mut h.style, yaw as f64, 0.0, false);
                         }
                     }
                     _ => {
@@ -285,7 +605,9 @@ impl Holograms {
                 }
                 self.commit(s, p, &mut st, &id);
                 if op == "face" {
-                    self.reply(s, p, self.state(&st, "style", Some(&id)));
+                    let mut r = self.state(s, p, &st, "style", Some(&id));
+                    r["turn"] = json!(true);
+                    self.reply(s, p, r);
                 }
             }
             _ => {}
@@ -294,7 +616,7 @@ impl Holograms {
 }
 
 const HELP: &[&str] = &[
-    "§e/holo edit [id] §7— редактор в игре (палитра, шрифты, фон, анимации, видео)",
+    "§e/holo edit [id] §7— редактор: холст, слои, кисть, картинки, образцы; без id — ближайшая",
     "§e/holo create <id> <текст> §7— голограмма над тобой | §e/holo delete <id> §7| §e/holo move <id>",
     "§e/holo add|set <id> [n] <текст> §7| §e/holo insert <id> <n> <текст> §7| §e/holo remove <id> <n>",
     "§e/holo style <id> <ключ> <значение> §7— например size 1.5, bg.alpha 0.4, billboard fixed, font Mono.ttf",
@@ -315,6 +637,7 @@ impl Module for Holograms {
             Err(e) => s.log(&format!("§c{e}")),
         }
         st.online = s.players().len();
+        sweep(&st.holos);
         self.show_all(s, &mut st);
         s.log(&format!("голограмм: {}", st.holos.len()));
     }
@@ -370,8 +693,12 @@ impl Module for Holograms {
                     msg(&format!("§cНет голограммы {id}"));
                     return true;
                 }
-                let sel = more.first().map(|x| x.to_string()).or_else(|| st.holos.keys().next().cloned());
-                self.reply(s, p, self.state(&st, "open", sel.as_deref()));
+                let sel = more.first().map(|x| x.to_string()).or_else(|| {
+                    let pos = s.player_pos(p)?;
+                    let far = |h: &Holo| (h.x - pos.x).powi(2) + (h.y - pos.y).powi(2) + (h.z - pos.z).powi(2);
+                    st.holos.iter().filter(|(_, h)| h.world == pos.world).min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|(k, _)| k.clone())
+                });
+                self.reply(s, p, self.state(s, p, &st, "open", sel.as_deref()));
             }
             ["create", id, ..] if a.len() >= 3 => {
                 if !valid_id(id) {
@@ -384,6 +711,9 @@ impl Module for Holograms {
                 } else {
                     msg("§cТолько в игре");
                 }
+            }
+            ["add" | "set" | "insert" | "remove", id, ..] if st.holos.get(*id).is_some_and(|h| board(&h.style).is_some()) => {
+                msg(&format!("§cЭто холст: текст — в редакторе, /holo edit {id}"));
             }
             ["add", id, ..] if a.len() >= 3 => match st.holos.get_mut(*id) {
                 Some(h) => {
@@ -523,7 +853,7 @@ impl Module for Holograms {
     }
 }
 
-module!(Holograms, "holograms", "0.2.0");
+module!(Holograms, "holograms", "1.0.0");
 
 #[cfg(test)]
 mod tests {
@@ -537,6 +867,36 @@ mod tests {
         assert_eq!(v["type"], "panel");
         assert_eq!(v["panel"]["lines"][0], "&aОнлайн: 7");
         assert_eq!(v["panel"]["tag"], "lobby");
+    }
+    #[test]
+    fn board_goes_with_its_files() {
+        let h: Holo = serde_json::from_value(json!({ "world": 0, "x": 0, "y": 0, "z": 0, "style": { "board": { "w": 200, "h": 100, "pages": [[
+            { "type": "paint", "src": "paint_a_l1.png" }, { "type": "video", "src": "v.mjv" },
+            { "type": "text", "font": "Mono.ttf", "text": "{online} <img:logo.png:2> <font:B.ttf>x</font>" }, { "type": "image", "src": "paint_a_l1.png" }]] } } })).unwrap();
+        let v: Value = serde_json::from_str(&spec("a", &h, 3)).unwrap();
+        assert_eq!(v["panel"]["pages"], json!([[], ["<img:paint_a_l1.png>", "<font:Mono.ttf>", "<img:logo.png>", "<font:B.ttf>"]]));
+        assert_eq!((v["panel"]["video"]["src"].as_str(), v["panel"]["online"].as_u64(), v["panel"]["opacity"].as_u64()), (Some("v.mjv"), Some(3), Some(0)));
+        assert_eq!(v["panel"]["board"], h.style["board"]);
+    }
+    #[test]
+    fn walls_floor_ceiling() {
+        // лицо голограммы (World.normal) смотрит туда же, куда сторона блока
+        for n in [[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [0.0, -1.0, 0.0]] {
+            let (y, p) = on_side(n, 37.0);
+            let (y, p) = (y.to_radians(), p.to_radians());
+            let f = [p.cos() * y.sin(), p.sin(), -p.cos() * y.cos()];
+            assert!((0..3).all(|i| (f[i] - n[i]).abs() < 1e-9), "{n:?} {f:?}");
+        }
+        assert_eq!(normal([0.0, 0.0, 5.0], [0.1, 0.0, 5.0], [0.0, 0.1, 5.0], dir(0.0, 0.0)), Some([-0.0, 0.0, -1.0]));
+        assert_eq!(normal([0.0, 0.0, 5.0], [0.1, 0.0, 6.0], [0.0, 0.1, 5.0], dir(0.0, 0.0)), None);
+    }
+    #[test]
+    fn uploads() {
+        assert!(upload_name("paint_holo1_l2.png") && upload_name("pic_My-cat.jpg"));
+        assert!(!upload_name("image.png") && !upload_name("paint_../x.png") && !upload_name("paint_a/b.png") && !upload_name("pic_x.exe"));
+        assert_eq!(base64("iVBORw==").unwrap(), b"\x89PNG");
+        assert_eq!(base64("TWE=").unwrap(), b"Ma");
+        assert!(base64("a b").is_none());
     }
     #[test]
     fn style_values() {
