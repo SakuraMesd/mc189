@@ -8040,6 +8040,52 @@ async fn blink_step(addr: &str) -> Result<()> {
             bail!("Bl) блоки мигают при быстрой стройке");
         }
     }
+    // обычные блоки игры на камне, взгляд на юг: поворот и половинки (placing.rs)
+    let base = (x0, y0, z0);
+    let on = (x0, y0 + 1, z0);
+    let item = |id: i16, dmg: i16| {
+        let mut p = Buf::packet(0x10);
+        p.i16(36 + 5).bytes(&slot(id, dmg));
+        p.take()
+    };
+    let put = |at: (i32, i32, i32), face: u8, id: i16, dmg: i16, hy: u8| Buf::packet(0x08).position(at.0, at.1, at.2).u8(face).bytes(&slot(id, dmg)).u8(8).u8(hy).u8(8).take();
+    let dig = |at: (i32, i32, i32)| Buf::packet(0x07).i8(0).position(at.0, at.1, at.2).i8(1).take();
+    w.mine = HashMap::from([(base, 16)]);
+    b.send(item(1, 0)).await?;
+    b.send(put((x0, y0 - 1, z0), 1, 1, 0, 16)).await?;
+    look(&mut b, &mut w, 400).await?;
+    let mut seen = 0;
+    for (id, dmg, want) in [(53i16, 0i16, 53u16 << 4 | 2), (61, 0, 61 << 4 | 2), (44, 0, 44 << 4), (85, 0, 85 << 4), (107, 0, 107 << 4), (50, 0, 50 << 4 | 5), (324, 0, 64 << 4 | 1), (356, 0, 93 << 4 | 2), (221, 0, 221 << 4 | 2)] {
+        w.mine.insert(on, want);
+        w.server.remove(&on);
+        b.send(item(id, dmg)).await?;
+        b.send(put(base, 1, id, dmg, 16)).await?;
+        look(&mut b, &mut w, 400).await?;
+        let got = w.server.get(&on).copied();
+        if id == 44 && got == Some(want) {
+            w.mine.insert(on, 43 << 4);
+            b.send(put(on, 1, id, dmg, 8)).await?;
+            look(&mut b, &mut w, 400).await?;
+            if w.server.get(&on) != Some(&(43 << 4)) {
+                bail!("Bl) полублок не собрался в двойной: {:?}", w.server.get(&on));
+            }
+        }
+        w.mine.insert(on, 0);
+        b.send(dig(on)).await?;
+        look(&mut b, &mut w, 300).await?;
+        if got != Some(want) {
+            b.send(dig(base)).await?;
+            bail!("Bl) {id}:{dmg} встал {:?}, ждали {}:{}", got.map(|g| (g >> 4, g & 15)), want >> 4, want & 15);
+        }
+        seen += 1;
+    }
+    w.mine.insert(base, 0);
+    b.send(dig(base)).await?;
+    look(&mut b, &mut w, 400).await?;
+    if w.server.get(&base) != Some(&0) || w.server.get(&on) != Some(&0) {
+        bail!("Bl) после проверки остались блоки: {:?}", w.server);
+    }
+    println!("Bl) повороты и половинки: {seen} видов — как в игре, всё убрано");
     // земля: закрытый со всех сторон камень клиенту не слали — вскрыли его, и приходит он сам и его сплошные соседи; дальше — по одному
     if !sao {
         let deep = (x0, -40 - w.wy, z0);
