@@ -809,6 +809,16 @@ pub fn item_perm(args: &[&str]) -> Option<&'static str> {
     }
 }
 
+/// Перечитать свои предметы и добычу руин, разослать игрокам. Строки ответа — с цветами.
+pub fn reload_all(sh: &crate::Shared) -> Vec<String> {
+    let reg = reload();
+    let rt = crate::ruins::reload();
+    let n = broadcast(sh, &reg);
+    let mut out = vec![format!("§aПредметы перечитаны: {}, хэш {}; разослано игрокам: {n}", reg.defs.len(), &reg.hash_hex()[..12])];
+    out.extend(reg.errors.iter().chain(rt.errors.iter()).map(|e| format!("§e{e}")));
+    out
+}
+
 impl crate::Conn {
     /// MC189|ItemsHave: хэш (32 байта) пакета в кэше клиента; другой — шлём MC189|Items.
     pub fn on_items_have(&mut self, d: &[u8]) {
@@ -848,12 +858,8 @@ impl crate::Conn {
                 }
             }
             ["reload", ..] => {
-                let reg = reload();
-                let rt = crate::ruins::reload();
-                let n = broadcast(&self.sh, &reg);
-                self.msg(&format!("§aПредметы перечитаны: {}, хэш {}; разослано игрокам: {n}", reg.defs.len(), &reg.hash_hex()[..12]));
-                for e in reg.errors.iter().chain(rt.errors.iter()) {
-                    self.msg(&format!("§e{e}"));
+                for l in reload_all(&self.sh) {
+                    self.msg(&l);
                 }
                 self.inv_changed();
             }

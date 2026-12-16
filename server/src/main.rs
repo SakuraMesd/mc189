@@ -874,12 +874,53 @@ fn strip_colors(s: &str) -> String {
     out
 }
 
+/// Что перечитывает с диска консольная `reload` (docs/CONFIG.md): имя, файлы, команда модуля (None — само ядро).
+const RELOADS: &[(&str, &str, Option<&str>)] = &[
+    ("modes", "modes.json", None),
+    ("items", "items/", None),
+    ("heads", "heads/", None),
+    ("npc", "module/npc/npcs.json", Some("npc")),
+    ("holograms", "module/holograms/holograms.json", Some("holo")),
+    ("lobbyitems", "module/lobbyitems/config.json", Some("hotbar")),
+    ("cases", "module/cases/cases.json", Some("case")),
+];
+
+/// `reload [что]` — применить правки файлов без перезапуска. Ошибка в файле — остаётся прежняя настройка.
+fn console_reload(sh: &Arc<Shared>, what: Option<&str>) {
+    let what = what.filter(|w| *w != "all");
+    if let Some(w) = what.filter(|w| !RELOADS.iter().any(|r| r.0 == *w)) {
+        println!("reload: не знаю «{w}». Можно:");
+        for (n, f, _) in RELOADS {
+            println!("  reload {n} — {f}");
+        }
+        return;
+    }
+    for (n, f, m) in RELOADS.iter().filter(|r| what.map_or(true, |w| w == r.0)) {
+        println!("[reload] {n} ({f}):");
+        match (*n, m) {
+            (_, Some(cmd)) => {
+                if !modules::command(modules::CONSOLE, cmd, "reload") {
+                    println!("  модуля нет на этом сервере");
+                }
+            }
+            ("modes", _) => match modes::reload() {
+                Ok(n) => println!("  режимов {n}"),
+                Err(e) => println!("  ОШИБКА: {e} — осталось прежнее меню"),
+            },
+            ("items", _) => items::reload_all(sh).iter().for_each(|l| println!("  {}", strip_colors(l))),
+            _ => println!("  в таблице {}", heads::reload()),
+        }
+    }
+}
+
 fn console(sh: &Arc<Shared>, line: &str) {
     let args: Vec<&str> = line.split_whitespace().collect();
     match args.first().copied().unwrap_or("") {
         "" => {}
         "stop" | "end" | "exit" => stop(sh),
-        "help" | "?" => println!("stop, list, say <текст>, save, day|night|time set|add …, weather clear|rain, tp <кого> <к кому>|<x y z>, heal|kill|clear <ник>, gm <0-3> <ник>, kick|ban <ник> [причина], unban <ник>, banlist, op|deop <ник>, ops, group …, account pass <ник> <пароль>|reset <ник>|delete <ник>, accounts, module list|reload [id]|load <файл>|unload <id>"),
+        "reload" => console_reload(sh, args.get(1).copied()),
+        "modes" | "menu" | "item" | "items" if args.get(1) == Some(&"reload") => console_reload(sh, Some(if args[0].starts_with('m') { "modes" } else { "items" })),
+        "help" | "?" => println!("reload [modes|items|heads|npc|holograms|lobbyitems|cases] — применить правки файлов, stop, list, say <текст>, save, day|night|time set|add …, weather clear|rain, tp <кого> <к кому>|<x y z>, heal|kill|clear <ник>, gm <0-3> <ник>, kick|ban <ник> [причина], unban <ник>, banlist, op|deop <ник>, ops, group …, account pass <ник> <пароль>|reset <ник>|delete <ник>, accounts, module list|reload [id]|load <файл>|unload <id>"),
         "accounts" => println!("аккаунтов: {}", sh.accounts.lock().unwrap().count()),
         "heads" if args.get(1) == Some(&"reload") => println!("головы: в таблице {}", heads::reload()),
         "account" => match (args.get(1).copied(), args.get(2)) {
