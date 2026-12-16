@@ -36,9 +36,9 @@ final class Modes {
 
     static List<Mode> builtin() {
         List<Mode> l = new ArrayList<Mode>();
-        l.add(mode("sao", "SAO: Bullet Ascension", "РПГ с огнестрелом", "odyssey", "2.152.87.39:25591", ""));
+        l.add(mode("sao", "Лобби", "Все режимы в одном месте", "odyssey", "2.152.87.39:25591", ""));
         l.add(mode("cham", "Хамелеон", "Прятки с раскраской", "nebula", "2.152.87.39:25592", ""));
-        l.add(mode("paper", "Minecraft 26.3", "Выживание на новой версии", "outpost", "2.152.87.39:25591", "paper"));
+        l.add(mode("paper", "Призон", "На новом Minecraft 26.3", "outpost", "2.152.87.39:25591", "paper"));
         return l;
     }
 

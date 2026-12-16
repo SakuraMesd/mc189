@@ -14,6 +14,7 @@ jar xf $gson com
 Pop-Location
 Copy-Item "$root\launcher\assets\mc189-loader.jar" "$out\classes\mc189-loader.jar"
 Copy-Item "$root\launcher\assets\retexture.txt" "$out\classes\retexture.txt"
+Copy-Item "$root\launcher\assets\troubles.txt" "$out\classes\troubles.txt"
 Copy-Item "$root\launcher\assets\modern_sounds.txt" "$out\classes\modern_sounds.txt"
 # оформление (картинки и шрифты Cadance) и номер выпуска для самообновления (publish_client.py ставит MC189_LAUNCHER_SEQ)
 Copy-Item -Recurse "$root\launcher-jar\res" "$out\classes\res"

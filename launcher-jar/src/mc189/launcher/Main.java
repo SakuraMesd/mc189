@@ -98,7 +98,8 @@ public final class Main {
     public static void main(String[] args) throws Exception {
         List<String> av = java.util.Arrays.asList(args);
         // картинка окна без показа и без настоящих данных (сравнение оформления с Cadance):
-        // --shot <файл.png> [auth|register|home|profile|settings]
+        if (av.contains("--trouble-test")) System.exit(Trouble.test());
+        // --shot <файл.png> [auth|register|home|trouble|profile|settings]
         if (av.contains("--shot") || av.contains("--preview")) {
             int i = Math.max(av.indexOf("--shot"), av.indexOf("--preview"));
             final String out = av.get(i + 1);
@@ -352,6 +353,37 @@ public final class Main {
     /** «Играть»: нужен выполненный вход; дальше ход — в prog (строка состояния и журнал окна). */
     private int games;
 
+    /** что случилось — карточка на главной (Trouble); null — всё хорошо */
+    volatile Trouble trouble;
+
+    void trouble(Trouble t) {
+        trouble = t;
+        if (t != null) {
+            prog.log("Ошибка: " + t.title);
+            prog.status = "";
+        }
+        SwingUtilities.invokeLater(new Runnable() { public void run() { ui.refresh(); } });
+    }
+
+    /** «Собрать отчёт»: zip в папке игры, показать его игроку — отправит сам. */
+    void report() {
+        final Install.Paths paths = new Install.Paths();
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    File f = Trouble.report(paths, prog.log);
+                    trouble = null;
+                    prog.status("Отчёт готов — пришли файл " + f.getName());
+                    Trouble.show(f);
+                } catch (Exception e) {
+                    trouble = null;
+                    prog.status("Ошибка: отчёт не собрать — " + e.getMessage());
+                }
+                SwingUtilities.invokeLater(new Runnable() { public void run() { ui.refresh(); } });
+            }
+        }, "отчёт").start();
+    }
+
     static final String STARTED = "Игра запущена — подключаемся к серверу", JOINED = "Вы подключены, приятной игры!";
 
     /** Строка состояния об игре: пока своих слов (ошибка, скачивание) в ней нет. */
@@ -398,17 +430,21 @@ public final class Main {
         Thread t = new Thread(new Runnable() {
             public void run() {
                 boolean joined = false;
+                long started = System.currentTimeMillis() - 2000; // у файлов на диске время грубее
+                int code = 0;
                 try {
                     joined = follow(game, log);
                     if (joined) gameStatus(JOINED);
-                    game.waitFor();
+                    code = game.waitFor();
                 } catch (InterruptedException ignored) {
                 }
                 synchronized (Main.this) {
                     if (--games > 0) return;
                     HeroView.paused = false;
                 }
-                gameStatus(joined ? "" : "Игра закрылась, не успев подключиться");
+                Trouble t = Trouble.game(new Install.Paths(), code, joined, started);
+                gameStatus("");
+                if (t != null) trouble(t);
                 SwingUtilities.invokeLater(new Runnable() { public void run() { ui.heroResume(); } });
             }
         }, "ждёт игру");
@@ -420,6 +456,7 @@ public final class Main {
     void repair() {
         if (busy) return;
         busy = true;
+        trouble = null;
         prog.status("Проверяю файлы игры…");
         ui.refresh();
         new Thread(new Runnable() {
@@ -432,7 +469,8 @@ public final class Main {
                     int n = prog.fetched.get();
                     prog.status(n == 0 ? "Файлы проверены: всё в порядке" : "Файлы проверены: исправлено " + n);
                 } catch (Exception e) {
-                    prog.status("Ошибка: " + e.getMessage());
+                    prog.log(String.valueOf(e));
+                    trouble(Trouble.error(e));
                 }
                 busy = false;
                 SwingUtilities.invokeLater(new Runnable() { public void run() { ui.refresh(); } });
@@ -449,6 +487,7 @@ public final class Main {
         Auth.write(new Install.Paths().game(), cfg.nick, cfg.key);
         saveConfig(cfg);
         busy = true;
+        trouble = null;
         ui.refresh();
         new Thread(new Runnable() {
             public void run() {
@@ -480,7 +519,8 @@ public final class Main {
                     // полная проверка файлов, принятых по штампу, — пока игра грузится (docs/FAST-START.md З3)
                     if (Install.verifyLater(prog)[1] > 0) prog.status("Найдены повреждённые файлы — перезапусти игру, они скачаются заново");
                 } catch (Exception e) {
-                    prog.status("Ошибка: " + e.getMessage());
+                    prog.log(String.valueOf(e));
+                    trouble(Trouble.error(e));
                 }
                 busy = false;
                 SwingUtilities.invokeLater(new Runnable() { public void run() { ui.refresh(); } });

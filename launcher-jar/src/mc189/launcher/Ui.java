@@ -500,6 +500,17 @@ final class Ui extends JComponent {
                 }
             });
         }
+        item("t_fix", new Runnable() {
+            public void run() {
+                Trouble t = m.trouble;
+                if (t == null) return;
+                m.trouble = null;
+                if (t.action.equals("settings")) page("settings");
+                else m.repair();
+            }
+        });
+        item("t_report", new Runnable() { public void run() { m.report(); } });
+        item("t_close", new Runnable() { public void run() { m.trouble = null; refresh(); } });
         item("adv", new Runnable() { public void run() { advanced = !advanced; refresh(); } });
         item("repair", new Runnable() { public void run() { page("home"); m.repair(); } });
         item("logout", new Runnable() { public void run() { doLogout(); } });
@@ -573,6 +584,11 @@ final class Ui extends JComponent {
         Item play = it("play");
         play.set(283, 539.4, 400, 85.6, main && page.equals("home"));
         play.enabled = !busy;
+        Trouble t = m.trouble;
+        boolean tr = t != null && main && page.equals("home"), fix = tr && !t.action.equals("-");
+        it("t_fix").set(227, 478, 250, 38, fix);
+        it("t_report").set(fix ? 489 : 358, 478, 250, 38, tr);
+        it("t_close").set(735, 366, 24, 24, tr);
         for (int i = 0; i < Modes.MAX; i++) it("srv" + i).set(873, 126 + 172 * i, 286, 160, main && i < modes.size());
 
         boolean prof = main && page.equals("profile");
@@ -874,7 +890,28 @@ final class Ui extends JComponent {
 
     void paintHomeOverlay(Graphics2D g) {
         String st = statusText();
-        if (!st.isEmpty()) {
+        Trouble t = m.trouble;
+        if (t != null) {
+            box(g, 203, 358, 560, 172, 4, 3, hex(0xb07a3a), rgba(0x060e32, .96));
+            center(g, t.title, b(19), WARN, 203, 560, 376);
+            double y = 406;
+            for (String l : wrap(f(14), t.text, 500)) {
+                center(g, l, f(14), TEXT, 203, 560, y);
+                y += 20;
+            }
+            for (String id : new String[] {"t_fix", "t_report"}) {
+                Item i = it(id);
+                if (!i.vis) continue;
+                box(g, i.x, i.y, i.w, i.h, 4, 2, i.hover ? ACCENT : hex(0x4575cc), i.hover ? hex(0x1d4089) : hex(0x152b66));
+                center(g, id.equals("t_report") ? "Собрать отчёт" : t.action.equals("settings") ? "Открыть настройки" : "Проверить файлы", f(15), Color.WHITE, i.x, i.w, i.y + 10);
+            }
+            Item c = it("t_close");
+            g.setColor(c.hover ? Color.WHITE : hex(0x96ace2));
+            for (int k = 0; k < 6; k++) {
+                g.fill(new Rectangle2D.Double(c.x + 6 + k * 2, c.y + 6 + k * 2, 2, 2));
+                g.fill(new Rectangle2D.Double(c.x + 16 - k * 2, c.y + 6 + k * 2, 2, 2));
+            }
+        } else if (!st.isEmpty()) {
             boolean warn = st.startsWith("Ошибка");
             box(g, 203, 491, 560, 36, 4, 3, EDGE_DIM, rgba(0x060e32, .92));
             Install.Progress p = m.prog;
@@ -1552,6 +1589,7 @@ final class Ui extends JComponent {
             refresh();
         } else {
             screen = Screen.MAIN;
+            if (p.startsWith("trouble")) m.trouble = Trouble.find("run", p.equals("trouble2") ? "[nvoglv" : "java heap space");
             page = p.equals("профиль") || p.equals("profile") ? "profile" : p.equals("настройки") || p.equals("settings") ? "settings" : "home";
             refresh();
         }

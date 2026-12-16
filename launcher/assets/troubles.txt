@@ -1,0 +1,15 @@
+# Понятные ошибки лаунчера (docs/LAUNCHER-ERRORS.md). Общая таблица Cadance.exe (trouble.rs) и Cadance.jar (Trouble.java).
+# где <таб> что предложить <таб> заголовок <таб> что делать <таб> приметы через « ;; » (маленькими буквами, первая подошедшая строка)
+# где: err — не скачалось/не запустилось, run — журнал упавшей игры. что: repair, settings или - (только отчёт)
+err	-	Нет места на диске	Освободи хотя бы 3 ГБ на диске, где установлен Windows, и нажми «Играть» ещё раз.	os error 112 ;; no space left ;; недостаточно места ;; not enough space
+err	-	Файл игры занят	Закрой уже открытую игру. Если не помогло — добавь папку игры в исключения антивируса.	os error 32 ;; os error 1224 ;; os error 5) ;; не заменить ;; не переименовать ;; used by another process
+err	-	Не проверить сайт загрузки	Поставь правильные дату и время на компьютере. Если не помогло — отключи в антивирусе проверку HTTPS.	certificate ;; pkix ;; проверь дату
+err	-	Нет интернета или сайт Mojang недоступен	Проверь интернет. Если другие сайты открываются — включи VPN и нажми «Играть» ещё раз.	dns ;; unknownhost ;; нет связи ;; timed out ;; connection ;; network ;; connect ;; unreachable ;; reset ;; unexpected end ;; сервер не отдал
+err	repair	Не запустилась Java	Нажми «Проверить файлы». Если не помогло — антивирус мог удалить Java: добавь папку игры в исключения.	не запустить java ;; нет javaw ;; нет java ;; cannot run program ;; манифест java
+err	repair	Файлы игры повреждены	Нажми «Проверить файлы» — испорченное скачается заново.	zip ;; sha1 ;; sha256 ;; json ;; eof
+run	settings	Игре не хватило памяти	Открой настройки и прибавь 1 ГБ к памяти игры.	java heap space ;; gc overhead limit ;; ran out of memory
+run	settings	На компьютере мало свободной памяти	Закрой браузер и другие программы. Если не помогло — убавь память игры в настройках.	could not reserve enough space ;; insufficient memory for the java runtime ;; commit_memory ;; unable to create native thread ;; unable to create new native thread ;; failed to commit ;; failed to reserve
+run	-	Видеокарта не дала запустить игру	Обнови драйвер видеокарты с сайта NVIDIA, AMD или Intel и перезагрузи компьютер.	pixel format not accelerated ;; couldn't set pixel format ;; could not create context ;; wglcreatecontext ;; no opengl context ;; does not appear to support opengl
+run	-	Сбой драйвера видеокарты	Обнови драйвер видеокарты с сайта NVIDIA, AMD или Intel и перезагрузи компьютер.	[nvoglv ;; [atio ;; [atig ;; [ig4 ;; [ig7 ;; [ig8 ;; [ig9 ;; [ig1 ;; [igxe ;; [igc6 ;; [amdxx ;; [opengl32
+run	repair	Файлы игры повреждены	Нажми «Проверить файлы» — испорченное скачается заново.	could not find or load main class ;; noclassdeffounderror ;; zipexception ;; invalid or corrupt ;; unsupportedclassversion ;; unrecognized vm option ;; unsatisfiedlinkerror
+run	-	Звук остановил игру	Подключи наушники или колонки заново и перезапусти игру.	[openal
