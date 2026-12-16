@@ -245,7 +245,9 @@ impl Data {
     pub fn core(&self, now: u64, server: &str, online: &[String]) -> Value {
         let one = |nick: &str, h: &Holder| {
             let r = self.resolve(h, now, server, true);
-            json!({ "perms": r.perms.iter().map(|(k, v)| (k.clone(), json!(v.0))).collect::<Map<_, _>>(), "style": self.style(nick, &r) })
+            // «group.<имя>» — в какой он группе: так о ней спрашивают другие модули (регионы)
+            let groups = r.groups.iter().map(|g| (format!("group.{g}"), json!(true)));
+            json!({ "perms": r.perms.iter().map(|(k, v)| (k.clone(), json!(v.0))).chain(groups).collect::<Map<_, _>>(), "style": self.style(nick, &r) })
         };
         let mut players = Map::new();
         for (k, h) in &self.users {

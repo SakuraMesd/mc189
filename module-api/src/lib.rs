@@ -32,13 +32,15 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 12;
+pub const ABI: u32 = 13;
 /// 8 — головы с картинкой (docs/HEADS.md): give_head; в меню-сундуке (menu_open) у ячейки поле "head": хэш текстуры.
 /// 9 — HTTP (docs/DOT-STUDIO.md): запросы /studio/* на порт сервера — модулю (событие http), ответ — http_reply,
 /// можно позже и из другого обработчика (до 30 с).
 /// 10 — закреплённые предметы хотбара (docs/LOBBY-ITEMS.md): lock_items, locked_at.
 /// 11 — какая голова в ячейке: head_at; у стойки (entity_set, тип stand) у вещей поля "head" и "fit" (docs/STANDS.md).
 /// 12 — роли (docs/ROLES.md): roles_set — права и вид ников всех игроков от модуля ролей, roles_info — известные права, операторы.
+/// 13 — регионы (docs/REGIONS.md): событие guard — разрешить ли действие игрока; zone_set — что действует на игрока в зоне,
+/// zone_bits — её запреты (оружию), selection / selection_set — выделение редактора мира.
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -149,6 +151,70 @@ pub mod use_kind {
     pub const DROP: u32 = 2;
 }
 
+/// Вопрос ядра «можно ли» (событие guard, ABI 13). Ломать и ставить — по-прежнему block_break и block_place.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Guard {
+    /// guard::*
+    pub act: u32,
+    pub world: u32,
+    /// где: блок, игрок; у MOVE и TELEPORT — куда; у EDIT — меньший угол
+    pub at: [f64; 3],
+    /// MOVE и TELEPORT — откуда; у EDIT — больший угол
+    pub from: [f64; 3],
+    /// состояние блока (id << 4 | meta), id предмета; у MOVE и TELEPORT — мир, откуда
+    pub what: i32,
+    /// команда целиком без «/»; у TELEPORT — чем: "tp", "spawn"
+    pub text: Str,
+}
+
+impl Default for Guard {
+    fn default() -> Self {
+        Guard { act: 0, world: 0, at: [0.0; 3], from: [0.0; 3], what: 0, text: Str::new("") }
+    }
+}
+
+/// Что игрок хочет сделать (Guard::act).
+pub mod guard {
+    /// дверь, калитка, люк, кнопка, рычаг и прочее, что отвечает на ПКМ
+    pub const USE: u32 = 1;
+    /// открыть сундук, бочку, печь
+    pub const CHEST: u32 = 2;
+    /// верстак, стол ремонта (наковальня)
+    pub const WORK: u32 = 3;
+    /// выбросить предмет
+    pub const DROP: u32 = 4;
+    /// подобрать предмет
+    pub const PICKUP: u32 = 5;
+    /// шаг в другой блок
+    pub const MOVE: u32 = 6;
+    /// телепорт своей командой
+    pub const TELEPORT: u32 = 7;
+    /// команда
+    pub const COMMAND: u32 = 8;
+    /// правка редактором мира: рамка изменённых блоков
+    pub const EDIT: u32 = 9;
+    /// нажать на НПС, голограмму, витрину
+    pub const ENTITY: u32 = 10;
+}
+
+/// Запреты и защита зоны (поле "bits" в zone_set, ответ zone_bits).
+pub mod zone {
+    /// никакой урон не проходит
+    pub const GOD: u64 = 1;
+    pub const NO_FALL: u64 = 2;
+    /// здоровье само не восстанавливается
+    pub const NO_REGEN: u64 = 4;
+    pub const NO_PVP: u64 = 8;
+    pub const NO_SHOOT: u64 = 16;
+    /// вещи при смерти остаются
+    pub const KEEP_INV: u64 = 32;
+    /// не видит чат других игроков
+    pub const DEAF: u64 = 64;
+    /// навыки не растут
+    pub const NO_XP: u64 = 128;
+}
+
 /// Функции сервера для модуля. `ctx` — контекст этого модуля, передавать первым аргументом.
 #[repr(C)]
 pub struct Host {
@@ -239,6 +305,17 @@ pub struct Host {
     pub roles_set: extern "C" fn(*mut c_void, Str) -> bool,
     /// известные права, операторы, прежние группы, команды модулей — JSON в буфер; ответ — полная длина (буфер мал — позвать снова)
     pub roles_info: extern "C" fn(*mut c_void, *mut u8, usize) -> usize,
+    // ---------- ABI 13 ----------
+    /// что действует на игрока там, где он стоит, JSON (docs/REGIONS.md §6); пустая строка — ничего
+    pub zone_set: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    /// запреты зоны, где стоит игрок (zone::*)
+    pub zone_bits: extern "C" fn(*mut c_void, i32) -> u64,
+    /// выделение редактора мира: x1 y1 z1 x2 y2 z2; false — выделено не всё
+    pub selection: extern "C" fn(*mut c_void, i32, *mut i32) -> bool,
+    /// поставить выделение: точка 1, точка 2 — по 3 числа; null — оставить прежнюю
+    pub selection_set: extern "C" fn(*mut c_void, i32, *const i32, *const i32) -> bool,
+    /// надпись на весь экран: крупно, мельче под ней, сколько тиков держать
+    pub title: extern "C" fn(*mut c_void, i32, Str, Str, i32) -> bool,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -278,6 +355,9 @@ pub struct ModuleVTable {
     // ---------- ABI 9 ----------
     /// HTTP-запрос /studio/…: номер, метод, путь с запросом, заголовок Authorization, тело; true — модуль ответит (http_reply)
     pub http: extern "C" fn(*mut c_void, u64, Str, Str, Str, *const u8, usize) -> bool,
+    // ---------- ABI 13 ----------
+    /// можно ли игроку это сделать; true — запретить (сказать игроку почему — дело модуля)
+    pub guard: extern "C" fn(*mut c_void, i32, *const Guard) -> bool,
 }
 
 /// Действие клика по сущности (entity_click, ABI 4).
@@ -544,6 +624,28 @@ impl Server {
             b = vec![0u8; n + 1024];
         }
     }
+    /// ABI 13: что действует на игрока в зоне (docs/REGIONS.md §6); "" — ничего.
+    pub fn zone_set(&self, p: Player, json: &str) -> bool {
+        self.h().abi >= 13 && (self.h().zone_set)(self.h().ctx, p, Str::new(json))
+    }
+    /// ABI 13: запреты зоны, где стоит игрок (zone::*).
+    pub fn zone_bits(&self, p: Player) -> u64 {
+        if self.h().abi < 13 { 0 } else { (self.h().zone_bits)(self.h().ctx, p) }
+    }
+    /// ABI 13: надпись на весь экран (§ — цвета), stay — тиков.
+    pub fn title(&self, p: Player, title: &str, sub: &str, stay: i32) -> bool {
+        self.h().abi >= 13 && (self.h().title)(self.h().ctx, p, Str::new(title), Str::new(sub), stay)
+    }
+    /// ABI 13: две точки, выделенные топориком.
+    pub fn selection(&self, p: Player) -> Option<([i32; 3], [i32; 3])> {
+        let mut v = [0i32; 6];
+        (self.h().abi >= 13 && (self.h().selection)(self.h().ctx, p, v.as_mut_ptr())).then(|| ([v[0], v[1], v[2]], [v[3], v[4], v[5]]))
+    }
+    /// ABI 13: поставить точки выделения; None — оставить прежнюю.
+    pub fn selection_set(&self, p: Player, a: Option<[i32; 3]>, b: Option<[i32; 3]>) -> bool {
+        let ptr = |v: &Option<[i32; 3]>| v.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+        self.h().abi >= 13 && (self.h().selection_set)(self.h().ctx, p, ptr(&a), ptr(&b))
+    }
     /// ABI 9: ответ на HTTP-запрос (Module::http). false — сервер старше или запрос уже истёк.
     pub fn http_reply(&self, id: u64, status: u16, content_type: &str, body: &[u8]) -> bool {
         self.h().abi >= 9 && (self.h().http_reply)(self.h().ctx, id, status, Str::new(content_type), body.as_ptr(), body.len())
@@ -599,6 +701,10 @@ pub trait Module: Send + Sync + 'static {
     fn tick(&self, s: &Server) {}
     /// ABI 6: пуля попала (hit.kind — блок или игрок); приходит в тике тому, кто звал claim_hits.
     fn bullet_hit(&self, s: &Server, shooter: Player, hit: &Hit) {}
+    /// ABI 13: можно ли игроку это сделать (guard::*); true — запретить. Зовётся часто (каждый шаг в новый блок) — отвечать быстро.
+    fn guard(&self, s: &Server, player: Player, g: &Guard) -> bool {
+        false
+    }
     /// ABI 9: HTTP-запрос (id — для http_reply). true — ответит этот модуль (сразу или позже).
     fn http(&self, s: &Server, id: u64, method: &str, path: &str, auth: &str, body: &[u8]) -> bool {
         false
@@ -684,6 +790,9 @@ pub mod glue {
             m.http(s, id, me.as_str(), pa.as_str(), au.as_str(), body)
         })
     }
+    pub extern "C" fn guard<M: Module>(st: *mut c_void, p: i32, g: *const Guard) -> bool {
+        with::<M, bool>(st, false, |m, s| m.guard(s, p, unsafe { &*g }))
+    }
     pub fn vtable<M: Module>(m: M, id: &'static str, version: &'static str) -> ModuleVTable {
         let st = Box::into_raw(Box::new(Holder { m, server: std::sync::OnceLock::new() })) as *mut c_void;
         ModuleVTable {
@@ -708,6 +817,7 @@ pub mod glue {
             menu_closed: menu_closed::<M>,
             tick: tick::<M>,
             http: http::<M>,
+            guard: guard::<M>,
         }
     }
 }

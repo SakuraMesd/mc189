@@ -259,7 +259,7 @@ impl Conn {
     /// Очередь модулей (modules::Pending): записи ячеек и урон. Зовётся после каждого пакета клиента.
     pub fn module_inbox(&mut self) {
         let mut cmds: Vec<String> = Vec::new();
-        let mut locks = None;
+        let (mut locks, mut zone, mut select) = (None, None, Vec::new());
         let dmg: Vec<(f32, String)> = {
             let mut ps = self.sh.players.lock().unwrap();
             let Some(p) = ps.get_mut(&self.eid) else { return };
@@ -274,6 +274,8 @@ impl Conn {
                     crate::modules::Pending::Damage(a, w) => d.push((a, w)),
                     crate::modules::Pending::Command(c) => cmds.push(c),
                     crate::modules::Pending::Locks(l) => locks = Some(l),
+                    crate::modules::Pending::Zone(z) => zone = Some(z),
+                    crate::modules::Pending::Select(a, b) => select.push((a, b)),
                     s => rest.push(s),
                 }
             }
@@ -286,6 +288,17 @@ impl Conn {
             self.locks = l;
         }
         self.locks_fix(fresh);
+        if let Some(z) = zone {
+            self.zone_apply(z);
+        }
+        if !select.is_empty() {
+            let p = |v: [i32; 3]| (v[0], v[1], v[2]);
+            for (a, b) in select {
+                self.edit.pos1 = a.map(p).or(self.edit.pos1);
+                self.edit.pos2 = b.map(p).or(self.edit.pos2);
+            }
+            self.edit_selection_sync();
+        }
         for (a, why) in dmg {
             self.damage(a, &why);
         }
@@ -323,12 +336,18 @@ impl Conn {
     pub fn throw_items(&mut self, items: Vec<Item>) {
         // модуль может не дать выбросить (автомат охотника «Хамелеона») — вернуть в рюкзак
         let mut kept = false;
+        let (free, at) = (self.gamemode == 1, self.cur_pos());
         let items: Vec<Item> = items
             .into_iter()
             .filter(|it| !crate::locks::is(*it)) // закреплённый на землю не падает: в творческом просто исчезает
             .filter_map(|it| {
                 if !crate::modules::use_item(self.eid, mc189_module_api::use_kind::DROP, crate::inventory::HOTBAR + self.held, it) {
-                    return Some(it);
+                    if self.may(mc189_module_api::guard::DROP, at, it.0 as i32, "") {
+                        return Some(it);
+                    }
+                    if free {
+                        return None; // творческий: предмет бесконечный, возвращать незачем
+                    }
                 }
                 kept = true;
                 let left = self.inv.add(it);
@@ -505,7 +524,7 @@ impl Conn {
             .filter(|(_, d)| d.pickable(me, self.wid, x, y, z))
             .map(|(e, d)| (*e, d.item))
             .collect();
-        if near.is_empty() {
+        if near.is_empty() || !self.may(mc189_module_api::guard::PICKUP, (x, y, z), near[0].1 .0 as i32, "") {
             return;
         }
         let mut got = false;
@@ -586,7 +605,7 @@ impl Conn {
 
     /// Урон (только в выживании); дошло до нуля — смерть.
     pub fn damage(&mut self, amount: f32, why: &str) {
-        if !self.survival() || self.dead || amount <= 0.0 {
+        if !self.survival() || self.dead || amount <= 0.0 || self.god() {
             return;
         }
         let floor = if self.immortal() { 1f32.min(self.health) } else { 0.0 };
@@ -616,7 +635,8 @@ impl Conn {
         self.air_top = None;
         self.ship_drop();
         // добыча выпадает на месте смерти, снаряжение и надетая броня остаются
-        let loot = self.inv.death_loot();
+        self.respawn_at = self.zone_fx.respawn;
+        let loot = if self.zone_fx.has(mc189_module_api::zone::KEEP_INV) { Vec::new() } else { self.inv.death_loot() };
         let (x, y, z) = self.cur_pos();
         for it in loot {
             let v = ((rnd() - 0.5) * 0.4, 0.25, (rnd() - 0.5) * 0.4);
@@ -637,11 +657,14 @@ impl Conn {
         self.health = self.max_health();
         // новый игрок у клиента (тот же мир — чанки остаются)
         self.send(Buf::packet(0x07).i32(0).u8(1).u8(self.gamemode).string("flat").take());
-        self.send(crate::abilities(self.gamemode));
+        self.send(self.abilities());
         let me = self.eid;
         self.sh.broadcast_world(self.wid, destroy(&[me]), Some(me));
         let before = self.wid;
-        self.go_hub();
+        match self.respawn_at.take() {
+            Some([x, y, z, yaw]) => self.teleport_world(x, y, z, yaw as f32, 0.0), // своё место возрождения региона
+            None => self.go_hub(),
+        }
         if self.wid == before {
             // в том же мире — другим заново показать игрока на новом месте
             let pk: Vec<(crate::UnboundedSender<crate::Out>, Vec<Vec<u8>>)> = {
@@ -665,6 +688,7 @@ impl Conn {
         self.send(crate::parts_meta(me, parts));
         // новый игрок у клиента — бонусы навыков заново (максимум здоровья до 0x06, спешка)
         self.sh.skill_effects(me);
+        self.zone_resend();
         self.send_health();
         self.inv_changed();
     }
@@ -687,7 +711,7 @@ impl Conn {
 
     /// Урон средой (излучение): без опыта выносливости; floor — ниже не опускать (0 — может убить).
     pub fn damage_env(&mut self, amount: f32, why: &str, floor: f32) {
-        if !self.survival() || self.dead || amount <= 0.0 {
+        if !self.survival() || self.dead || amount <= 0.0 || self.god() {
             return;
         }
         let floor = if self.immortal() { floor.max(1.0) } else { floor };
@@ -713,6 +737,10 @@ impl Conn {
         }
         // заражённая зона (среднее и внутреннее кольцо): не восстанавливается
         if crate::towers::zone_k(self.wid, self.zone.zone.load(std::sync::atomic::Ordering::Relaxed)) >= 0.3 {
+            self.regen_at = Instant::now();
+            return;
+        }
+        if self.zone_fx.has(mc189_module_api::zone::NO_REGEN) {
             self.regen_at = Instant::now();
             return;
         }
@@ -747,7 +775,8 @@ impl Conn {
             return;
         }
         if on_ground {
-            if let Some(top) = self.air_top.take() {
+            let soft = std::mem::take(&mut self.soft_land) || self.zone_fx.has(mc189_module_api::zone::NO_FALL) || self.zone_fx.fly == Some(true);
+            if let Some(top) = self.air_top.take().filter(|_| !soft) {
                 let d = (top - y - 3.0).ceil();
                 if d > 0.0 {
                     self.damage(d as f32, "разбился");

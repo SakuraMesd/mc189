@@ -60,6 +60,7 @@ mod survival;
 mod ui;
 mod world;
 mod wrap;
+mod zone;
 
 use anyhow::{bail, Context, Result};
 use proto::*;
@@ -161,6 +162,10 @@ struct Player {
     style: perms::Style,
     /// своя рамка для пуль от модуля (ABI 6): коробки от ног; пусто — обычная
     hitbox: Vec<[f64; 6]>,
+    /// что действует в зоне, где он стоит (ABI 13, zone.rs)
+    zone_fx: Arc<zone::Zone>,
+    /// точки выделения редактора мира — копия для модулей (ABI 13)
+    sel: [Option<[i32; 3]>; 2],
     /// бессмертие от модуля (ABI 7): здоровье не опускается ниже 1
     immortal: bool,
     /// кредиты (валюта)
@@ -455,6 +460,17 @@ impl Shared {
             "" => self.broadcast_chat(&format!("§e{name} {}", if join { "зашёл на сервер" } else { "вышел" })),
             "-" => println!("[чат] {name} {}", if join { "зашёл (молча)" } else { "вышел (молча)" }),
             t => self.broadcast_chat(t),
+        }
+    }
+
+    /// Сообщение игрока: кому регион не даёт видеть чат (receive-chat), тот его не получит.
+    fn player_chat(&self, from: i32, text: &str) {
+        println!("[чат] {text}");
+        let f = framed(&chat_packet(&chat_json(text), 0));
+        for (id, p) in self.players.lock().unwrap().iter() {
+            if *id == from || !p.zone_fx.has(mc189_module_api::zone::DEAF) {
+                let _ = p.tx.send(Out::Pkt(f.clone()));
+            }
         }
     }
 
@@ -839,9 +855,8 @@ async fn main() -> Result<()> {
                 t.tick().await;
                 let ticks = sh.ticks.fetch_add(20, Ordering::Relaxed) + 20;
                 // в космосе время стоит (отрицательное — без смены суток), на земле идёт
-                let earth = Buf::packet(0x03).i64(ticks).i64(admin::tod(ticks)).take();
                 let space = Buf::packet(0x03).i64(ticks).i64(-6000).take();
-                sh.broadcast_with(None, |p| Some(if space_sky(p.wid) { space.clone() } else { earth.clone() }));
+                sh.broadcast_with(None, |p| Some(if space_sky(p.wid) { space.clone() } else { p.zone_fx.time_packet(ticks) }));
                 n += 1;
                 sh.expire_drops();
                 signs::tick(&sh, n);
@@ -1452,6 +1467,9 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         vrd: 0,
         sent_lo: 0,
         sent_hi: -1,
+        zone_fx: Default::default(),
+        respawn_at: None,
+        soft_land: false,
         edit: edit::Session::default(),
         name: name.clone(),
         ship: None,
@@ -1543,6 +1561,12 @@ struct Conn {
     /// какие слои окна (номера секций клиента) уже отправлены во все столбцы
     sent_lo: i32,
     sent_hi: i32,
+    /// что действует в зоне, где я стою (ABI 13, zone.rs)
+    zone_fx: Arc<zone::Zone>,
+    /// где возродиться: место возрождения региона, где погиб
+    respawn_at: Option<[f64; 4]>,
+    /// зона отняла полёт: первое приземление — без урона
+    soft_land: bool,
     /// редактор мира: выделение, буфер, отмена
     edit: edit::Session,
     name: String,
@@ -1757,6 +1781,8 @@ impl Conn {
             nametag_hidden: false,
             style: self.sh.perms.lock().unwrap().style(&name),
             hitbox: Vec::new(),
+            zone_fx: Default::default(),
+            sel: [None; 2],
             immortal: false,
             parts: 0x7F,
             vd: self.vd,
@@ -2772,7 +2798,7 @@ impl Conn {
 
     /// Установка блока / правый клик (0x08). item — что в руке (в выживании — по серверу).
     fn on_place(&mut self, r: &mut Reader, x: i32, y: i32, z: i32, face: u8, item: Option<inventory::Item>) -> Result<()> {
-        if item.is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
+        if item.is_some_and(|i| i.0 == edit::WAND) && self.can_select() {
             if face <= 5 && !self.edit_brush_click(x, y, z) { self.wand_click(false, x, y, z); }
             self.resync_block(x, y, z);
             return Ok(());
@@ -2782,6 +2808,26 @@ impl Conn {
         // правый клик по калитке или люку открывает/закрывает (с Shift — как обычно, ставим блок рядом)
         let (sneak, yaw0) = self.sh.players.lock().unwrap().get(&self.eid).map_or((false, 0.0), |p| (p.sneaking, p.yaw));
         let hit = if near { self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) } else { 0 };
+        // регион (ABI 13): нажать на блок — вопрос модулю; запретил — клиент мог открыть дверь у себя, вернуть как было
+        if !sneak && self.gamemode < 3 && !self.dead {
+            use mc189_module_api::guard as g;
+            let id = hit >> 4;
+            let act = if id == 58 || id == repair::BLOCK {
+                g::WORK
+            } else if chest::is_container(id) || matches!(id, 61 | 62) {
+                g::CHEST
+            } else if placing::clicked(hit).is_some() || matches!(placing::kind(id), Some(blocks::Kind::Gate | blocks::Kind::Trapdoor | blocks::Kind::Door | blocks::Kind::Button)) {
+                g::USE
+            } else {
+                0
+            };
+            if act != 0 && !self.may(act, (x as f64, y as f64, z as f64), hit as i32, "") {
+                for dy in -1..=1 {
+                    self.resync_block(x, y + dy, z);
+                }
+                return Ok(());
+            }
+        }
         if !sneak && hit >> 4 == 58 && self.gamemode < 3 && !self.dead {
             self.open_table();
             return Ok(());
@@ -3085,7 +3131,7 @@ impl Conn {
     fn set_gamemode(&mut self, gm: u8) {
         self.gamemode = gm;
         self.send(Buf::packet(0x2B).u8(3).f32(gm as f32).take());
-        self.send(abilities(gm));
+        self.send(self.abilities());
         let pkt = {
             let mut ps = self.sh.players.lock().unwrap();
             let Some(p) = ps.get_mut(&self.eid) else { return };
@@ -3102,6 +3148,9 @@ impl Conn {
     fn command(&mut self, line: &str) {
         let args: Vec<&str> = line.split_whitespace().collect();
         let first = args.first().copied().unwrap_or("");
+        if !self.may(mc189_module_api::guard::COMMAND, self.cur_pos(), 0, line) {
+            return;
+        }
         // «//set …» → команда редактора "set"
         if let Some(ed) = first.strip_prefix('/') {
             let perm = if ed == "schem" || ed == "schematic" { "edit.schem" } else { "edit" };
@@ -3241,7 +3290,8 @@ impl Conn {
             },
             // модуль может не пустить (раунд «Хамелеона»)
             "spawn" => {
-                if !modules::command(self.eid, "spawn", "") {
+                let h = hub();
+                if !modules::command(self.eid, "spawn", "") && self.may_go(mc189_module_api::guard::TELEPORT, h.0, (h.1, h.2, h.3), "spawn") {
                     self.go_hub();
                 }
             }
@@ -3302,6 +3352,9 @@ impl Conn {
                     if !(MIN_Y as f64..=MAX_Y as f64).contains(&y) {
                         return self.msg(&format!("§cВысота от {MIN_Y} до {MAX_Y}"));
                     }
+                    if !self.may_go(mc189_module_api::guard::TELEPORT, self.wid, (x, y, z), "tp") {
+                        return;
+                    }
                     let (yaw, pitch) = self.look();
                     return self.teleport_world(x, y, z, yaw, pitch);
                 }
@@ -3317,6 +3370,9 @@ impl Conn {
                         Some(r) => (planet_world::planet_wid(r), planet_world::get(r).landing()),
                         None => (p.world, (p.pos[0], p.pos[1], p.pos[2])),
                     };
+                    if !self.may_go(mc189_module_api::guard::TELEPORT, world, (x, y, z), "tp") {
+                        return;
+                    }
                     self.msg(&format!("§aТелепорт: {} ({x:.0} {y:.0} {z:.0})", p.title));
                     if world != self.wid {
                         // другой мир — сразу в точку (столбцы один раз)
@@ -3335,6 +3391,7 @@ impl Conn {
                     .find(|p| p.name.eq_ignore_ascii_case(target))
                     .map(|p| (p.x, p.y, p.z, p.wid));
                 match pos {
+                    Some(p) if !self.may_go(mc189_module_api::guard::TELEPORT, p.3, (p.0, p.1, p.2), "tp") => {}
                     Some(p) => {
                         if p.3 != self.wid {
                             // другой мир — сразу к игроку (столбцы один раз, не у точки появления мира)
@@ -3400,7 +3457,7 @@ impl Conn {
                         if paint {
                             clean = paint_chat(&clean);
                         }
-                        self.sh.broadcast_chat(&if line.is_empty() { format!("<{name}> {clean}") } else { line.replace("{msg}", &clean) });
+                        self.sh.player_chat(self.eid, &if line.is_empty() { format!("<{name}> {clean}") } else { line.replace("{msg}", &clean) });
                     }
                 }
             }
@@ -3418,6 +3475,9 @@ impl Conn {
                 }
                 let cy = self.client_y(y, false);
                 let wy = cy.unwrap_or(self.cur_pos().1);
+                if !self.step(x, wy, z) {
+                    return Ok(());
+                }
                 self.moved(Some((x, wy, z)), None);
                 if cy.is_some() {
                     self.fall(wy, og);
@@ -3437,6 +3497,9 @@ impl Conn {
                 }
                 let cy = self.client_y(y, true);
                 let wy = cy.unwrap_or(self.cur_pos().1);
+                if !self.step(x, wy, z) {
+                    return Ok(());
+                }
                 self.moved(Some((x, wy, z)), Some((yaw, pitch)));
                 if cy.is_some() {
                     self.fall(wy, og);
@@ -3472,7 +3535,7 @@ impl Conn {
                     }
                     return Ok(());
                 }
-                if status == 0 && self.inv.held(self.held).is_some_and(|i| i.0 == edit::WAND) && self.can("edit") {
+                if status == 0 && self.inv.held(self.held).is_some_and(|i| i.0 == edit::WAND) && self.can_select() {
                     self.wand_click(true, x, y, z);
                     self.resync_block(x, y, z);
                     return Ok(());
@@ -3593,7 +3656,7 @@ impl Conn {
                 // клик по сущности: лобби (голограммы, НПС, витрины модулей) — модулю; прочее ядро не обрабатывает
                 let target = r.varint()?;
                 let kind = r.varint()?;
-                if self.gamemode != 3 {
+                if self.gamemode != 3 && self.may(mc189_module_api::guard::ENTITY, self.cur_pos(), target, "") {
                     lobby::click(&self.sh, self.eid, target, kind);
                 }
             }

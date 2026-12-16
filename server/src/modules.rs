@@ -3,7 +3,7 @@
 //! потом `module reload` в консоли. Список и вызовы — под RwLock: обработчики идут параллельно, перезагрузка ждёт их.
 
 use crate::{Shared, World};
-use mc189_module_api::{Hit, Host, Item, ModuleVTable, PlayerInfo, Pos, Str, ABI, ABI_MIN, ENTRY};
+use mc189_module_api::{Guard, Hit, Host, Item, ModuleVTable, PlayerInfo, Pos, Str, ABI, ABI_MIN, ENTRY};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -22,6 +22,8 @@ struct Ctx {
     locks: std::sync::atomic::AtomicBool,
     /// раздаёт права и вид ников (ABI 12) — снять при выгрузке
     roles: std::sync::atomic::AtomicBool,
+    /// задавал зоны (ABI 13) — снять при выгрузке
+    zones: std::sync::atomic::AtomicBool,
 }
 
 struct Loaded {
@@ -89,7 +91,7 @@ fn load(file: &Path) -> Result<String, String> {
         (vt.drop)(vt.state);
         return Err(format!("модуль {id} уже загружен"));
     }
-    let mut ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()), skins: Default::default(), locks: Default::default(), roles: Default::default() });
+    let mut ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()), skins: Default::default(), locks: Default::default(), roles: Default::default(), zones: Default::default() });
     let host = Box::new(Host {
         abi: ABI,
         ctx: &mut *ctx as *mut Ctx as *mut c_void,
@@ -132,6 +134,11 @@ fn load(file: &Path) -> Result<String, String> {
         head_at: h_head_at,
         roles_set: h_roles_set,
         roles_info: h_roles_info,
+        zone_set: h_zone_set,
+        zone_bits: h_zone_bits,
+        selection: h_selection,
+        selection_set: h_selection_set,
+        title: h_title,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -166,6 +173,12 @@ fn unload_one(m: Loaded) {
     }
     if m.ctx.skins.load(std::sync::atomic::Ordering::Relaxed) {
         crate::clear_overrides(sh()); // его белые скины и скрытые ники, если сам не вернул
+    }
+    if m.ctx.zones.load(std::sync::atomic::Ordering::Relaxed) {
+        for p in sh().players.lock().unwrap().values_mut() {
+            p.zone_fx = Default::default();
+            p.pending.push(Pending::Zone(Default::default()));
+        }
     }
     if m.ctx.roles.load(std::sync::atomic::Ordering::Relaxed) {
         sh().perms.lock().unwrap().set_roles(None);
@@ -289,6 +302,11 @@ pub fn block_place(p: i32, w: usize, x: i32, y: i32, z: i32, b: u16) -> bool {
     MODS.read().unwrap().iter().any(|m| (m.vt.block_place)(m.vt.state, p, w as u32, x, y, z, b as u32))
 }
 
+/// ABI 13: можно ли игроку это сделать; true — какой-то модуль запретил.
+pub fn guard(p: i32, g: &Guard) -> bool {
+    MODS.read().unwrap().iter().filter(|m| m.abi >= 13).any(|m| (m.vt.guard)(m.vt.state, p, g))
+}
+
 /// Предмет в руке использован (kind — mc189_module_api::use_kind); true — модуль забрал действие.
 pub fn use_item(p: i32, kind: u32, slot: usize, it: crate::inventory::Item) -> bool {
     let item = Item::new(it.0, it.1, it.2);
@@ -382,6 +400,10 @@ pub enum Pending {
     Give(crate::inventory::Item),
     /// закреплённые предметы хотбара (ABI 10, locks.rs): новый набор, пустой — снять
     Locks(Arc<Vec<crate::locks::Lock>>),
+    /// что действует на игрока в зоне (ABI 13, zone.rs)
+    Zone(Arc<crate::zone::Zone>),
+    /// точки выделения редактора мира (ABI 13); None — оставить прежнюю
+    Select(Option<[i32; 3]>, Option<[i32; 3]>),
 }
 
 fn slot_id(it: Option<crate::inventory::Item>) -> i32 {
@@ -404,7 +426,7 @@ pub fn apply_slots(pending: &mut Vec<Pending>, inv: &mut crate::inventory::Inv) 
             out.push(crate::survival::window_items(inv));
             false
         }
-        Pending::Damage(..) | Pending::Command(..) | Pending::Locks(..) => true,
+        Pending::Damage(..) | Pending::Command(..) | Pending::Locks(..) | Pending::Zone(..) | Pending::Select(..) => true,
     });
     out
 }
@@ -646,6 +668,62 @@ extern "C" fn h_roles_info(_c: *mut c_void, buf: *mut u8, cap: usize) -> usize {
         unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len()) };
     }
     s.len()
+}
+
+extern "C" fn h_zone_set(c: *mut c_void, p: i32, json: Str) -> bool {
+    let t = unsafe { json.as_str() };
+    let z = if t.is_empty() {
+        Default::default()
+    } else {
+        match serde_json::from_str::<serde_json::Value>(t) {
+            Ok(v) => crate::zone::Zone::parse(&v),
+            Err(e) => {
+                println!("[{}] zone_set: {e}", ctx_id(c));
+                return false;
+            }
+        }
+    };
+    unsafe { &*(c as *const Ctx) }.zones.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    if *pl.zone_fx != z {
+        pl.zone_fx = Arc::new(z);
+        pl.pending.push(Pending::Zone(pl.zone_fx.clone()));
+    }
+    true
+}
+
+extern "C" fn h_zone_bits(_c: *mut c_void, p: i32) -> u64 {
+    sh().players.lock().unwrap().get(&p).map_or(0, |p| p.zone_fx.bits)
+}
+
+extern "C" fn h_selection(_c: *mut c_void, p: i32, out: *mut i32) -> bool {
+    let Some([Some(a), Some(b)]) = sh().players.lock().unwrap().get(&p).map(|p| p.sel) else { return false };
+    for (i, v) in a.into_iter().chain(b).enumerate() {
+        unsafe { *out.add(i) = v };
+    }
+    true
+}
+
+extern "C" fn h_title(_c: *mut c_void, p: i32, title: Str, sub: Str, stay: i32) -> bool {
+    use crate::{chat_json, proto::Buf, send};
+    let (t, u) = unsafe { (title.as_str(), sub.as_str()) };
+    let ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get(&p) else { return false };
+    send(&pl.tx, Buf::packet(0x45).varint(2).i32(10).i32(stay.clamp(1, 1200)).i32(10).take());
+    send(&pl.tx, Buf::packet(0x45).varint(1).string(&chat_json(u)).take());
+    send(&pl.tx, Buf::packet(0x45).varint(0).string(&chat_json(t)).take());
+    true
+}
+
+extern "C" fn h_selection_set(_c: *mut c_void, p: i32, a: *const i32, b: *const i32) -> bool {
+    let one = |v: *const i32| (!v.is_null()).then(|| unsafe { *(v as *const [i32; 3]) });
+    let (a, b) = (one(a), one(b));
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    pl.sel = [a.or(pl.sel[0]), b.or(pl.sel[1])]; // сразу: модуль может тут же спросить
+    pl.pending.push(Pending::Select(a, b));
+    true
 }
 
 extern "C" fn h_player_name(_c: *mut c_void, p: i32, buf: *mut u8, cap: usize) -> usize {

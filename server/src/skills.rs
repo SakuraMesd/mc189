@@ -468,7 +468,7 @@ impl Shared {
 
     /// Опыт за дело (с пределом в минуту, если он есть у навыка).
     pub fn add_xp(&self, eid: i32, id: &str, amount: u64) {
-        if amount == 0 {
+        if amount == 0 || self.players.lock().unwrap().get(&eid).is_some_and(|p| p.zone_fx.has(mc189_module_api::zone::NO_XP)) {
             return;
         }
         let amount = match cap_per_min(id) {

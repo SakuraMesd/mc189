@@ -572,10 +572,14 @@ impl Tacz {
         }
         let Some(pos) = s.player_pos(p) else { return false };
         let eye = [pos.x, pos.y + if info.sneaking { 1.54 } else { 1.62 }, pos.z];
-        if it.damage <= 0 {
+        let safe = s.zone_bits(p) & zone::NO_SHOOT != 0; // регион не даёт стрелять (docs/REGIONS.md)
+        if it.damage <= 0 || safe {
             // пусто: щелчок не чаще раза в 0.3 с
             if ps.dry_at.map_or(true, |d| t.duration_since(d) > Duration::from_millis(300)) {
                 ps.dry_at = Some(t);
+                if safe {
+                    s.action_bar(p, "§cЗдесь нельзя стрелять");
+                }
                 let hello = ps.hello;
                 emit(s, st, pos.world, eye, Some((&g.fx.dry, 0.8, 1.0, 16.0)), Some((&g.sounds.dry, 0.6, 1.6, 16.0)));
                 if hello {
@@ -858,6 +862,12 @@ fn step_shot(s: &Server, cfg: &Cfg, sh: &mut Shot, fx: &mut FxCtx) -> bool {
             Hit::PLAYER => {
                 // «Хамелеон»: что значит попадание, решает режим — урона нет
                 let claimed = s.report_hit(sh.shooter, &h);
+                // мирная зона у любого из двоих: пуля попала, урона нет
+                let peace = !claimed && (s.zone_bits(sh.shooter) & zone::NO_PVP | s.zone_bits(h.player) & (zone::NO_PVP | zone::GOD)) != 0;
+                if peace {
+                    s.action_bar(sh.shooter, "§eЗдесь нельзя ранить игроков");
+                }
+                let claimed = claimed || peace;
                 let dist = sh.dist + (len - left) + h.dist;
                 let dmg = g.damage_at(dist) * if h.head { g.head } else { 1.0 };
                 let why = format!("застрелен игроком {} ({}{})", sh.shooter_name, g.name, if h.head { ", в голову" } else { "" });

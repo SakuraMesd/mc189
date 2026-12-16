@@ -58,6 +58,9 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Права и группы — модуль `roles` (docs/ROLES.md), команды `/lp`. В новом коде просто `has_perm("своё.право")`; описание права —
   в `modules/roles/src/known.rs`. Разрешённое всем, но запрещаемое — `perms.denied`. `/group` и группы в perms.json — только без модуля.
 
+- Регионы — модуль `regions` (docs/REGIONS.md), `/rg`. Новое действие игрока в ядре (сесть, ударить, поджечь…) — сначала спросить
+  `self.may(guard::…)`, иначе регионы его не закроют; флаг — в `modules/regions/src/flags.rs`.
+
 ## Обновления клиента (docs/CLIENT-UPDATES.md)
 - Игроки не перекачивают Cadance: правки клиента (loader/, списки в launcher/assets) выпускаются командой
   `python tools/publish_client.py` (новый лаунчер — `--cadance` из ветки pc/launcher-tauri). Скрипт не выпустит коммит без всего

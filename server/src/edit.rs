@@ -266,7 +266,18 @@ impl Conn {
         b.take()
     }
 
-    pub fn edit_selection_sync(&self) { self.send(self.selection_packet()); }
+    pub fn edit_selection_sync(&self) {
+        let arr = |p: Option<(i32, i32, i32)>| p.map(|p| [p.0, p.1, p.2]);
+        if let Some(p) = self.sh.players.lock().unwrap().get_mut(&self.eid) {
+            p.sel = [arr(self.edit.pos1), arr(self.edit.pos2)]; // копия для модулей (ABI 13)
+        }
+        self.send(self.selection_packet());
+    }
+
+    /// Топорик ставит точки: редактору мира и тем, кому можно делать свои регионы.
+    pub fn can_select(&self) -> bool {
+        self.can("edit") || self.can("regions.claim")
+    }
 
     pub fn edit_world_changed(&mut self) {
         self.edit.pos1 = None;
@@ -293,6 +304,20 @@ impl Conn {
 
     /// Применить изменения, запомнить для //undo.
     fn commit(&mut self, changes: Vec<Change>, what: &str) {
+        if let Some((x, y, z, _)) = changes.first() {
+            let mut a = [*x as f64, *y as f64, *z as f64];
+            let mut b = a;
+            for (x, y, z, _) in &changes {
+                for (i, v) in [*x, *y, *z].into_iter().enumerate() {
+                    a[i] = a[i].min(v as f64);
+                    b[i] = b[i].max(v as f64);
+                }
+            }
+            use mc189_module_api::{guard, Guard};
+            if crate::modules::guard(self.eid, &Guard { act: guard::EDIT, world: self.wid as u32, at: a, from: b, ..Guard::default() }) {
+                return;
+            }
+        }
         let n = changes.len();
         let old = crate::apply_bulk(&self.sh, self.wid, changes);
         let real = old.len();

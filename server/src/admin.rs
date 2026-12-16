@@ -78,8 +78,7 @@ pub fn add_time(sh: &Shared, d: i64) -> i64 {
 }
 
 fn broadcast_time(sh: &Shared, t: i64) {
-    let earth = Buf::packet(0x03).i64(t).i64(tod(t)).take();
-    sh.broadcast_with(None, |p| (!space_sky(p.wid)).then(|| earth.clone()));
+    sh.broadcast_with(None, |p| (!space_sky(p.wid)).then(|| p.zone_fx.time_packet(t)));
 }
 
 pub fn rain() -> bool {
@@ -94,7 +93,7 @@ pub fn weather_packet(wid: usize) -> Option<Vec<u8>> {
 pub fn set_rain(sh: &Shared, on: bool) {
     RAIN.store(on, Ordering::Relaxed);
     let pk = Buf::packet(0x2B).u8(if on { 2 } else { 1 }).f32(0.0).take();
-    sh.broadcast_with(None, |p| (!space_sky(p.wid)).then(|| pk.clone()));
+    sh.broadcast_with(None, |p| (!space_sky(p.wid) && p.zone_fx.rain.is_none()).then(|| pk.clone()));
 }
 
 // ---------- баны ----------
@@ -403,7 +402,10 @@ impl Conn {
                     if !self.survival() {
                         self.set_gamemode(0);
                     }
+                    let z = std::mem::take(&mut self.zone_fx); // в зоне без урона — тоже
                     self.damage(self.health + 1000.0, "убит администратором");
+                    self.respawn_at = z.respawn;
+                    self.zone_fx = z;
                 }
                 Op::Gm(g) => {
                     self.set_gamemode(g);

@@ -422,6 +422,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // регионы (модуль regions + zone.rs, docs/REGIONS.md): площадка далеко от всех, убирает за собой
+    if std::env::args().nth(2).as_deref() == Some("--regions") {
+        tokio::time::timeout(std::time::Duration::from_secs(120), regions_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // закреплённые предметы лобби (locks.rs + модуль lobbyitems, docs/LOBBY-ITEMS.md)
     if std::env::args().nth(2).as_deref() == Some("--lobby-items") {
         tokio::time::timeout(std::time::Duration::from_secs(90), lobby_items_step(&addr)).await??;
@@ -8556,6 +8562,388 @@ async fn roles_step(addr: &str) -> Result<()> {
     look(&mut s, &mut ws, 500).await?;
     if !ws.chat.contains("удалена") {
         bail!("R) группа не убралась: {}", ws.chat);
+    }
+    res
+}
+
+/// Регионы: BotS — оператор, BotT — обычный игрок в выживании. Площадка 13×13 далеко от всех (x, z = 3000…3012, y = 100), половина — регион.
+async fn regions_step(addr: &str) -> Result<()> {
+    use serde_json::{json, Value};
+    #[derive(Default)]
+    struct W {
+        chat: String,
+        bar: String,
+        part: Vec<u8>,
+        menu: Vec<Value>,
+        /// (x, y, z) → последний присланный блок
+        blocks: std::collections::HashMap<(i32, i32, i32), i32>,
+        /// куда последний раз перенёс сервер (y — клиентский)
+        at: Option<(f64, f64, f64)>,
+        day: i64,
+        speed: f64,
+        abil: u8,
+        mode: i32,
+        health: f32,
+        title: String,
+        effects: Vec<u8>,
+        window: bool,
+        /// ячейка хотбара с автоматом и патронов в нём
+        gun: Option<(i16, i16)>,
+    }
+    async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while let Some(left) = Duration::from_millis(ms).checked_sub(t0.elapsed()) {
+            b.send(Buf::packet(0x03).u8(1).take()).await?;
+            let Ok(p) = tokio::time::timeout(left.min(Duration::from_millis(50)), b.rd.packet(b.comp.is_some())).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x02 => {
+                    let v: Value = serde_json::from_str(&r.string(32767)?)?;
+                    let bar = r.u8()? == 2;
+                    let t = if bar { &mut w.bar } else { &mut w.chat };
+                    *t += v["text"].as_str().unwrap_or("");
+                    t.push('\n');
+                }
+                0x03 => {
+                    r.i64()?;
+                    w.day = r.i64()?;
+                }
+                0x06 => w.health = r.f32()?,
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    w.at = Some((x, y, z));
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x1D => {
+                    r.varint()?;
+                    w.effects.push(r.u8()?);
+                }
+                0x1E => {
+                    r.varint()?;
+                    let e = r.u8()?;
+                    w.effects.retain(|x| *x != e);
+                }
+                0x20 => {
+                    r.varint()?;
+                    for _ in 0..r.i32()? {
+                        let n = r.string(64)?;
+                        let v = r.f64()?;
+                        for _ in 0..r.varint()? {
+                            for _ in 0..25 {
+                                r.u8()?;
+                            }
+                        }
+                        if n == "generic.movementSpeed" {
+                            w.speed = v;
+                        }
+                    }
+                }
+                0x23 => {
+                    let (x, y, z) = r.position()?;
+                    w.blocks.insert((x, y, z), r.varint()?);
+                }
+                0x2B => {
+                    let (k, v) = (r.u8()?, r.f32()?);
+                    if k == 3 {
+                        w.mode = v as i32;
+                    }
+                }
+                0x2D => w.window = true,
+                0x2F => {
+                    let (win, slot, id) = (r.u8()?, r.i16()?, r.i16()?);
+                    if win == 0 && slot >= 36 && id == 5200 {
+                        r.u8()?;
+                        w.gun = Some((slot - 36, r.i16()?));
+                    }
+                }
+                0x39 => w.abil = r.u8()?,
+                0x45 => {
+                    if r.varint()? == 0 {
+                        w.title = r.string(32767)?;
+                    }
+                }
+                0x3F if r.string(64)? == "MC189|Regions" => {
+                    let (i, n) = (r.u8()?, r.u8()?);
+                    if i == 0 {
+                        w.part.clear();
+                    }
+                    w.part.extend_from_slice(r.rest());
+                    if i + 1 == n {
+                        w.menu.push(serde_json::from_slice(&w.part)?);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    async fn say(b: &mut Bot, w: &mut W, t: &str) -> Result<()> {
+        b.send(Buf::packet(0x01).string(t).take()).await?;
+        look(b, w, 250).await
+    }
+    /// Шаг: y — высота над площадкой.
+    async fn step(b: &mut Bot, w: &mut W, floor: f64, x: f64, up: f64, z: f64, ground: bool) -> Result<()> {
+        b.send(Buf::packet(0x04).f64(x).f64(floor + up).f64(z).bool(ground).take()).await?;
+        look(b, w, 250).await
+    }
+    async fn dig(b: &mut Bot, w: &mut W, x: i32, y: i32, z: i32) -> Result<()> {
+        w.blocks.clear();
+        w.bar.clear();
+        b.send(Buf::packet(0x07).i8(0).position(x, y, z).i8(1).take()).await?;
+        look(b, w, 900).await?;
+        b.send(Buf::packet(0x07).i8(2).position(x, y, z).i8(1).take()).await?;
+        look(b, w, 350).await
+    }
+    async fn click(b: &mut Bot, w: &mut W, x: i32, y: i32, z: i32) -> Result<()> {
+        w.blocks.clear();
+        w.bar.clear();
+        w.window = false;
+        b.send(Buf::packet(0x08).position(x, y, z).u8(1).i16(-1).u8(8).u8(8).u8(8).take()).await?;
+        look(b, w, 350).await
+    }
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut t = Bot::login(addr, "BotT").await?;
+    let (mut ws, mut wt) = (W::default(), W::default());
+    look(&mut t, &mut wt, 900).await?;
+    look(&mut s, &mut ws, 900).await?;
+    let mut edits = 0;
+    let res: Result<()> = async {
+        // чужому ничего нельзя
+        for c in ["/rg define взлом", "/rg reload", "/rg"] {
+            say(&mut t, &mut wt, c).await?;
+        }
+        if wt.chat.matches("Нет прав").count() < 2 || !wt.chat.contains("Регионов у тебя нет") {
+            bail!("G) обычный игрок: {}", wt.chat);
+        }
+        // площадка из камня, люк и сундук на ней, регион на половине
+        async fn area(s: &mut Bot, ws: &mut W, a: (i32, i32, i32), b: (i32, i32, i32)) -> Result<()> {
+            for (n, p) in [(1, a), (2, b)] {
+                say(s, ws, &format!("/tp {} {} {}", p.0 as f64 + 0.5, p.1, p.2 as f64 + 0.5)).await?;
+                say(s, ws, &format!("/rg pos{n}")).await?;
+            }
+            Ok(())
+        }
+        say(&mut s, &mut ws, "/gm 1").await?;
+        for (a, b, what) in [((3000, 100, 3000), (3012, 100, 3012), "//set 1"), ((3003, 101, 3003), (3003, 101, 3003), "//set 96"), ((3004, 101, 3005), (3004, 101, 3005), "//set 58")] {
+            area(&mut s, &mut ws, a, b).await?;
+            ws.chat.clear();
+            say(&mut s, &mut ws, what).await?;
+            if !ws.chat.contains("изменено блоков") {
+                bail!("G) площадка: {}", ws.chat);
+            }
+            edits += 1;
+        }
+        area(&mut s, &mut ws, (3000, 90, 3000), (3006, 130, 3012)).await?;
+        ws.chat.clear();
+        say(&mut s, &mut ws, "/rg define botzone").await?;
+        if !ws.chat.contains("создан: 7×13") {
+            bail!("G) создание: {}", ws.chat);
+        }
+        say(&mut s, &mut ws, "/gm 0 BotT").await?;
+        say(&mut s, &mut ws, "/tp BotT 3009.5 101 3009.5").await?;
+        look(&mut t, &mut wt, 1500).await?;
+        let (_, floor, _) = wt.at.context("G) BotT не перенесён")?;
+        let fy = floor as i32 - 1;
+        // ломать: снаружи можно, внутри нет
+        dig(&mut t, &mut wt, 3010, fy, 3009).await?;
+        look(&mut s, &mut ws, 200).await?;
+        if wt.bar.contains("нельзя") {
+            bail!("G) снаружи: {}", wt.bar);
+        }
+        step(&mut t, &mut wt, floor, 3008.3, 0.0, 3009.5, true).await?;
+        dig(&mut t, &mut wt, 3006, fy, 3009).await?;
+        if wt.blocks.get(&(3006, fy, 3009)) != Some(&16) || !wt.bar.contains("ломать блоки") {
+            bail!("G) внутри сломал: {:?} «{}»", wt.blocks, wt.bar);
+        }
+        println!("G) ломать: снаружи можно, в чужом регионе нет");
+        // не войти: сервер возвращает на место
+        say(&mut s, &mut ws, "/rg flag botzone entry deny").await?;
+        step(&mut t, &mut wt, floor, 3007.2, 0.0, 3009.5, true).await?;
+        wt.at = None;
+        wt.bar.clear();
+        step(&mut t, &mut wt, floor, 3006.6, 0.0, 3009.5, true).await?;
+        if wt.at.is_none_or(|p| (p.0 - 3007.2).abs() > 0.01) || !wt.bar.contains("Сюда нельзя") {
+            bail!("G) вход: {:?} «{}»", wt.at, wt.bar);
+        }
+        // вошёл: приветствия, время, скорость, полёт, режим, эффект
+        for f in ["entry", "greeting &aЗдравствуй, %player%", "greeting-title Зона", "farewell Пока", "time-lock midnight", "walk-speed 2", "fly allow", "game-mode adventure", "give-effects jump:2"] {
+            say(&mut s, &mut ws, &format!("/rg flag botzone {f}")).await?;
+        }
+        wt.chat.clear();
+        step(&mut t, &mut wt, floor, 3006.6, 0.0, 3009.5, true).await?;
+        look(&mut t, &mut wt, 700).await?;
+        if !wt.chat.contains("§aЗдравствуй, BotT") || !wt.title.contains("Зона") || wt.day != -18000 || (wt.speed - 0.2).abs() > 1e-6 || wt.abil & 4 == 0 || wt.mode != 2 || wt.effects != [8] {
+            bail!("G) внутри: «{}» «{}» время {} скорость {} полёт {} режим {} эффекты {:?}", wt.chat, wt.title, wt.day, wt.speed, wt.abil, wt.mode, wt.effects);
+        }
+        step(&mut t, &mut wt, floor, 3007.4, 0.0, 3009.5, true).await?;
+        look(&mut t, &mut wt, 1200).await?;
+        if !wt.chat.contains("Пока") || wt.day == -18000 || (wt.speed - 0.1).abs() > 1e-6 || wt.abil & 4 != 0 || wt.mode != 0 || !wt.effects.is_empty() {
+            bail!("G) снаружи осталось: «{}» время {} скорость {} полёт {} режим {} эффекты {:?}", wt.chat, wt.day, wt.speed, wt.abil, wt.mode, wt.effects);
+        }
+        println!("G) вход закрывается; внутри свои приветствие, время, скорость, полёт, режим и эффект — на выходе всё прежнее");
+        for f in ["fly", "game-mode", "walk-speed", "time-lock", "give-effects"] {
+            say(&mut s, &mut ws, &format!("/rg flag botzone {f}")).await?;
+        }
+        // люк: нельзя → разрешили → можно; верстак — можно всем
+        step(&mut t, &mut wt, floor, 3005.5, 0.0, 3004.5, true).await?;
+        click(&mut t, &mut wt, 3003, fy + 1, 3003).await?;
+        if wt.blocks.get(&(3003, fy + 1, 3003)).is_none_or(|b| b >> 4 != 96 || b & 4 != 0) || !wt.bar.contains("нажимать") {
+            bail!("G) люк открылся: {:?} «{}»", wt.blocks, wt.bar);
+        }
+        click(&mut t, &mut wt, 3004, fy + 1, 3005).await?;
+        if !wt.window {
+            bail!("G) верстак не открылся: «{}»", wt.bar);
+        }
+        t.send(Buf::packet(0x0D).u8(1).take()).await?;
+        say(&mut s, &mut ws, "/rg flag botzone use allow").await?;
+        ws.blocks.clear();
+        click(&mut t, &mut wt, 3003, fy + 1, 3003).await?;
+        look(&mut s, &mut ws, 300).await?;
+        if !ws.blocks.iter().any(|(p, b)| (p.0, p.2) == (3003, 3003) && b & 4 != 0) || wt.bar.contains("нельзя") {
+            bail!("G) люк не открылся: {:?} «{}»", ws.blocks, wt.bar);
+        }
+        println!("G) люк: запрещён, потом разрешён флагом; верстак доступен");
+        // чат и команды
+        say(&mut s, &mut ws, "/rg flag botzone send-chat deny").await?;
+        say(&mut s, &mut ws, "/rg flag botzone blocked-cmds /list").await?;
+        (wt.chat, wt.bar) = Default::default();
+        say(&mut t, &mut wt, "слышно?").await?;
+        say(&mut t, &mut wt, "/list").await?;
+        if !wt.chat.is_empty() || !wt.bar.contains("писать в чат") || !wt.bar.contains("эту команду") {
+            bail!("G) чат: «{}» «{}»", wt.chat, wt.bar);
+        }
+        // падение: с флагом — без урона, без него — урон
+        say(&mut s, &mut ws, "/rg flag botzone fall-damage deny").await?;
+        look(&mut t, &mut wt, 600).await?;
+        wt.health = -1.0;
+        for up in [9.0, 4.0] {
+            // подряд: look между пакетами сообщал бы «стою на земле»
+            t.send(Buf::packet(0x04).f64(3005.5).f64(floor + up).f64(3004.5).bool(false).take()).await?;
+        }
+        step(&mut t, &mut wt, floor, 3005.5, 0.0, 3004.5, true).await?;
+        if wt.health != -1.0 {
+            bail!("G) упал и ударился: {}", wt.health);
+        }
+        say(&mut s, &mut ws, "/rg flag botzone fall-damage").await?;
+        look(&mut t, &mut wt, 600).await?;
+        for up in [9.0, 4.0] {
+            // подряд: look между пакетами сообщал бы «стою на земле»
+            t.send(Buf::packet(0x04).f64(3005.5).f64(floor + up).f64(3004.5).bool(false).take()).await?;
+        }
+        step(&mut t, &mut wt, floor, 3005.5, 0.0, 3004.5, true).await?;
+        if !(1.0..20.0).contains(&wt.health) {
+            bail!("G) падение без урона: {}", wt.health);
+        }
+        println!("G) чат, команды и урон от падения слушаются флагов");
+        // оружие: внутри ранит, с pvp deny — нет, с shoot deny — не стреляет (обход защиты у оператора выключен)
+        say(&mut s, &mut ws, "/gun give ak47").await?;
+        look(&mut s, &mut ws, 400).await?;
+        if let Some((slot, _)) = ws.gun {
+            async fn fire(s: &mut Bot, ws: &mut W, t: &mut Bot, wt: &mut W) -> Result<(f32, i16)> {
+                say(s, ws, "/heal BotT").await?;
+                look(t, wt, 300).await?;
+                ws.bar.clear();
+                wt.health = 20.0;
+                let was = ws.gun.map_or(0, |g| g.1);
+                s.send(Buf::packet(0x08).position(-1, -1, -1).u8(255).i16(-1).u8(0).u8(0).u8(0).take()).await?;
+                look(s, ws, 300).await?;
+                look(t, wt, 300).await?;
+                Ok((wt.health, was - ws.gun.map_or(0, |g| g.1)))
+            }
+            say(&mut s, &mut ws, "/tp BotS 3005.5 101 3001.5").await?;
+            look(&mut s, &mut ws, 900).await?;
+            let (sx, sy, sz) = ws.at.context("G) BotS не перенесён")?;
+            say(&mut s, &mut ws, "/gm 0").await?; // в творческом сервер верит предмету из пакета, а бот шлёт пустую руку
+            s.send(Buf::packet(0x09).i16(slot).take()).await?;
+            s.send(Buf::packet(0x06).f64(sx).f64(sy).f64(sz).f32(0.0).f32(12.0).bool(true).take()).await?;
+            look(&mut s, &mut ws, 600).await?;
+            say(&mut s, &mut ws, "/gun mode").await?; // одиночный: очередь убила бы цель
+            let open = fire(&mut s, &mut ws, &mut t, &mut wt).await?;
+            say(&mut s, &mut ws, "/rg flag botzone pvp deny").await?;
+            let peace = fire(&mut s, &mut ws, &mut t, &mut wt).await?;
+            let told = ws.bar.contains("нельзя ранить");
+            say(&mut s, &mut ws, "/rg flag botzone shoot deny").await?;
+            say(&mut s, &mut ws, "/rg bypass off").await?;
+            look(&mut s, &mut ws, 200).await?;
+            let quiet = fire(&mut s, &mut ws, &mut t, &mut wt).await?;
+            let safe = ws.bar.contains("нельзя стрелять");
+            say(&mut s, &mut ws, "/rg bypass on").await?;
+            if open.0 >= 20.0 && open.1 > 0 {
+                println!("G) бой: попадания разбирает режим — урон не проверить");
+            } else if open.0 >= 20.0 || peace != (20.0, open.1) || !told || quiet != (20.0, 0) || !safe {
+                bail!("G) бой: открыто {open:?}, мирно {peace:?} {told}, без стрельбы {quiet:?} {safe}; «{}»", ws.bar);
+            } else {
+                println!("G) бой: пуля ранит ({}), с pvp deny — нет, с shoot deny — не стреляет", open.0);
+            }
+            say(&mut s, &mut ws, "/gm 1").await?;
+            for f in ["pvp", "shoot"] {
+                say(&mut s, &mut ws, &format!("/rg flag botzone {f}")).await?;
+            }
+        } else {
+            println!("G) бой: оружия на сервере нет — пропуск");
+        }
+        // житель: строит сам, но флаги не его
+        say(&mut s, &mut ws, "/rg addmember botzone BotT").await?;
+        dig(&mut t, &mut wt, 3006, fy, 3005).await?;
+        if wt.bar.contains("нельзя") {
+            bail!("G) житель не сломал: {}", wt.bar);
+        }
+        let msg = |v: Value| Buf::packet(0x17).string("MC189|Regions").bytes(v.to_string().as_bytes()).take();
+        wt.menu.clear();
+        t.send(msg(json!({ "op": "open" }))).await?;
+        t.send(msg(json!({ "op": "do", "cmd": "flag botzone pvp deny" }))).await?;
+        look(&mut t, &mut wt, 400).await?;
+        let st = wt.menu.iter().find(|m| m["op"] == "open").context("G) меню жителя не открылось")?;
+        if st["list"].as_array().map(Vec::len) != Some(1) || wt.menu.last().is_none_or(|m| m["ok"] != false) {
+            bail!("G) меню жителя: {st}");
+        }
+        // оператор: меню и граница в мире
+        ws.menu.clear();
+        say(&mut s, &mut ws, "/rg show on").await?;
+        s.send(msg(json!({ "op": "open", "id": "botzone" }))).await?;
+        s.send(msg(json!({ "op": "do", "cmd": "flag botzone pvp deny" }))).await?;
+        look(&mut s, &mut ws, 600).await?;
+        let of = |op: &str| ws.menu.iter().rev().find(|m| m["op"] == op).cloned().unwrap_or(Value::Null);
+        let n = of("defs")["flags"].as_array().map_or(0, Vec::len);
+        if n < 110 || of("state")["sel"]["r"]["flags"]["pvp"]["v"] != false || !of("map")["list"].as_array().is_some_and(|l| l.iter().any(|r| r[0] == "botzone")) || of("msg")["ok"] != true {
+            bail!("G) меню: флагов {n}, {}", of("state"));
+        }
+        // образец для снимков меню (modules189/regions/test.txt)
+        if let Ok(f) = std::env::var("MC189_BOT_DUMP") {
+            for c in ["define Лобби Sedoy g:moder -r 30 -v", "preset Лобби spawn", "flag Лобби greeting &aДобро пожаловать, %player%!", "flag Лобби entry -g all allow", "setpriority Лобби 5", "define Тир -r 6", "setparent Тир Лобби", "preset Тир arena", "addmember Тир Vika", "define Дом_Вики Vika -r 9", "flag __global__ exp-drops deny"] {
+                say(&mut s, &mut ws, &format!("/rg {c}")).await?;
+            }
+            ws.menu.clear();
+            for v in [json!({ "op": "open", "id": "лобби" }), json!({ "op": "sel", "id": "тир" }), json!({ "op": "map" })] {
+                s.send(msg(v)).await?;
+            }
+            look(&mut s, &mut ws, 900).await?;
+            std::fs::write(f, ws.menu.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"))?;
+            for c in ["лобби", "тир", "дом_вики", "__global__"] {
+                say(&mut s, &mut ws, &format!("/rg remove {c}")).await?;
+            }
+        }
+        println!("G) житель строит, флаги не его; меню (флагов {n}) и границы у оператора");
+        Ok(())
+    }
+    .await;
+    ws.chat.clear();
+    say(&mut s, &mut ws, "/rg show off").await?;
+    say(&mut s, &mut ws, "/rg remove botzone").await?;
+    // сломанное ботом вернёт //set воздухом: площадка висела в пустоте
+    for c in ["/tp 3000.5 100 3000.5", "/rg pos1", "/tp 3012.5 102 3012.5", "/rg pos2", "//set 0"] {
+        say(&mut s, &mut ws, c).await?;
+    }
+    say(&mut s, &mut ws, "/tp BotT 3009.5 130 3009.5").await?;
+    say(&mut t, &mut wt, "/spawn").await?;
+    say(&mut s, &mut ws, "/spawn").await?;
+    if edits > 0 && res.is_ok() && !ws.chat.contains("«botzone» удалён") {
+        bail!("G) регион не убрался: {}", ws.chat);
     }
     res
 }

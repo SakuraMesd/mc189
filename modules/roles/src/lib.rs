@@ -211,7 +211,7 @@ impl St {
         }
         for a in info["asked"].as_array().into_iter().flatten().filter_map(Value::as_str) {
             // о неизвестных командах ядро тоже спрашивает — это опечатки игроков, не права
-            if !a.starts_with("command.") {
+            if !a.starts_with("command.") && !a.starts_with("group.") {
                 v.entry(a.to_lowercase()).or_insert((String::new(), false));
             }
         }
