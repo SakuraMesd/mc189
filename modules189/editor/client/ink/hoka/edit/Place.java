@@ -35,8 +35,14 @@ final class Place {
         ghost = null;
     }
 
+    /** повороты и отражения по порядку: собрали кусок заново — повторить их */
+    private final java.util.List<Integer> turns = new java.util.ArrayList<>();
+
     void rebuild() {
-        if (source != null) base = source.get();
+        if (source != null) {
+            base = source.get();
+            for (int t : turns) base = base.turned(t);
+        }
         dirty();
     }
 
@@ -49,6 +55,7 @@ final class Place {
 
     void turn(int t) {
         base = base.turned(t);
+        turns.add(t);
         dirty();
     }
 

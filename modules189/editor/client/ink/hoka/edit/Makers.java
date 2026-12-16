@@ -44,6 +44,10 @@ final class Makers {
             if (h == null) return;
             int[] p = h.next();
             Place q = new Place(make(), p[0], p[1], p[2], name);
+            // лицом к тому, кто ставит: на север — как есть, дальше по часовой
+            double[] e = ctx.eye();
+            int n = Math.abs(e[3]) > Math.abs(e[5]) ? e[3] > 0 ? 1 : 3 : e[5] > 0 ? 2 : 0;
+            for (int i = 0; i < n; i++) q.turn(Info.RIGHT);
             if (now.on) {
                 ctx.commit(q.cells(ctx.world(), ctx.mask(), ctx.sel(), ctx.seed()), name);
                 return;

@@ -1,0 +1,64 @@
+# редактор без игры (docs/EDITOR.md §7): TEST — команды FakeModule; координаты — единицы интерфейса (640×360)
+msg TEST editor
+msg TEST pal 16 80 720
+msg TEST tool draw
+click 300 200
+drag 360 190
+shot 1-brush
+release
+msg TEST tool raise
+click 400 150
+release
+msg TEST tab 1
+shot 2-raise
+msg TEST box -6 66 4 2 71 12
+msg TEST tool box
+msg TEST tab 3
+click 480 160
+shot 3-ops
+msg TEST tab 4
+key 46 c
+msg TEST act Ряд копий
+shot 4-row
+msg TEST tool shape
+click 420 170
+release
+msg TEST tab 4
+shot 5-shape
+key 19 r
+key 28
+msg TEST tab 2
+shot 6-placed
+msg TEST tool path
+click 200 250
+release
+click 300 200
+release
+click 420 260
+release
+msg TEST tab 5
+shot 7-path
+key 28
+msg TEST tool extrude
+wheel 245 105 1
+msg TEST tab 6
+shot 8-extrude
+msg TEST tool text
+click 330 150
+release
+msg TEST tab 7
+shot 9-text
+key 1
+msg TEST menu
+shot 10-menu
+msg TEST build
+msg TEST hand stack
+msg TEST do wheel
+msg TEST do wheel
+shot 11-stack
+size 1920 1080
+msg TEST editor
+msg TEST tab 0
+shot 12-fullhd
+size 854 480
+shot 13-small
