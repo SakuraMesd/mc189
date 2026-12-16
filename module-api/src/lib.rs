@@ -32,10 +32,11 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 9;
+pub const ABI: u32 = 10;
 /// 8 — головы с картинкой (docs/HEADS.md): give_head; в меню-сундуке (menu_open) у ячейки поле "head": хэш текстуры.
 /// 9 — HTTP (docs/DOT-STUDIO.md): запросы /studio/* на порт сервера — модулю (событие http), ответ — http_reply,
 /// можно позже и из другого обработчика (до 30 с).
+/// 10 — закреплённые предметы хотбара (docs/LOBBY-ITEMS.md): lock_items, locked_at.
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -223,6 +224,11 @@ pub struct Host {
     // ---------- ABI 9 ----------
     /// ответ на HTTP-запрос: номер, код, тип содержимого, тело; false — запроса уже нет (истёк или отвечен)
     pub http_reply: extern "C" fn(*mut c_void, u64, u16, Str, *const u8, usize) -> bool,
+    // ---------- ABI 10 ----------
+    /// закреплённые предметы хотбара: игрок, JSON-список; пустой — снять
+    pub lock_items: extern "C" fn(*mut c_void, i32, Str) -> bool,
+    /// номер закреплённого предмета в ячейке окна; −1 — не закреплённый
+    pub locked_at: extern "C" fn(*mut c_void, i32, i32) -> i32,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -485,6 +491,19 @@ impl Server {
     /// false — сервер старше, хэш плохой или места нет.
     pub fn give_head(&self, p: Player, hash: &str, name: &str, count: u8) -> bool {
         self.h().abi >= 8 && (self.h().give_head)(self.h().ctx, p, Str::new(hash), Str::new(name), count.clamp(1, 64))
+    }
+    /// ABI 10: закрепить предметы в хотбаре игрока: `[{"slot":0..8,"id","damage","name","lore":[…],"glow","head"}]`,
+    /// `[]` — снять. Ядро само кладёт их на место и не даёт выбросить, переложить, поставить или потерять при смерти;
+    /// в творческом игрок волен двигать и убирать, вернулся в выживание или приключение — снова на местах.
+    pub fn lock_items(&self, p: Player, spec: &str) -> bool {
+        self.h().abi >= 10 && (self.h().lock_items)(self.h().ctx, p, Str::new(spec))
+    }
+    /// ABI 10: какой из закреплённых предметов в этой ячейке окна (номер в списке lock_items).
+    pub fn locked_at(&self, p: Player, slot: i32) -> Option<usize> {
+        if self.h().abi < 10 {
+            return None;
+        }
+        usize::try_from((self.h().locked_at)(self.h().ctx, p, slot)).ok()
     }
     /// ABI 9: ответ на HTTP-запрос (Module::http). false — сервер старше или запрос уже истёк.
     pub fn http_reply(&self, id: u64, status: u16, content_type: &str, body: &[u8]) -> bool {

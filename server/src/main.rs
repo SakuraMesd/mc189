@@ -21,6 +21,7 @@ mod chest;
 mod signs;
 mod heads;
 mod http;
+mod locks;
 mod bridge;
 mod repair;
 mod hands;
@@ -175,6 +176,8 @@ struct Player {
     items: bool,
     /// действия модулей для соединения этого игрока (урон, запись ячеек) — modules::Pending
     pending: Vec<modules::Pending>,
+    /// закреплённые предметы хотбара (locks.rs): что задал модуль
+    locks: Arc<Vec<locks::Lock>>,
     /// заражённая зона башни ИИ: тикер towers.rs пишет, соединение читает без замка players
     zone: Arc<towers::ZoneCell>,
     tx: UnboundedSender<Out>,
@@ -1272,6 +1275,7 @@ async fn handle(stream: TcpStream, sh: Arc<Shared>) -> Result<()> {
         view: HashSet::new(),
         center: (i32::MAX, 0),
         inv: inventory::Inv::default(),
+        locks: Default::default(),
         table: None,
         furnace: None,
         chest: None,
@@ -1337,6 +1341,8 @@ struct Conn {
     center: (i32, i32),
     /// инвентарь (survival.rs): в выживании его ведёт сервер, в творческом — пишет клиент
     inv: inventory::Inv,
+    /// закреплённые предметы хотбара (locks.rs)
+    locks: Arc<Vec<locks::Lock>>,
     /// открытый верстак 3×3 (craft.rs) и бросок редкости результата 2×2
     table: Option<craft::Table>,
     /// открытая печь (furnace.rs)
@@ -1615,6 +1621,7 @@ impl Conn {
             build_inv: prof.as_ref().and_then(|p| p.build_inv.clone()),
             items: false,
             pending: Vec::new(),
+            locks: Default::default(),
             zone: self.zone.clone(),
             tx: self.tx.clone(),
         };
@@ -1746,12 +1753,9 @@ impl Conn {
             // мини-режим («Хамелеон») — здоровается сам, своим оповещением
             self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
         } else if mode::sao() {
-            // название режима для игроков (docs/SAO-MODE.md §7)
-            self.send(Buf::packet(0x45).varint(2).i32(10).i32(60).i32(20).take());
-            self.send(Buf::packet(0x45).varint(1).string(&chat_json("§fРПГ с огнестрельным оружием")).take());
-            self.send(Buf::packet(0x45).varint(0).string(&chat_json(&format!("§b§l{}", mode::SAO_TITLE))).take());
+            // вход — в лобби: без надписи режима на весь экран и без его названия в приветствии (просьба юзера, 16 дек)
             self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
-            self.msg(&format!("§bДобро пожаловать в {}. §7Команды: /help", mode::SAO_TITLE));
+            self.msg("§bДобро пожаловать! §7Команды: /help");
         } else {
             self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
             self.msg("§7Команды: /help");
@@ -3402,6 +3406,14 @@ impl Conn {
                         }
                         return Ok(());
                     }
+                    // закреплённый предмет лобби — не блок и не еда, даже если модуль клик не взял
+                    if locks::is(it) {
+                        if face != 255 {
+                            self.resync_block(x, y, z);
+                        }
+                        self.inv_changed();
+                        return Ok(());
+                    }
                 }
                 if face == 255 {
                     return Ok(());
@@ -3584,7 +3596,9 @@ impl Conn {
                         if data == [1] && self.offhand_client && !self.dead && self.gamemode != 3
                             && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
                         {
-                            self.inv.swap_offhand(self.held);
+                            if !self.survival() || !self.inv.held(self.held).is_some_and(locks::is) {
+                                self.inv.swap_offhand(self.held);
+                            }
                             self.inv_changed();
                         } else if data.len() == 3 && data[0] == 2 && data[1] <= 1 && data[2] <= 1
                             && self.offhand_client && !self.dead && self.survival()
@@ -3596,7 +3610,9 @@ impl Conn {
                             && self.offhand_client && !self.dead && self.survival()
                             && self.table.is_none() && self.furnace.is_none() && self.repair.is_none() && self.chest.is_none()
                         {
-                            self.inv.offhand_hotbar(data[1]);
+                            if !self.inv.held(data[1] as usize).is_some_and(locks::is) {
+                                self.inv.offhand_hotbar(data[1]);
+                            }
                             self.inv_changed();
                         } else if data.len() == 2 && data[0] == 4 && data[1] <= 1
                             && self.offhand_client && !self.dead && self.survival()

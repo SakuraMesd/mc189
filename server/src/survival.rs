@@ -259,11 +259,13 @@ impl Conn {
     /// Очередь модулей (modules::Pending): записи ячеек и урон. Зовётся после каждого пакета клиента.
     pub fn module_inbox(&mut self) {
         let mut cmds: Vec<String> = Vec::new();
+        let mut locks = None;
         let dmg: Vec<(f32, String)> = {
             let mut ps = self.sh.players.lock().unwrap();
             let Some(p) = ps.get_mut(&self.eid) else { return };
             if p.pending.is_empty() {
-                return;
+                drop(ps);
+                return self.locks_fix(false);
             }
             let all = std::mem::take(&mut p.pending);
             let (mut d, mut rest) = (Vec::new(), Vec::new());
@@ -271,6 +273,7 @@ impl Conn {
                 match op {
                     crate::modules::Pending::Damage(a, w) => d.push((a, w)),
                     crate::modules::Pending::Command(c) => cmds.push(c),
+                    crate::modules::Pending::Locks(l) => locks = Some(l),
                     s => rest.push(s),
                 }
             }
@@ -278,12 +281,32 @@ impl Conn {
             d
         };
         self.mirror_inv(false); // записи ячеек
+        let fresh = locks.is_some();
+        if let Some(l) = locks {
+            self.locks = l;
+        }
+        self.locks_fix(fresh);
         for (a, why) in dmg {
             self.damage(a, &why);
         }
         // команды модулей от имени игрока (run_command, ABI 4) — с его правами
         for c in cmds {
             self.command(&c);
+        }
+    }
+
+    /// Закреплённые предметы лобби — на месте? (после каждого пакета клиента). `show` — описание новое: показать заново.
+    fn locks_fix(&mut self, show: bool) {
+        if self.dead || self.gamemode == 3 {
+            return;
+        }
+        let keep = self.survival();
+        let (changed, out) = crate::locks::fix(&mut self.inv, &self.locks, keep);
+        if changed || show {
+            self.inv_changed();
+        }
+        if !out.is_empty() {
+            self.throw_items(out);
         }
     }
 
@@ -301,6 +324,7 @@ impl Conn {
         let mut kept = false;
         let items: Vec<Item> = items
             .into_iter()
+            .filter(|it| !crate::locks::is(*it)) // закреплённый на землю не падает: в творческом просто исчезает
             .filter_map(|it| {
                 if !crate::modules::use_item(self.eid, mc189_module_api::use_kind::DROP, crate::inventory::HOTBAR + self.held, it) {
                     return Some(it);
@@ -326,6 +350,18 @@ impl Conn {
     pub fn on_click(&mut self, window: u8, slot: i16, button: u8, action: i16, mode: u8) {
         if window == crate::lobby::MENU_WIN {
             return self.menu_click(slot, button, action, mode);
+        }
+        // закреплённый предмет лобби (locks.rs): не взять, не переложить, не выбросить — вернуть клиенту всё как было
+        let total = match window {
+            0 => inventory::SLOTS,
+            crate::chest::WIN => crate::chest::TOTAL,
+            crate::furnace::WIN => 39,
+            crate::repair::WIN => 41,
+            _ => 46, // верстак
+        };
+        if crate::locks::click_hits(&self.inv, window, total, slot, button, mode) {
+            self.send(Buf::packet(0x32).u8(window).i16(action).bool(false).take());
+            return self.inv_changed();
         }
         if self.table.as_ref().is_some_and(|t| t.win == window) {
             return self.table_click(slot, button, action, mode);
@@ -414,7 +450,7 @@ impl Conn {
         let item = item.map(|i| {
             let tool = crate::items::get().def(i.0).is_some_and(|d| d.tool.is_some());
             let head = i.0 == crate::heads::ITEM && i.2 == crate::heads::PLAYER; // x — картинка головы (heads.rs)
-            if tool || head { i } else { (i.0, i.1, i.2, 0) }
+            if tool || head || crate::locks::is(i) { i } else { (i.0, i.1, i.2, 0) }
         });
         if slot == -1 {
             if let Some(it) = item {
@@ -429,6 +465,9 @@ impl Conn {
     /// 0x07 статус 3/4: выбросить из руки стопку или одну.
     pub fn drop_held(&mut self, all: bool) {
         let slot = HOTBAR + self.held;
+        if self.survival() && self.inv.s[slot].is_some_and(crate::locks::is) {
+            return self.inv_changed();
+        }
         if let Some(it) = self.inv.take(slot, if all { 64 } else { 1 }) {
             self.throw_items(vec![it]);
         }

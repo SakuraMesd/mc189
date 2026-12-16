@@ -18,6 +18,8 @@ struct Ctx {
     commands: Mutex<Vec<(String, String)>>,
     /// модуль ставил временные скины или скрывал ники (ABI 5): при выгрузке вернуть всем своё
     skins: std::sync::atomic::AtomicBool,
+    /// закреплял предметы (lock_items) — снять при выгрузке
+    locks: std::sync::atomic::AtomicBool,
 }
 
 struct Loaded {
@@ -85,7 +87,7 @@ fn load(file: &Path) -> Result<String, String> {
         (vt.drop)(vt.state);
         return Err(format!("модуль {id} уже загружен"));
     }
-    let mut ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()), skins: Default::default() });
+    let mut ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()), skins: Default::default(), locks: Default::default() });
     let host = Box::new(Host {
         abi: ABI,
         ctx: &mut *ctx as *mut Ctx as *mut c_void,
@@ -123,6 +125,8 @@ fn load(file: &Path) -> Result<String, String> {
         player_op: h_player_op,
         give_head: h_give_head,
         http_reply: h_http_reply,
+        lock_items: h_lock_items,
+        locked_at: h_locked_at,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -149,6 +153,12 @@ fn unload_one(m: Loaded) {
         }
     }
     crate::lobby::drop_owner(sh(), &m.id); // его голограммы, НПС и меню
+    if m.ctx.locks.load(std::sync::atomic::Ordering::Relaxed) {
+        for p in sh().players.lock().unwrap().values_mut() {
+            p.locks = Default::default();
+            p.pending.push(Pending::Locks(Default::default()));
+        }
+    }
     if m.ctx.skins.load(std::sync::atomic::Ordering::Relaxed) {
         crate::clear_overrides(sh()); // его белые скины и скрытые ники, если сам не вернул
     }
@@ -361,6 +371,8 @@ pub enum Pending {
     Slot(usize, i32, Option<crate::inventory::Item>),
     /// положить в инвентарь, куда влезет (ABI 8, give_head); не влезло — пропадает (место проверяют до)
     Give(crate::inventory::Item),
+    /// закреплённые предметы хотбара (ABI 10, locks.rs): новый набор, пустой — снять
+    Locks(Arc<Vec<crate::locks::Lock>>),
 }
 
 fn slot_id(it: Option<crate::inventory::Item>) -> i32 {
@@ -383,7 +395,7 @@ pub fn apply_slots(pending: &mut Vec<Pending>, inv: &mut crate::inventory::Inv) 
             out.push(crate::survival::window_items(inv));
             false
         }
-        Pending::Damage(..) | Pending::Command(..) => true,
+        Pending::Damage(..) | Pending::Command(..) | Pending::Locks(..) => true,
     });
     out
 }
@@ -467,6 +479,31 @@ extern "C" fn h_report_hit(_c: *mut c_void, p: i32, h: *const Hit) -> bool {
         q.push((p, unsafe { *h }));
     }
     true
+}
+
+/// ABI 10: закреплённые предметы хотбара игрока (locks.rs); `[]` — снять. false — нет игрока или описание плохое.
+extern "C" fn h_lock_items(c: *mut c_void, p: i32, spec: Str) -> bool {
+    let l = match crate::locks::parse(unsafe { spec.as_str() }) {
+        Ok(l) => Arc::new(l),
+        Err(e) => {
+            println!("[{}] закреплённые предметы: {e}", ctx_id(c));
+            return false;
+        }
+    };
+    unsafe { &*(c as *const Ctx) }.locks.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get_mut(&p) else { return false };
+    pl.locks = l.clone();
+    pl.pending.push(Pending::Locks(l));
+    true
+}
+
+/// ABI 10: какой из закреплённых лежит в ячейке окна — номер в описании lock_items; −1 — обычный предмет или пусто.
+extern "C" fn h_locked_at(_c: *mut c_void, p: i32, slot: i32) -> i32 {
+    let ps = sh().players.lock().unwrap();
+    let Some(pl) = ps.get(&p) else { return -1 };
+    let Some(it) = usize::try_from(slot).ok().and_then(|s| pl.inv.s.get(s).copied().flatten()) else { return -1 };
+    pl.locks.iter().position(|l| l.item.3 == it.3).map_or(-1, |i| i as i32)
 }
 
 /// ABI 8: голова с картинкой в инвентарь (место проверяем по инвентарю с учётом уже отложенного).

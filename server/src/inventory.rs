@@ -61,6 +61,11 @@ pub fn armor_slot(id: i16) -> Option<usize> {
     }
 }
 
+/// Закреплённый предмет лобби (locks.rs) — при смерти остаётся.
+fn locked(it: Item) -> bool {
+    it.3 >> 32 == crate::proto::LOCK_TAG && !(5000..=5999).contains(&it.0)
+}
+
 /// Складываются только при равных id, урона и x.
 pub fn same(a: Item, b: Item) -> bool {
     a.0 == b.0 && a.2 == b.2 && a.3 == b.3
@@ -413,13 +418,13 @@ impl Inv {
                 continue; // надетая броня остаётся
             }
             if let Some(it) = self.s[i] {
-                if !is_equipment(it.0) {
+                if !is_equipment(it.0) && !locked(it) {
                     out.push(it);
                     self.s[i] = None;
                 }
             }
         }
-        if self.offhand.is_some_and(|it| !is_equipment(it.0)) {
+        if self.offhand.is_some_and(|it| !is_equipment(it.0) && !locked(it)) {
             out.extend(self.offhand.take());
         }
         out

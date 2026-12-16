@@ -152,6 +152,9 @@ struct Found {
     skin: Option<String>,
 }
 
+/// Метка закреплённого предмета — старшие 32 бита x (locks.rs, docs/LOBBY-ITEMS.md).
+pub const LOCK_TAG: u64 = 0x4C4F_4B31;
+
 /// Голова с картинкой: base64 значения текстуры → x (сервер: heads::learn; у бота не задано — x = 0).
 pub static HEAD_X: std::sync::OnceLock<fn(&str) -> u64> = std::sync::OnceLock::new();
 
@@ -179,6 +182,8 @@ impl<'a> Reader<'a> {
         }
         let x = if (5000..=5999).contains(&id) {
             f.x.unwrap_or(0) as u64
+        } else if let Some(x) = f.x.map(|x| x as u64).filter(|x| x >> 32 == LOCK_TAG) {
+            x // закреплённый предмет лобби вернулся от клиента (творческий)
         } else if id == 397 && damage == 3 {
             f.skin.as_deref().and_then(|v| HEAD_X.get().map(|h| h(v))).unwrap_or(0)
         } else {

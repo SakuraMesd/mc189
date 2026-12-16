@@ -392,6 +392,12 @@ async fn main() -> Result<()> {
         let port = std::env::args().nth(3).context("порт")?;
         return canvas_relay(&addr, &port, &std::env::args().nth(4).context("ник")?).await;
     }
+    // закреплённые предметы лобби (locks.rs + модуль lobbyitems, docs/LOBBY-ITEMS.md)
+    if std::env::args().nth(2).as_deref() == Some("--lobby-items") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), lobby_items_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // головы с картинкой (heads.rs + модуль heads, docs/HEADS.md); нужна база heads/heads.json у сервера
     if std::env::args().nth(2).as_deref() == Some("--heads") {
         tokio::time::timeout(std::time::Duration::from_secs(90), heads_step(&addr)).await??;
@@ -6368,6 +6374,149 @@ async fn dual_step(addr: &str) -> Result<()> {
     if next(&mut a, 1.5, is_dual).await?.is_some() {
         bail!("D) неизвестный режим выдал пропуск");
     }
+    Ok(())
+}
+
+/// Предметы лобби (docs/LOBBY-ITEMS.md): при входе компас в 1-й ячейке и сундук в 5-й, без надписи на весь экран; в
+/// выживании их не взять, не выбросить, не поменять, не поставить; ПКМ компасом — меню режимов; в творческом двигаются,
+/// вернулся в выживание — снова на местах и без второй копии; /clear и смерть — тоже. Нужны права /gm, /clear, /kill.
+async fn lobby_items_step(addr: &str) -> Result<()> {
+    type Sl = Option<(i16, u8, i16, u64)>;
+    #[derive(Default)]
+    struct W {
+        s: Vec<Sl>,
+        cur: Sl,
+        raw: Vec<u8>,
+        title: bool,
+        chans: Vec<String>,
+        no: usize,
+    }
+    /// читать ms мс: последнее окно 0, курсор, каналы модулей
+    async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while let Some(left) = Duration::from_millis(ms).checked_sub(t0.elapsed()) {
+            b.send(Buf::packet(0x03).u8(1).take()).await?;
+            let Ok(p) = tokio::time::timeout(left.min(Duration::from_millis(50)), b.rd.packet(b.comp.is_some())).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x30 => {
+                    if r.u8()? == 0 {
+                        let n = r.i16()?;
+                        w.raw = p.clone();
+                        w.s = (0..n).map(|_| r.slot()).collect::<Result<Vec<_>>>()?;
+                    }
+                }
+                0x2F => {
+                    let (win, i) = (r.i8()?, r.i16()?);
+                    let it = r.slot()?;
+                    if win == -1 {
+                        w.cur = it;
+                    } else if win == 0 && (0..w.s.len() as i16).contains(&i) {
+                        w.s[i as usize] = it;
+                    }
+                }
+                0x32 => {
+                    r.u8()?;
+                    r.i16()?;
+                    w.no += !r.bool()? as usize;
+                }
+                0x45 => w.title = true,
+                0x3F => w.chans.push(r.string(64)?),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    fn good(w: &W, what: &str) -> Result<()> {
+        let id = |i: usize| w.s.get(i).copied().flatten().map(|s| s.0);
+        let n = |id: i16| w.s.iter().flatten().filter(|s| s.0 == id).count();
+        if id(36) != Some(345) || id(40) != Some(54) || n(345) != 1 || n(54) != 1 || w.cur.is_some() {
+            bail!("L) {what}: хотбар {:?}, компасов {}, сундуков {}, курсор {:?}", &w.s.get(36..), n(345), n(54), w.cur);
+        }
+        println!("L) {what}: на местах");
+        Ok(())
+    }
+    let mut b = Bot::login(addr, "BotS").await?;
+    let mut w = W::default();
+    look(&mut b, &mut w, 1500).await?;
+    let say = |t: &str| Buf::packet(0x01).string(t).take();
+    if w.title {
+        bail!("L) при входе — надпись на весь экран");
+    }
+    b.send(say("/gm 0")).await?;
+    look(&mut b, &mut w, 600).await?;
+    good(&w, "вход, выживание")?;
+    if !w.raw.windows("Выбор режима".len()).any(|x| x == "Выбор режима".as_bytes()) {
+        bail!("L) у компаса нет названия");
+    }
+    // перекладывание: мышь, Shift, Q над ячейкой, цифра над рюкзаком, цифра над самим компасом
+    for (what, slot, button, mode) in [("взять мышью", 36i16, 0u8, 0u8), ("половину", 36, 1, 0), ("Shift+клик", 36, 0, 1), ("Ctrl+Q в окне", 36, 1, 4), ("цифра 1 над рюкзаком", 20, 0, 2), ("цифра 3 над компасом", 36, 2, 2)] {
+        w.no = 0;
+        b.send(Buf::packet(0x0E).u8(0).i16(slot).u8(button).i16(7).u8(mode).i16(-1).take()).await?;
+        look(&mut b, &mut w, 250).await?;
+        if w.no == 0 {
+            bail!("L) {what}: сервер не отказал");
+        }
+        good(&w, what)?;
+    }
+    for (what, st) in [("Q в руке", 4i8), ("Ctrl+Q в руке", 3)] {
+        b.send(Buf::packet(0x07).i8(st).position(0, 0, 0).i8(0).take()).await?;
+        look(&mut b, &mut w, 250).await?;
+        good(&w, what)?;
+    }
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(0).take()).await?;
+    b.send(Buf::packet(0x17).string("MC189|OffHand").u8(1).take()).await?;
+    look(&mut b, &mut w, 250).await?;
+    good(&w, "во вторую руку")?;
+    // ПКМ компасом в воздух → /modes
+    w.chans.clear();
+    b.send(Buf::packet(0x08).position(-1, -1, -1).u8(255).i16(-1).u8(0).u8(0).u8(0).take()).await?;
+    look(&mut b, &mut w, 600).await?;
+    if !w.chans.iter().any(|c| c == "MC189|Modes") {
+        bail!("L) ПКМ компасом не открыл меню режимов: {:?}", w.chans);
+    }
+    println!("L) ПКМ компасом: меню режимов");
+    // творческий: компас — в рюкзак (как это делает клиент, с NBT), сундук — убрать
+    b.send(say("/gm 1")).await?;
+    look(&mut b, &mut w, 500).await?;
+    let x = w.s[36].context("L) нет компаса")?.3;
+    let mut it = Buf::default();
+    it.i16(345).u8(1).i16(0).u8(10).u16(0);
+    it.u8(10).u16(5).bytes(b"mc189").u8(4).u16(1).bytes(b"x").i64(x as i64).u8(0).u8(0);
+    b.send(Buf::packet(0x10).i16(36).i16(-1).take()).await?;
+    b.send(Buf::packet(0x10).i16(20).bytes(&it.0).take()).await?;
+    b.send(Buf::packet(0x10).i16(40).i16(-1).take()).await?;
+    w.s.clear();
+    look(&mut b, &mut w, 600).await?;
+    if !w.s.is_empty() {
+        bail!("L) в творческом сервер вернул предметы на место");
+    }
+    println!("L) творческий: двигать и убирать можно");
+    b.send(say("/gm 2")).await?;
+    look(&mut b, &mut w, 600).await?;
+    good(&w, "назад в приключение")?;
+    if w.s[20].is_some() {
+        bail!("L) в рюкзаке осталась копия");
+    }
+    b.send(say("/clear")).await?;
+    look(&mut b, &mut w, 600).await?;
+    good(&w, "после /clear")?;
+    b.send(say("/kill")).await?;
+    look(&mut b, &mut w, 700).await?;
+    b.send(Buf::packet(0x16).varint(0).take()).await?;
+    look(&mut b, &mut w, 1000).await?;
+    good(&w, "после смерти")?;
+    b.send(say("/gm 0")).await?;
+    look(&mut b, &mut w, 300).await?;
     Ok(())
 }
 

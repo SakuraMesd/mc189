@@ -37,7 +37,7 @@ pub fn title(id: u16) -> &'static str {
     modern().iter().find(|(m, _)| *m == id).map_or("Сундук", |(_, t)| t)
 }
 pub const SIZE: usize = 27;
-const TOTAL: usize = SIZE + 36;
+pub const TOTAL: usize = SIZE + 36;
 /// мир, x, y, z
 pub type Key = (usize, i32, i32, i32);
 /// ключ таблицы + зерно → предметы
