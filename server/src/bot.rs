@@ -7970,6 +7970,9 @@ async fn blink_step(addr: &str) -> Result<()> {
     println!("Bl) строю на мировом Y {}", y0 + w.wy);
     // столб в 6 блоков над воздухом: каждый — на предыдущий, без пауз; потом сломать снизу вверх
     for (id, dmg) in [(1i16, 0i16), (5, 2), (1, 12)] {
+        // блок — в ячейку хотбара, где нет закреплённых предметов лобби, и взять его в руку
+        b.send(Buf::packet(0x10).i16(36 + 5).bytes(&slot(id, dmg)).take()).await?;
+        b.send(Buf::packet(0x09).i16(5).take()).await?;
         for i in 0..6 {
             let k = (x0, y0 + i, z0);
             w.mine.insert(k, (id as u16) << 4 | dmg as u16);
@@ -8017,6 +8020,7 @@ async fn blink_step(addr: &str) -> Result<()> {
         }
         println!("Bl) закрытый камень: вскрыт — 7 кубов, вернули — одиночным");
     }
+    b.send(Buf::packet(0x10).i16(36 + 5).i16(-1).take()).await?;
     b.send(Buf::packet(0x01).string("/gm 0").take()).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
     Ok(())
