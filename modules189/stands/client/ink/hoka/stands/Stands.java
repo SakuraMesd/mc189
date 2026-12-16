@@ -46,6 +46,7 @@ public final class Stands implements ClientModule {
         if (state.isEmpty()) return;
         again = true;
         editor.restore(state);
+        kit.toast("ok", "Редактор стоек обновлён", "Стойка и вкладка на месте");
     }
 
     @Override
