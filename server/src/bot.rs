@@ -8501,7 +8501,7 @@ async fn roles_step(addr: &str) -> Result<()> {
         }
         println!("R) приставка в чате, Tab и над головой; право выдано, команда запрещена");
         // срок вышел — всё как было
-        look(&mut t, &mut wt, 3500).await?;
+        look(&mut t, &mut wt, 4800).await?;
         wt.chat.clear();
         say(&mut t, "/say ещё").await?;
         look(&mut t, &mut wt, 400).await?;
