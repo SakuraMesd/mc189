@@ -90,8 +90,13 @@ public final class Dual {
         }
     }
 
-    /** Режим, выбранный в лаунчере (-Dmc189.go=paper): войти в него сразу из лобби. Один раз за запуск. */
-    private static String go = System.getProperty("mc189.go", "");
+    /** Режим, выбранный в лаунчере (-Dmc189.go=paper): войти в него сразу из лобби, один раз за запуск. Или из меню 26.3 — «server cham». */
+    private static String go = start();
+
+    private static String start() {
+        String g = System.getProperty("mc189.go", "");
+        return g.matches("[a-z0-9_-]{1,32}") ? "dual " + g : "";
+    }
     private static long goAt;
 
     private static void go() {
@@ -104,12 +109,12 @@ public final class Dual {
         }
         if (goAt == 0) goAt = now + 1500; // лобби только открылось
         if (now < goAt) return;
-        String id = go;
+        String cmd = go;
         go = "";
-        if (sw() == null || !id.matches("[a-z0-9_-]{1,32}")) return;
+        if (sw() == null) return;
         try {
-            Tall.mSend.invoke(h, Class.forName("ie", true, Items.cl()).getConstructor(String.class).newInstance("/dual " + id));
-            System.out.println("[dual] режим «" + id + "» выбран в лаунчере");
+            Tall.mSend.invoke(h, Class.forName("ie", true, Items.cl()).getConstructor(String.class).newInstance("/" + cmd));
+            System.out.println("[dual] из лобби сразу: /" + cmd);
         } catch (Throwable t) {
             System.err.println("[dual] выбранный режим: " + t);
         }
@@ -124,6 +129,11 @@ public final class Dual {
         try {
             String st = (String) c.getMethod("stage").invoke(null); // режим готовится — крутится, пока не пустит
             Notices.busy(lastName.isEmpty() ? "Режим" : lastName, st == null ? null : st + "… Пока можно играть здесь");
+            String a = (String) c.getMethod("takeAfter").invoke(null);
+            if (a != null) {
+                go = a;
+                goAt = 0;
+            }
             String r = (String) c.getMethod("takeReason").invoke(null);
             if (r != null) AutoBench.back(r);
             if (r != null) Notices.add("warn", lastName.isEmpty() ? "Режим" : lastName, r);

@@ -23,7 +23,16 @@ def java(d):
 
 
 def javac(srcs, out, cp):
-    subprocess.run(["javac", "-nowarn", "-encoding", "UTF-8", "--release", "25", "-proc:none", "-cp", os.pathsep.join(cp), "-d", out, *srcs], check=True)
+    r = subprocess.run(["javac", "-nowarn", "-encoding", "UTF-8", "--release", "25", "-proc:none", "-cp", os.pathsep.join(cp), "-d", out, *srcs])
+    if r.returncode:
+        sys.exit("не собралось — ошибки javac выше")
+
+
+def lib(path):
+    """Библиотека игры для сборки — в dual/lib (не в git)."""
+    f = p("dual", "lib", path.rsplit("/", 1)[1])
+    if not os.path.isfile(f):
+        urllib.request.urlretrieve("https://libraries.minecraft.net/" + path, f)
 
 
 def paper_cp():
@@ -99,10 +108,12 @@ def build(mid):
             e.update(tree(sc))
             e.update(tree(os.path.join(d, "server-res")))
         if m.get("client"):
-            lib, mod = p("dual", "lib"), p("loader", "build", "dualmod")
+            libs, mod = p("dual", "lib"), p("loader", "build", "dualmod")
             if not os.path.isdir(os.path.join(mod, "ink", "hoka", "client", "api")):
                 sys.exit("сначала собери загрузчик: build-loader.ps1 или build-loader.sh")
-            cp = [mod] + glob.glob(os.path.join(lib, "*.jar")) + glob.glob(os.path.join(lib, "fapi", "META-INF", "jars", "*.jar"))
+            for x in ("org/joml/joml/1.10.9/joml-1.10.9.jar", "com/mojang/brigadier/1.3.11/brigadier-1.3.11.jar", "com/mojang/datafixerupper/10.0.21/datafixerupper-10.0.21.jar"):
+                lib(x)
+            cp = [mod] + glob.glob(os.path.join(libs, "*.jar")) + glob.glob(os.path.join(libs, "fapi", "META-INF", "jars", "*.jar"))
             javac(java(os.path.join(d, "client")), cc, cp)
             c = tree(cc)
             c.update(tree(os.path.join(d, "client-res")))

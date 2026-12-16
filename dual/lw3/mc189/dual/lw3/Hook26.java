@@ -107,5 +107,10 @@ public final class Hook26 {
         return modules;
     }
 
+    /** Куда из лобби 1.8.9 после выхода отсюда: «server cham» (модуль menu). Выполнит загрузчик 1.8.9 (Dual.pump). */
+    public static void after(String command) {
+        mc189.dual.Switch.after(command);
+    }
+
     private Hook26() {}
 }

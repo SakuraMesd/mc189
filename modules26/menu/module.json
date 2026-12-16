@@ -1,0 +1,1 @@
+{ "id": "menu", "version": "1.0.0", "server": "ink.hoka.menu.MenuServer", "client": "ink.hoka.menu.MenuClient" }

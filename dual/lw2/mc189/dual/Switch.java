@@ -94,6 +94,20 @@ public final class Switch {
         }
     }
 
+    private static volatile String after;
+
+    /** Команда, которую выполнить в лобби после возврата из 26.3; только переход в режим. */
+    public static void after(String command) {
+        after = command != null && command.matches("server [a-z0-9_-]{1,32}") ? command : null;
+    }
+
+    /** Забрать её (раз). */
+    public static String takeAfter() {
+        String a = after;
+        after = null;
+        return a;
+    }
+
     /** Причина возврата (раз). */
     public static String takeReason() {
         String r = reason;
