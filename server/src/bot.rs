@@ -9369,6 +9369,16 @@ async fn editor_step(addr: &str) -> Result<()> {
             say(&mut s, &mut ws, &format!("/tp {} {} {}", p.0 as f64 + 0.5, p.1, p.2 as f64 + 0.5)).await?;
             say(&mut s, &mut ws, &format!("/rg pos{n}")).await?;
         }
+        // команды // и окно делят одну историю
+        say(&mut s, &mut ws, "//set 5").await?;
+        let set = ws.chat.contains("125");
+        for (c, want) in [("//copy", "Скопировано 5×5×5"), ("//rotate", ""), ("//paste", "paste: изменено"), ("//undo", "undo"), ("//undo", "undo: блоков 125")] {
+            say(&mut s, &mut ws, c).await?;
+            if !set || !ws.chat.contains(want) {
+                bail!("редактор: {c}: {}", ws.chat);
+            }
+        }
+        println!("E) //set, //copy, //rotate, //paste, //undo — верно");
         say(&mut s, &mut ws, "/rg define boteditor").await?;
         let made = ws.chat.contains("создан");
         say(&mut s, &mut ws, "/lp user BotT permission settemp edit true 3m").await?;
