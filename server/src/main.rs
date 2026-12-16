@@ -37,6 +37,7 @@ mod modules;
 mod navpoints;
 mod perms;
 mod planet_transit;
+mod placing;
 mod planet_world;
 mod proto;
 mod rig;
@@ -454,20 +455,6 @@ impl Shared {
 
 fn chat_packet(json: &str, pos: i8) -> Vec<u8> {
     Buf::packet(0x02).string(json).i8(pos).take()
-}
-
-/// Знает ли клиент такой блок: одиночный незнакомый (0x23) его уронит, в кубе незнакомый — просто воздух.
-fn client_knows(b: BlockState) -> bool {
-    static T: std::sync::OnceLock<HashMap<u16, u16>> = std::sync::OnceLock::new();
-    let t = T.get_or_init(|| {
-        include_str!("states.txt")
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .filter_map(|l| l.split_once(' '))
-            .filter_map(|(id, m)| Some((id.parse().ok()?, u16::from_str_radix(m.trim(), 16).ok()?)))
-            .collect()
-    });
-    b == AIR || t.get(&(b >> 4)).is_some_and(|m| m >> (b & 15) & 1 == 1)
 }
 
 fn block_change(x: i32, y: i32, z: i32, b: BlockState) -> Vec<u8> {
@@ -1042,7 +1029,7 @@ fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState
         }
         (old, full, hidden)
     };
-    let alone = client_knows(b) && !hidden;
+    let alone = placing::client_knows(b) && !hidden;
     // кому ушёл одиночный (решаем один раз: «свежесть» столбца меняется, пока рассылаем)
     let told = std::cell::RefCell::new(HashSet::new());
     let single = |v: &Player| {
@@ -2724,31 +2711,33 @@ impl Conn {
             self.open_furnace(x, y, z);
             return Ok(());
         }
-        if let Some(d) = blocks::get(hit >> 4) {
-            if !sneak && matches!(d.kind, blocks::Kind::Gate | blocks::Kind::Trapdoor) && self.gamemode < 3 {
-                if let Some(m) = blocks::toggle_meta(d.kind, hit & 15, yaw0) {
+        // с Shift блок не открывается, а ставится рядом — если в руке что-то есть (как у игры)
+        let sneak = sneak && item.is_some();
+        if let Some(kind) = placing::kind(hit >> 4) {
+            if !sneak && matches!(kind, blocks::Kind::Gate | blocks::Kind::Trapdoor) && self.gamemode < 3 {
+                if let Some(m) = blocks::toggle_meta(kind, hit & 15, yaw0) {
                     self.set_block(x, y, z, block(hit >> 4, m));
                     return Ok(());
                 }
             }
             // дверь: переключаем открытость у нижней половинки, даже если кликнули по верхней
-            if !sneak && d.kind == blocks::Kind::Door && self.gamemode < 3 {
+            if !sneak && kind == blocks::Kind::Door && self.gamemode < 3 {
                 let ly = if hit & 8 != 0 { y - 1 } else { y };
                 let low = self.sh.worlds[self.wid].lock().unwrap().get(x, ly, z);
                 if low >> 4 == hit >> 4 && low & 8 == 0 {
-                    if let Some(m) = blocks::toggle_meta(d.kind, low & 15, yaw0) {
+                    if let Some(m) = blocks::toggle_meta(kind, low & 15, yaw0) {
                         self.set_block(x, ly, z, block(low >> 4, m));
                     }
                 }
                 return Ok(());
             }
             // кнопка: нажата на 20 тиков (камень) / 30 (дерево), потом сама отпускается
-            if !sneak && d.kind == blocks::Kind::Button && self.gamemode < 3 {
+            if !sneak && kind == blocks::Kind::Button && self.gamemode < 3 {
                 if let Some(m) = blocks::press_meta(hit & 15) {
                     let pressed = block(hit >> 4, m);
                     self.set_block(x, y, z, pressed);
                     let (sh, wid) = (self.sh.clone(), self.wid);
-                    let ms = if blocks::name(hit >> 4).is_some_and(|n| n.contains("blackstone")) { 1000 } else { 1500 };
+                    let ms = if hit >> 4 == 77 || blocks::name(hit >> 4).is_some_and(|n| n.contains("blackstone")) { 1000 } else { 1500 };
                     tokio::spawn(async move {
                         tokio::time::sleep(Duration::from_millis(ms)).await;
                         let now = sh.worlds[wid].lock().unwrap().get(x, y, z);
@@ -2756,6 +2745,17 @@ impl Conn {
                             apply_block(&sh, wid, x, y, z, block(pressed >> 4, (pressed & 15) & !8), None);
                         }
                     });
+                } else {
+                    self.resync_block(x, y, z);
+                }
+                return Ok(());
+            }
+        }
+        // рычаг, повторитель, окно игры (наковальня, стол чар…) — клик забирает блок, рядом не ставим
+        if !sneak && self.gamemode < 3 {
+            if let Some(now) = placing::clicked(hit) {
+                if now != hit && self.gamemode < 2 {
+                    self.set_block(x, y, z, now);
                 } else {
                     self.resync_block(x, y, z);
                 }
@@ -2781,55 +2781,6 @@ impl Conn {
         };
         let replaceable = matches!(target, 0 | 8 | 9 | 10 | 11 | 31 | 78);
         let yaw = self.sh.players.lock().unwrap().get(&self.eid).map_or(0.0, |p| p.yaw);
-        // дверь: клик по верху блока кладёт обе половинки сразу (как ItemDoor игры); по другим граням не кладётся
-        if own.is_some_and(|d| d.kind == blocks::Kind::Door) {
-            let (id, _, _, _) = item.unwrap();
-            let ok = face == 1 && self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
-                let w = self.sh.worlds[self.wid].lock().unwrap();
-                let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
-                !free(clicked) && free(w.get(tx, ty, tz)) && free(w.get(tx, ty + 1, tz))
-            };
-            if !ok {
-                self.resync_block(tx, ty, tz);
-                self.resync_block(tx, ty + 1, tz);
-                self.resync_block(x, y, z);
-                return Ok(());
-            }
-            // петли — как у игры: справа, если справа больше стены или слева уже дверь
-            let look = blocks::horizontal(yaw);
-            let hinge = {
-                let w = self.sh.worlds[self.wid].lock().unwrap();
-                let (l, r) = (blocks::step(look + 3), blocks::step(look + 1));
-                let solid = |dx: i32, dz: i32| (0..2).filter(|k| world::opaque(w.get(tx + dx, ty + k, tz + dz) >> 4)).count() as u8;
-                let door = |dx: i32, dz: i32| (0..2).any(|k| w.get(tx + dx, ty + k, tz + dz) >> 4 == id as u16);
-                blocks::hinge_right(solid(l.0, l.1), solid(r.0, r.1), door(l.0, l.1), door(r.0, r.1))
-            };
-            self.place_counted(tx, ty, tz, block(id as u16, blocks::door_lower(look)));
-            if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
-                self.set_block(tx, ty + 1, tz, block(id as u16, blocks::door_upper(hinge)));
-            }
-            return Ok(());
-        }
-        // двухэтажное растение: обе половинки сразу, клик по любой грани (нужны две свободные клетки)
-        if own.is_some_and(|d| d.kind == blocks::Kind::Tall) {
-            let (id, _, _, _) = item.unwrap();
-            let ok = self.gamemode < 2 && (MIN_Y..MAX_Y).contains(&ty) && {
-                let w = self.sh.worlds[self.wid].lock().unwrap();
-                let free = |b: BlockState| matches!(b >> 4, 0 | 8 | 9 | 10 | 11 | 31 | 78);
-                free(w.get(tx, ty, tz)) && free(w.get(tx, ty + 1, tz))
-            };
-            if !ok {
-                self.resync_block(tx, ty, tz);
-                self.resync_block(tx, ty + 1, tz);
-                self.resync_block(x, y, z);
-                return Ok(());
-            }
-            self.place_counted(tx, ty, tz, block(id as u16, 0));
-            if self.sh.worlds[self.wid].lock().unwrap().get(tx, ty, tz) >> 4 == id as u16 {
-                self.set_block(tx, ty + 1, tz, block(id as u16, 8));
-            }
-            return Ok(());
-        }
         // голова: на пол или на стену, с картинкой (heads.rs); в 1.8.9 у блока 144 есть сущность — её шлём сами
         if let Some(it) = item.filter(|it| it.0 == heads::ITEM && (0..=4).contains(&it.2)) {
             // творческий: клиент мог прислать голову без картинки — тогда она из инвентаря на сервере
@@ -2877,44 +2828,57 @@ impl Conn {
             }
             return Ok(());
         }
-        // полублок на такую же половинку — двойной (кликнули по верху нижней или по низу верхней)
-        let joins = own.is_some_and(|d| d.kind == blocks::Kind::Slab)
-            && item.is_some_and(|(id, _, _, _)| clicked >> 4 == id as u16)
-            && ((face == 1 && clicked & 15 == 0) || (face == 0 && clicked & 15 == 1));
-        if joins && self.gamemode < 2 {
-            self.place_counted(x, y, z, block(clicked >> 4, 2));
-            self.resync_block(tx, ty, tz); // клиент уже нарисовал половинку рядом
-        } else if placeable && replaceable && self.gamemode < 2 && (MIN_Y..=MAX_Y).contains(&ty) {
-            let (id, _, dmg, _) = item.unwrap();
-            let meta = match own {
-                Some(d) => blocks::place_meta(d.kind, face, hy, yaw),
-                None if id as u16 == chest::BLOCK => chest::facing_meta(yaw),
-                None => (dmg & 15) as u16,
-            };
-            if id as u16 == chest::BLOCK {
-                // только одинарные сундуки: клиент 1.8.9 нарисовал бы двойной, которого сервер не знает
-                let near = {
-                    let w = self.sh.worlds[self.wid].lock().unwrap();
-                    chest::has_neighbour(|a, b, c| w.get(a, b, c), tx, ty, tz)
-                };
-                if near {
-                    self.msg("§cСундуки рядом ставить нельзя: двойных сундуков нет");
-                    self.resync_block(tx, ty, tz);
-                    self.resync_block(x, y, z);
-                    return Ok(());
-                }
-            }
-            self.place_counted(tx, ty, tz, block(id as u16, meta));
-            if chest::is_container(id as u16) {
-                // старая запись на этом месте (блок убрали мимо хука) — содержимое наружу, лут не раскрываем
-                let k = (self.wid, tx, ty, tz);
-                let pre = chest::prefetch(&self.sh.chests, k);
-                let old = self.sh.chests.lock().unwrap().forget_with(k, &|_| pre.clone());
-                self.spawn_block_drops(tx, ty, tz, old);
-            }
-        } else {
+        // куда и каким боком — как решает код игры (placing.rs): клиент свой блок уже нарисовал
+        let Some((id, _, dmg, _)) = item.filter(|it| placing::places(it.0, it.2)) else {
+            // не блок — но огнивом клиент мог «поджечь»
             self.resync_block(tx, ty, tz);
             self.resync_block(x, y, z);
+            return Ok(());
+        };
+        let plan = {
+            let mut feet = vec![self.cur_pos()];
+            feet.extend(self.sh.players.lock().unwrap().iter().filter(|(i, p)| **i != self.eid && p.wid == self.wid && p.gamemode != 3).map(|(_, p)| (p.x, p.y, p.z)));
+            let w = self.sh.worlds[self.wid].lock().unwrap();
+            let get = |a: i32, b: i32, c: i32| w.get(a, b, c);
+            placing::Click { item: id, dmg, at: (x, y, z), face, hy, yaw, feet: &feet, get: &get }.plan()
+        };
+        let plan = plan.filter(|c| self.gamemode < 2 && c.iter().all(|(p, _)| (MIN_Y..=MAX_Y).contains(&p.1)));
+        // только одинарные сундуки: клиент 1.8.9 нарисовал бы двойной, которого сервер не знает
+        let pair = plan.as_ref().is_some_and(|c| {
+            let ((a, b, d), st) = c[0];
+            let w = self.sh.worlds[self.wid].lock().unwrap();
+            st >> 4 == chest::BLOCK && chest::has_neighbour(|i, j, k| w.get(i, j, k), a, b, d)
+        });
+        if pair {
+            self.msg("§cСундуки рядом ставить нельзя: двойных сундуков нет");
+        }
+        let Some(cells) = plan.filter(|_| !pair) else {
+            // клиент мог нарисовать и рядом, и в самой клетке, и вторую половину
+            for (a, b, c) in [(x, y, z), (tx, ty, tz), (tx, ty + 1, tz), (x, y + 1, z)] {
+                self.resync_block(a, b, c);
+            }
+            return Ok(());
+        };
+        let ((ax, ay, az), first) = cells[0];
+        self.place_counted(ax, ay, az, first);
+        let stands = self.sh.worlds[self.wid].lock().unwrap().get(ax, ay, az) == first;
+        for &((a, b, c), st) in &cells[1..] {
+            if stands {
+                self.set_block(a, b, c, st);
+            } else {
+                self.resync_block(a, b, c);
+            }
+        }
+        if stands && chest::is_container(first >> 4) {
+            // старая запись на этом месте (блок убрали мимо хука) — содержимое наружу, лут не раскрываем
+            let k = (self.wid, ax, ay, az);
+            let pre = chest::prefetch(&self.sh.chests, k);
+            let old = self.sh.chests.lock().unwrap().forget_with(k, &|_| pre.clone());
+            self.spawn_block_drops(ax, ay, az, old);
+        }
+        // свой блок рядом клиент мог и не угадать (двойной из половинок, верх растения) — сказать, что на месте клика
+        if (ax, ay, az) != (tx, ty, tz) {
+            self.resync_block(tx, ty, tz);
         }
         Ok(())
     }
@@ -3016,7 +2980,7 @@ impl Conn {
         };
         let c = f.chunk(x >> 4, z >> 4);
         // куб целиком — только когда одиночный нельзя (как в apply_block_ex): в нём нет блоков, которые клиент поставил следом
-        if self.tall && (hidden || !client_knows(b) || self.stream.recent.fresh(c)) {
+        if self.tall && (hidden || !placing::client_knows(b) || self.stream.recent.fresh(c)) {
             let cube = self.sh.worlds[self.wid].lock().unwrap().cube(x >> 4, y >> 4, z >> 4, &mut None);
             let cubes = vec![(y >> 4, cube.unwrap_or_else(|| vec![AIR; 4096]))];
             if let Some(m) = cubes_msg(c.0, c.1, self.wy >> 4, self.ch >> 4, &cubes) {
@@ -3449,10 +3413,7 @@ impl Conn {
                     } else {
                         // дверь и двухэтажное растение ломаются целиком: и нижняя, и верхняя половинка
                         let old = self.sh.worlds[self.wid].lock().unwrap().get(x, y, z);
-                        let other = match blocks::get(old >> 4) {
-                            Some(d) if matches!(d.kind, blocks::Kind::Door | blocks::Kind::Tall) => Some(if old & 8 != 0 { y - 1 } else { y + 1 }),
-                            _ => None,
-                        };
+                        let other = placing::other_half(old).map(|d| (x + d.0, y + d.1, z + d.2));
                         let placed = self.sh.placed.lock().unwrap().is_placed(self.wid, x, y, z);
                         self.set_block(x, y, z, AIR);
                         if self.survival() && old != AIR && self.sh.worlds[self.wid].lock().unwrap().get(x, y, z) == AIR {
@@ -3461,10 +3422,10 @@ impl Conn {
                                 self.tool_after_break(x, y, z, old, face); // прочность, кирка-молот 3×3
                             }
                         }
-                        if let Some(oy) = other {
-                            let w = self.sh.worlds[self.wid].lock().unwrap().get(x, oy, z);
+                        if let Some((ox, oy, oz)) = other {
+                            let w = self.sh.worlds[self.wid].lock().unwrap().get(ox, oy, oz);
                             if w >> 4 == old >> 4 && (w & 8) != (old & 8) {
-                                self.set_block(x, oy, z, AIR);
+                                self.set_block(ox, oy, oz, AIR);
                             }
                         }
                     }
@@ -3504,11 +3465,11 @@ impl Conn {
                 // Пока основная рука пуста, размещаем блок из дополнительной.
                 // Интерактивные блоки по-прежнему обрабатываются первыми внутри on_place.
                 let use_offhand = self.offhand_client && item.is_none() && self.gamemode < 2
-                    && self.inv.offhand.is_some_and(|i| (1..256).contains(&i.0) || blocks::get(i.0 as u16).is_some());
+                    && self.inv.offhand.is_some_and(|i| placing::places(i.0, i.2));
                 let item = if use_offhand { self.inv.offhand } else { item };
                 let placed_before = self.placed.get();
                 let res = self.on_place(r, x, y, z, face, item);
-                if self.survival() && self.placed.get() > placed_before && item.is_some_and(|i| (1..256).contains(&i.0) || blocks::get(i.0 as u16).is_some()) {
+                if self.survival() && self.placed.get() > placed_before && item.is_some_and(|i| placing::places(i.0, i.2)) {
                     if use_offhand {
                         if let Some((id, n, damage, x)) = self.inv.offhand {
                             self.inv.offhand = if n > 1 { Some((id, n - 1, damage, x)) } else { None };

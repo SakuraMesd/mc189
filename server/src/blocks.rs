@@ -187,6 +187,12 @@ pub fn get(id: u16) -> Option<Def> {
     table().get(id as usize).copied().flatten()
 }
 
+/// Вид блока, как он записан в списке: «gate», «carpet»… (Kind сводит похожие вместе).
+pub fn shape(id: u16) -> Option<&'static str> {
+    static T: OnceLock<std::collections::HashMap<u16, &'static str>> = OnceLock::new();
+    T.get_or_init(|| LIST.lines().filter_map(|l| { let p: Vec<&str> = l.trim().split(';').collect(); Some((p.first()?.parse().ok()?, p.get(5).copied().unwrap_or("cube"))) }).collect()).get(&id).copied()
+}
+
 pub fn opaque(id: u16) -> bool {
     get(id).is_some_and(|d| d.opaque)
 }

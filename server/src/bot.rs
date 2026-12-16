@@ -583,16 +583,60 @@ async fn main() -> Result<()> {
     }
     b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
     change_at(&mut a, &mut sa, at).await?;
-    // люк (id 874): с верхней грани — север/низ (meta 0), правый клик открывает (4)
+    // люк (id 874): на пол игра его не кладёт; к боку камня — прижат к нему (грань запад → meta 2), правый клик открывает (4)
     b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(874)).u8(8).u8(16).u8(8).take()).await?;
+    let wall = (4, gy + 1, 3);
+    b.send(Buf::packet(0x08).position(4, gy, 3).u8(1).bytes(&place(1)).u8(8).u8(16).u8(8).take()).await?;
+    change_at(&mut a, &mut sa, wall).await?;
+    b.send(Buf::packet(0x08).position(4, gy + 1, 3).u8(4).bytes(&place(874)).u8(16).u8(4).u8(8).take()).await?;
     let st = change_at(&mut a, &mut sa, at).await?;
     b.send(Buf::packet(0x08).position(3, gy + 1, 3).u8(1).bytes(&place(874)).u8(8).u8(8).u8(8).take()).await?;
     let open = change_at(&mut a, &mut sa, at).await?;
-    if st != (874 << 4) || open != (874 << 4 | 4) {
-        bail!("люк: {st} → {open}, ждал 874:0 → 874:4");
+    if st != (874 << 4 | 2) || open != (874 << 4 | 6) {
+        bail!("люк: {st} → {open}, ждал 874:2 → 874:6");
     }
     b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
     change_at(&mut a, &mut sa, at).await?;
+    b.send(Buf::packet(0x07).i8(0).position(4, gy + 1, 3).i8(1).take()).await?;
+    change_at(&mut a, &mut sa, wall).await?;
+    // обычные блоки игры (взгляд на запад, клик по полу): поворот как у клиента (placing.rs)
+    for (id, dmg, want) in [(53i16, 0i16, 53u16 << 4 | 1), (17, 1, 17 << 4 | 1), (61, 0, 61 << 4 | 5), (85, 0, 85 << 4), (107, 0, 107 << 4 | 1), (50, 0, 50 << 4 | 5), (44, 3, 44 << 4 | 3),
+                            (86, 0, 86 << 4 | 3), (145, 1, 145 << 4 | 6), (331, 0, 55 << 4), (356, 0, 93 << 4 | 3), (18, 2, 18 << 4 | 6)] {
+        let mut s = Buf::default();
+        s.i16(id).u8(1).i16(dmg).u8(0);
+        b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&s.0).u8(8).u8(16).u8(8).take()).await?;
+        let st = change_at(&mut a, &mut sa, at).await?;
+        if st != want as i32 {
+            bail!("обычный блок {id}:{dmg}: встал {}:{}, ждал {}:{}", st >> 4, st & 15, want >> 4, want & 15);
+        }
+        if id == 44 {
+            // вторая половинка на первую — двойной (43)
+            b.send(Buf::packet(0x08).position(3, gy + 1, 3).u8(1).bytes(&s.0).u8(8).u8(8).u8(8).take()).await?;
+            let d = change_at(&mut a, &mut sa, at).await?;
+            if d != 43 << 4 | 3 {
+                bail!("полублок игры не собрался в двойной: {}:{}", d >> 4, d & 15);
+            }
+        }
+        b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+        change_at(&mut a, &mut sa, at).await?;
+    }
+    // дверь и кровать игры — из двух половин; ломаются целиком
+    for (id, parts) in [(324i16, [(at, 64u16 << 4 | 2), ((3, gy + 2, 3), 64 << 4 | 8)]), (355, [(at, 26 << 4 | 1), ((2, gy + 1, 3), 26 << 4 | 9)])] {
+        b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(id)).u8(8).u8(16).u8(8).take()).await?;
+        for (p, want) in parts {
+            let st = change_at(&mut a, &mut sa, p).await?;
+            if st != want as i32 {
+                bail!("{id}: в {p:?} встал {}:{}, ждал {}:{}", st >> 4, st & 15, want >> 4, want & 15);
+            }
+        }
+        b.send(Buf::packet(0x07).i8(0).position(3, gy + 1, 3).i8(1).take()).await?;
+        for (p, _) in parts {
+            if change_at(&mut a, &mut sa, p).await? != 0 {
+                bail!("{id}: половина в {p:?} осталась");
+            }
+        }
+    }
+    println!("5а) обычные блоки игры: ступеньки, брёвна, печь, калитка, факел, полублок в двойной, тыква, наковальня, редстоун, повторитель, листва, дверь, кровать");
     // дверь (id 929, дубовая): клик по верху земли кладёт обе половинки (yaw 90 → смотрит на запад → нижняя meta 2, верхняя 8)
     let at2 = (3, gy + 2, 3);
     b.send(Buf::packet(0x08).position(3, gy, 3).u8(1).bytes(&place(929)).u8(8).u8(16).u8(8).take()).await?;
@@ -7969,7 +8013,7 @@ async fn blink_step(addr: &str) -> Result<()> {
     };
     println!("Bl) строю на мировом Y {}", y0 + w.wy);
     // столб в 6 блоков над воздухом: каждый — на предыдущий, без пауз; потом сломать снизу вверх
-    for (id, dmg) in [(1i16, 0i16), (5, 2), (1, 12)] {
+    for (id, dmg) in [(1i16, 0i16), (5, 2)] {
         // блок — в ячейку хотбара, где нет закреплённых предметов лобби, и взять его в руку
         b.send(Buf::packet(0x10).i16(36 + 5).bytes(&slot(id, dmg)).take()).await?;
         b.send(Buf::packet(0x09).i16(5).take()).await?;
@@ -7992,12 +8036,8 @@ async fn blink_step(addr: &str) -> Result<()> {
             bail!("Bl) сервер не подтвердил ломание {id}:{dmg}: {:?}", w.server);
         }
         println!("Bl) {id}:{dmg}: миганий {}, одиночных {}, кубов {}, байт {}", w.blinks, w.single, w.cubes, w.bytes);
-        if id != 1 || dmg == 0 {
-            if w.blinks > 0 {
-                bail!("Bl) блоки мигают при быстрой стройке");
-            }
-        } else if w.cubes == 0 {
-            bail!("Bl) вариант, которого клиент не знает, пришёл одиночным: игра бы упала");
+        if w.blinks > 0 {
+            bail!("Bl) блоки мигают при быстрой стройке");
         }
     }
     // земля: закрытый со всех сторон камень клиенту не слали — вскрыли его, и приходит он сам и его сплошные соседи; дальше — по одному

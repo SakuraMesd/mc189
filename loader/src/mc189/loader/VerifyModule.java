@@ -14,6 +14,13 @@ import java.util.ArrayList;
  */
 final class VerifyModule {
     static void run() {
+        String placing = System.getProperty("mc189.placing");
+        if (placing != null) try { // справочник установки блоков для сервера (docs/PLACING.md)
+            System.out.println("МОДУЛЬ: установка блоков: " + Class.forName("Mc189Placing", true, Items.cl()).getMethod("run", String.class).invoke(null, placing));
+        } catch (Throwable t) {
+            System.out.println("МОДУЛЬ: установка блоков — НЕВЕРНО: " + (t.getCause() == null ? t : t.getCause()));
+            t.printStackTrace(System.out);
+        }
         String jar = System.getProperty("mc189.module.jar"), script = System.getProperty("mc189.module.script");
         if (jar == null || script == null) return;
         File out = new File(System.getProperty("mc189.module.out", "."));
