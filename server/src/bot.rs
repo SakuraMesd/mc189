@@ -7874,10 +7874,14 @@ async fn blink_step(addr: &str) -> Result<()> {
     let win = wait_payload(&mut b, &mut st, "MC189|Win").await?;
     let wy = i32::from_be_bytes(win[0..4].try_into()?);
     b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    // sao (там и боевой сервер): строить высоко в небе, а не у точки появления — чужого не сломать
+    let sao = std::env::var("MC189_BOT_MODE").as_deref() == Ok("sao");
     // мир клиента: что он поставил сам и что об этих местах говорит сервер
     struct W {
         mine: HashMap<(i32, i32, i32), u16>,
         pos: (f64, f64, f64),
+        /// низ окна высоты: мировой Y = клиентский + wy
+        wy: i32,
         blinks: usize,
         bytes: usize,
         single: usize,
@@ -7906,8 +7910,20 @@ async fn blink_step(addr: &str) -> Result<()> {
                     w.single += 1;
                     w.bytes += p.len();
                 }
-                0x3F if r.string(64)? == "MC189|Sec" => {
+                0x3F => {
+                    let ch = r.string(64)?;
                     let d = r.rest();
+                    match ch.as_str() {
+                        "MC189|Win" => w.wy = i32::from_be_bytes(d[0..4].try_into()?),
+                        "MC189|Shift" => {
+                            w.wy = i32::from_be_bytes(d[4..8].try_into()?);
+                            b.send(Buf::packet(0x17).string("MC189|Ack").i32(w.wy).take()).await?;
+                        }
+                        _ => {}
+                    }
+                    if ch != "MC189|Sec" {
+                        continue;
+                    }
                     let (cx, cz) = (i32::from_be_bytes(d[0..4].try_into()?), i32::from_be_bytes(d[4..8].try_into()?));
                     for k in 0..d[8] as usize {
                         let o = 9 + k * 8193;
@@ -7935,15 +7951,23 @@ async fn blink_step(addr: &str) -> Result<()> {
         }
         Ok(())
     }
-    let mut w = W { mine: HashMap::new(), pos: (0.0, 0.0, 0.0), blinks: 0, bytes: 0, single: 0, cubes: 0, server: HashMap::new() };
+    let mut w = W { mine: HashMap::new(), pos: (0.0, 0.0, 0.0), wy, blinks: 0, bytes: 0, single: 0, cubes: 0, server: HashMap::new() };
+    look(&mut b, &mut w, 2000).await?;
+    if sao {
+        b.send(Buf::packet(0x01).string("/y 600").take()).await?;
+    }
     look(&mut b, &mut w, 13000).await?; // столбцы пришли давно: одиночные блоки их не обгонят
     let (x0, y0, z0) = (w.pos.0.floor() as i32 + 2, w.pos.1.floor() as i32 + 3, w.pos.2.floor() as i32);
+    if sao && y0 + w.wy < 590 {
+        bail!("Bl) бот не поднялся в небо (мировой Y {}) — рядом могут быть постройки", y0 + w.wy);
+    }
     (w.bytes, w.single, w.cubes) = (0, 0, 0);
     let slot = |id: i16, dmg: i16| {
         let mut s = Buf::default();
         s.i16(id).u8(64).i16(dmg).u8(0);
         s.0
     };
+    println!("Bl) строю на мировом Y {}", y0 + w.wy);
     // столб в 6 блоков над воздухом: каждый — на предыдущий, без пауз; потом сломать снизу вверх
     for (id, dmg) in [(1i16, 0i16), (5, 2), (1, 12)] {
         for i in 0..6 {
@@ -7974,8 +7998,8 @@ async fn blink_step(addr: &str) -> Result<()> {
         }
     }
     // земля: закрытый со всех сторон камень клиенту не слали — вскрыли его, и приходит он сам и его сплошные соседи; дальше — по одному
-    if std::env::var("MC189_BOT_MODE").as_deref() != Ok("sao") {
-        let deep = (x0, -40 - wy, z0);
+    if !sao {
+        let deep = (x0, -40 - w.wy, z0);
         w.mine = HashMap::from([(deep, 0)]);
         (w.single, w.cubes) = (0, 0);
         b.send(Buf::packet(0x07).i8(0).position(deep.0, deep.1, deep.2).i8(1).take()).await?;
