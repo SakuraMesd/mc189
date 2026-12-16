@@ -8024,7 +8024,7 @@ async fn stands_step(addr: &str) -> Result<()> {
     println!("St) включили тяжесть — упала на землю");
     // чужой без права
     {
-        let mut c = Bot::login(addr, "BotN").await?;
+        let mut c = Bot::login(addr, "BotV").await?;
         let mut q = W::default();
         look(&mut c, &mut q, 1500).await?;
         if !q.spawn.iter().any(|x| x.0 == eid) {
