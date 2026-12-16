@@ -13,7 +13,6 @@ use std::io::{Read, Write};
 pub const WAND: i16 = 271;
 /// Больше за раз не меняем (≈ 64 МБ на отмену).
 const MAX_VOLUME: i64 = 40_000_000;
-const UNDO_DEPTH: usize = 10;
 
 /// Имена блоков 1.8.9 по id (как в игре: /give, F3).
 const VANILLA: [&str; 198] = [
@@ -44,7 +43,6 @@ const VANILLA: [&str; 198] = [
     "jungle_fence_gate", "dark_oak_fence_gate", "acacia_fence_gate", "spruce_fence", "birch_fence", "jungle_fence",
     "dark_oak_fence", "acacia_fence", "spruce_door", "birch_door", "jungle_door", "acacia_door", "dark_oak_door",
 ];
-const VANILLA_STAIRS: [u16; 13] = [53, 67, 108, 109, 114, 128, 134, 135, 136, 156, 163, 164, 180];
 
 /// "stone", "minecraft:stone", "1", "35:14", "wool:14", "tuff_bricks" → состояние.
 pub fn parse_block(s: &str) -> Option<BlockState> {
@@ -67,40 +65,9 @@ pub fn block_name(b: BlockState) -> String {
     if b & 15 != 0 { format!("{n}:{}", b & 15) } else { n }
 }
 
-/// Поворот состояния на 90° по часовой (вид сверху): ступеньки, столбы, брёвна, кварцевая колонна, повёрнутые кубы.
+/// Поворот состояния на 90° по часовой (вид сверху) — turn.rs.
 pub fn rotate_state(b: BlockState) -> BlockState {
-    let (id, m) = (b >> 4, b & 15);
-    let kind = blocks::get(id).map(|d| d.kind);
-    let m2 = if VANILLA_STAIRS.contains(&id) || kind == Some(blocks::Kind::Stairs) {
-        // восток 0 → юг 2 → запад 1 → север 3 → восток 0
-        let f = [2u16, 3, 1, 0][(m & 3) as usize];
-        f | (m & 4)
-    } else if kind == Some(blocks::Kind::Pillar) {
-        match m { 1 => 2, 2 => 1, x => x }
-    } else if kind == Some(blocks::Kind::Facing) {
-        (m + 1) & 3
-    } else if kind == Some(blocks::Kind::Gate) {
-        (m & 12) | ((m + 1) & 3) // юг → запад → север → восток
-    } else if kind == Some(blocks::Kind::Trapdoor) {
-        (m & 12) | [3u16, 2, 0, 1][(m & 3) as usize] // север → восток → юг → запад
-    } else if kind == Some(blocks::Kind::Door) {
-        if m & 8 != 0 { m } else { (m & 4) | ((m + 1) & 3) } // нижняя: юг → запад → север → восток; верхняя (петли) не меняется
-    } else if matches!(kind, Some(blocks::Kind::Dir | blocks::Kind::DirH | blocks::Kind::Fan)) {
-        blocks::rotate_dir(m)
-    } else if kind == Some(blocks::Kind::Torch) {
-        // как у кнопки на стене: север 4 → восток 1 → юг 3 → запад 2 → север; стоящий (5) не меняется
-        match m { 4 => 1, 1 => 3, 3 => 2, 2 => 4, x => x }
-    } else if kind == Some(blocks::Kind::Button) {
-        // стены: север 4 → восток 1 → юг 3 → запад 2 → север; пол/потолок и бит «нажата» (8) не меняются
-        (m & 8) | match m & 7 { 4 => 1, 1 => 3, 3 => 2, 2 => 4, x => x }
-    } else if id == 17 || id == 162 {
-        match m & 12 { 4 => (m & 3) | 8, 8 => (m & 3) | 4, _ => m }
-    } else if id == 155 {
-        match m { 3 => 4, 4 => 3, x => x }
-    } else {
-        m
-    };
-    id << 4 | m2
+    crate::turn::turn(crate::turn::Turn::Right, b)
 }
 
 #[derive(Clone)]
@@ -224,8 +191,10 @@ pub struct Session {
     pub confirm_action: Option<String>,
     pub brush: Option<(BlockState, i32)>,
     brush_last: Option<std::time::Instant>,
-    undo: Vec<(usize, Vec<Change>)>,
-    redo: Vec<(usize, Vec<Change>)>,
+    /// общая история: команды «//…» и редактор построек (editor.rs)
+    pub undo: Vec<crate::editor::Step>,
+    pub redo: Vec<crate::editor::Step>,
+    pub up: Option<crate::editor::Upload>,
 }
 
 fn dir_vec(name: &str, yaw: f32, pitch: f32) -> Option<(i32, i32, i32)> {
@@ -322,10 +291,7 @@ impl Conn {
         let old = crate::apply_bulk(&self.sh, self.wid, changes);
         let real = old.len();
         if real > 0 {
-            self.edit.undo.push((self.wid, old));
-            if self.edit.undo.len() > UNDO_DEPTH {
-                self.edit.undo.remove(0);
-            }
+            crate::editor::remember(&mut self.edit.undo, crate::editor::Step { wid: self.wid, name: what.to_string(), group: 0, cells: old });
             self.edit.redo.clear();
         }
         let _ = n;
@@ -585,18 +551,11 @@ impl Conn {
                 self.commit(ch, name);
             }
             "undo" | "redo" => {
-                let (from, to) = if name == "undo" { (&mut self.edit.undo, &mut self.edit.redo) } else { (&mut self.edit.redo, &mut self.edit.undo) };
-                let Some((wid, ch)) = from.pop() else { self.msg("§cНечего"); return true };
-                if wid != self.wid {
-                    from.push((wid, ch));
-                    self.msg("§cЭто было в другом мире");
+                if !self.ed_step(name == "undo") {
+                    self.msg("§cНечего");
                     return true;
                 }
-                // изменения записаны по порядку — откатываем с конца
-                let ch: Vec<Change> = ch.into_iter().rev().collect();
-                let old = crate::apply_bulk(&self.sh, wid, ch);
-                let n = old.len();
-                to.push((wid, old));
+                let n = if name == "undo" { &self.edit.redo } else { &self.edit.undo }.last().map_or(0, |s| s.cells.len());
                 self.msg(&format!("§d{name}: блоков {n}"));
             }
             "schem" | "schematic" => {

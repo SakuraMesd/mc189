@@ -510,7 +510,7 @@ impl Conn {
         }
         let fresh = !self.sh.worlds[SPACE].lock().unwrap().is_modified(x >> 4, y >> 4, z >> 4);
         // set возвращает прежний блок; выплата — только если прежний == цели (двое режут одно — платит один)
-        let Some(old) = crate::apply_block_ex(&self.sh, SPACE, x, y, z, AIR, None, Some(b)) else {
+        let Some(old) = crate::apply_block_ex(&self.sh, SPACE, x, y, z, AIR, None, Some(b), false) else {
             self.drill.cache.clear(); // кто-то успел раньше или куб правили руками
             return;
         };

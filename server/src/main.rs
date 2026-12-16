@@ -33,6 +33,7 @@ mod mining;
 mod mode;
 mod modes;
 mod edit;
+mod editor;
 mod modules;
 mod navpoints;
 mod perms;
@@ -52,6 +53,7 @@ mod ruins;
 mod space_towers;
 mod stream;
 mod towers;
+mod turn;
 #[cfg(test)]
 mod space_guard;
 #[cfg(test)]
@@ -1089,12 +1091,13 @@ fn console(sh: &Arc<Shared>, line: &str) {
 
 /// Поставить блок в мире и показать всем (кроме except — он уже видит). None — не изменился. Возвращает старый.
 fn apply_block(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, except: Option<i32>) -> Option<BlockState> {
-    apply_block_ex(sh, wid, x, y, z, b, except, None)
+    apply_block_ex(sh, wid, x, y, z, b, except, None, false)
 }
 
 /// То же; drill = Some(ждали) — правка буром корабля (drill.rs): только если на месте ровно «ждали» и куб годен буру
 /// (не изменён или изменён только буром), куб остаётся «только буром». Иначе None (и при другом блоке на месте).
-fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, except: Option<i32>, drill: Option<BlockState>) -> Option<BlockState> {
+/// quiet — без частиц и звука разрушения (редактор построек).
+fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState, except: Option<i32>, drill: Option<BlockState>, quiet: bool) -> Option<BlockState> {
     // ядро живой башни ИИ — только путём башен (кирка-молот, модули, редактор — мимо)
     if towers::guarded(sh, wid, x, y, z) {
         return None;
@@ -1189,7 +1192,7 @@ fn apply_block_ex(sh: &Shared, wid: usize, x: i32, y: i32, z: i32, b: BlockState
             })
         });
     }
-    if b == AIR && old != AIR {
+    if b == AIR && old != AIR && !quiet {
         // частицы и звук разрушения для остальных
         let data = ((old >> 4) as i32) | (((old & 15) as i32) << 12);
         sh.broadcast_with(except, |v| {
@@ -3794,6 +3797,7 @@ impl Conn {
                         }
                     }
                     "MC189|ItemsHave" => self.on_items_have(r.rest()),
+                    editor::CH => self.ed_packet(r.rest())?,
                     "MC189|Caps" => {
                         let v: serde_json::Value = serde_json::from_slice(r.rest()).unwrap_or_default();
                         self.caps_dual = v["dual"].as_i64() == Some(1);
