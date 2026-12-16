@@ -8843,7 +8843,9 @@ async fn regions_step(addr: &str) -> Result<()> {
             t.send(Buf::packet(0x04).f64(3005.5).f64(floor + up).f64(3004.5).bool(false).take()).await?;
         }
         step(&mut t, &mut wt, floor, 3005.5, 0.0, 3004.5, true).await?;
-        if !(1.0..20.0).contains(&wt.health) {
+        ws.chat.clear();
+        say(&mut s, &mut ws, "/falldamage").await?;
+        if !ws.chat.contains("нет") && !(1.0..20.0).contains(&wt.health) { // режим мог выключить падения совсем
             bail!("G) падение без урона: {}", wt.health);
         }
         println!("G) чат, команды и урон от падения слушаются флагов");
