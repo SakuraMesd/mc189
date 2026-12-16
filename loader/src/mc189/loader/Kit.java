@@ -16,7 +16,7 @@ import java.util.List;
  */
 public final class Kit {
     /** Что умеет этот клиент; модуль может сверить. */
-    public static final int VERSION = 1;
+    public static final int VERSION = 2;
     /** Виды кнопок. */
     public static final int NORMAL = Ui.B_NORMAL, PRIMARY = Ui.B_PRIMARY, DANGER = Ui.B_DANGER, OFF = Ui.B_OFF;
 
@@ -82,6 +82,78 @@ public final class Kit {
     /** Оповещение справа сверху: ok, info, warn, no. */
     public void toast(String kind, String title, String text) {
         Notices.add(kind, title, text);
+    }
+
+    // ---------- с версии 2: жизнь модуля в игре, правки загрузчика и самой игры ----------
+
+    /** Забрать канал у загрузчика: сообщения сервера на нём разберёт модуль, встроенный разбор молчит, пока модуль работает. */
+    public void take(String channel, Handler h) {
+        ClientMods.take(id, channel, h);
+    }
+
+    /** 20 раз в секунду, пока игрок в мире. */
+    public void every(Runnable r) {
+        ClientMods.every(id, r);
+    }
+
+    /** Рисование каждый кадр: w и h — окно в пикселях, pt — доля тика. */
+    public interface Draw {
+        void draw(int w, int h, float pt) throws Exception;
+    }
+
+    /** Поверх игры, в пикселях окна; дальше — begin(масштаб) … end(), как в окнах. */
+    public void hud(Draw d) {
+        ClientMods.drawing(id, true, d);
+    }
+
+    /** В мире: матрицы игры, начало — у камеры (положение камеры — {@link #camera}). */
+    public void world(Draw d) {
+        ClientMods.drawing(id, false, d);
+    }
+
+    public double[] camera(float pt) throws Exception {
+        return Space.camera(pt);
+    }
+
+    /** Клавиша (код LWJGL) нажата, когда не открыт ни один экран. */
+    public void key(int code, Runnable r) {
+        ClientMods.key(id, code, r);
+    }
+
+    /** Свой класс без пакета, которому нужны классы игры (они тоже без пакета): загрузить поверх игры. Закроется сам. */
+    public Class<?> game(String name) throws Exception {
+        return ClientMods.game(id, name);
+    }
+
+    /** Ответ {@link Before}: пусть метод работает дальше. */
+    public static final Object GO = new Object();
+
+    public interface Before {
+        /** self — объект (null у static), args можно менять. Вернуть {@link #GO} — метод работает дальше, иначе метод вернёт это (void — null). */
+        Object at(Object self, Object[] args) throws Throwable;
+    }
+
+    public interface After {
+        /** result — что метод возвращает (void — null); вернуть его или своё того же типа. */
+        Object at(Object self, Object result) throws Throwable;
+    }
+
+    /** Можно ли править методы: лаунчер выпуска 42 и новее. */
+    public boolean canHook() {
+        return Hot.can();
+    }
+
+    /**
+     * Свой код в начале любого метода загрузчика или игры 1.8.9, прямо во время игры: before("bky", "a", "(Lpr;FFFFFFF)V", …).
+     * Имена — как в классах. Снимется вместе с модулем. Не для методов, которые зовут тысячи раз за кадр.
+     */
+    public void before(String cls, String method, String desc, Before b) {
+        ClientMods.hook(id, cls, method, desc, b, null);
+    }
+
+    /** То же — перед каждым выходом из метода. */
+    public void after(String cls, String method, String desc, After a) {
+        ClientMods.hook(id, cls, method, desc, null, a);
     }
 
     // ---------- клавиши ----------

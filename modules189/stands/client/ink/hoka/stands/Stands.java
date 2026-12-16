@@ -13,6 +13,8 @@ public final class Stands implements ClientModule {
     private Kit kit;
     private Editor editor;
     private Game game;
+    /** обновились с открытым окном: открыть снова, как только сервер ответит */
+    private boolean again;
 
     @Override
     public void enable(Kit k) {
@@ -23,13 +25,27 @@ public final class Stands implements ClientModule {
         k.listen(CH, d -> {
             JsonObject o = new JsonParser().parse(new String(d, StandardCharsets.UTF_8)).getAsJsonObject();
             boolean open = kit.current() == editor;
-            if (o.get("op").getAsString().equals("open") && !open) {
+            if ((o.get("op").getAsString().equals("open") || again) && !open) {
+                boolean was = again;
+                again = false;
                 if (kit.busy()) return;
-                editor.opened();
+                if (!was) editor.opened();
                 editor.state(o);
                 kit.open(editor);
             } else if (open) editor.state(o);
         });
+    }
+
+    @Override
+    public String save() {
+        return kit.current() == editor ? editor.save() : "";
+    }
+
+    @Override
+    public void restore(String state) {
+        if (state.isEmpty()) return;
+        again = true;
+        editor.restore(state);
     }
 
     @Override

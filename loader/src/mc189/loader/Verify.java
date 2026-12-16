@@ -22,7 +22,7 @@ final class Verify {
             System.out.println("VERIFY: client jar не найден в classpath");
             return false;
         }
-        int ok = 0, fail = 0;
+        int ok = 0, fail = VerifyHot.run();
         HoBuild.reset();
         boolean hoOk = HoBuild.reach(4.5f) == 4.5f && HoBuild.delay(4) == 4;
         HoBuild.onPayload(new byte[] {1});

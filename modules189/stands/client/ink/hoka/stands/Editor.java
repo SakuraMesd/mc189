@@ -71,6 +71,31 @@ final class Editor implements Window {
         if (recent.isEmpty()) readRecent();
     }
 
+    /** Что помнит окно — новой версии модуля. */
+    String save() {
+        flush(true);
+        JsonObject o = new JsonObject();
+        o.addProperty("id", id);
+        o.addProperty("tab", tab);
+        o.addProperty("part", part);
+        o.addProperty("slot", slot);
+        o.addProperty("view", view);
+        o.addProperty("step", step);
+        return o.toString();
+    }
+
+    void restore(String s) {
+        JsonObject o = new com.google.gson.JsonParser().parse(s).getAsJsonObject();
+        opened();
+        id = o.get("id").getAsInt();
+        tab = o.get("tab").getAsInt();
+        part = o.get("part").getAsInt();
+        slot = o.get("slot").getAsInt();
+        view = o.get("view").getAsDouble();
+        step = o.get("step").getAsInt();
+        send(op("pick"));
+    }
+
     void state(JsonObject o) {
         undo = o.get("undo").getAsBoolean();
         redo = o.get("redo").getAsBoolean();

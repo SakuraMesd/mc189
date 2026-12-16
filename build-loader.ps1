@@ -74,7 +74,8 @@ jar --create --file "$out\classes\mc189\dual\lw2.jar" -C "$out\dual2" .
 jar --create --file "$out\classes\mc189\dual\lw3.jar" -C "$out\dual3" .
 jar --create --file "$out\classes\mc189\dual\honoka-dual.jar" -C "$out\dualmod" .
 if ($LASTEXITCODE) { throw 'jar dual' }
-jar --create --file "$root\launcher\assets\mc189-loader.jar" -C "$out\classes" .
+# Premain-Class: лаунчер запускает игру с -javaagent — модули правят методы на ходу (docs/CLIENT-MODULES.md)
+jar --create --file "$root\launcher\assets\mc189-loader.jar" --manifest "$root\loader\manifest.txt" -C "$out\classes" .
 if ($LASTEXITCODE) { throw 'jar loader' }
 
 # пример мода (его можно собирать под любую Java, тут под 8 для совместимости)

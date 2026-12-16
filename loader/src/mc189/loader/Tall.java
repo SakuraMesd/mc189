@@ -242,6 +242,8 @@ public final class Tall {
                 Pose.reset();
                 Notices.reset();
                 Hands.reset(); // положение предметов прошлого сервера
+            } else if (ClientMods.taken(ch)) {
+                ClientMods.onPayload(ch, d); // канал забрал модуль с сервера
             } else if (ch.equals("MC189|Holo")) {
                 Holo.onPayload(d);
             } else if (ch.equals("MC189|Asset")) {

@@ -44,6 +44,8 @@ public final class MenuClient implements ClientModule {
     private final Set<String> asked = new HashSet<>();
     private final Map<String, Identifier> textures = new HashMap<>();
     private MenuScreen open;
+    /** открытое меню, как прислал сервер */
+    private String json;
 
     @Override
     public void enable(ClientApi a) {
@@ -56,6 +58,16 @@ public final class MenuClient implements ClientModule {
     public void disable() {
         close();
         clearTextures();
+    }
+
+    @Override
+    public String save() {
+        return open != null && api.game().gui.screen() == open ? json : "";
+    }
+
+    @Override
+    public void restore(String state) {
+        if (!state.isEmpty()) open(state);
     }
 
     private void message(byte[] b) {
@@ -157,6 +169,7 @@ public final class MenuClient implements ClientModule {
         Minecraft mc = api.game();
         if (mc.gui.screen() != null && mc.gui.screen() != open) return; // открыт инвентарь, чат — не выбивать
         open = new MenuScreen(c);
+        this.json = json;
         mc.gui.setScreen(open);
     }
 

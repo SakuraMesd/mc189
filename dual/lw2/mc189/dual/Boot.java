@@ -32,7 +32,8 @@ public final class Boot {
             ClassLoader cl = new URLClassLoader(lw3.toArray(new URL[0]), platform) {
                 @Override
                 protected Class<?> findClass(String n) throws ClassNotFoundException {
-                    return n.startsWith("mc189.dual.api.") ? own.loadClass(n) : super.findClass(n);
+                    // Switch — общий: через него 26.3 говорит лобби, в какой режим идти (Hook26.after)
+                    return n.startsWith("mc189.dual.api.") || n.equals("mc189.dual.Switch") ? own.loadClass(n) : super.findClass(n);
                 }
             };
             host = (Host) Class.forName("mc189.dual.lw3.HostImpl", true, cl).getDeclaredConstructor().newInstance();

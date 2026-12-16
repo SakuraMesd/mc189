@@ -38,6 +38,8 @@ public final class Main {
         String profile = opt(mcArgs, "--version", "1.8.9");
         System.out.println("[loader] mc189-loader " + Loader.VERSION + ", Java " + System.getProperty("java.version"));
         Join.boot("загрузчик: main");
+        Hot.publish(); // правки методов модулями с сервера (docs/CLIENT-MODULES.md)
+        System.out.println("[правки] на ходу: " + (Hot.can() ? "да" : "нет — старый лаунчер"));
 
         List<URL> urls = new ArrayList<URL>();
         for (String p : System.getProperty("java.class.path").split(File.pathSeparator)) {

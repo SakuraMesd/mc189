@@ -1092,6 +1092,29 @@ pub struct LaunchOpts {
     pub renderer: bool,
 }
 
+/// Путь загрузчика для -javaagent: модули с сервера смогут править методы на ходу (docs/CLIENT-MODULES.md). Не открылся бы файл или не
+/// было бы в нём Premain-Class — Java не запустила бы игру, поэтому: только загрузчик, который это умеет, и только путь от папки
+/// игры (в полном бывают русские буквы и «=» — с ними Java файл не находит). Иначе None: игра работает без правок.
+fn hot_agent(game: &Path, jar: &Path) -> Option<String> {
+    let mut up = 0;
+    let mut base = game;
+    let rel = loop {
+        if let Ok(r) = jar.strip_prefix(base) {
+            break r;
+        }
+        base = base.parent()?;
+        up += 1;
+    };
+    let rel = "../".repeat(up) + &rel.to_str()?.replace('\\', "/");
+    if up > 3 || !rel.is_ascii() || rel.contains('=') {
+        return None;
+    }
+    let mut m = String::new();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(jar).ok()?).ok()?;
+    std::io::Read::read_to_string(&mut z.by_name("META-INF/MANIFEST.MF").ok()?, &mut m).ok()?;
+    m.contains("Premain-Class: mc189.loader.Agent").then_some(rel)
+}
+
 pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     let (host, port) = match o.server.rsplit_once(':') {
         Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.to_string()),
@@ -1142,6 +1165,9 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
         // старые LWJGL 2 / Netty / OptiFine лезут во внутренности JDK
         for m in ["java.base/java.lang", "java.base/java.lang.reflect", "java.base/java.nio", "java.base/sun.nio.ch", "java.base/java.util", "java.base/java.io", "java.base/java.net", "java.base/jdk.internal.misc", "java.desktop/sun.awt"] {
             c.arg("--add-opens").arg(format!("{m}=ALL-UNNAMED"));
+        }
+        if let Some(a) = hot_agent(&paths.game(), &paths.loader_jar()) {
+            c.arg(format!("-javaagent:{a}"));
         }
         c.arg("--enable-native-access=ALL-UNNAMED").arg("--sun-misc-unsafe-memory-access=allow");
     } else {
@@ -1208,6 +1234,28 @@ fn windowed(game: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_path() {
+        use std::io::Write;
+        let d = std::env::temp_dir().join(format!("mc189-агент=1-{}", std::process::id()));
+        let (game, jar) = (d.join("game"), d.join("libraries").join("mc189").join("l.jar"));
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        let make = |m: &str| {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&jar).unwrap());
+            z.start_file("META-INF/MANIFEST.MF", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(m.as_bytes()).unwrap();
+            z.finish().unwrap();
+        };
+        make("Manifest-Version: 1.0\r\n");
+        assert_eq!(hot_agent(&game, &jar), None);
+        make("Manifest-Version: 1.0\r\nPremain-Class: mc189.loader.Agent\r\n");
+        assert_eq!(hot_agent(&game, &jar).as_deref(), Some("../libraries/mc189/l.jar"));
+        assert_eq!(hot_agent(&game, &d.join("нет.jar")), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
 
     #[test]
     fn net_mirrors_and_words() {

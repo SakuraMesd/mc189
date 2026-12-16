@@ -1000,6 +1000,26 @@ public final class Install {
         String auto = "0";
     }
 
+    /**
+     * Путь загрузчика для -javaagent: модули с сервера смогут править методы на ходу (docs/CLIENT-MODULES.md). Не открылся бы файл или
+     * не было бы в нём Premain-Class — Java не запустила бы игру, поэтому: только загрузчик, который это умеет, и только путь от папки
+     * игры (в полном бывают русские буквы и «=» — с ними Java файл не находит). Иначе null: игра работает без правок.
+     */
+    static String agent(File game, File jar) {
+        try {
+            String rel = game.getAbsoluteFile().toPath().normalize().relativize(jar.getAbsoluteFile().toPath().normalize()).toString().replace('\\', '/');
+            if (rel.startsWith("../../../../") || !rel.matches("[ -~&&[^=]]+")) return null;
+            java.util.jar.JarFile j = new java.util.jar.JarFile(jar, false);
+            try {
+                return j.getManifest() != null && "mc189.loader.Agent".equals(j.getManifest().getMainAttributes().getValue("Premain-Class")) ? rel : null;
+            } finally {
+                j.close();
+            }
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static List<String> command(Paths paths, Installed in, Opts o) {
         String host = o.server, port = "25565";
         int c = o.server.lastIndexOf(':');
@@ -1039,6 +1059,8 @@ public final class Install {
                 a.add("--add-opens");
                 a.add(m + "=ALL-UNNAMED");
             }
+            String agent = agent(paths.game(), paths.loaderJar());
+            if (agent != null) a.add("-javaagent:" + agent);
             a.add("--enable-native-access=ALL-UNNAMED");
             a.add("--sun-misc-unsafe-memory-access=allow");
         } else {

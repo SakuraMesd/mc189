@@ -9,7 +9,7 @@ import java.util.ArrayList;
 
 /**
  * Окно модуля без игры (docs/CLIENT-MODULES.md): -Dmc189.module.jar=…, -Dmc189.module.script=…, -Dmc189.module.out=папка. Строки сценария:
- * size Ш В | msg канал json | click x y | drag x y | release | wheel x y ±1 | key код знак | type текст | shot имя (координаты — единицы
+ * load версия файл — заменить модуль | size Ш В | msg канал json | click x y | drag x y | release | wheel x y ±1 | key код знак | type текст | shot имя (координаты — единицы
  * интерфейса). Что модуль отправил серверу — в журнал: «МОДУЛЬ → …».
  */
 final class VerifyModule {
@@ -28,7 +28,7 @@ final class VerifyModule {
             Screens.sink = new ArrayList<byte[]>();
             Kit.testRender = VerifyItems.renderer[0];
             ModeSelect.tex = -1; // текстура прошлой проверки — из другого контекста
-            ClientMods.testLoad("test", Files.readAllBytes(new File(jar).toPath()));
+            ClientMods.testLoad("test", "test", Files.readAllBytes(new File(jar).toPath()));
             int w = 1280, h = 720, x = 0, y = 0, sc = Ui.windowScale(h);
             org.lwjgl.opengl.Pbuffer p = null;
             for (String l : Files.readAllLines(new File(script).toPath(), Nav.UTF8)) {
@@ -39,6 +39,10 @@ final class VerifyModule {
                     w = Integer.parseInt(q[1]);
                     h = Integer.parseInt(q[2]);
                     sc = Ui.windowScale(h);
+                    continue;
+                }
+                if (q[0].equals("load")) { // load версия файл — замена на ходу, как при правке на сервере
+                    ClientMods.testLoad("test", q[1], Files.readAllBytes(new File(q[2]).toPath()));
                     continue;
                 }
                 if (q[0].equals("msg")) ClientMods.onPayload(q[1], q[2].getBytes(Nav.UTF8));

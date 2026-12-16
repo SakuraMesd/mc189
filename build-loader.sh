@@ -45,7 +45,7 @@ cp dual/mods.json "$OUT/classes/mc189/dual/mods.json" # моды Fabric (tools/d
 jar --create --file "$OUT/classes/mc189/dual/lw2.jar" -C "$OUT/dual2" .
 jar --create --file "$OUT/classes/mc189/dual/lw3.jar" -C "$OUT/dual3" .
 jar --create --file "$OUT/classes/mc189/dual/honoka-dual.jar" -C "$OUT/dualmod" .
-jar --create --file launcher/assets/mc189-loader.jar -C "$OUT/classes" .
+jar --create --file launcher/assets/mc189-loader.jar --manifest loader/manifest.txt -C "$OUT/classes" .
 javac -nowarn -encoding UTF-8 --release 8 -cp "launcher/assets/mc189-loader.jar:$LWJGL" -d "$OUT/example" $(find mods/example/src -name '*.java')
 cp mods/example/mod.json "$OUT/example/mod.json"
 jar --create --file mods/example/example-mod.jar -C "$OUT/example" .

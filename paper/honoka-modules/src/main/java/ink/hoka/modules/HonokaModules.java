@@ -69,6 +69,7 @@ public final class HonokaModules extends JavaPlugin implements Listener, PluginM
         Bukkit.getMessenger().registerIncomingPluginChannel(this, CHANNEL, this);
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskTimer(this, this::pump, 1, 1);
+        Bukkit.getScheduler().runTaskTimer(this, this::watch, 40, 40);
         reload();
     }
 
@@ -83,8 +84,30 @@ public final class HonokaModules extends JavaPlugin implements Listener, PluginM
 
     // ---------- загрузка ----------
 
+    /** папка модулей: имя, время, длина — какой её загрузили и какой видели две секунды назад */
+    private Map<String, String> stamp = Map.of(), seen = Map.of();
+
+    private Map<String, String> stamp() {
+        Map<String, String> m = new TreeMap<>();
+        try (Stream<Path> s = Files.list(dir("modules"))) {
+            for (Path p : s.filter(x -> x.toString().endsWith(".jar")).toList()) m.put(p.getFileName().toString(), Files.getLastModifiedTime(p).toMillis() + " " + Files.size(p));
+        } catch (IOException e) { // файл как раз меняют
+            return seen;
+        }
+        return m;
+    }
+
+    /** Раз в две секунды: файлы заменили — подхватить самим. Файл ещё копируют — подождать, пока устоится. */
+    private void watch() {
+        Map<String, String> now = stamp();
+        boolean steady = now.equals(seen);
+        seen = now;
+        if (steady && !now.equals(stamp)) reload();
+    }
+
     /** Сверить папку с загруженным: новые и изменённые — загрузить, убранные — выгрузить. Битый файл прежнюю версию не трогает. */
     private List<String> reload() {
+        stamp = stamp();
         List<String> out = new ArrayList<>();
         Map<String, ModuleFile> files = new TreeMap<>();
         boolean broken = false;
@@ -103,16 +126,30 @@ public final class HonokaModules extends JavaPlugin implements Listener, PluginM
             return out;
         }
         Set<String> keep = new HashSet<>();
+        Map<String, ModuleFile> was = new HashMap<>();
+        Map<String, String> states = new HashMap<>();
         for (Loaded l : new ArrayList<>(loaded.values())) {
             ModuleFile f = files.get(l.file.id());
             if (f != null && f.sha().equals(l.file.sha())) keep.add(f.id());
             else if (f == null && broken) keep.add(l.file.id()); // возможно, это и есть битый файл — пусть работает прежний
-            else unload(l.file.id());
+            else {
+                if (f != null) {
+                    was.put(f.id(), l.file);
+                    try {
+                        if (l.module != null) states.put(f.id(), l.module.save());
+                    } catch (Throwable t) {
+                        getLogger().log(Level.SEVERE, "модуль " + f.id() + ": состояние не сохранилось", t);
+                    }
+                }
+                unload(l.file.id());
+            }
         }
         for (ModuleFile f : files.values()) {
             if (keep.contains(f.id())) continue;
-            String err = load(f);
-            out.add(err == null ? "§a" + f.id() + " " + f.version() + " загружен" : "§c" + f.id() + ": " + err);
+            String err = load(f, states.get(f.id()));
+            out.add(err == null ? "§a" + f.id() + " " + f.version() + " загружен" : "§c" + f.id() + " " + f.version() + ": " + err);
+            ModuleFile old = was.get(f.id());
+            if (err != null && old != null) out.add(load(old, states.get(f.id())) == null ? "§e" + old.id() + ": работает прежняя версия " + old.version() : "§c" + old.id() + ": прежняя тоже не завелась");
         }
         out.add("§7Модулей работает: " + loaded.size());
         for (String s : out) getLogger().info(s.replaceAll("§.", ""));
@@ -120,7 +157,7 @@ public final class HonokaModules extends JavaPlugin implements Listener, PluginM
         return out;
     }
 
-    private String load(ModuleFile f) {
+    private String load(ModuleFile f, String state) {
         Loaded l = new Loaded(f);
         try {
             if (f.server() != null) {
@@ -131,7 +168,10 @@ public final class HonokaModules extends JavaPlugin implements Listener, PluginM
                 l.module = (ServerModule) Class.forName(f.server(), true, l.loader).getDeclaredConstructor().newInstance();
             }
             loaded.put(f.id(), l);
-            if (l.module != null) l.module.enable(l);
+            if (l.module != null) {
+                l.module.enable(l);
+                if (state != null) l.module.restore(state);
+            }
             return null;
         } catch (Throwable t) {
             getLogger().log(Level.SEVERE, "модуль " + f.id() + " не загрузился", t);

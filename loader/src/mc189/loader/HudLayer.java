@@ -172,6 +172,13 @@ public final class HudLayer {
 
     /** Конец renderGameOverlay: снимок для плагина. */
     public static void after() {
+        if (ClientMods.draws(true)) try { // модули с сервера (docs/CLIENT-MODULES.md)
+            ensure();
+            Object mc = Tall.fMcInst.get(null);
+            ClientMods.draw(true, fDispW.getInt(mc), fDispH.getInt(mc), 0);
+        } catch (Throwable t) {
+            System.err.println("[hud] модули: " + t);
+        }
         if (!Studio.wantsHudShot()) return;
         try {
             ensure();
