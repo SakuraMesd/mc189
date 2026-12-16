@@ -132,13 +132,25 @@ def build(mid):
     return out
 
 
+def bash():
+    """На Windows просто «bash» из Python — это WSL; нужен тот, что с Git."""
+    if os.name != "nt":
+        return "bash"
+    git = subprocess.run(["git", "--exec-path"], capture_output=True, text=True, check=True).stdout.strip()
+    for up in ("../../../bin/bash.exe", "../../bin/bash.exe"):
+        f = os.path.normpath(os.path.join(git, up))
+        if os.path.isfile(f):
+            return f
+    sys.exit("не нашёл bash из Git: выполни /modules reload на «Призоне» сам")
+
+
 def deploy(mid):
     f = build(mid)
     d = VOLUME + "/plugins/HonokaModules/modules"
     tmp = f"/root/{mid}.module.jar"
     subprocess.run(["scp", "-q", f, "honoka-ru:" + tmp], check=True)
     subprocess.run(["ssh", "honoka-ru", f"test -d {d} && install -o pterodactyl -g pterodactyl -m 644 {tmp} {d}/{mid}.new && mv {d}/{mid}.new {d}/{mid}.jar; r=$?; rm -f {tmp}; exit $r"], check=True)
-    subprocess.run(["bash", "tools/console.sh", "modules reload"], cwd=ROOT, env={**os.environ, "MC189_TARGET": "paper"}, check=True)
+    subprocess.run([bash(), "tools/console.sh", "modules reload"], cwd=ROOT, env={**os.environ, "MC189_TARGET": "paper"}, check=True)
 
 
 if __name__ == "__main__":

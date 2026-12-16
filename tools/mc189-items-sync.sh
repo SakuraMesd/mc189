@@ -10,7 +10,8 @@ mkdir -p "$FROM" && chown pterodactyl:pterodactyl "$FROM"
 MENU=$V/173411ac-e251-448b-903e-8b4b843a9b98/module/canvas
 P26=$V/811f1186-3c7e-45ee-8d7f-ff07beb2db52/plugins/HonokaModules
 while sleep 1; do
-  if [ -f "$MENU/menus/modes.json" ] && [ -d "$P26/modules" ]; then
+  # меню меняют редко: сравнить время файлов дёшево, rsync — только когда изменилось
+  if [ -f "$MENU/menus/modes.json" ] && [ -d "$P26/modules" ] && [ "$(stat -c %Y "$MENU/menus/modes.json")" != "$(stat -c %Y "$P26/data/menu/menus/modes.json" 2>/dev/null)" ]; then
     install -d -o pterodactyl -g pterodactyl "$P26/data" "$P26/data/menu" "$P26/data/menu/menus" "$P26/data/menu/images"
     # сначала картинки, потом меню: оно не должно сослаться на то, чего ещё нет
     rsync -rt --exclude='*.tmp' --chown=pterodactyl:pterodactyl "$MENU/images/" "$P26/data/menu/images/"
