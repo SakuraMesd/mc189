@@ -127,6 +127,7 @@ fn load(file: &Path) -> Result<String, String> {
         http_reply: h_http_reply,
         lock_items: h_lock_items,
         locked_at: h_locked_at,
+        head_at: h_head_at,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -591,6 +592,22 @@ extern "C" fn h_send_message(_c: *mut c_void, p: i32, s: Str) -> bool {
         }
         None => false,
     }
+}
+
+/// ABI 11: «хэш\nназвание» головы с картинкой в ячейке инвентаря.
+extern "C" fn h_head_at(c: *mut c_void, p: i32, slot: i32, buf: *mut u8, cap: usize) -> usize {
+    let mut it = Item::EMPTY;
+    if !h_get_slot(c, p, slot, &mut it) || it.id != crate::heads::ITEM || it.damage != crate::heads::PLAYER {
+        return 0;
+    }
+    let x = sh().players.lock().unwrap().get(&p).map_or(0, |pl| pl.inv.s[slot as usize].map_or(0, |i| i.3));
+    let Some((h, n)) = crate::heads::get(x) else { return 0 };
+    let s = format!("{h}\n{n}");
+    if s.len() > cap {
+        return 0;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len()) };
+    s.len()
 }
 
 extern "C" fn h_player_name(_c: *mut c_void, p: i32, buf: *mut u8, cap: usize) -> usize {

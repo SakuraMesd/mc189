@@ -32,11 +32,12 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 10;
+pub const ABI: u32 = 11;
 /// 8 — головы с картинкой (docs/HEADS.md): give_head; в меню-сундуке (menu_open) у ячейки поле "head": хэш текстуры.
 /// 9 — HTTP (docs/DOT-STUDIO.md): запросы /studio/* на порт сервера — модулю (событие http), ответ — http_reply,
 /// можно позже и из другого обработчика (до 30 с).
 /// 10 — закреплённые предметы хотбара (docs/LOBBY-ITEMS.md): lock_items, locked_at.
+/// 11 — какая голова в ячейке: head_at; у стойки (entity_set, тип stand) у вещей поля "head" и "fit" (docs/STANDS.md).
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -229,6 +230,9 @@ pub struct Host {
     pub lock_items: extern "C" fn(*mut c_void, i32, Str) -> bool,
     /// номер закреплённого предмета в ячейке окна; −1 — не закреплённый
     pub locked_at: extern "C" fn(*mut c_void, i32, i32) -> i32,
+    // ---------- ABI 11 ----------
+    /// голова с картинкой в ячейке инвентаря: «хэш\nназвание» в буфер, ответ — длина; 0 — там не она
+    pub head_at: extern "C" fn(*mut c_void, i32, i32, *mut u8, usize) -> usize,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -504,6 +508,16 @@ impl Server {
             return None;
         }
         usize::try_from((self.h().locked_at)(self.h().ctx, p, slot)).ok()
+    }
+    /// ABI 11: голова с картинкой в ячейке инвентаря — (хэш текстуры, название).
+    pub fn head_at(&self, p: Player, slot: i32) -> Option<(String, String)> {
+        if self.h().abi < 11 {
+            return None;
+        }
+        let mut b = [0u8; 512];
+        let n = (self.h().head_at)(self.h().ctx, p, slot, b.as_mut_ptr(), b.len());
+        let (h, name) = std::str::from_utf8(b.get(..n)?).ok()?.split_once('\n')?;
+        Some((h.to_string(), name.to_string()))
     }
     /// ABI 9: ответ на HTTP-запрос (Module::http). false — сервер старше или запрос уже истёк.
     pub fn http_reply(&self, id: u64, status: u16, content_type: &str, body: &[u8]) -> bool {

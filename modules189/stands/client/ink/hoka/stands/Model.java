@@ -17,6 +17,10 @@ final class Model {
     static final class Wear {
         int id, damage, color = -1;
         boolean glint;
+        /** голова с картинкой: хэш и название */
+        String head, label;
+        /** сдвиг x y z, поворот x y z, размер; ещё три — углы руки, от которой предмет отвязан; null — как обычно */
+        double[] fit;
 
         Wear(int id, int damage) {
             this.id = id;
@@ -27,6 +31,9 @@ final class Model {
             Wear w = new Wear(id, damage);
             w.color = color;
             w.glint = glint;
+            w.head = head;
+            w.label = label;
+            w.fit = fit == null ? null : fit.clone();
             return w;
         }
 
@@ -63,6 +70,13 @@ final class Model {
             Wear q = new Wear(w.get("id").getAsInt(), w.get("damage").getAsInt());
             if (w.has("color") && !w.get("color").isJsonNull()) q.color = w.get("color").getAsInt();
             q.glint = w.has("glint") && w.get("glint").getAsBoolean();
+            if (w.has("head")) q.head = w.get("head").getAsString();
+            if (w.has("label")) q.label = w.get("label").getAsString();
+            if (w.has("fit")) {
+                JsonArray a = w.getAsJsonArray("fit");
+                q.fit = new double[a.size()];
+                for (int i = 0; i < q.fit.length; i++) q.fit[i] = a.get(i).getAsDouble();
+            }
             m.wear.put(e.getKey(), q);
         }
         return m;
@@ -86,6 +100,15 @@ final class Model {
         o.addProperty("damage", w.damage);
         if (w.color >= 0) o.addProperty("color", w.color);
         o.addProperty("glint", w.glint);
+        if (w.head != null) {
+            o.addProperty("head", w.head);
+            o.addProperty("label", w.label == null ? "" : w.label);
+        }
+        if (w.fit != null) {
+            JsonArray a = new JsonArray();
+            for (double v : w.fit) a.add(new JsonPrimitive(Math.round(v * 1000) / 1000.0));
+            o.add("fit", a);
+        }
         return o;
     }
 }

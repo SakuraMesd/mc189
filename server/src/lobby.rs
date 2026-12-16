@@ -52,6 +52,10 @@ struct Wear {
     item: Item,
     color: Option<i32>,
     glint: bool,
+    /// голова с картинкой: хэш текстуры (docs/HEADS.md)
+    head: Option<String>,
+    /// как предмет держат: сдвиг, поворот, размер, углы руки (docs/STANDS.md) — клиент читает из NBT «hoka»
+    fit: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -80,6 +84,8 @@ fn wear_of(v: &Value) -> Option<Wear> {
         item,
         color: v.get("color").and_then(Value::as_i64).map(|c| (c & 0xFF_FFFF) as i32),
         glint: v.get("glint").and_then(Value::as_bool).unwrap_or(false),
+        head: v.get("head").and_then(Value::as_str).filter(|h| crate::heads::valid_hash(h) && item.0 == crate::heads::ITEM && item.2 == crate::heads::PLAYER).map(str::to_string),
+        fit: v.get("fit").and_then(Value::as_array).filter(|a| a.len() == 7 || a.len() == 10).and_then(|a| a.iter().map(|x| x.as_f64().filter(|x| x.is_finite()).map(|x| x.to_string())).collect::<Option<Vec<_>>>()).map(|a| a.join(" ")),
     })
 }
 
@@ -660,7 +666,7 @@ fn wear(eid: i32, slot: i16, w: &Option<Wear>) -> Vec<u8> {
     let Some(w) = w else {
         return Buf::packet(0x04).varint(eid).i16(slot).i16(-1).take();
     };
-    if w.color.is_none() && !w.glint {
+    if w.color.is_none() && !w.glint && w.head.is_none() && w.fit.is_none() {
         return equip(eid, slot, w.item);
     }
     let mut b = Buf::packet(0x04);
@@ -675,6 +681,14 @@ fn wear(eid: i32, slot: i16, w: &Option<Wear>) -> Vec<u8> {
     if w.glint {
         nbt_name(&mut b, 9, "ench");
         b.u8(10).i32(0);
+    }
+    if let Some(h) = &w.head {
+        nbt_name(&mut b, 10, "SkullOwner");
+        crate::heads::profile(&mut b, h);
+    }
+    if let Some(f) = &w.fit {
+        nbt_name(&mut b, 8, "hoka");
+        b.u16(f.len() as u16).bytes(f.as_bytes());
     }
     b.u8(0);
     b.take()
@@ -1191,6 +1205,16 @@ mod tests {
         assert_eq!(r.slot().unwrap().unwrap().0, 299);
         assert!(raw.windows(9).any(|x| x == [b'c', b'o', b'l', b'o', b'r', 0, 0x23, 0x45, 0x67]));
         assert_eq!(wear(7, 1, &None), Buf::packet(0x04).varint(7).i16(1).i16(-1).take());
+        // голова с картинкой и своё положение в руке
+        let hash = "a".repeat(64);
+        let l2 = stand_look(&serde_json::json!({ "wear": { "hand": { "id": 397, "damage": 3, "head": hash, "fit": [0.5, 0, -1, 0, 90, 0, 2] }, "off": { "id": 1, "head": hash, "fit": [1, 2] } } }));
+        let raw = wear(7, 0, &l2.wear[0]);
+        let mut r = crate::proto::Reader::new(&raw);
+        assert_eq!((r.varint().unwrap(), r.varint().unwrap(), r.i16().unwrap()), (0x04, 7, 0));
+        let s = r.slot().unwrap().unwrap();
+        assert_eq!((s.0, s.1, s.2), (397, 1, 3));
+        assert!(raw.windows(16).any(|x| x == b"0.5 0 -1 0 90 0 "));
+        assert!(l2.wear[OFF].as_ref().is_some_and(|w| w.head.is_none() && w.fit.is_none()));
         // левая рука при взгляде на юг — на востоке
         let mut e = Ent { owner: "t".into(), world: 0, x: 10.0, y: 5.0, z: 20.0, yaw: 0.0, pitch: 0.0, lines: vec![], kind: Kind::Stand(Box::new(l.clone())), eids: vec![1, 2], ver: 1, spec: String::new(), played: None };
         let (x, z) = off_place(&e, &l);

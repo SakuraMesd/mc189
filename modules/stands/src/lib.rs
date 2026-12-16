@@ -15,6 +15,7 @@ const PERM: &str = "stand.admin";
 const CH: &str = "MC189|StandEd";
 /// Предмет «Стойка для брони» — им и ставят.
 const ITEM: i16 = 416;
+const HEAD: i16 = 397;
 const PARTS: [&str; 6] = ["head", "body", "larm", "rarm", "lleg", "rleg"];
 const WEAR: [&str; 6] = ["hand", "off", "helmet", "chest", "legs", "boots"];
 const MAX_NAME: usize = 64;
@@ -37,6 +38,15 @@ struct Wear {
     color: Option<u32>,
     #[serde(default)]
     glint: bool,
+    /// голова с картинкой (397:3): хэш текстуры и название
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    /// как предмет держат: сдвиг x y z в блоках, поворот x y z в градусах, размер; ещё три числа — углы руки, от которой его
+    /// отвязали (docs/STANDS.md). Рисует модуль клиента
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fit: Option<Vec<f64>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -119,12 +129,30 @@ fn norm(a: f64) -> f32 {
 
 fn wear(v: &Value) -> Result<Wear, String> {
     let id = v["id"].as_i64().filter(|i| (1..=32000).contains(i)).ok_or("предмет: не тот id")? as i16;
+    let damage = v["damage"].as_i64().unwrap_or(0).clamp(0, 32767) as i16;
+    let head = v["head"].as_str().filter(|h| id == HEAD && damage == 3 && (40..=80).contains(&h.len()) && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).map(str::to_string);
     Ok(Wear {
         id,
-        damage: v["damage"].as_i64().unwrap_or(0).clamp(0, 32767) as i16,
+        damage,
+        label: v["label"].as_str().filter(|_| head.is_some()).map(|l| l.chars().filter(|c| !c.is_control()).take(48).collect()),
+        head,
+        fit: if v["fit"].is_null() { None } else { Some(fit(&v["fit"])?) },
         color: v["color"].as_u64().filter(|c| *c <= 0xFF_FFFF && (298..=301).contains(&id)).map(|c| c as u32),
         glint: v["glint"].as_bool().unwrap_or(false),
     })
+}
+
+/// Положение предмета в руке: в разумных пределах, иначе предмет улетит из виду.
+fn fit(v: &Value) -> Result<Vec<f64>, String> {
+    let a: Vec<f64> = v.as_array().into_iter().flatten().filter_map(num).collect();
+    if v.as_array().is_none_or(|l| l.len() != a.len()) || !matches!(a.len(), 7 | 10) {
+        return Err("положение предмета: нужны 7 или 10 чисел".into());
+    }
+    Ok(a.iter().enumerate().map(|(i, x)| match i {
+        0..=2 => (x.clamp(-3.0, 3.0) * 1000.0).round() / 1000.0,
+        6 => (x.clamp(0.05, 8.0) * 1000.0).round() / 1000.0,
+        _ => (norm(*x) as f64 * 10.0).round() / 10.0,
+    }).collect())
 }
 
 /// Правка из редактора: нет поля — остаётся как было; ошибка — стойка не меняется.
@@ -396,9 +424,12 @@ impl Stands {
                 if !WEAR.contains(&slot) {
                     return;
                 }
-                match s.player_info(p).and_then(|i| s.get_slot(p, 36 + i.held as i32)).filter(|i| !i.is_empty()) {
+                let held = s.player_info(p).map_or(36, |i| 36 + i.held as i32);
+                match s.get_slot(p, held).filter(|i| !i.is_empty()) {
                     Some(it) => {
-                        m.wear.insert(slot.into(), Wear { id: it.id, damage: it.damage, color: None, glint: false });
+                        let (head, label) = s.head_at(p, held).unzip();
+                        let fit = m.wear.get(slot).and_then(|w| w.fit.clone());
+                        m.wear.insert(slot.into(), Wear { id: it.id, damage: it.damage, color: None, glint: false, head, label, fit });
                         msg = "Взято из твоей руки";
                     }
                     None => return self.state(s, st, p, "state", Some(id), "В руке пусто"),
@@ -662,6 +693,19 @@ mod tests {
         apply(&mut m, &json!({ "wear": { "hand": { "id": 276 } } })).unwrap();
         apply(&mut m, &json!({ "wear": { "hand": null } })).unwrap();
         assert!(m.wear.is_empty());
+    }
+
+    #[test]
+    fn heads_and_fit() {
+        let hash = "0123456789abcdef".repeat(4);
+        let mut m = Stand::new(0, 0.0, 4.0, 0.0, 0.0);
+        apply(&mut m, &json!({ "wear": { "hand": { "id": 397, "damage": 3, "head": hash, "label": "Cat", "fit": [9, 0.12345, -1, 270, 0, 0, 100, 10, 20, 30] }, "off": { "id": 276, "head": hash, "label": "x" } } })).unwrap();
+        assert_eq!(m.wear["hand"].fit, Some(vec![3.0, 0.123, -1.0, -90.0, 0.0, 0.0, 8.0, 10.0, 20.0, 30.0]));
+        assert_eq!((m.wear["hand"].head.as_deref(), m.wear["hand"].label.as_deref()), (Some(hash.as_str()), Some("Cat")));
+        assert!(m.wear["off"].head.is_none() && m.wear["off"].label.is_none());
+        for bad in [json!([1, 2, 3]), json!([0, 0, 0, 0, 0, 0, "x"]), json!("big")] {
+            assert!(apply(&mut m, &json!({ "wear": { "hand": { "id": 1, "fit": bad } } })).is_err());
+        }
     }
 
     #[test]

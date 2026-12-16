@@ -23,7 +23,10 @@ import java.util.function.Consumer;
  * рисовании: что видно, то и нажимается.
  */
 final class Editor implements Window {
-    private static final String[] TABS = {"Поза", "Позы", "Вещи", "Цвет", "Место", "Вид"};
+    private static final String[] TABS = {"Поза", "Позы", "Вещи", "Цвет", "Место", "Вид", "Головы", "В руке"};
+    /** порядок вкладок на экране */
+    private static final int[] TAB_ORDER = {0, 1, 2, 6, 7, 3, 4, 5};
+    private static final int HEADS = 6, HOLD = 7;
     private static final String[] PART_NAMES = {"Голова", "Тело", "Левая рука", "Правая рука", "Левая нога", "Правая нога"};
     private static final String[] SLOT_NAMES = {"Правая рука", "Левая рука", "Голова", "Нагрудник", "Поножи", "Ботинки"};
     /** куда надевается броня этой ячейки (Kit.Item.wear), −1 — годится любой предмет */
@@ -35,8 +38,11 @@ final class Editor implements Window {
     private final Kit kit;
     private int dw = 1280, dh = 720, sc = 2, mx, my;
 
-    Editor(Kit k) {
+    private final Game game;
+
+    Editor(Kit k, Game g) {
         kit = k;
+        game = g;
     }
 
     // ---------- состояние ----------
@@ -289,9 +295,9 @@ final class Editor implements Window {
 
     private void hintLine(double uw, double uh) throws Exception {
         boolean fresh = System.currentTimeMillis() - noteAt < 3500 && !note.isEmpty();
-        String t = fresh ? note : !tip.isEmpty() ? tip : "Мышью по миру — повернуть, колесом — выше и ниже";
+        String t = fresh ? note : !tip.isEmpty() ? tip : (tab == HOLD && held() != null ? "Колесом по миру — размер предмета" : "Мышью по миру — повернуть, колесом — выше и ниже");
         double gap = rx - lx - lw - 8;
-        if (!fresh && tip.isEmpty() && kit.width(t) + 16 > gap) t = "Мышью по миру — повернуть";
+        if (!fresh && tip.isEmpty() && tab != HOLD && kit.width(t) + 16 > gap) t = "Мышью по миру — повернуть";
         if (gap < 60) return;
         t = kit.fit(t, (int) gap - 16);
         double w = kit.width(t) + 16, x = (lx + lw + rx - w) / 2;
@@ -302,11 +308,13 @@ final class Editor implements Window {
     private void left(int x, int y, int w, int h) throws Exception {
         kit.panel("Стойка", x, y, w, h);
         int ix = x + 13, iw = w - 26, ty = y + 28;
-        for (int i = 0; i < 6; i++) {
-            int t = i, bw = (iw - 4) / 3;
-            btn(TABS[i], ix + i % 3 * (bw + 2), ty + i / 3 * 17, bw, 16, tab == i ? Kit.PRIMARY : Kit.NORMAL, () -> {
+        for (int i = 0; i < 8; i++) {
+            int t = TAB_ORDER[i], bw = (iw - 6) / 4;
+            btn(TABS[t], ix + i % 4 * (bw + 2), ty + i / 4 * 17, bw, 16, tab == t ? Kit.PRIMARY : Kit.NORMAL, () -> {
                 tab = t;
                 focus = "";
+                if (t == HEADS && slot > 2) slot = 2;
+                if (t == HOLD && m != null) for (int k = 0; k < 3 && (slot > 2 || !m.wear.containsKey(Model.SLOTS[slot])); k++) slot = m.wear.containsKey(Model.SLOTS[k]) || k == 2 ? k : 3;
                 if (t == 3 && slot < 2) slot = 3;
                 pickColor();
             });
@@ -323,6 +331,8 @@ final class Editor implements Window {
             case 2 -> itemPage(ix, cy, iw, ch);
             case 3 -> colorPage(ix, cy, iw, ch);
             case 4 -> placePage(ix, cy, iw, ch);
+            case HEADS -> headPage(ix, cy, iw, ch);
+            case HOLD -> holdPage(ix, cy, iw, ch);
             default -> viewPage(ix, cy, iw, ch);
         }
     }
@@ -483,7 +493,7 @@ final class Editor implements Window {
             boolean on = slot == i;
             kit.well(cx + 1, y, cw - 3, 24, on || over(cx, y, cw - 2, 24));
             Model.Wear q = m.wear.get(Model.SLOTS[i]);
-            if (q != null) icons.add(new double[] {q.id, q.damage, q.color, q.glint ? 1 : 0, cx + (cw - 2 - 16) / 2.0, y + 4});
+            if (q != null) icon(icons, q, cx + (cw - 2 - 16) / 2.0, y + 4);
             area(cx + 1, y, cw - 3, 24).press = () -> {
                 slot = s;
                 scrollItems = 0;
@@ -542,6 +552,7 @@ final class Editor implements Window {
             area(cx, cy, 19, 19).press = () -> {
                 Model.Wear q = new Model.Wear(it.id, it.damage), was = m.wear.get(Model.SLOTS[slot]);
                 if (q.dye() && was != null && was.dye()) q.color = was.color;
+                if (was != null && slot < 3) q.fit = was.fit;
                 setWear(Model.SLOTS[slot], q);
             };
         }
@@ -551,6 +562,7 @@ final class Editor implements Window {
     }
 
     private String title(Model.Wear w) {
+        if (w.head != null) return w.label == null || w.label.isEmpty() ? "Голова" : w.label;
         String any = null;
         for (Kit.Item i : kit.items()) {
             if (i.id != w.id) continue;
@@ -564,6 +576,205 @@ final class Editor implements Window {
         double[] a = new double[l.size() * 6];
         for (int i = 0; i < l.size(); i++) System.arraycopy(l.get(i), 0, a, i * 6, 6);
         kit.drawItems(a, size);
+        double[] xy = new double[faces.size() * 2];
+        for (int i = 0; i < faces.size(); i++) System.arraycopy(faceAt.get(i), 0, xy, i * 2, 2);
+        game.heads(faces.toArray(new String[0]), xy, size);
+        faces.clear();
+        faceAt.clear();
+    }
+
+    /** головы с картинкой этого прохода: их рисует Game */
+    private final List<String> faces = new ArrayList<>();
+    private final List<double[]> faceAt = new ArrayList<>();
+
+    private void icon(List<double[]> l, Model.Wear q, double x, double y) {
+        if (q.head != null) face(q.head, x, y);
+        else l.add(new double[] {q.id, q.damage, q.color, q.glint ? 1 : 0, x, y});
+    }
+
+    private void face(String hash, double x, double y) {
+        faces.add(hash);
+        faceAt.add(new double[] {x, y});
+    }
+
+    /** Куда: правая рука, левая рука, голова. */
+    private void targets(int x, int y, int w) throws Exception {
+        int bw = (w - 4) / 3;
+        for (int i = 0; i < 3; i++) {
+            int s = i;
+            btn(SLOT_NAMES[i], x + i * (bw + 2), y, bw, 15, slot == i ? Kit.PRIMARY : Kit.NORMAL, () -> slot = s);
+        }
+    }
+
+    // ---------- головы с картинкой (/heads) ----------
+
+    private final List<String[]> found = new ArrayList<>();
+    private final List<String> cats = new ArrayList<>();
+    private String headQ = "", headErr = "Загрузка…", headAsked = "";
+    private int headCat = -1, headAt, headPages = 1, headTotal;
+    private long headTyped, headSent;
+
+    /** Ответ сервера на запрос списка. */
+    void heads(JsonObject o) {
+        if (!o.has("r") || o.get("r").isJsonNull() || !o.get("r").getAsString().equals(headAsked)) return; // ответ на прошлый запрос
+        found.clear();
+        headErr = o.has("err") ? o.get("err").getAsString() : "Ничего не нашлось. Названия английские: cat, apple";
+        if (o.has("err")) {
+            headSent = System.currentTimeMillis() + 1500; // база грузится — спросить ещё раз
+            headAsked = "";
+            return;
+        }
+        headAt = o.get("page").getAsInt();
+        headPages = o.get("pages").getAsInt();
+        headTotal = o.get("total").getAsInt();
+        headAsked = headKey(); // сервер мог поправить номер страницы
+        for (JsonElement e : o.getAsJsonArray("heads")) found.add(new String[] {e.getAsJsonArray().get(0).getAsString(), e.getAsJsonArray().get(1).getAsString()});
+        cats.clear();
+        for (JsonElement e : o.getAsJsonArray("cats")) cats.add(e.getAsString());
+    }
+
+    private int headCount;
+
+    private String headKey() {
+        return headCount + "|" + headCat + "|" + headAt + "|" + headQ.trim();
+    }
+
+    private void askHeads() {
+        long now = System.currentTimeMillis();
+        if (headKey().equals(headAsked) || now - headTyped < 250 || now - headSent < 150) return;
+        headAsked = headKey();
+        headSent = now;
+        JsonObject o = new JsonObject();
+        o.addProperty("r", headAsked);
+        o.addProperty("q", headQ.trim());
+        if (headCat >= 0) o.addProperty("cat", headCat);
+        o.addProperty("page", headAt);
+        o.addProperty("n", headCount);
+        kit.send("MC189|HeadQ", o.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void headPage(int x, int y, int w, int h) throws Exception {
+        targets(x, y, w);
+        field("head", headQ, "Найти: cat, apple, chest…", x, y + 18, w);
+        btn("‹", x, y + 36, 18, 15, Kit.NORMAL, () -> category(-1));
+        btn("›", x + w - 18, y + 36, 18, 15, Kit.NORMAL, () -> category(1));
+        String c = headCat < 0 || headCat >= cats.size() ? "Все головы" : cats.get(headCat);
+        kit.text(c, x + (w - kit.width(c)) / 2.0, y + 40, W);
+        int top = y + 55, cols = 8, cw = w / cols, rows = Math.max(1, (h - 55 - 18) / cw);
+        headCount = Math.min(120, cols * rows);
+        askHeads();
+        Model.Wear now = m.wear.get(Model.SLOTS[slot]);
+        for (int i = 0; i < found.size() && i < headCount; i++) {
+            String[] f = found.get(i);
+            int cx = x + i % cols * cw, cy = top + i / cols * cw;
+            boolean hot = over(cx, cy, cw - 1, cw - 1), on = now != null && f[0].equals(now.head);
+            kit.rect(cx, cy, cw - 1, cw - 1, on ? 0xFF2E7BFF : hot ? 0xFF2A3F96 : 0xFF0C1640);
+            if (hot) tip = f[1];
+            face(f[0], cx + (cw - 21) / 2.0, cy + (cw - 21) / 2.0);
+            area(cx, cy, cw - 1, cw - 1).press = () -> {
+                Model.Wear q = new Model.Wear(397, 3), was = m.wear.get(Model.SLOTS[slot]);
+                q.head = f[0];
+                q.label = f[1];
+                if (was != null) q.fit = was.fit;
+                setWear(Model.SLOTS[slot], q);
+            };
+        }
+        draw(new ArrayList<>(), 20);
+        if (found.isEmpty()) kit.text(kit.fit(headErr, w), x + 1, top + 4, SOFT);
+        int by = y + h - 15;
+        btn("‹", x, by, 30, 15, headAt > 0 ? Kit.NORMAL : Kit.OFF, () -> headAt--);
+        btn("›", x + w - 30, by, 30, 15, headAt + 1 < headPages ? Kit.NORMAL : Kit.OFF, () -> headAt++);
+        String t = (headAt + 1) + " из " + headPages + " · голов: " + headTotal;
+        if (kit.width(t) > w - 64) t = (headAt + 1) + " из " + headPages;
+        kit.text(t, x + (w - kit.width(t)) / 2.0, by + 4, DIM);
+    }
+
+    private void category(int d) {
+        int n = cats.size() + 1;
+        headCat = (headCat + 1 + d + n) % n - 1;
+        headAt = 0;
+    }
+
+    // ---------- предмет в руке ----------
+
+    private static final String[] FIT_NAMES = {"Влево — вправо", "Ниже — выше", "Назад — вперёд", "Наклон", "Поворот", "Вращение"};
+
+    /** Предмет выбранной руки; null — нечего двигать. */
+    private Model.Wear held() {
+        return m == null || slot > 2 ? null : m.wear.get(Model.SLOTS[slot]);
+    }
+
+    /** Угол части, которая держит предмет. */
+    private double[] holder() {
+        return m.pose[slot == 0 ? Figure.RARM : slot == 1 ? Figure.LARM : Figure.HEAD];
+    }
+
+    private void setFit(int i, double v) {
+        Model.Wear q = held();
+        if (q == null) return;
+        q = q.copy();
+        if (q.fit == null) q.fit = new double[] {0, 0, 0, 0, 0, 0, 1};
+        q.fit[i] = i < 3 ? Math.max(-3, Math.min(3, v)) : i == 6 ? Math.max(0.1, Math.min(8, v)) : wrap(v);
+        if (i > 2 && i < 6 && v == 180) q.fit[i] = 180;
+        putFit(q, q.fit);
+    }
+
+    private void putFit(Model.Wear q, double[] f) {
+        boolean plain = f == null || f.length == 7 && f[6] == 1;
+        for (int i = 0; plain && f != null && i < 6; i++) plain = f[i] == 0;
+        q.fit = plain ? null : f;
+        setWear(Model.SLOTS[slot], q);
+    }
+
+    private void holdPage(int x, int y, int w, int h) throws Exception {
+        targets(x, y, w);
+        Model.Wear q = held();
+        int hw = (w - 2) / 2;
+        if (q == null) {
+            kit.text(slot == 2 ? "На голове пусто." : "В этой руке пусто.", x + 1, y + 24, SOFT);
+            btn("Выбрать вещь", x, y + 36, hw, 16, Kit.PRIMARY, () -> tab = 2);
+            btn("Выбрать голову", x + hw + 2, y + 36, hw, 16, Kit.PRIMARY, () -> tab = HEADS);
+            return;
+        }
+        if (slot == 2) for (Kit.Item i : kit.items()) if (i.id == q.id && i.wear == 0) {
+            kit.text("Шлем сидит по голове, его не сдвинуть.", x + 1, y + 24, SOFT);
+            kit.text("Двигаются головы и блоки.", x + 1, y + 36, SOFT);
+            return;
+        }
+        double[] f = q.fit == null ? new double[] {0, 0, 0, 0, 0, 0, 1} : q.fit;
+        int ry = y + 20;
+        boolean sh = kit.shift();
+        row("Размер", String.format(Locale.ROOT, "×%.2f", f[6]), x, ry, w, Math.log(f[6]) / Math.log(2), -3, 3, GOLD, v -> {
+            double z = Math.pow(2, v);
+            setFit(6, sh ? z : Math.abs(v) < 0.08 ? 1 : Math.round(z * 20) / 20.0);
+        }, d -> setFit(6, f[6] + d * (sh ? 0.01 : 0.1)));
+        int[] cols = {0xFF6470, 0x4CD07D, 0x57A8FF};
+        for (int i = 0; i < 6; i++) {
+            int a = i;
+            ry += 23;
+            if (i < 3) row(FIT_NAMES[i], String.format(Locale.ROOT, "%.2f", f[i]), x, ry, w, f[i], -2, 2, cols[i], v -> setFit(a, sh ? v : Math.round(v * 20) / 20.0), d -> setFit(a, f[a] + d * (sh ? 0.01 : 0.05)));
+            else row(FIT_NAMES[i], Math.round(f[i]) + "°", x, ry, w, f[i], -180, 180, cols[i - 3], v -> setFit(a, sh ? v : Math.round(v / 5) * 5), d -> setFit(a, f[a] + d * (sh ? 1 : 5)));
+        }
+        ry += 25;
+        toggle(slot == 2 ? "Не двигать вместе с головой" : "Не двигать вместе с рукой", x, ry, w, f.length == 10, () -> {
+            Model.Wear n = held().copy();
+            double[] g = java.util.Arrays.copyOf(f, f.length == 10 ? 7 : 10);
+            if (g.length == 10) System.arraycopy(holder(), 0, g, 7, 3);
+            putFit(n, g);
+        });
+        ry += 17;
+        btn("Как было", x, ry, hw, 15, q.fit == null ? Kit.OFF : Kit.NORMAL, () -> putFit(held().copy(), null));
+        Model.Wear other = slot == 2 ? null : m.wear.get(Model.SLOTS[1 - slot]);
+        btn("Как в другой руке", x + hw + 2, ry, hw, 15, other == null ? Kit.OFF : Kit.NORMAL, () -> putFit(held().copy(), other.fit == null ? null : java.util.Arrays.copyOf(other.fit, 7)));
+    }
+
+    /** Строка: название, число, «−», «+» и ползунок под ними. */
+    private void row(String name, String val, int x, int y, int w, double v, double a, double b, int col, Consumer<Double> set, Consumer<Integer> step) throws Exception {
+        kit.text(name, x + 1, y, SOFT);
+        kit.text(val, x + w - 34 - kit.width(val), y, W);
+        btn("−", x + w - 31, y - 2, 15, 12, Kit.NORMAL, () -> step.accept(-1));
+        btn("+", x + w - 15, y - 2, 15, 12, Kit.NORMAL, () -> step.accept(1));
+        slider(x, y + 10, w, v, a, b, col, set);
     }
 
     // ---------- цвет ----------
@@ -615,7 +826,7 @@ final class Editor implements Window {
             boolean dye = q != null && q.dye();
             any |= dye;
             kit.well(cx + 1, y, cw - 3, 24, dye && (allArmor || slot == i) || over(cx, y, cw - 2, 24));
-            if (q != null) icons.add(new double[] {q.id, q.damage, q.color, q.glint ? 1 : 0, cx + (cw - 2 - 16) / 2.0, y + 4});
+            if (q != null) icon(icons, q, cx + (cw - 2 - 16) / 2.0, y + 4);
             if (dye) kit.rect(cx + 3, y + 20, cw - 7, 2, 0xFF000000 | (q.color >= 0 ? q.color : 0xA06540));
             area(cx + 1, y, cw - 3, 24).press = () -> {
                 slot = s;
@@ -962,10 +1173,14 @@ final class Editor implements Window {
         my = y;
         int s = d > 0 ? -1 : 1;
         if (world()) {
-            if (m != null) setNum("y", m.y - s * (kit.shift() ? 0.01 : 0.05));
+            if (tab == HOLD && held() != null) {
+                double z = held().fit == null ? 1 : held().fit[6];
+                setFit(6, z + (s < 0 ? 1 : -1) * (kit.shift() ? 0.01 : Math.max(0.05, Math.round(z) * 0.1)));
+            } else if (m != null) setNum("y", m.y - s * (kit.shift() ? 0.01 : 0.05));
         } else if (ux() < lx + lw) {
             if (tab == 1) scrollPoses += s * 30;
             else if (tab == 2) scrollItems += s;
+            else if (tab == HEADS) headAt = Math.max(0, Math.min(headPages - 1, headAt + s));
             else if (tab == 0 && m != null) view = wrap(view + s * 15);
         } else view = wrap(view + s * 15);
     }
@@ -985,6 +1200,7 @@ final class Editor implements Window {
         String t = switch (focus) {
             case "name" -> m == null ? "" : m.name;
             case "search" -> search;
+            case "head" -> headQ;
             case "pose" -> poseName;
             default -> hexText;
         };
@@ -1005,6 +1221,11 @@ final class Editor implements Window {
             case "search" -> {
                 search = t;
                 scrollItems = 0;
+            }
+            case "head" -> {
+                headQ = t;
+                headAt = 0;
+                headTyped = System.currentTimeMillis();
             }
             case "pose" -> poseName = t;
             default -> {

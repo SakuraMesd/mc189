@@ -19,7 +19,7 @@ def build(mid):
         m = json.load(h)
     if m["id"] != mid or not re.fullmatch(r"[0-9A-Za-z._+-]{1,32}", m["version"]):
         sys.exit("module.json: id должен совпадать с папкой, version — например 1.0.0")
-    cp = [p("loader", "build", "classes"), p("loader", "lib", "gson-2.2.4.jar")]
+    cp = [p("loader", "build", "classes"), *glob.glob(p("loader", "lib", "*.jar"))]  # с игрой: класс без пакета может звать её
     if not os.path.isfile(os.path.join(cp[0], "mc189", "loader", "Kit.class")):
         sys.exit("сначала собери загрузчик: build-loader.ps1 или build-loader.sh")
     with tempfile.TemporaryDirectory() as t:

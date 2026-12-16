@@ -7868,6 +7868,7 @@ async fn stands_step(addr: &str) -> Result<()> {
         meta: Vec<(i32, Vec<u8>)>,
         equip: Vec<(i32, i16, Vec<u8>)>,
         gone: Vec<i32>,
+        heads: Option<Value>,
         tp: Vec<i32>,
     }
     async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
@@ -7902,6 +7903,7 @@ async fn stands_step(addr: &str) -> Result<()> {
                 0x18 => w.tp.push(r.varint()?),
                 0x3F => match r.string(64)?.as_str() {
                     "MC189|Mods" => w.mods = Some(String::from_utf8(r.rest().to_vec())?),
+                    "MC189|HeadL" => w.heads = Some(serde_json::from_slice(r.rest())?),
                     "MC189|StandEd" => w.ed.push(serde_json::from_slice(r.rest())?),
                     "MC189|Asset" => {
                         r.u8()?;
@@ -7960,7 +7962,8 @@ async fn stands_step(addr: &str) -> Result<()> {
     w = W::default();
     // поза, имя, крашеная броня, предметы в обеих руках
     b.send(msg(json!({ "op": "set", "id": id, "g": 5, "stand": { "pose": { "rarm": [-90, 15, 0] }, "name": "&cБот", "show_name": true,
-        "wear": { "chest": { "id": 299, "color": 0x12AB34 }, "hand": { "id": 276, "glint": true }, "off": { "id": 267 } } } }))).await?;
+        "wear": { "chest": { "id": 299, "color": 0x12AB34 }, "hand": { "id": 276, "glint": true }, "off": { "id": 267, "fit": [0.5, 0, 0, 0, 90, 0, 2] },
+            "helmet": { "id": 397, "damage": 3, "head": "ab".repeat(32), "label": "Бот" } } } }))).await?;
     look(&mut b, &mut w, 500).await?;
     let me = w.meta.iter().find(|x| x.0 == eid).context("St) правка не дошла (0x1C)")?.1.clone();
     let mut arm = vec![(7 << 5) | 14u8];
@@ -7978,7 +7981,51 @@ async fn stands_step(addr: &str) -> Result<()> {
     if off == eid || !w.equip.iter().any(|x| x.0 == off && x.1 == 0 && x.2[..2] == 267i16.to_be_bytes()) || w.gone.contains(&eid) {
         bail!("St) левая рука: помощник {off}, стойка {eid}, убрано {:?}", w.gone);
     }
+    if !w.equip.iter().any(|x| x.0 == off && has(&x.2, b"0.5 0 0 0 90 0 2")) {
+        bail!("St) положение предмета в руке не дошло");
+    }
+    if !w.equip.iter().any(|x| x.0 == eid && x.1 == 4 && has(&x.2, b"SkullOwner") && has(&x.2, b"textures")) {
+        bail!("St) голова с картинкой не надета");
+    }
+    println!("St) голова с картинкой и своё положение предмета");
     println!("St) поза, имя, цвет брони и обе руки — на месте, без мигания");
+    // выбор головы в окне: список с сервера
+    b.send(Buf::packet(0x17).string("MC189|HeadQ").bytes(json!({ "r": "x1", "q": "melon", "page": 0, "n": 24 }).to_string().as_bytes()).take()).await?;
+    look(&mut b, &mut w, 600).await?;
+    let l = w.heads.take().context("St) список голов не пришёл")?;
+    let hash = l["heads"][0][0].as_str().with_context(|| format!("St) список голов: {l}"))?.to_string();
+    if l["r"] != "x1" || l["total"].as_u64().unwrap_or(0) == 0 || !l["heads"][0][1].as_str().unwrap_or("").to_lowercase().contains("melon") {
+        bail!("St) список голов: {l}");
+    }
+    // голова из своей руки — с картинкой, положение в руке остаётся
+    b.send(Buf::packet(0x01).string("/gm 1").take()).await?;
+    look(&mut b, &mut w, 500).await?;
+    b.send(Buf::packet(0x09).i16(0).take()).await?;
+    let url = format!(r#"{{"textures":{{"SKIN":{{"url":"http://textures.minecraft.net/texture/{hash}"}}}}}}"#);
+    let abc = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut val = Vec::new();
+    for c in url.as_bytes().chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        val.extend((0..4).map(|i| if i <= c.len() { abc[(n >> (18 - 6 * i) & 63) as usize] } else { b'=' }));
+    }
+    let mut cs = Buf::default();
+    cs.i16(397).u8(1).i16(3).u8(10).u16(0).u8(10).u16(10).bytes(b"SkullOwner").u8(8).u16(4).bytes(b"Name").u16(4).bytes(b"Head");
+    cs.u8(10).u16(10).bytes(b"Properties").u8(9).u16(8).bytes(b"textures").u8(10).i32(1);
+    cs.u8(8).u16(5).bytes(b"Value").u16(val.len() as u16).bytes(&val).u8(0).u8(0).u8(0).u8(0);
+    b.send(Buf::packet(0x10).i16(36).bytes(&cs.0).take()).await?;
+    look(&mut b, &mut w, 400).await?;
+    w.ed.clear();
+    b.send(msg(json!({ "op": "hand", "id": id, "slot": "off" }))).await?;
+    look(&mut b, &mut w, 400).await?;
+    let h = w.ed.last().map(|a| a["stand"]["wear"]["off"].clone()).unwrap_or_default();
+    if h["head"] != hash.as_str() || h["fit"][0] != 0.5 {
+        bail!("St) голова из руки: {h}");
+    }
+    b.send(Buf::packet(0x10).i16(36).i16(-1).take()).await?;
+    b.send(Buf::packet(0x01).string("/gm 0").take()).await?;
+    b.send(msg(json!({ "op": "undo", "id": id }))).await?;
+    look(&mut b, &mut w, 400).await?;
+    println!("St) выбор головы ({} арбузных) и голова из своей руки", l["total"]);
     // одно движение мыши — одна отмена
     w = W::default();
     for i in 0..5 {

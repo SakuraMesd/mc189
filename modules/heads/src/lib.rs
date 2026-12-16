@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 const DB: &str = "heads/heads.json";
 const CONFIG: &str = "module/heads/config.json";
 const PAGE: usize = 45;
+/// Выбор головы в окне клиента (редактор стоек): запрос {q, cat, page, n} → список [[хэш, название], …].
+const CH_Q: &str = "MC189|HeadQ";
+const CH_L: &str = "MC189|HeadL";
 /// (английское имя в базе, русское, голова-обложка по названию)
 const CATS: &[(&str, &str, &str)] = &[
     ("Alphabet", "Буквы и цифры", "Oak Wood A"),
@@ -152,13 +155,30 @@ impl Heads {
         self.views.lock().unwrap().insert(p, View { title, list, page });
     }
 
+    /// Номера голов по словам; пусто — не нашлось.
+    fn find(d: &Db, cat: Option<usize>, q: &str) -> Vec<usize> {
+        let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
+        (0..d.heads.len()).filter(|&i| cat.is_none_or(|c| d.heads[i].cat == c) && words.iter().all(|w| d.heads[i].find.contains(w.as_str()))).collect()
+    }
+
+    /// Страница списка для окна клиента.
+    fn page(d: &Db, v: &Value) -> Value {
+        let q: String = v["q"].as_str().unwrap_or("").chars().take(64).collect();
+        let cat = v["cat"].as_u64().map(|c| c as usize).filter(|c| *c < CATS.len());
+        let n = v["n"].as_u64().unwrap_or(45).clamp(1, 120) as usize;
+        let found = Self::find(d, cat, &q);
+        let pages = found.len().div_ceil(n).max(1);
+        let page = (v["page"].as_u64().unwrap_or(0) as usize).min(pages - 1);
+        let list: Vec<Value> = found.iter().skip(page * n).take(n).map(|&i| json!([d.heads[i].hash, d.heads[i].name])).collect();
+        json!({ "r": v["r"], "page": page, "pages": pages, "total": found.len(), "heads": list, "cats": CATS.iter().map(|c| c.1).collect::<Vec<_>>() })
+    }
+
     fn search(&self, s: &Server, p: Player, q: &str) {
         let Some(d) = self.db() else {
             s.send_message(p, "§7База голов ещё грузится, попробуйте через пару секунд.");
             return;
         };
-        let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
-        let found: Vec<usize> = (0..d.heads.len()).filter(|&i| words.iter().all(|w| d.heads[i].find.contains(w.as_str()))).collect();
+        let found = Self::find(&d, None, q);
         if found.is_empty() {
             s.send_message(p, &format!("§7Голов «{q}» не нашлось. Названия в базе английские: попробуйте cat, apple, chest."));
             return;
@@ -205,6 +225,29 @@ impl Module for Heads {
         true
     }
 
+    fn plugin_message(&self, s: &Server, p: Player, channel: &str, data: &[u8]) -> bool {
+        if channel != CH_Q {
+            return false;
+        }
+        let Some(v) = serde_json::from_slice::<Value>(data).ok().filter(|_| data.len() < 1000) else { return true };
+        let a = match self.db() {
+            _ if !self.allowed(s, p) => json!({ "r": v["r"], "err": "Головы вам пока недоступны" }),
+            None => json!({ "r": v["r"], "err": "База голов ещё грузится" }),
+            Some(d) => {
+                let mut t = self.taken.lock().unwrap();
+                let now = Instant::now();
+                if t.get(&p).is_some_and(|w| now - *w < Duration::from_millis(80)) {
+                    return true; // поиск по всей базе — не чаще 12 раз в секунду
+                }
+                t.insert(p, now);
+                drop(t);
+                Self::page(&d, &v)
+            }
+        };
+        s.send_plugin(p, CH_L, a.to_string().as_bytes());
+        true
+    }
+
     fn menu_click(&self, s: &Server, p: Player, menu: &str, slot: i32, _button: u32, mode: u32) {
         if !menu.starts_with("heads:") || slot < 0 {
             return;
@@ -248,6 +291,18 @@ module!(Heads, "heads", "0.1.0");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_for_client() {
+        let mut d = Db::default();
+        for i in 0..100 {
+            d.heads.push(Head { name: format!("Cat {i}"), hash: format!("{i:064x}"), cat: i % 2, find: format!("cat {i} animal") });
+        }
+        let a = Heads::page(&d, &json!({ "r": 7, "q": "CAT animal", "cat": 1, "page": 99, "n": 20 }));
+        assert_eq!((a["r"].as_u64(), a["total"].as_u64(), a["pages"].as_u64(), a["page"].as_u64()), (Some(7), Some(50), Some(3), Some(2)));
+        assert_eq!(a["heads"].as_array().unwrap().len(), 10);
+        assert_eq!(Heads::page(&d, &json!({ "q": "dog" }))["total"], 0);
+    }
 
     #[test]
     fn numbers() {
