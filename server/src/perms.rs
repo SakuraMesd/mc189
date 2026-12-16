@@ -3,8 +3,13 @@
 //!
 //! Право — строка вида "gamemode", "edit", "edit.schem"; "*" — всё; "edit.*" — всё, что начинается с "edit.".
 //! У игрока одна группа (нет — "default"); группа может наследовать другие (inherit).
+//!
+//! Модуль ролей (modules/roles, docs/ROLES.md) отдаёт сюда готовые права и вид ника каждого (`set_roles`): тогда группы этого файла не
+//! действуют, операторы — по-прежнему здесь. Права решает ядро само, модуль при проверке не зовётся.
 use serde_json::{json, Map, Value};
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 /// Права команд сервера (их видит /group perms).
 pub const KNOWN: &[(&str, &str)] = &[
@@ -44,7 +49,97 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("modes.admin", "/modes reload — перечитать modes.json (меню выбора режима)"),
 ];
 
+/// Вид игрока от модуля ролей, строки готовы к показу (§-цвета).
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Style {
+    /// имя в списке игроков (Tab); пусто — обычное
+    pub tab: String,
+    /// над головой: до и после ника, по 16 знаков (больше клиент 1.8.9 не примет)
+    pub pre: String,
+    pub suf: String,
+    /// место в списке игроков: меньше — выше
+    pub order: u16,
+    /// строка чата, {msg} — сообщение; пусто — «<ник> …»
+    pub chat: String,
+    /// вход и выход: пусто — обычное сообщение, «-» — молча
+    pub join: String,
+    pub quit: String,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct Role {
+    perms: HashMap<String, bool>,
+    pub style: Style,
+}
+
+impl Role {
+    fn of(v: &Value) -> Role {
+        let s = |k: &str, max: usize| clip(v["style"][k].as_str().unwrap_or(""), max);
+        Role {
+            perms: v["perms"].as_object().map(|o| o.iter().filter_map(|(k, v)| Some((k.to_lowercase(), v.as_bool()?))).collect()).unwrap_or_default(),
+            style: Style {
+                tab: s("tab", 200),
+                pre: s("pre", 16),
+                suf: s("suf", 16),
+                order: v["style"]["order"].as_u64().unwrap_or(500).min(999) as u16,
+                chat: s("chat", 400),
+                join: s("join", 200),
+                quit: s("quit", 200),
+            },
+        }
+    }
+
+    /// Точное право главнее ветки, длинная ветка главнее короткой, «*» — последней; None — нигде не сказано.
+    fn lookup(&self, perm: &str) -> Option<bool> {
+        let perm = perm.to_lowercase();
+        if let Some(v) = self.perms.get(&perm) {
+            return Some(*v);
+        }
+        let mut p = perm.as_str();
+        while let Some(i) = p.rfind('.') {
+            p = &p[..i];
+            if let Some(v) = self.perms.get(&format!("{p}.*")) {
+                return Some(*v);
+            }
+        }
+        self.perms.get("*").copied()
+    }
+}
+
+/// Не длиннее max знаков UTF-16; оборванный знак цвета — убрать.
+fn clip(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut n = 0;
+    for c in s.chars() {
+        n += c.len_utf16();
+        if n > max {
+            break;
+        }
+        out.push(c);
+    }
+    if out.ends_with('§') {
+        out.pop();
+    }
+    out
+}
+
+/// Что прислал модуль ролей.
+#[derive(Default, Debug)]
+pub struct Roles {
+    default: Role,
+    players: HashMap<String, Role>,
+}
+
+impl Roles {
+    pub fn role(&self, name: &str) -> &Role {
+        self.players.get(&name.to_lowercase()).unwrap_or(&self.default)
+    }
+}
+
 pub struct Perms {
+    roles: Option<Arc<Roles>>,
+    /// о каких правах спрашивали — для подсказок в меню ролей
+    asked: Mutex<BTreeSet<String>>,
     path: PathBuf,
     ops: Vec<String>,
     /// группа → (права, наследует)
@@ -58,6 +153,8 @@ impl Perms {
         let path = PathBuf::from(std::env::var("MC189_PERMS").unwrap_or_else(|_| "perms.json".into()));
         let v: Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
         let mut p = Perms {
+            roles: None,
+            asked: Mutex::default(),
             path,
             ops: v["ops"].as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_lowercase)).collect()).unwrap_or_default(),
             groups: v["groups"].as_object().cloned().unwrap_or_default(),
@@ -102,12 +199,52 @@ impl Perms {
     }
 
     pub fn has(&self, name: &str, perm: &str) -> bool {
+        self.ask(perm);
         if self.is_op(name) {
             return true;
+        }
+        if let Some(r) = &self.roles {
+            return r.role(name).lookup(perm) == Some(true);
         }
         let mut ps = Vec::new();
         self.group_perms(&self.group_of(name), &mut ps, &mut Vec::new());
         ps.iter().any(|p| p == "*" || p == perm || p.strip_suffix(".*").is_some_and(|pre| perm.starts_with(&format!("{pre}."))))
+    }
+
+    fn ask(&self, perm: &str) {
+        let mut a = self.asked.lock().unwrap();
+        if !a.contains(perm) && a.len() < 500 && perm.len() <= 64 {
+            a.insert(perm.to_string());
+        }
+    }
+
+    /// Право, которое есть у всех, пока его не запретили: «command.<команда>», «chat.write».
+    pub fn denied(&self, name: &str, perm: &str) -> bool {
+        self.ask(perm);
+        !self.is_op(name) && self.roles.as_ref().is_some_and(|r| r.role(name).lookup(perm) == Some(false))
+    }
+
+    /// Права и вид ников от модуля ролей: {default: {perms: {право: да/нет}, style: {…}}, players: {ник: {…}}}; None — модуль выгружен.
+    pub fn set_roles(&mut self, v: Option<&Value>) {
+        self.roles = v.map(|v| {
+            Arc::new(Roles {
+                default: Role::of(&v["default"]),
+                players: v["players"].as_object().map(|o| o.iter().map(|(k, v)| (k.to_lowercase(), Role::of(v))).collect()).unwrap_or_default(),
+            })
+        });
+    }
+
+    pub fn roles(&self) -> Option<Arc<Roles>> {
+        self.roles.clone()
+    }
+
+    pub fn style(&self, name: &str) -> Style {
+        self.roles.as_ref().map(|r| r.role(name).style.clone()).unwrap_or_default()
+    }
+
+    /// Для модуля ролей: известные права, о каких спрашивали, операторы и прежние группы (перенести при первом запуске).
+    pub fn info(&self) -> Value {
+        json!({ "known": KNOWN, "asked": *self.asked.lock().unwrap(), "ops": self.ops, "groups": self.groups, "players": self.players })
     }
 
     pub fn op(&mut self, name: &str, on: bool) -> bool {
@@ -197,5 +334,41 @@ impl Perms {
         };
         self.save();
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn perms(v: Value) -> Perms {
+        let mut p = Perms { roles: None, asked: Mutex::default(), path: std::env::temp_dir().join("mc189-perms-test.json"), ops: vec!["boss".into()], groups: Map::new(), players: Map::new() };
+        p.set_roles(Some(&v));
+        p
+    }
+
+    #[test]
+    fn roles_decide() {
+        let p = perms(json!({
+            "default": { "perms": { "world": true, "command.skills": false } },
+            "players": { "Vip": { "perms": { "*": true, "edit.*": false, "edit.schem.*": true, "edit.copy": true, "ban": false } } },
+        }));
+        assert!(p.has("new", "world") && !p.has("new", "tp"));
+        assert!(p.has("VIP", "tp") && !p.has("vip", "ban") && !p.has("vip", "edit.set"));
+        assert!(p.has("vip", "edit.copy") && p.has("vip", "edit.schem.load") && p.has("vip", "edit"));
+        // разрешённое всем: запрещает только явный запрет
+        assert!(p.denied("new", "command.skills") && !p.denied("new", "command.hub") && !p.denied("vip", "command.skills"));
+        // оператор — всё можно
+        assert!(p.has("Boss", "ban") && !p.denied("Boss", "command.skills"));
+        assert!(p.info()["asked"].as_array().unwrap().iter().any(|x| x == "command.hub"));
+    }
+
+    #[test]
+    fn style_fits_the_client() {
+        let p = perms(json!({ "default": {}, "players": { "a": { "style": { "pre": "§c[Администрато§e] ", "suf": "§f ★", "order": 5000 } } } }));
+        let s = p.style("A");
+        assert_eq!(s.pre.encode_utf16().count(), 15); // 16-м был бы оборванный «§»
+        assert_eq!((s.suf.as_str(), s.order), ("§f ★", 999));
+        assert_eq!(p.style("b").order, 500);
     }
 }

@@ -20,6 +20,8 @@ struct Ctx {
     skins: std::sync::atomic::AtomicBool,
     /// закреплял предметы (lock_items) — снять при выгрузке
     locks: std::sync::atomic::AtomicBool,
+    /// раздаёт права и вид ников (ABI 12) — снять при выгрузке
+    roles: std::sync::atomic::AtomicBool,
 }
 
 struct Loaded {
@@ -87,7 +89,7 @@ fn load(file: &Path) -> Result<String, String> {
         (vt.drop)(vt.state);
         return Err(format!("модуль {id} уже загружен"));
     }
-    let mut ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()), skins: Default::default(), locks: Default::default() });
+    let mut ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()), skins: Default::default(), locks: Default::default(), roles: Default::default() });
     let host = Box::new(Host {
         abi: ABI,
         ctx: &mut *ctx as *mut Ctx as *mut c_void,
@@ -128,6 +130,8 @@ fn load(file: &Path) -> Result<String, String> {
         lock_items: h_lock_items,
         locked_at: h_locked_at,
         head_at: h_head_at,
+        roles_set: h_roles_set,
+        roles_info: h_roles_info,
     });
     (vt.enable)(vt.state, &*host);
     println!("[модули] {id} {version} ← {}", file.display());
@@ -162,6 +166,10 @@ fn unload_one(m: Loaded) {
     }
     if m.ctx.skins.load(std::sync::atomic::Ordering::Relaxed) {
         crate::clear_overrides(sh()); // его белые скины и скрытые ники, если сам не вернул
+    }
+    if m.ctx.roles.load(std::sync::atomic::Ordering::Relaxed) {
+        sh().perms.lock().unwrap().set_roles(None);
+        crate::restyle(sh());
     }
     (m.vt.drop)(m.vt.state);
     drop(m.host);
@@ -607,6 +615,36 @@ extern "C" fn h_head_at(c: *mut c_void, p: i32, slot: i32, buf: *mut u8, cap: us
         return 0;
     }
     unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len()) };
+    s.len()
+}
+
+/// ABI 12: права и вид ников от модуля ролей.
+extern "C" fn h_roles_set(c: *mut c_void, json: Str) -> bool {
+    let t = unsafe { json.as_str() };
+    let v = if t.is_empty() { None } else {
+        match serde_json::from_str::<serde_json::Value>(t) {
+            Ok(v) => Some(v),
+            Err(e) => {
+                println!("[{}] roles_set: {e}", ctx_id(c));
+                return false;
+            }
+        }
+    };
+    unsafe { &*(c as *const Ctx) }.roles.store(v.is_some(), std::sync::atomic::Ordering::Relaxed);
+    sh().perms.lock().unwrap().set_roles(v.as_ref());
+    crate::restyle(sh());
+    true
+}
+
+extern "C" fn h_roles_info(_c: *mut c_void, buf: *mut u8, cap: usize) -> usize {
+    let mut v = sh().perms.lock().unwrap().info();
+    // список модулей сейчас меняется — обойтись без команд, а не ждать под чужим замком
+    v["commands"] = MODS.try_read().map(|m| m.iter().flat_map(|m| m.ctx.commands.lock().unwrap().clone()).collect::<Vec<_>>()).unwrap_or_default().into_iter().map(|(a, b)| serde_json::json!([a, b])).collect();
+    v["server"] = crate::bridge::server_id().unwrap_or_default().into();
+    let s = v.to_string();
+    if s.len() <= cap {
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), buf, s.len()) };
+    }
     s.len()
 }
 

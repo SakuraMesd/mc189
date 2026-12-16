@@ -157,6 +157,8 @@ struct Player {
     skin_override: Option<Vec<u8>>,
     /// ник над головой скрыт (модуль, ABI 5): игрок в команде NAMETAG_TEAM у всех
     nametag_hidden: bool,
+    /// вид ника от модуля ролей (ABI 12): чат, Tab, над головой
+    style: perms::Style,
     /// своя рамка для пуль от модуля (ABI 6): коробки от ног; пусто — обычная
     hitbox: Vec<[f64; 6]>,
     /// бессмертие от модуля (ABI 7): здоровье не опускается ниже 1
@@ -445,6 +447,17 @@ impl Shared {
         }
     }
 
+    /// Вход или выход игрока: сообщение — обычное или от модуля ролей («-» — молча, только в журнал).
+    fn greet(&self, name: &str, join: bool) {
+        let s = self.perms.lock().unwrap().style(name);
+        let own = if join { s.join } else { s.quit };
+        match own.as_str() {
+            "" => self.broadcast_chat(&format!("§e{name} {}", if join { "зашёл на сервер" } else { "вышел" })),
+            "-" => println!("[чат] {name} {}", if join { "зашёл (молча)" } else { "вышел (молча)" }),
+            t => self.broadcast_chat(t),
+        }
+    }
+
     fn broadcast_chat(&self, text: &str) {
         println!("[чат] {text}");
         self.broadcast(chat_packet(&chat_json(text), 0), None);
@@ -462,16 +475,81 @@ fn block_change(x: i32, y: i32, z: i32, b: BlockState) -> Vec<u8> {
 }
 
 fn player_list_add(p: &Player) -> Vec<u8> {
-    Buf::packet(0x38)
-        .varint(0)
-        .varint(1)
-        .uuid(&p.uuid)
-        .string(&p.name)
-        .varint(0)
-        .varint(p.gamemode as i32)
-        .varint(0)
-        .bool(false)
-        .take()
+    let mut b = Buf::packet(0x38);
+    b.varint(0).varint(1).uuid(&p.uuid).string(&p.name).varint(0).varint(p.gamemode as i32).varint(0);
+    tab_name(&mut b, &p.style);
+    b.take()
+}
+
+/// Имя в списке игроков: есть ли своё и какое.
+fn tab_name(b: &mut Buf, s: &perms::Style) {
+    b.bool(!s.tab.is_empty());
+    if !s.tab.is_empty() {
+        b.string(&chat_json(&s.tab));
+    }
+}
+
+fn player_list_name(p: &Player) -> Vec<u8> {
+    let mut b = Buf::packet(0x38);
+    b.varint(3).varint(1).uuid(&p.uuid);
+    tab_name(&mut b, &p.style);
+    b.take()
+}
+
+/// Команда с видом ника (docs/ROLES.md §5): у каждого своя — приставка над головой и место в Tab (клиент сортирует по названию команды).
+/// None — модуля ролей нет. При нём команда у каждого: без неё клиент ставит игрока в Tab выше всех.
+fn role_team(name: &str, s: &perms::Style) -> Option<String> {
+    if *s == perms::Style::default() {
+        return None;
+    }
+    let h = name.to_lowercase().bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    Some(format!("r{:03}{h:08x}", s.order))
+}
+
+/// Показать вид ника. Команда с таким названием у клиента могла остаться от другого режима (создание тогда не сработает) — поэтому следом
+/// правка и ник ещё раз. Скрытый ник (nametag) остаётся в своей команде.
+fn role_show(name: &str, hidden: bool, s: &perms::Style) -> Vec<Vec<u8>> {
+    let Some(t) = role_team(name, s) else { return Vec::new() };
+    let mut out = Vec::new();
+    for mode in [0, 2] {
+        let mut b = Buf::packet(0x3E);
+        b.string(&t).u8(mode).string(&t).string(&s.pre).string(&s.suf).u8(1).string("always").u8(15);
+        if mode == 0 {
+            b.varint(0);
+        }
+        out.push(b.take());
+    }
+    if !hidden {
+        out.push(Buf::packet(0x3E).string(&t).u8(3).varint(1).string(name).take());
+    }
+    out
+}
+
+/// Модуль ролей прислал новое: у кого вид ника изменился — показать всем.
+pub fn restyle(sh: &Shared) {
+    let roles = sh.perms.lock().unwrap().roles();
+    let mut out: Vec<Vec<u8>> = Vec::new();
+    for p in sh.players.lock().unwrap().values_mut() {
+        let now = roles.as_ref().map(|r| r.role(&p.name).style.clone()).unwrap_or_default();
+        if now == p.style {
+            continue;
+        }
+        let (was, team) = (role_team(&p.name, &p.style), role_team(&p.name, &now));
+        let tab = p.style.tab != now.tab;
+        p.style = now;
+        if was != team {
+            if let Some(w) = was {
+                out.push(Buf::packet(0x3E).string(&w).u8(1).take());
+            }
+        }
+        out.extend(role_show(&p.name, p.nametag_hidden, &p.style));
+        if tab {
+            out.push(player_list_name(p));
+        }
+    }
+    for b in out {
+        sh.broadcast(b, None);
+    }
 }
 
 fn player_list_gamemode(p: &Player) -> Vec<u8> {
@@ -958,6 +1036,7 @@ fn console(sh: &Arc<Shared>, line: &str) {
             None => println!("op <ник>"),
         },
         "ops" => println!("операторы: {}", sh.perms.lock().unwrap().ops().join(", ")),
+        "group" | "perm" if sh.perms.lock().unwrap().roles().is_some() => println!("группы и права — в модуле ролей: lp help"),
         "group" | "perm" => {
             for l in sh.perms.lock().unwrap().command(&args[1..]) {
                 println!("{}", strip_colors(&l));
@@ -1676,6 +1755,7 @@ impl Conn {
             skin: None,
             skin_override: None,
             nametag_hidden: false,
+            style: self.sh.perms.lock().unwrap().style(&name),
             hitbox: Vec::new(),
             immortal: false,
             parts: 0x7F,
@@ -1775,9 +1855,13 @@ impl Conn {
             let hidden: Vec<String> = ps.values().filter(|p| p.nametag_hidden).map(|p| p.name.clone()).collect();
             self.send(nametag_team_create(&hidden));
             self.send(player_list_add(&me));
+            let mine = role_show(&me.name, false, &me.style);
+            mine.iter().for_each(|b| self.send(b.clone()));
             for (id, p) in ps.iter() {
                 self.send(player_list_add(p));
                 send(&p.tx, player_list_add(&me));
+                role_show(&p.name, p.nametag_hidden, &p.style).into_iter().for_each(|b| self.send(b));
+                mine.iter().for_each(|b| send(&p.tx, b.clone()));
                 if let Some(s) = p.skin_override.as_ref().or(p.skin.as_ref()) {
                     self.send(s.clone());
                 }
@@ -1816,13 +1900,13 @@ impl Conn {
         self.send_drops();
         if modules::hits_claimed() {
             // мини-режим («Хамелеон») — здоровается сам, своим оповещением
-            self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
+            self.sh.greet(&name, true);
         } else if mode::sao() {
             // вход — в лобби: без надписи режима на весь экран и без его названия в приветствии (просьба юзера, 16 дек)
-            self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
+            self.sh.greet(&name, true);
             self.msg("§bДобро пожаловать! §7Команды: /help");
         } else {
-            self.sh.broadcast_chat(&format!("§e{name} зашёл на сервер"));
+            self.sh.greet(&name, true);
             self.msg("§7Команды: /help");
         }
         modules::join(self.eid);
@@ -1992,7 +2076,10 @@ impl Conn {
             if gone.as_ref().is_some_and(|p| p.nametag_hidden) {
                 self.sh.broadcast(Buf::packet(0x3E).string(NAMETAG_TEAM).u8(4).varint(1).string(name).take(), None);
             }
-            self.sh.broadcast_chat(&format!("§e{name} вышел"));
+            if let Some(t) = gone.as_ref().and_then(|p| role_team(&p.name, &p.style)) {
+                self.sh.broadcast(Buf::packet(0x3E).string(&t).u8(1).take(), None);
+            }
+            self.sh.greet(name, false);
         }
     }
 
@@ -3056,6 +3143,8 @@ impl Conn {
             if !self.can(p) {
                 return self.msg(&format!("§cНет прав (нужно: {p})"));
             }
+        } else if self.sh.perms.lock().unwrap().denied(&self.name, &format!("command.{}", first.to_lowercase())) {
+            return self.msg("§cЭта команда тебе недоступна"); // модуль ролей запретил то, что обычно можно всем
         }
         if matches!(first, "y" | "bench" | "tp" | "spawn") {
             self.ship_drop();
@@ -3084,6 +3173,9 @@ impl Conn {
             "ops" => {
                 let o = self.sh.perms.lock().unwrap().ops().join(", ");
                 self.msg(&format!("§7Операторы: {o}"));
+            }
+            "group" | "perm" if self.sh.perms.lock().unwrap().roles().is_some() => {
+                self.msg("§7Группы и права — в модуле ролей: §e/lp");
             }
             "group" | "perm" => {
                 let out = self.sh.perms.lock().unwrap().command(&args[1..]);
@@ -3196,7 +3288,7 @@ impl Conn {
                 self.msg(&format!("§aТочка появления (станция-хаб): {} {x:.1} {y:.1} {z:.1}", world_name(self.wid)));
             }
             "list" => {
-                let names: Vec<String> = self.sh.players.lock().unwrap().values().map(|p| p.name.clone()).collect();
+                let names: Vec<String> = self.sh.players.lock().unwrap().values().map(|p| if p.style.tab.is_empty() { p.name.clone() } else { format!("{}§7", p.style.tab) }).collect();
                 self.msg(&format!("§7Онлайн ({}): {}", names.len(), names.join(", ")));
             }
             "tp" if args.len() >= 3 && args[1].parse::<f64>().is_err() => {
@@ -3297,9 +3389,18 @@ impl Conn {
                 } else {
                     let name = self.sh.players.lock().unwrap().get(&self.eid).map(|p| p.name.clone()).unwrap_or_default();
                     // '§' — цвета, "${" — защита старых клиентов от Log4Shell
-                    let clean: String = text.chars().filter(|c| *c != '§').collect::<String>().replace("${", "$ {");
-                    if !modules::chat(self.eid, &clean) {
-                        self.sh.broadcast_chat(&format!("<{name}> {clean}"));
+                    let mut clean: String = text.chars().filter(|c| *c != '§').collect::<String>().replace("${", "$ {");
+                    let (mute, paint, line) = {
+                        let p = self.sh.perms.lock().unwrap();
+                        (p.denied(&name, "chat.write"), p.roles().is_some() && p.has(&name, "chat.color"), p.style(&name).chat)
+                    };
+                    if mute {
+                        self.msg("§cТебе нельзя писать в чат");
+                    } else if !modules::chat(self.eid, &clean) {
+                        if paint {
+                            clean = paint_chat(&clean);
+                        }
+                        self.sh.broadcast_chat(&if line.is_empty() { format!("<{name}> {clean}") } else { line.replace("{msg}", &clean) });
                     }
                 }
             }
@@ -3697,6 +3798,12 @@ fn ui_hangar(d: &[u8]) -> bool {
     matches!(r.u8(), Ok(1..=3)) && r.string(32).is_ok_and(|w| w == "hangar")
 }
 
+/// «&a» → цвет в сообщении того, кому можно (право chat.color).
+fn paint_chat(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    (0..c.len()).map(|i| if c[i] == '&' && c.get(i + 1).is_some_and(|n| "0123456789abcdefklmnorABCDEFKLMNOR".contains(*n)) { '§' } else { c[i] }).collect()
+}
+
 /// Проверка MC189|Skin: поля на месте, картинки — PNG.
 /// Команда для скрытых ников (модули, ABI 5).
 const NAMETAG_TEAM: &str = "mc189hide";
@@ -3760,6 +3867,11 @@ fn nametag(sh: &Shared, p: i32, visible: bool) -> bool {
     };
     // 3 — добавить в команду (скрыть), 4 — убрать
     sh.broadcast(Buf::packet(0x3E).string(NAMETAG_TEAM).u8(if visible { 4 } else { 3 }).varint(1).string(&name).take(), None);
+    if visible {
+        // снова с приставкой роли: из её команды игрока забрала команда скрытых
+        let style = sh.players.lock().unwrap().get(&p).map(|p| p.style.clone()).unwrap_or_default();
+        role_show(&name, false, &style).into_iter().for_each(|b| sh.broadcast(b, None));
+    }
     true
 }
 

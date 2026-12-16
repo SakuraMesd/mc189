@@ -55,6 +55,9 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Блоки новых версий: после правки генератора/моделей — `java -jar dist/MC189-Launcher.jar --prepare-only --verify --no-optifine`
   (печёт все модели как игра). id в `loader/res/mc189_blocks.txt` не менять никогда — на них стоят миры.
 
+- Права и группы — модуль `roles` (docs/ROLES.md), команды `/lp`. В новом коде просто `has_perm("своё.право")`; описание права —
+  в `modules/roles/src/known.rs`. Разрешённое всем, но запрещаемое — `perms.denied`. `/group` и группы в perms.json — только без модуля.
+
 ## Обновления клиента (docs/CLIENT-UPDATES.md)
 - Игроки не перекачивают Cadance: правки клиента (loader/, списки в launcher/assets) выпускаются командой
   `python tools/publish_client.py` (новый лаунчер — `--cadance` из ветки pc/launcher-tauri). Скрипт не выпустит коммит без всего

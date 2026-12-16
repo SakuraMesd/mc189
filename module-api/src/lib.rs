@@ -32,12 +32,13 @@ use std::ffi::c_void;
 /// 4 — лобби (docs/LOBBY.md): виртуальные сущности (голограммы, НПС, витрины) — entity_set/entity_remove,
 /// меню-сундуки — menu_open/menu_close, команда от имени игрока/консоли — run_command; события entity_click,
 /// menu_click, menu_closed, tick (20 раз в секунду). Сервер с ABI 4 грузит и модули ABI 3 (без новых событий).
-pub const ABI: u32 = 11;
+pub const ABI: u32 = 12;
 /// 8 — головы с картинкой (docs/HEADS.md): give_head; в меню-сундуке (menu_open) у ячейки поле "head": хэш текстуры.
 /// 9 — HTTP (docs/DOT-STUDIO.md): запросы /studio/* на порт сервера — модулю (событие http), ответ — http_reply,
 /// можно позже и из другого обработчика (до 30 с).
 /// 10 — закреплённые предметы хотбара (docs/LOBBY-ITEMS.md): lock_items, locked_at.
 /// 11 — какая голова в ячейке: head_at; у стойки (entity_set, тип stand) у вещей поля "head" и "fit" (docs/STANDS.md).
+/// 12 — роли (docs/ROLES.md): roles_set — права и вид ников всех игроков от модуля ролей, roles_info — известные права, операторы.
 /// Самая старая версия модулей, которую сервер ещё грузит.
 pub const ABI_MIN: u32 = 3;
 
@@ -233,6 +234,11 @@ pub struct Host {
     // ---------- ABI 11 ----------
     /// голова с картинкой в ячейке инвентаря: «хэш\nназвание» в буфер, ответ — длина; 0 — там не она
     pub head_at: extern "C" fn(*mut c_void, i32, i32, *mut u8, usize) -> usize,
+    // ---------- ABI 12 ----------
+    /// права и вид ников от модуля ролей, JSON (docs/ROLES.md §5); пустая строка — снять; false — не JSON
+    pub roles_set: extern "C" fn(*mut c_void, Str) -> bool,
+    /// известные права, операторы, прежние группы, команды модулей — JSON в буфер; ответ — полная длина (буфер мал — позвать снова)
+    pub roles_info: extern "C" fn(*mut c_void, *mut u8, usize) -> usize,
 }
 
 /// Таблица модуля: её возвращает экспорт `mc189_module`. Обработчики событий: true у chat/block_* — отменить действие,
@@ -518,6 +524,25 @@ impl Server {
         let n = (self.h().head_at)(self.h().ctx, p, slot, b.as_mut_ptr(), b.len());
         let (h, name) = std::str::from_utf8(b.get(..n)?).ok()?.split_once('\n')?;
         Some((h.to_string(), name.to_string()))
+    }
+    /// ABI 12: права и вид ников всех игроков (модуль ролей); пусто — снять.
+    pub fn roles_set(&self, json: &str) -> bool {
+        self.h().abi >= 12 && (self.h().roles_set)(self.h().ctx, Str::new(json))
+    }
+    /// ABI 12: {known, asked, ops, groups, players, commands, server}.
+    pub fn roles_info(&self) -> String {
+        if self.h().abi < 12 {
+            return String::new();
+        }
+        let mut b = vec![0u8; 64 << 10];
+        loop {
+            let n = (self.h().roles_info)(self.h().ctx, b.as_mut_ptr(), b.len());
+            if n <= b.len() {
+                b.truncate(n);
+                return String::from_utf8(b).unwrap_or_default();
+            }
+            b = vec![0u8; n + 1024];
+        }
     }
     /// ABI 9: ответ на HTTP-запрос (Module::http). false — сервер старше или запрос уже истёк.
     pub fn http_reply(&self, id: u64, status: u16, content_type: &str, body: &[u8]) -> bool {

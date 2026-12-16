@@ -11,6 +11,7 @@
 | Головы | heads/ | reload heads |
 | НПС | module/npc/npcs.json | reload npc |
 | Голограммы (docs/HOLO2.md) | module/holograms/holograms.json | reload holograms |
+| Роли и права (docs/ROLES.md) | module/roles/roles.json | подхватывается само; lp reload |
 | Предметы лобби | module/lobbyitems/config.json | reload lobbyitems |
 | Кейсы | module/cases/cases.json | reload cases |
 | Стойки для брони | module/stands/stands.json (docs/STANDS.md), удобнее — редактором `/stand` | /stand reload |

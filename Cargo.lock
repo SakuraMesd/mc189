@@ -2511,6 +2511,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "roles"
+version = "1.0.0"
+dependencies = [
+ "mc189-module-api",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"

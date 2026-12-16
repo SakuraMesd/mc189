@@ -416,6 +416,12 @@ async fn main() -> Result<()> {
         println!("ВСЁ ОК");
         return Ok(());
     }
+    // роли и права (модуль roles + perms.rs, docs/ROLES.md): убирает за собой
+    if std::env::args().nth(2).as_deref() == Some("--roles") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), roles_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // закреплённые предметы лобби (locks.rs + модуль lobbyitems, docs/LOBBY-ITEMS.md)
     if std::env::args().nth(2).as_deref() == Some("--lobby-items") {
         tokio::time::timeout(std::time::Duration::from_secs(90), lobby_items_step(&addr)).await??;
@@ -8342,6 +8348,214 @@ async fn npc_hitbox_step(addr: &str) -> Result<()> {
     look(&mut b, &mut w, 500).await?;
     if mine(&w).is_some() {
         bail!("N) НПС не удалился");
+    }
+    res
+}
+
+/// Роли: BotS — оператор, BotT — обычный игрок. Группа с приставкой и правами, запреты, срок, меню (MC189|Roles), вид в чате, Tab и над головой.
+async fn roles_step(addr: &str) -> Result<()> {
+    use serde_json::{json, Value};
+    #[derive(Default)]
+    struct W {
+        chat: String,
+        part: Vec<u8>,
+        menu: Vec<Value>,
+        /// имя в Tab: ник → как показан; пусто — обычный
+        tab: std::collections::HashMap<[u8; 16], String>,
+        names: std::collections::HashMap<String, [u8; 16]>,
+        /// команда → (до ника, после); ник → команда
+        teams: std::collections::HashMap<String, (String, String)>,
+        of: std::collections::HashMap<String, String>,
+    }
+    async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while let Some(left) = Duration::from_millis(ms).checked_sub(t0.elapsed()) {
+            b.send(Buf::packet(0x03).u8(1).take()).await?;
+            let Ok(p) = tokio::time::timeout(left.min(Duration::from_millis(50)), b.rd.packet(b.comp.is_some())).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x02 => {
+                    let v: Value = serde_json::from_str(&r.string(32767)?)?;
+                    w.chat += v["text"].as_str().unwrap_or("");
+                    w.chat += "\n";
+                }
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x38 => {
+                    let act = r.varint()?;
+                    for _ in 0..r.varint()? {
+                        let mut u = [0u8; 16];
+                        for x in &mut u {
+                            *x = r.u8()?;
+                        }
+                        match act {
+                            0 => {
+                                let n = r.string(16)?;
+                                for _ in 0..r.varint()? {
+                                    r.string(32767)?;
+                                    r.string(32767)?;
+                                    if r.bool()? {
+                                        r.string(32767)?;
+                                    }
+                                }
+                                r.varint()?;
+                                r.varint()?;
+                                w.names.insert(n, u);
+                                let t = if r.bool()? { r.string(32767)? } else { String::new() };
+                                w.tab.insert(u, t);
+                            }
+                            1 | 2 => {
+                                r.varint()?;
+                            }
+                            3 => {
+                                let t = if r.bool()? { r.string(32767)? } else { String::new() };
+                                w.tab.insert(u, t);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                0x3E => {
+                    // строго как читает клиент: длиннее 16 — он бы отключился
+                    let (t, mode) = (r.string(16)?, r.u8()?);
+                    if mode == 1 {
+                        w.teams.remove(&t);
+                        w.of.retain(|_, x| *x != t);
+                    }
+                    if mode == 0 || mode == 2 {
+                        r.string(32)?;
+                        let (a, b) = (r.string(16)?, r.string(16)?);
+                        if a.encode_utf16().count() > 16 || b.encode_utf16().count() > 16 {
+                            bail!("R) приставка длиннее 16 знаков: {a}|{b}");
+                        }
+                        r.u8()?;
+                        r.string(32)?;
+                        r.u8()?;
+                        w.teams.insert(t.clone(), (a, b));
+                    }
+                    if mode == 0 || mode == 3 || mode == 4 {
+                        for _ in 0..r.varint()? {
+                            let n = r.string(40)?;
+                            if mode == 4 { w.of.remove(&n); } else { w.of.insert(n, t.clone()); }
+                        }
+                    }
+                }
+                0x3F if r.string(64)? == "MC189|Roles" => {
+                    let (i, n) = (r.u8()?, r.u8()?);
+                    if i == 0 {
+                        w.part.clear();
+                    }
+                    w.part.extend_from_slice(r.rest());
+                    if i + 1 == n {
+                        w.menu.push(serde_json::from_slice(&w.part)?);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    async fn say(b: &mut Bot, t: &str) -> Result<()> {
+        b.send(Buf::packet(0x01).string(t).take()).await
+    }
+    fn shown(w: &W, n: &str) -> (String, String) {
+        let tab = w.names.get(n).and_then(|u| w.tab.get(u)).and_then(|t| serde_json::from_str::<Value>(t).ok()).and_then(|v| v["text"].as_str().map(str::to_string)).unwrap_or_default();
+        (tab, w.of.get(n).and_then(|t| w.teams.get(t)).map(|t| t.0.clone()).unwrap_or_default())
+    }
+    let mut s = Bot::login(addr, "BotS").await?;
+    let mut t = Bot::login(addr, "BotT").await?;
+    let (mut ws, mut wt) = (W::default(), W::default());
+    look(&mut t, &mut wt, 900).await?;
+    look(&mut s, &mut ws, 900).await?;
+    let res: Result<()> = async {
+        // обычный игрок: в меню не пускают, /say нельзя
+        say(&mut t, "/lp").await?;
+        say(&mut t, "/say взлом").await?;
+        look(&mut t, &mut wt, 500).await?;
+        if !wt.menu.is_empty() || wt.chat.matches("Нет прав").count() < 2 {
+            bail!("R) обычный игрок: {}", wt.chat);
+        }
+        for c in ["/lp creategroup bottest 40 Проверка", "/lp group bottest meta setprefix &d[Тест]", "/lp group bottest meta setcolor &e", "/lp group bottest permission set say", "/lp group bottest permission set command.list false", "/lp user BotT parent addtemp bottest 4s"] {
+            say(&mut s, c).await?;
+            look(&mut s, &mut ws, 250).await?;
+        }
+        look(&mut t, &mut wt, 400).await?;
+        let (tab, over) = shown(&wt, "BotT");
+        if tab != "§d[Тест] §eBotT§r" || over != "§d[Тест] §e" || shown(&ws, "BotT").0 != tab {
+            bail!("R) вид: Tab «{tab}», над головой «{over}», чат {}", ws.chat);
+        }
+        wt.chat.clear();
+        say(&mut t, "привет &cцвет").await?;
+        say(&mut t, "/say можно").await?;
+        say(&mut t, "/list").await?;
+        look(&mut t, &mut wt, 500).await?;
+        if !wt.chat.contains("§d[Тест] §eBotT§r §8» §fпривет &cцвет") || !wt.chat.contains("] можно") || !wt.chat.contains("недоступна") {
+            bail!("R) чат и права: {}", wt.chat);
+        }
+        println!("R) приставка в чате, Tab и над головой; право выдано, команда запрещена");
+        // срок вышел — всё как было
+        look(&mut t, &mut wt, 3500).await?;
+        wt.chat.clear();
+        say(&mut t, "/say ещё").await?;
+        look(&mut t, &mut wt, 400).await?;
+        if shown(&wt, "BotT").0.contains("Тест") || !wt.chat.contains("Нет прав") {
+            bail!("R) срок не закончился: {:?} {}", shown(&wt, "BotT"), wt.chat);
+        }
+        println!("R) временная группа закончилась сама");
+        // меню
+        let msg = |v: Value| Buf::packet(0x17).string("MC189|Roles").bytes(v.to_string().as_bytes()).take();
+        ws.menu.clear();
+        say(&mut s, "/lp").await?;
+        look(&mut s, &mut ws, 500).await?;
+        let open = ws.menu.iter().find(|m| m["op"] == "open").context("R) меню не открылось")?;
+        let cat = ws.menu.iter().find(|m| m["op"] == "catalog").context("R) нет списка прав")?["list"].as_array().map_or(0, Vec::len);
+        if open["me"]["root"] != true || open["groups"]["bottest"]["weight"] != 40 || cat < 40 {
+            bail!("R) меню: прав {cat}, {open}");
+        }
+        ws.menu.clear();
+        s.send(msg(json!({ "op": "sel", "kind": "group", "id": "bottest" }))).await?;
+        s.send(msg(json!({ "op": "do", "cmd": "group bottest permission set edit.* false" }))).await?;
+        look(&mut s, &mut ws, 600).await?;
+        let sel = ws.menu.iter().rev().find(|m| m["op"] == "state").context("R) меню не обновилось")?["sel"].clone();
+        if !sel["perms"].as_array().is_some_and(|p| p.iter().any(|p| p[0] == "edit.*" && p[1] == false)) || ws.menu.last().is_none_or(|m| m["ok"] != true) {
+            bail!("R) правка из меню: {sel}");
+        }
+        // обычный игрок через канал меню ничего не может
+        t.send(msg(json!({ "op": "do", "cmd": "user BotT parent add owner" }))).await?;
+        look(&mut t, &mut wt, 400).await?;
+        if wt.menu.last().is_none_or(|m| m["ok"] != false) {
+            bail!("R) чужая правка прошла");
+        }
+        // образец для снимков меню (modules189/roles/test.txt)
+        if let Ok(f) = std::env::var("MC189_BOT_DUMP") {
+            for c in ["user Sedoy parent add moder", "user Vika parent addtemp premium 30d", "user Vika permission set ban false", "user Vika meta setprefix &d[Вика]"] {
+                say(&mut s, &format!("/lp {c}")).await?;
+            }
+            s.send(msg(json!({ "op": "open" }))).await?;
+            s.send(msg(json!({ "op": "sel", "kind": "group", "id": "moder" }))).await?;
+            s.send(msg(json!({ "op": "sel", "kind": "user", "id": "Vika" }))).await?;
+            s.send(msg(json!({ "op": "log" }))).await?;
+            ws.menu.clear();
+            look(&mut s, &mut ws, 900).await?;
+            std::fs::write(f, ws.menu.iter().map(Value::to_string).collect::<Vec<_>>().join("\n"))?;
+        }
+        println!("R) меню: список прав {cat}, правка прошла, чужому отказано");
+        Ok(())
+    }
+    .await;
+    say(&mut s, "/lp user BotT clear").await?;
+    say(&mut s, "/lp deletegroup bottest").await?;
+    ws.chat.clear();
+    look(&mut s, &mut ws, 500).await?;
+    if !ws.chat.contains("удалена") {
+        bail!("R) группа не убралась: {}", ws.chat);
     }
     res
 }

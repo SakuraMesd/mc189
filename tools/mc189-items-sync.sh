@@ -21,6 +21,10 @@ while sleep 1; do
     # папки лобби нет (не смонтирована) — не стирать копии
     [ -d "$FROM" ] || continue
     rsync -rt --delete --delay-updates --exclude='*.tmp' --exclude=poses.json --chown=pterodactyl:pterodactyl "$FROM/" "$t/"
+    # роли и права (docs/ROLES.md) правят на любом режиме: более новый файл — другому
+    M=${FROM%/items}/module/roles/roles.json; N=${t%/items}/module/roles/roles.json
+    [ -f "$N" ] && [ -d "${M%/*}" ] && rsync -tu --chown=pterodactyl:pterodactyl "$N" "$M"
+    [ -f "$M" ] && [ -d "${N%/*}" ] && rsync -tu --chown=pterodactyl:pterodactyl "$M" "$N"
     # положение предметов (/hand) настраивают на любом сервере: более новое — другому
     [ -f "$t/poses.json" ] && rsync -tu --chown=pterodactyl:pterodactyl "$t/poses.json" "$FROM/"
     [ -f "$FROM/poses.json" ] && rsync -tu --chown=pterodactyl:pterodactyl "$FROM/poses.json" "$t/"
