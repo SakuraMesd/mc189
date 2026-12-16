@@ -122,6 +122,7 @@ public final class Switch {
             lobbyAt = Long.MAX_VALUE; // спросить один раз
             warm = h.visited();
         }
+        if (joining == null && !busy && over == 0 && early != null && !early.isAlive() && h.stale()) early = null; // моды режима сменили — поднять 26.3 заново, пока игрок в лобби
         if (early == null && warm && joining == null && !busy) startEarly(h); // в фоне и с низким приоритетом
         if (since != 0) {
             frames++;
@@ -141,7 +142,7 @@ public final class Switch {
             joinNo = null;
             if (e != null) {
                 e.printStackTrace();
-                no = "Режим не запустился: " + e;
+                no = e instanceof IllegalStateException && e.getMessage() != null && e.getMessage().startsWith("Моды") ? e.getMessage() : "Режим не запустился: " + e;
             }
             if (no != null) { // не пустили — игрок как был в лобби, так и остался
                 System.out.println("[dual] в режим не вошли: " + no);
@@ -206,6 +207,7 @@ public final class Switch {
             Mouse.setGrabbed(false);
             if (!ready) {
                 collect();
+                if (early != null && !early.isAlive()) early = null; // ещё раз: заодно проверит моды режима
                 waitEarly(h, t0);
                 System.out.println("[dual] подготовка " + (System.currentTimeMillis() - t0) + " мс");
                 h.target(host, port, ticket, name);

@@ -1,0 +1,13 @@
+[Unit]
+Description=MC189: моды Fabric режима на 26.3 — из папки панели игрокам (docs/MODS26.md)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -X utf8 /opt/mc189-proxy/mods26_sync.py /var/lib/pterodactyl/volumes/811f1186-3c7e-45ee-8d7f-ff07beb2db52/client-mods /opt/cadance/site/modes/paper.txt /opt/cadance/upd/files/mods26 https://node.hoka.ink:8444/cadance/upd/files/mods26
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

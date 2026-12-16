@@ -59,7 +59,7 @@ api-version 26.3). С 12 дек — Paper 26.3 (до этого 1.21.11 сбор
 - Мод **honoka-dual** (`dual/mod`, Mixin, кладётся в `game-26.3/mods`): окно SDL 26.3 = наше (GlBackend), её контекст
   OpenGL — на нашем окне, ничего не уничтожать (GlDevice, Window), кадр — заставка, пока идёт вход (GlSurface),
   `exitWorldAndClose` → сон, сторож выключения — выкл., опрос событий → слежение за входом и закрытием окна,
-  рукопожатие → пропуск (по порту). Другие моды Fabric игрок может положить в `game-26.3/mods`.
+  рукопожатие → пропуск (по порту). Остальные моды — с панели сервера (docs/MODS26.md).
 - В options.txt первой загрузки `preferredGraphicsBackend:"opengl"`: Vulkan в общем окне не поднять.
 - Лаунчеры: Cadance — `launcher/src/dual.rs`, jar — `OneWindow.java`; jar-ы окна и мода — из загрузчика
   (`mc189/dual/lw2.jar`, `lw3.jar`, `honoka-dual.jar`). Нужна Java 25. `CADANCE_DUAL=0` — без режимов. Mac (jar) — только

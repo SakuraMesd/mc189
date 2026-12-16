@@ -404,18 +404,185 @@ public final class HostImpl implements Host {
 
     private synchronized URLClassLoader fabric() throws Exception {
         if (fabric == null) {
+            args.clear();
+            gameCp.clear();
             List<URL> fab = new ArrayList<>();
             for (String l : Files.readAllLines(Path.of(System.getProperty("mc189.dual.conf")), StandardCharsets.UTF_8)) {
                 if (l.startsWith("fab=")) fab.add(Path.of(l.substring(4)).toUri().toURL());
                 else if (l.startsWith("game=")) gameCp.add(l.substring(5));
                 else if (l.startsWith("arg=")) args.add(l.substring(4));
-                else if (l.startsWith("mods=")) System.setProperty("fabric.modsFolder", l.substring(5)); // моды — из system/, не из папки игрока
             }
+            System.setProperty("fabric.modsFolder", folder.toString()); // набор с панели (Mods) или из system/, не из папки игрока
             // Fabric и его ASM/Mixin — отдельно; LWJGL и мы (Hook26) — у родителя: игра видит их оттуда
             fabric = new URLClassLoader(fab.toArray(new URL[0]), HostImpl.class.getClassLoader());
         }
         return fabric;
     }
+
+    // ---------- моды режима с панели сервера (docs/MODS26.md) ----------
+
+    private Mods mods;
+    /** какой набор стоит (null — 26.3 ещё не готовили), его папка и набор, на котором игра не завелась */
+    private volatile Mods.Set set;
+    private Path folder;
+    private String bad;
+    private volatile long checkedAt;
+    private volatile boolean stale;
+    private volatile Thread checking;
+    private int renewed;
+    private static final int RENEW_MAX = 6;
+    private static final String TIRED = "Моды режима менялись много раз — перезапусти игру, и они встанут";
+
+    private synchronized Mods mods() throws java.io.IOException {
+        if (mods == null) {
+            Path base = home().resolve("mods");
+            for (String l : Files.readAllLines(Path.of(System.getProperty("mc189.dual.conf")), StandardCharsets.UTF_8)) if (l.startsWith("mods=")) base = Path.of(l.substring(5));
+            mods = new Mods(base, home());
+        }
+        return mods;
+    }
+
+    /** Игрок в лобби: раз в полминуты узнать, не сменились ли моды на сервере. true — сменились, 26.3 пора поднять заново. */
+    @Override
+    public boolean stale() {
+        long now = System.currentTimeMillis();
+        if (set != null && checking == null && now - checkedAt > 30000) {
+            checkedAt = now;
+            Thread t = new Thread("моды: проверка") {
+                @Override
+                public void run() {
+                    try {
+                        Mods.Set w = mods().want();
+                        if (renewed < RENEW_MAX && !w.key().equals(set.key()) && !w.key().equals(bad)) stale = true;
+                    } catch (Throwable e) {
+                        System.err.println("[моды] проверка: " + e);
+                    } finally {
+                        checking = null;
+                    }
+                }
+            };
+            t.setDaemon(true);
+            checking = t;
+            t.start();
+        }
+        return stale;
+    }
+
+    /** Поставить набор, который сейчас на сервере; сменился, а 26.3 уже загружена — убрать её: дальше поднимется с новыми модами. */
+    private void refresh() throws Exception {
+        stage = "Проверяем моды режима";
+        Mods.Set w = mods().want();
+        checkedAt = System.currentTimeMillis();
+        stale = false;
+        if (w.key().equals(bad)) w = mods().good();
+        if (set != null && w.key().equals(set.key())) return;
+        // от каждой прежней игры в памяти остаётся ~400 МБ (классы, реестры): без конца в одном процессе менять нельзя
+        if (renewed >= RENEW_MAX) throw new IllegalStateException(TIRED);
+        Path f;
+        try {
+            f = mods().install(w, s -> stage = s);
+        } catch (java.io.IOException e) {
+            System.err.println("[моды] " + e.getMessage());
+            if (set != null) return; // не скачались — играем с прежними
+            w = mods().good(); // новое не скачалось, а прошлое на диске есть
+            f = mods().install(w, s -> stage = s);
+        }
+        System.out.println("[моды] набор " + (set == null ? "" : set.key() + " → ") + w.key() + ": " + (w.files() == null ? "от лаунчера" : w.files().size() + " шт."));
+        if (set != null) {
+            stage = "Перезапускаем режим с новыми модами";
+            renew();
+        }
+        mods().clean(w, mods().good());
+        set = w;
+        folder = f;
+    }
+
+    /** 26.3 с этим набором не поднялась: взять тот, с которым уже работала. false — нечего. */
+    private boolean back(Throwable e) throws Exception {
+        Mods.Set g = mods().good();
+        if (set == null || g.key().equals(set.key())) return false;
+        System.err.println("[моды] с новым набором 26.3 не запустилась (" + e + ") — возвращаю прежний");
+        bad = set.key();
+        renew();
+        folder = mods().install(g, s -> stage = s);
+        set = g;
+        return true;
+    }
+
+    /**
+     * Убрать загруженную 26.3 целиком: закрыть игру (видеопамять, звук, потоки), её контекст OpenGL и загрузчик классов. Не в главном потоке:
+     * контекст удаляет он, по просьбе. Следующая подготовка поднимет её с нуля.
+     */
+    private void renew() throws Exception {
+        long t0 = System.currentTimeMillis();
+        if (mc != null && ctxNew != 0) {
+            Thread t = Thread.currentThread();
+            ClassLoader ccl = t.getContextClassLoader();
+            preloading = closingGame = true;
+            try {
+                t.setContextClassLoader(knot);
+                take();
+                mc.getClass().getMethod("close").invoke(mc); // SDL_Quit и окно перехвачены модом
+            } catch (Throwable e) {
+                System.err.println("[моды] прежняя 26.3 закрылась с ошибкой: " + (e.getCause() == null ? e : e.getCause()));
+            } finally {
+                GL.setCapabilities(null);
+                SDL_GL_MakeCurrent(0, 0);
+                preloading = closingGame = false;
+                t.setContextClassLoader(ccl);
+            }
+        }
+        long ctx = ctxNew;
+        if (ctx != 0) {
+            FutureTask<Void> f = new FutureTask<>(() -> {
+                SDL_GL_DestroyContext(ctx);
+                return null;
+            });
+            onMain.add(f);
+            f.get();
+        }
+        if (knot != null) leftovers(knot);
+        ctxNew = 0;
+        capsNew = null;
+        mc = null;
+        owner = null;
+        started = false;
+        knot = null;
+        provider = null;
+        fLevel = fPlayer = fGui = fScreen = fOverlay = fDetails = fReason = null;
+        cDisc = cTitle = cJoin = cConnect = null;
+        calm = 0;
+        if (fabric != null) fabric.close();
+        fabric = null;
+        renewed++;
+        System.out.println("[моды] прежняя 26.3 убрана за " + (System.currentTimeMillis() - t0) + " мс (раз за запуск: " + renewed + ")");
+    }
+
+    /** Что ещё держит прежнюю игру в памяти: её задание на выключение процесса и забытые потоки (сеть, моды). */
+    private static void leftovers(ClassLoader old) {
+        try {
+            Field h = Class.forName("java.lang.ApplicationShutdownHooks").getDeclaredField("hooks");
+            h.setAccessible(true);
+            synchronized (Class.forName("java.lang.ApplicationShutdownHooks")) {
+                ((java.util.Map<?, ?>) h.get(null)).keySet().removeIf(t -> of(old, (Thread) t));
+            }
+        } catch (Throwable e) {
+            System.out.println("[моды] задания на выключение: " + e);
+        }
+        for (Thread t : Thread.getAllStackTraces().keySet()) {
+            if (t == Thread.currentThread() || !of(old, t)) continue;
+            t.interrupt();
+            t.setContextClassLoader(null);
+        }
+    }
+
+    private static boolean of(ClassLoader old, Thread t) {
+        for (ClassLoader l = t.getContextClassLoader(); l != null; l = l.getParent()) if (l == old) return true;
+        return t.getClass().getClassLoader() == old;
+    }
+
+    /** идёт уборка прежней 26.3 */
+    private volatile boolean closingGame;
 
     private static final String[] PROPS = {"log4j.configurationFile", "java.awt.headless", "java.class.path", "fabric.debug.disableClassPathIsolation"};
 
@@ -537,7 +704,7 @@ public final class HostImpl implements Host {
      */
     @Override
     public boolean preload() throws Throwable {
-        prepare21();
+        ready21();
         if (mc != null || started) return false;
         String no = refuse();
         if (no == null && mark(true) >= 2) no = "дважды не удалась";
@@ -546,9 +713,17 @@ public final class HostImpl implements Host {
             return false;
         }
         lookup();
-        background();
+        try {
+            background();
+            if (mc == null) throw new IllegalStateException("26.3 закрылась во время загрузки заранее");
+        } catch (Throwable e) {
+            if (!back(e)) throw e;
+            ready21();
+            background();
+        }
         if (mc == null) throw new IllegalStateException("26.3 закрылась во время загрузки заранее");
         mark(false);
+        mods().proven(set);
         return true;
     }
 
@@ -631,11 +806,17 @@ public final class HostImpl implements Host {
         stage = mc == null ? "Запускаем Minecraft 26.3" : "Подключаемся к серверу";
         try {
             background();
+        } catch (Throwable e) {
+            if (connected || !back(e)) throw e; // игра падала уже в мире — моды, скорее всего, ни при чём
+            fresh();
+            ready21();
+            background();
         } finally {
             joining = false;
             stage = null;
             tTicket = null; // пропуск одноразовый
         }
+        if (joined) mods().proven(set);
         return joined ? null : reason != null ? reason : "Не удалось войти в режим";
     }
 
@@ -813,6 +994,22 @@ public final class HostImpl implements Host {
      */
     @Override
     public synchronized void prepare21() throws Throwable {
+        refresh();
+        ready21();
+    }
+
+    /** То же, но моды не проверять: они уже выбраны. С новыми не вышло — с прежними. */
+    private synchronized void ready21() throws Throwable {
+        if (set == null) refresh();
+        try {
+            build21();
+        } catch (Throwable e) {
+            if (!back(e)) throw e;
+            build21();
+        }
+    }
+
+    private void build21() throws Throwable {
         if (knot != null) return;
         URLClassLoader l = fabric();
         String[] saved = props();
@@ -891,7 +1088,7 @@ public final class HostImpl implements Host {
 
     @Override
     public void run21() throws Throwable {
-        prepare21();
+        ready21();
         workers(false);
         Thread t = Thread.currentThread();
         ClassLoader ccl = t.getContextClassLoader();
