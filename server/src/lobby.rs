@@ -39,9 +39,73 @@ enum Kind {
     Npc { uuid: [u8; 16], name: String, skin: Option<Vec<u8>>, look: bool, hand: Option<Item>, model: Option<ModelRef> },
     /// невидимая стойка с предметом на голове (кликабельна), вращается
     Show { item: Item, spin: f32 },
+    /// стойка для брони (docs/STANDS.md): поза, броня с цветом, предметы в обеих руках
+    Stand(Box<StandLook>),
     /// голограмма-панель (docs/HOLO.md): рисует загрузчик — текст с HEX/градиентами, шрифты, фон, картинки, видео,
     /// анимации; json — описание стиля для клиента с картой ресурсов имя → SHA-256
     Panel { json: String },
+}
+
+/// Предмет на стойке: цвет — у кожаной брони, блеск — как у зачарованного.
+#[derive(Clone, PartialEq, Debug)]
+struct Wear {
+    item: Item,
+    color: Option<i32>,
+    glint: bool,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+struct StandLook {
+    /// углы в градусах: голова, тело, левая рука, правая рука, левая нога, правая нога (порядок метаданных 11…16)
+    pose: [[f32; 3]; 6],
+    invisible: bool,
+    small: bool,
+    arms: bool,
+    base: bool,
+    marker: bool,
+    name: String,
+    show_name: bool,
+    /// правая рука, ботинки, поножи, нагрудник, голова (ячейки 0x04) и левая рука
+    wear: [Option<Wear>; 6],
+}
+
+const POSE_KEYS: [&str; 6] = ["head", "body", "larm", "rarm", "lleg", "rleg"];
+const WEAR_KEYS: [&str; 6] = ["hand", "boots", "legs", "chest", "helmet", "off"];
+/// Ячейка левой руки: у стойки 1.8.9 её нет — предмет держит вторая, невидимая стойка рядом.
+const OFF: usize = 5;
+
+fn wear_of(v: &Value) -> Option<Wear> {
+    let item = item_of(v)?;
+    Some(Wear {
+        item,
+        color: v.get("color").and_then(Value::as_i64).map(|c| (c & 0xFF_FFFF) as i32),
+        glint: v.get("glint").and_then(Value::as_bool).unwrap_or(false),
+    })
+}
+
+fn stand_look(v: &Value) -> StandLook {
+    let b = |k: &str, d: bool| v.get(k).and_then(Value::as_bool).unwrap_or(d);
+    let mut pose = [[0f32; 3]; 6];
+    for (i, k) in POSE_KEYS.iter().enumerate() {
+        for (a, p) in pose[i].iter_mut().enumerate() {
+            *p = v.pointer(&format!("/pose/{k}/{a}")).and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.0).clamp(-360.0, 360.0) as f32;
+        }
+    }
+    let mut wear: [Option<Wear>; 6] = Default::default();
+    for (i, k) in WEAR_KEYS.iter().enumerate() {
+        wear[i] = v.pointer(&format!("/wear/{k}")).and_then(wear_of);
+    }
+    StandLook {
+        pose,
+        invisible: b("invisible", false),
+        small: b("small", false),
+        arms: b("arms", true),
+        base: b("base", true),
+        marker: b("marker", false),
+        name: v.get("name").and_then(Value::as_str).unwrap_or("").chars().take(128).collect(),
+        show_name: b("show_name", false),
+        wear,
+    }
 }
 
 /// Модель Blockbench у НПС: хэш оснастки (rig.rs), масштаб, анимация.
@@ -206,7 +270,11 @@ struct Ent {
 
 impl Ent {
     fn body(&self) -> usize {
-        usize::from(!matches!(self.kind, Kind::Holo))
+        match self.kind {
+            Kind::Holo => 0,
+            Kind::Stand(_) => 2, // сама и держащая предмет левой руки
+            _ => 1,
+        }
     }
     /// Мировой Y стойки строки i (имя над маркером ≈ на 0,5 выше её позиции).
     fn line_y(&self, i: usize) -> f64 {
@@ -214,7 +282,7 @@ impl Ent {
             Kind::Holo => self.y,
             Kind::Npc { .. } => self.y + 2.05 + LINE * self.lines.len() as f64,
             Kind::Show { .. } => self.y + 2.1 + LINE * self.lines.len() as f64,
-            Kind::Panel { .. } => self.y,
+            Kind::Panel { .. } | Kind::Stand(_) => self.y,
         };
         top - LINE * i as f64 - 0.5
     }
@@ -450,8 +518,11 @@ fn parse(sh: &Shared, owner: &str, handle: u32, spec: &str) -> Result<Ent, Strin
             Kind::Show { item, spin }
         }
         "panel" => Kind::Panel { json: panel_json(owner, &v)? },
-        t => return Err(format!("неизвестный type «{t}» (hologram, npc, display, panel)")),
+        "stand" => Kind::Stand(Box::new(stand_look(&v))),
+        t => return Err(format!("неизвестный type «{t}» (hologram, npc, display, panel, stand)")),
     };
+    // у стойки имя своё, строк над ней нет
+    let lines = if matches!(kind, Kind::Stand(_)) { Vec::new() } else { lines };
     Ok(Ent { owner: owner.to_string(), world, x, y, z, yaw, pitch, lines, kind, eids: Vec::new(), ver: 0, spec: spec.to_string(), played: None })
 }
 
@@ -539,6 +610,101 @@ fn stand(eid: i32, f: Frame, x: f64, y: f64, z: f64, yaw: f32, name: Option<&str
     b.take()
 }
 
+/// Метаданные стойки; off — невидимая стойка, которая держит предмет левой руки.
+fn stand_meta(b: &mut Buf, l: &StandLook, off: bool) {
+    b.u8(0).u8(if l.invisible || off { 0x20 } else { 0 });
+    let name = !off && !l.name.is_empty();
+    b.u8((4 << 5) | 2).string(if name { &l.name } else { "" });
+    b.u8(3).u8(u8::from(name && l.show_name));
+    // без тяжести всегда: роняет стойку сервер (модуль), иначе у каждого игрока она упала бы по-своему
+    let mut f = 0x02;
+    if l.small {
+        f |= 0x01;
+    }
+    if l.arms || off {
+        f |= 0x04;
+    }
+    if !l.base || off {
+        f |= 0x08;
+    }
+    if l.marker || off {
+        f |= 0x10;
+    }
+    b.u8(10).u8(f);
+    for (i, p) in l.pose.iter().enumerate() {
+        // правой рукой помощника служит левая рука стойки
+        let p = if off && i == 3 { &l.pose[2] } else { p };
+        b.u8((7 << 5) | (11 + i as u8)).f32(p[0]).f32(p[1]).f32(p[2]);
+    }
+    b.u8(0x7F);
+}
+
+/// Где стоит помощник: его правая рука — на месте левой руки стойки (плечи в 12/16 блока друг от друга).
+fn off_place(e: &Ent, l: &StandLook) -> (f64, f64) {
+    let k = 0.75 * if l.small { 0.5 } else { 1.0 };
+    let a = (e.yaw as f64).to_radians();
+    (e.x + a.cos() * k, e.z + a.sin() * k)
+}
+
+fn stand_spawn(e: &Ent, l: &StandLook, f: Frame, off: bool) -> Vec<u8> {
+    let (x, z) = if off { off_place(e, l) } else { (e.x, e.z) };
+    let mut b = Buf::packet(0x0F);
+    b.varint(e.eids[usize::from(off)]).u8(30).i32(fixed(f.x(x))).i32(fixed(f.y(e.y))).i32(fixed(f.z(z)));
+    b.i8(angle(e.yaw)).i8(0).i8(angle(e.yaw)).i16(0).i16(0).i16(0);
+    stand_meta(&mut b, l, off);
+    b.take()
+}
+
+/// 0x04 с цветом кожаной брони (display.color) и блеском (пустой список чар).
+fn wear(eid: i32, slot: i16, w: &Option<Wear>) -> Vec<u8> {
+    let Some(w) = w else {
+        return Buf::packet(0x04).varint(eid).i16(slot).i16(-1).take();
+    };
+    if w.color.is_none() && !w.glint {
+        return equip(eid, slot, w.item);
+    }
+    let mut b = Buf::packet(0x04);
+    b.varint(eid).i16(slot).i16(w.item.0).u8(w.item.1).i16(w.item.2);
+    nbt_name(&mut b, 10, "");
+    if let Some(c) = w.color {
+        nbt_name(&mut b, 10, "display");
+        nbt_name(&mut b, 3, "color");
+        b.i32(c);
+        b.u8(0);
+    }
+    if w.glint {
+        nbt_name(&mut b, 9, "ench");
+        b.u8(10).i32(0);
+    }
+    b.u8(0);
+    b.take()
+}
+
+fn stand_wear(e: &Ent, l: &StandLook) -> Vec<Vec<u8>> {
+    (0..5).map(|i| wear(e.eids[0], i as i16, &l.wear[i])).collect()
+}
+
+/// Помощник с предметом левой руки (если предмет есть).
+fn stand_off(e: &Ent, l: &StandLook, f: Frame) -> Vec<Vec<u8>> {
+    if l.wear[OFF].is_none() {
+        return Vec::new();
+    }
+    vec![stand_spawn(e, l, f, true), wear(e.eids[1], 0, &l.wear[OFF])]
+}
+
+/// Стойка изменилась, а сущность та же: без мигания — метаданные, предметы, место. Помощника ставим заново.
+fn stand_update(e: &Ent, l: &StandLook, f: Frame) -> Vec<Vec<u8>> {
+    let mut m = Buf::packet(0x1C);
+    m.varint(e.eids[0]);
+    stand_meta(&mut m, l, false);
+    let mut out = vec![m.take()];
+    out.extend(stand_wear(e, l));
+    out.push(tp(e.eids[0], f, e.x, e.y, e.z, e.yaw, 0.0));
+    out.push(destroy(&e.eids[1..2]));
+    out.extend(stand_off(e, l, f));
+    out
+}
+
 fn name_meta(eid: i32, name: &str) -> Vec<u8> {
     Buf::packet(0x1C).varint(eid).u8((4 << 5) | 2).string(name).u8(3).u8(u8::from(!name.is_empty())).u8(0x7F).take()
 }
@@ -601,6 +767,11 @@ fn spawn(e: &Ent, f: Frame) -> (Vec<Vec<u8>>, Option<String>, Option<[u8; 16]>) 
             out.push(stand(e.eids[0], f, e.x, e.y, e.z, e.yaw, None, false));
             out.push(equip(e.eids[0], 4, *item));
         }
+        Kind::Stand(l) => {
+            out.push(stand_spawn(e, l, f, false));
+            out.extend(stand_wear(e, l));
+            out.extend(stand_off(e, l, f));
+        }
         // панель: загрузчик рисует сам по мировым координатам (сдвиг окна высоты и образ мира — у клиента)
         Kind::Panel { json } => {
             out.push(Buf::packet(0x3F).string("MC189|Holo").u8(1).i32(e.eids[0]).f64(f.x(e.x)).f64(e.y).f64(f.z(e.z)).string(json).take());
@@ -631,6 +802,14 @@ fn reposition(e: &Ent, f: Frame) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
     if matches!(e.kind, Kind::Panel { .. }) {
         return out; // мировые координаты — клиент сам переводит в своё окно
+    }
+    if let Kind::Stand(l) = &e.kind {
+        out.push(tp(e.eids[0], f, e.x, e.y, e.z, e.yaw, 0.0));
+        if l.wear[OFF].is_some() {
+            let (x, z) = off_place(e, l);
+            out.push(tp(e.eids[1], f, x, e.y, z, e.yaw, 0.0));
+        }
+        return out;
     }
     if e.body() == 1 {
         out.push(tp(e.eids[0], f, e.x, e.y, e.z, e.yaw, e.pitch));
@@ -704,6 +883,11 @@ pub fn tick(sh: &Shared, n: u64) {
                                 out.push((eye.tx.clone(), name_meta(e.eids[i], l)));
                             }
                             out.extend(reposition(e, fr).into_iter().map(|b| (eye.tx.clone(), b)));
+                            v.seen.insert(*h, Seen { ver: e.ver, ..seen });
+                            continue;
+                        }
+                        if let (true, Kind::Stand(l)) = (near && seen.eids == e.eids, &e.kind) {
+                            out.extend(stand_update(e, l, fr).into_iter().map(|b| (eye.tx.clone(), b)));
                             v.seen.insert(*h, Seen { ver: e.ver, ..seen });
                             continue;
                         }
@@ -808,6 +992,7 @@ pub fn click(sh: &Shared, player: i32, target: i32, kind: i32) -> bool {
 
 /// Игрок вышел: меню закрыто (модулю — событие), его состояние видимости — прочь.
 pub fn forget(player: i32) {
+    crate::clientmods::forget(player);
     let m = with(|s| {
         s.views.remove(&player);
         s.clicks.retain(|(p, _), _| *p != player);
@@ -976,6 +1161,7 @@ pub fn start(sh: Arc<Shared>) {
             loop {
                 let t0 = Instant::now();
                 tick(&sh, n);
+                crate::clientmods::tick(&sh, n);
                 crate::modules::tick();
                 n += 1;
                 let dt = t0.elapsed();
@@ -988,6 +1174,38 @@ pub fn start(sh: Arc<Shared>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stand_packets() {
+        let spec = serde_json::json!({ "pose": { "head": [10, -20, 400], "larm": [-90, 0, 5] }, "base": false, "name": "§aИмя", "show_name": true,
+            "wear": { "chest": { "id": 299, "color": 0x1234567, "glint": true }, "off": { "id": 276 }, "boots": { "id": 0 } } });
+        let l = stand_look(&spec);
+        assert_eq!(l.pose[0], [10.0, -20.0, 360.0]);
+        assert!(l.arms && !l.base && !l.invisible && l.wear[1].is_none());
+        let w = l.wear[3].clone().unwrap();
+        assert_eq!((w.item.0, w.color, w.glint), (299, Some(0x234567), true));
+        // броня с цветом читается как обычная ячейка с NBT
+        let raw = wear(7, 3, &l.wear[3]);
+        let mut r = crate::proto::Reader::new(&raw);
+        assert_eq!((r.varint().unwrap(), r.varint().unwrap(), r.i16().unwrap()), (0x04, 7, 3));
+        assert_eq!(r.slot().unwrap().unwrap().0, 299);
+        assert!(raw.windows(9).any(|x| x == [b'c', b'o', b'l', b'o', b'r', 0, 0x23, 0x45, 0x67]));
+        assert_eq!(wear(7, 1, &None), Buf::packet(0x04).varint(7).i16(1).i16(-1).take());
+        // левая рука при взгляде на юг — на востоке
+        let mut e = Ent { owner: "t".into(), world: 0, x: 10.0, y: 5.0, z: 20.0, yaw: 0.0, pitch: 0.0, lines: vec![], kind: Kind::Stand(Box::new(l.clone())), eids: vec![1, 2], ver: 1, spec: String::new(), played: None };
+        let (x, z) = off_place(&e, &l);
+        assert!((x - 10.75).abs() < 1e-9 && (z - 20.0).abs() < 1e-9);
+        e.yaw = 90.0;
+        let (x, z) = off_place(&e, &l);
+        assert!((x - 10.0).abs() < 1e-9 && (z - 20.75).abs() < 1e-9);
+        // метаданные: имя показано, помощник без имени, невидим и с позой левой руки в правой
+        let mut b = Buf::packet(0x1C);
+        stand_meta(&mut b, &l, true);
+        let off = b.take();
+        assert_eq!(off[1..3], [0, 0x20]);
+        let at = off.iter().position(|x| *x == (7 << 5) | 14).unwrap();
+        assert_eq!(off[at + 1..at + 5], (-90f32).to_be_bytes());
+    }
 
     #[test]
     fn menu_slot_with_name_lore_glow_is_valid_nbt() {

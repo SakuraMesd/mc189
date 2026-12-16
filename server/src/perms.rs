@@ -40,6 +40,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("credits.admin", "/credits give|take|set|reset и /balance <ник> — управление кредитами"),
     ("canvas", "/ui studio|list|delete — меню-холсты и рисование с GPT (модуль canvas)"),
     ("lobbyitems.admin", "/hotbar — закреплённые предметы лобби (модуль lobbyitems)"),
+    ("stand.admin", "/stand — стойки для брони: редактор поз, брони и предметов (модуль stands)"),
     ("modes.admin", "/modes reload — перечитать modes.json (меню выбора режима)"),
 ];
 

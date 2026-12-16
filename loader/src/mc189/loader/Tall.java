@@ -228,6 +228,7 @@ public final class Tall {
                 byte[] skin = Skins.mine();
                 if (skin != null) sendBytes(handler, "MC189|Skin", skin);
                 Items.hello(handler); // свои предметы: хэш пакета из кэша (docs/ITEMS-V1.md §7)
+                ClientMods.hello(handler); // модули с сервера (docs/CLIENT-MODULES.md)
                 Canvas.hello(handler); // меню-холсты (docs/GPT-MENU.md)
                 Guns.hello(handler); // оружие TACZ: клиент с поддержкой (docs/TACZ-CLIENT.md)
                 Offhand.reset(handler);
@@ -338,6 +339,8 @@ public final class Tall {
                 Zone.onPayload(d); // заражённые зоны башен ИИ (docs/TOWERS-DRILL-5G.md §6)
             } else if (ch.equals("MC189|Unl")) {
                 queue.add(new Pending(Pending.UNL, d, 0, epoch));
+            } else {
+                ClientMods.onPayload(ch, d); // список модулей или сообщение одному из них
             }
         } catch (Throwable t) {
             System.err.println("[tall] ошибка сообщения: " + t);

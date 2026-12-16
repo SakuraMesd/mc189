@@ -82,6 +82,14 @@ pub fn resolve(owner: &str, kind: &str, name: &str) -> Result<String, String> {
     Ok(sha)
 }
 
+/// Готовые байты (модули клиента, clientmods.rs) — отдавать по их SHA-256.
+pub fn add(d: Vec<u8>) -> String {
+    use sha2::Digest;
+    let sha: String = sha2::Sha256::digest(&d).iter().map(|b| format!("{b:02x}")).collect();
+    ST.lock().unwrap().get_or_insert_with(St::default).data.insert(sha.clone(), Arc::new(d));
+    sha
+}
+
 /// Имена файлов вида kind в папке модуля (для редактора).
 pub fn list(owner: &str, kind: &str) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(crate::modules::dir().join(owner).join(kind))

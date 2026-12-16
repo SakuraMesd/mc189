@@ -18,6 +18,7 @@ mod drops;
 mod dual;
 mod furnace;
 mod chest;
+mod clientmods;
 mod signs;
 mod heads;
 mod http;
@@ -3583,6 +3584,8 @@ impl Conn {
                     }
                     "MC189|Skin" => self.on_skin(r.rest()),
                     // ресурсы панелей (assets.rs, docs/HOLO.md §3): 1 GET sha смещение → кусок
+                    // клиент умеет модули с сервера (clientmods.rs, docs/CLIENT-MODULES.md)
+                    "MC189|ModsC" => self.send(clientmods::hello(self.eid)),
                     "MC189|AssetC" => {
                         let mut q = proto::Reader::new(r.rest());
                         if q.u8().ok() == Some(1) {

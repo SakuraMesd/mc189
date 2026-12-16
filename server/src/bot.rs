@@ -392,6 +392,12 @@ async fn main() -> Result<()> {
         let port = std::env::args().nth(3).context("порт")?;
         return canvas_relay(&addr, &port, &std::env::args().nth(4).context("ник")?).await;
     }
+    // стойки для брони и модули клиента (lobby.rs, clientmods.rs, модуль stands; docs/STANDS.md)
+    if std::env::args().nth(2).as_deref() == Some("--stands") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), stands_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     // закреплённые предметы лобби (locks.rs + модуль lobbyitems, docs/LOBBY-ITEMS.md)
     if std::env::args().nth(2).as_deref() == Some("--lobby-items") {
         tokio::time::timeout(std::time::Duration::from_secs(90), lobby_items_step(&addr)).await??;
@@ -7844,5 +7850,208 @@ async fn idle_step(addr: &str, name: &str, minutes: u64, say: Option<String>) ->
         }
     }
     println!("{name}: время вышло, ухожу");
+    Ok(())
+}
+
+/// Стойки и модули клиента (docs/STANDS.md, docs/CLIENT-MODULES.md): список модулей и файл, редактор от начала до конца, кто без
+/// права — мимо. Всё, что поставил, бот удаляет.
+async fn stands_step(addr: &str) -> Result<()> {
+    use serde_json::{json, Value};
+    use sha2::Digest;
+    #[derive(Default)]
+    struct W {
+        mods: Option<String>,
+        file: Vec<u8>,
+        ed: Vec<Value>,
+        /// тип 30: (eid, метаданные и прочее целиком)
+        spawn: Vec<(i32, Vec<u8>)>,
+        meta: Vec<(i32, Vec<u8>)>,
+        equip: Vec<(i32, i16, Vec<u8>)>,
+        gone: Vec<i32>,
+        tp: Vec<i32>,
+    }
+    async fn look(b: &mut Bot, w: &mut W, ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while let Some(left) = Duration::from_millis(ms).checked_sub(t0.elapsed()) {
+            b.send(Buf::packet(0x03).u8(1).take()).await?;
+            let Ok(p) = tokio::time::timeout(left.min(Duration::from_millis(50)), b.rd.packet(b.comp.is_some())).await else { continue };
+            let p = p?;
+            let mut r = Reader::new(&p);
+            match r.varint()? {
+                0x00 => {
+                    let k = r.varint()?;
+                    b.send(Buf::packet(0x00).varint(k).take()).await?;
+                }
+                0x08 => {
+                    let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                    b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                }
+                0x0F => {
+                    let id = r.varint()?;
+                    if r.u8()? == 30 {
+                        w.spawn.push((id, r.rest().to_vec()));
+                    }
+                }
+                0x1C => w.meta.push((r.varint()?, r.rest().to_vec())),
+                0x04 => w.equip.push((r.varint()?, r.i16()?, r.rest().to_vec())),
+                0x13 => {
+                    for _ in 0..r.varint()? {
+                        w.gone.push(r.varint()?);
+                    }
+                }
+                0x18 => w.tp.push(r.varint()?),
+                0x3F => match r.string(64)?.as_str() {
+                    "MC189|Mods" => w.mods = Some(String::from_utf8(r.rest().to_vec())?),
+                    "MC189|StandEd" => w.ed.push(serde_json::from_slice(r.rest())?),
+                    "MC189|Asset" => {
+                        r.u8()?;
+                        let sha = r.string(64)?;
+                        let (off, all) = (r.i32()?, r.i32()?);
+                        if off as usize == w.file.len() {
+                            w.file.extend_from_slice(r.rest());
+                            if (w.file.len() as i32) < all {
+                                b.send(Buf::packet(0x17).string("MC189|AssetC").u8(1).string(&sha).i32(w.file.len() as i32).take()).await?;
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    fn msg(v: Value) -> Vec<u8> {
+        Buf::packet(0x17).string("MC189|StandEd").bytes(v.to_string().as_bytes()).take()
+    }
+    fn has(d: &[u8], part: &[u8]) -> bool {
+        d.windows(part.len()).any(|x| x == part)
+    }
+    let mut b = Bot::login(addr, "BotS").await?;
+    let mut w = W::default();
+    look(&mut b, &mut w, 1200).await?;
+    // модули клиента
+    b.send(Buf::packet(0x17).string("MC189|ModsC").u8(1).take()).await?;
+    look(&mut b, &mut w, 600).await?;
+    let mods: Value = serde_json::from_str(w.mods.as_deref().context("St) сервер не прислал список модулей")?)?;
+    let m = mods.as_array().and_then(|a| a.iter().find(|m| m["id"] == "stands")).context("St) в списке нет stands")?;
+    let sha = m["sha"].as_str().unwrap_or("").to_string();
+    b.send(Buf::packet(0x17).string("MC189|AssetC").u8(1).string(&sha).i32(0).take()).await?;
+    look(&mut b, &mut w, 800).await?;
+    let got: String = sha2::Sha256::digest(&w.file).iter().map(|x| format!("{x:02x}")).collect();
+    if got != sha || w.file.len() as u64 != m["size"].as_u64().unwrap_or(0) {
+        bail!("St) файл модуля: {} байт, хэш не тот", w.file.len());
+    }
+    println!("St) модуль клиента stands {} скачан: {} байт", m["version"], w.file.len());
+    // новая стойка
+    b.send(Buf::packet(0x01).string("/stand new").take()).await?;
+    look(&mut b, &mut w, 700).await?;
+    let o = w.ed.last().cloned().context("St) редактор не открылся")?;
+    let id = o["id"].as_u64().context("St) нет номера стойки")?;
+    if o["op"] != "open" || o["stand"]["gravity"] != false || o["stand"]["arms"] != true || o["undo"] != true {
+        bail!("St) новая стойка: {o}");
+    }
+    let (eid, body) = w.spawn.last().cloned().context("St) стойка не появилась")?;
+    // метаданные 10: руки есть, подставка есть, тяжести у клиента нет
+    if !has(&body, &[10, 0x02 | 0x04]) {
+        bail!("St) не те признаки стойки");
+    }
+    println!("St) стойка №{id} стоит, тяжесть выключена, редактор открыт");
+    w = W::default();
+    // поза, имя, крашеная броня, предметы в обеих руках
+    b.send(msg(json!({ "op": "set", "id": id, "g": 5, "stand": { "pose": { "rarm": [-90, 15, 0] }, "name": "&cБот", "show_name": true,
+        "wear": { "chest": { "id": 299, "color": 0x12AB34 }, "hand": { "id": 276, "glint": true }, "off": { "id": 267 } } } }))).await?;
+    look(&mut b, &mut w, 500).await?;
+    let me = w.meta.iter().find(|x| x.0 == eid).context("St) правка не дошла (0x1C)")?.1.clone();
+    let mut arm = vec![(7 << 5) | 14u8];
+    for v in [-90f32, 15.0, 0.0] {
+        arm.extend_from_slice(&v.to_be_bytes());
+    }
+    if !has(&me, &arm) || !has(&me, "§cБот".as_bytes()) || !has(&me, &[3, 1]) {
+        bail!("St) поза или имя не те");
+    }
+    let chest = &w.equip.iter().find(|x| x.0 == eid && x.1 == 3).context("St) нагрудник не надет")?.2;
+    if chest[..2] != 299i16.to_be_bytes() || !has(chest, &[b'c', b'o', b'l', b'o', b'r', 0, 0x12, 0xAB, 0x34]) {
+        bail!("St) цвет кожаной брони не дошёл");
+    }
+    let (off, _) = w.spawn.last().cloned().context("St) предмет левой руки никто не держит")?;
+    if off == eid || !w.equip.iter().any(|x| x.0 == off && x.1 == 0 && x.2[..2] == 267i16.to_be_bytes()) || w.gone.contains(&eid) {
+        bail!("St) левая рука: помощник {off}, стойка {eid}, убрано {:?}", w.gone);
+    }
+    println!("St) поза, имя, цвет брони и обе руки — на месте, без мигания");
+    // одно движение мыши — одна отмена
+    w = W::default();
+    for i in 0..5 {
+        b.send(msg(json!({ "op": "set", "id": id, "g": 6, "stand": { "yaw": i * 10 } }))).await?;
+    }
+    look(&mut b, &mut w, 300).await?;
+    if w.tp.iter().filter(|x| **x == eid).count() == 0 {
+        bail!("St) поворот не дошёл");
+    }
+    for bad in [json!({ "pose": { "tail": [0, 0, 0] } }), json!({ "wear": { "hand": { "id": 99999 } } }), json!({ "x": 100000 })] {
+        b.send(msg(json!({ "op": "set", "id": id, "g": 0, "stand": bad }))).await?;
+    }
+    w.ed.clear();
+    look(&mut b, &mut w, 300).await?;
+    if w.ed.iter().filter(|v| !v["msg"].as_str().unwrap_or("").is_empty()).count() != 3 {
+        bail!("St) неверные правки приняты: {:?}", w.ed);
+    }
+    w.ed.clear();
+    b.send(msg(json!({ "op": "undo", "id": id }))).await?;
+    look(&mut b, &mut w, 300).await?;
+    let a = w.ed.last().cloned().context("St) «Отменить» молчит")?;
+    if a["stand"]["wear"]["chest"]["color"] != 0x12AB34 || a["redo"] != true || a["stand"]["yaw"] == 40.0 {
+        bail!("St) отмена поворота: {a}");
+    }
+    b.send(msg(json!({ "op": "undo", "id": id }))).await?;
+    look(&mut b, &mut w, 300).await?;
+    if w.ed.last().is_none_or(|a| a["stand"]["name"] != "" || a["stand"]["wear"].as_object().is_none_or(|o| !o.is_empty())) {
+        bail!("St) вторая отмена: {:?}", w.ed.last());
+    }
+    println!("St) отмена и защита от неверных правок");
+    // тяжесть: поднять и уронить
+    b.send(msg(json!({ "op": "ground", "id": id }))).await?;
+    look(&mut b, &mut w, 300).await?;
+    let y = w.ed.last().and_then(|a| a["stand"]["y"].as_f64()).context("St) высота")?;
+    b.send(msg(json!({ "op": "set", "id": id, "g": 9, "stand": { "y": y + 3.0, "gravity": true } }))).await?;
+    look(&mut b, &mut w, 1500).await?;
+    b.send(msg(json!({ "op": "pick", "id": id }))).await?;
+    look(&mut b, &mut w, 300).await?;
+    let now = w.ed.last().and_then(|a| a["stand"]["y"].as_f64()).unwrap_or(-1.0);
+    if (now - y).abs() > 0.01 {
+        bail!("St) с тяжестью не упала: {y} → {now}");
+    }
+    println!("St) включили тяжесть — упала на землю");
+    // чужой без права
+    {
+        let mut c = Bot::login(addr, "BotN").await?;
+        let mut q = W::default();
+        look(&mut c, &mut q, 1500).await?;
+        if !q.spawn.iter().any(|x| x.0 == eid) {
+            bail!("St) другой игрок стойку не видит");
+        }
+        c.send(msg(json!({ "op": "delete", "id": id }))).await?;
+        c.send(Buf::packet(0x01).string("/stand").take()).await?;
+        c.send(Buf::packet(0x02).varint(eid).varint(0).take()).await?;
+        look(&mut c, &mut q, 600).await?;
+        if !q.ed.is_empty() || q.gone.contains(&eid) {
+            bail!("St) игрок без права правит стойки");
+        }
+    }
+    println!("St) другой игрок видит, но править не может");
+    // щелчок по стойке открывает редактор
+    w = W::default();
+    b.send(Buf::packet(0x02).varint(eid).varint(0).take()).await?;
+    look(&mut b, &mut w, 300).await?;
+    if w.ed.last().is_none_or(|a| a["op"] != "open" || a["id"] != id) {
+        bail!("St) щелчок по стойке не открыл редактор");
+    }
+    w = W::default();
+    b.send(msg(json!({ "op": "delete", "id": id }))).await?;
+    look(&mut b, &mut w, 500).await?;
+    if !w.gone.contains(&eid) {
+        bail!("St) удалённая стойка осталась");
+    }
+    println!("St) щелчок открывает, удаление убирает");
     Ok(())
 }

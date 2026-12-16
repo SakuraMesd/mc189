@@ -1,0 +1,33 @@
+# окно редактора стоек: все вкладки (docs/CLIENT-MODULES.md)
+msg MC189|StandEd {"op": "open", "id": 7, "stand": {"world": 0, "x": 12.5, "y": 4.0, "z": -3.25, "yaw": 45.0, "name": "&aСтраж &fворот", "show_name": true, "pose": {"head": [6, 12, 0], "body": [4, 0, 0], "larm": [-42, 24, 0], "rarm": [-72, -14, 0], "lleg": [22, 0, -4], "rleg": [-20, 0, 6]}, "arms": true, "base": true, "small": false, "invisible": false, "marker": false, "gravity": false, "wear": {"hand": {"id": 276, "damage": 0, "glint": true}, "off": {"id": 267, "damage": 0, "glint": false}, "helmet": {"id": 298, "damage": 0, "color": 3107839, "glint": false}, "chest": {"id": 299, "damage": 0, "color": 8080895, "glint": false}, "legs": {"id": 300, "damage": 0, "glint": false}, "boots": {"id": 313, "damage": 0, "glint": false}}}, "msg": "", "poses": [{"name": "Моя первая", "pose": {"head": [6, 12, 0], "body": [4, 0, 0], "larm": [-42, 24, 0], "rarm": [-72, -14, 0], "lleg": [22, 0, -4], "rleg": [-20, 0, 6]}}], "undo": true, "redo": false, "near": [{"id": 7, "name": "", "far": 2.1}, {"id": 8, "name": "", "far": 4}]}
+shot 1-pose
+# ползунок «Вперёд-назад»
+click 60 149
+drag 130 149
+release
+click 120 40
+shot 2-presets
+click 100 110
+click 190 40
+wheel 100 250 -120
+shot 3-items
+click 60 57
+shot 4-color
+# палитра
+click 120 125
+drag 150 120
+release
+shot 5-painted
+click 120 57
+shot 6-place
+click 190 57
+shot 7-view
+size 1920 1080
+shot 8-view-1080
+click 190 40
+shot 9-items-1080
+size 1280 720
+# нет стойки
+msg MC189|StandEd {"op": "state", "id": null, "stand": null, "msg": "Удалена. Вернуть — «Отменить»", "poses": null, "undo": true, "redo": false, "near": []}
+shot 10-none
+key 1 x

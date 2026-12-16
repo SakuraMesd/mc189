@@ -13,6 +13,8 @@
 | Голограммы | module/holograms/holograms.json | reload holograms |
 | Предметы лобби | module/lobbyitems/config.json | reload lobbyitems |
 | Кейсы | module/cases/cases.json | reload cases |
+| Стойки для брони | module/stands/stands.json (docs/STANDS.md), удобнее — редактором `/stand` | /stand reload |
+| Окна клиента 1.8.9 | module/client/ (docs/CLIENT-MODULES.md) | сами, за 4 с |
 | Адрес режима 26.3 | dual.json | сразу |
 | Режимы в лаунчере | RU: /opt/mc189-proxy/launcher-modes.json | сразу |
 | «Хамелеон» | module/chameleon/config.json | /cham reload (не посреди раунда) |

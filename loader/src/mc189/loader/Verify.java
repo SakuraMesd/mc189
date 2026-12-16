@@ -691,6 +691,7 @@ final class Verify {
             navShotOk = navShot(lcl, res);
             VerifyUi.shotOk = VerifyUi.shots(lcl, res);
             VerifyItems.shotOk = VerifyItems.shot(lcl, res);
+            VerifyModule.run(); // окно модуля с сервера — картинками (docs/CLIENT-MODULES.md)
             VerifyCreative.shotOk = VerifyCreative.shot(lcl, VerifyItems.pbuffer, VerifyItems.renderer, VerifyItems.font);
             VerifyGun.shotOk = VerifyGun.shot(lcl, VerifyItems.pbuffer, VerifyItems.renderer, VerifyItems.font, res);
             return (ok == all ? 0 : 1) + itemFail;
