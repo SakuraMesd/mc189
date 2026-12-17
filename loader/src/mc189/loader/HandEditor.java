@@ -199,8 +199,8 @@ final class HandEditor implements Window {
             button(fr, "Копия", B_COPY, Ui.B_NORMAL, mx, my);
             button(fr, "Вставить", B_PASTE, clip == null ? Ui.B_OFF : Ui.B_NORMAL, mx, my);
             String s = System.currentTimeMillis() - noteAt < 2500 && !note.isEmpty() ? note
-                    : tab == 3 ? "Брось предмет, чтобы видеть" : gun && tab < 2 ? "Автомат в руке рисуется отдельно" : "ЛКМ — двигать, ПКМ — крутить";
-            Look.center(fr, Ui.fit(fr, s, PW - 12), PW / 2.0, 298, Look.SOFT, 1);
+                    : tab == 3 ? "Брось предмет, чтобы видеть" : gun && tab < 2 ? "Автомат в руке рисуется отдельно" : "ЛКМ — двигать, ПКМ — угол";
+            Look.center(fr, Ui.fit(fr, s, PW - 20), PW / 2.0, 298, Look.SOFT, 1);
             Ui.flat();
         } catch (Exception e) {
             throw new RuntimeException(e);

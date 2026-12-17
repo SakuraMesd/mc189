@@ -455,7 +455,7 @@ final class Menu implements Window {
         kit.text("Чат", ix + 5, y + 24, Gui.DIM);
         kit.text(kit.fit(str(look, "chat").replace("{msg}", "Всем привет!"), (int) iw - 60), ix + 50, y + 24, Gui.W);
         kit.text("Над ником", ix + 5, y + 36, Gui.DIM);
-        kit.text(kit.fit(over, (int) iw / 2 - 60), ix + 58, y + 36, Gui.W);
+        kit.text(kit.fit(over, (int) iw / 2 - 66), ix + 64, y + 36, Gui.W);
         kit.text("Tab", ix + iw / 2 + 6, y + 36, Gui.DIM);
         kit.text(kit.fit(str(look, "tab"), (int) iw / 2 - 36), ix + iw / 2 + 30, y + 36, Gui.W);
         double ty = y + 52;
@@ -862,8 +862,8 @@ final class Menu implements Window {
             JsonObject l = log.get(i).getAsJsonObject();
             long ago = Math.max(0, logNow - l.get("t").getAsLong());
             kit.text(ago < 60 ? "только что" : ago < 3600 ? ago / 60 + " мин" : ago < 86400 ? ago / 3600 + " ч" : ago / 86400 + " д", x + 10, ry + 2, Gui.DIM);
-            kit.text(kit.fit(str(l, "by"), 86), x + 64, ry + 2, Gui.GOLD);
-            kit.text(kit.fit(str(l, "what").replace("§", ""), (int) w - 170), x + 154, ry + 2, Gui.W);
+            kit.text(kit.fit(str(l, "by"), 96), x + 76, ry + 2, Gui.GOLD);
+            kit.text(kit.fit(str(l, "what").replace("§", ""), (int) w - 194), x + 178, ry + 2, Gui.W);
         });
     }
 

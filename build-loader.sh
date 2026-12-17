@@ -37,6 +37,7 @@ FA="$D/fapi/META-INF/jars/*:$D/fabric-loader-0.20.1.jar:$D/netty-buffer-4.2.16.j
 L3="$D/lwjgl-3.4.3.jar:$D/lwjgl-sdl-3.4.3.jar:$D/lwjgl-opengl-3.4.3.jar"
 javac -nowarn -encoding UTF-8 --release 8 -cp "$LWJGL" -d "$OUT/dual2" $(find dual/api dual/lw2 -name '*.java')
 cp -R dual/res/. "$OUT/dual2/"
+cp launcher-jar/res/fonts/Monocraft* "$OUT/dual2/mc189/dual/" # шрифт заставки и его лицензия
 javac -nowarn -encoding UTF-8 --release 21 -cp "$L3:$OUT/dual2" -d "$OUT/dual3" $(find dual/lw3 -name '*.java')
 javac -nowarn -encoding UTF-8 --release 25 -proc:none -cp "$D/minecraft-26.3.jar:$D/sponge-mixin-0.17.5+mixin.0.8.7.jar:$L3:$OUT/dual3:$FA" -d "$OUT/dualmod" $(find dual/mod/src -name '*.java')
 cp -R dual/mod/res/. "$OUT/dualmod/"

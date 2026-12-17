@@ -105,10 +105,7 @@ final class Look {
         shape(x + 1, y + 1, w - 2, h - 2, 0xFF000000 | edge, 0xFF000000 | mix(edge, bot, 0.75));
         shape(x + 2, y + 2, w - 4, h - 4, 0xFF000000 | top, 0xFF000000 | bot);
         if (style != Ui.B_OFF) Ui.rect(x + 4, y + 2, w - 8, Math.max(1, (h - 6) / 3), 0x22FFFFFF);
-        String t = Ui.fit(fr, label, w - 6);
-        double tx = x + (w - Ui.width(fr, t)) / 2.0, ty = y + (h - 8) / 2.0;
-        if (style != Ui.B_OFF) Ui.text(fr, t, tx + 1, ty + 1, DARK);
-        Ui.text(fr, t, tx, ty, text);
+        Ui.line(fr, label, x, y + (h - 8) / 2.0, w, 0.5, w - 6, 0xFF000000 | text, style == Ui.B_OFF ? 0 : 0xFF000000 | DARK);
         Ui.flat();
     }
 

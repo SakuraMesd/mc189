@@ -243,7 +243,7 @@ final class Tabs {
         }
         for (int i = 0; i < close.size(); i++) cell(close.get(i), i, y);
         y += 18 * Math.ceil(close.size() / Math.floor(w / 18)) + 6;
-        kit.text("Переход от первого к последнему", x, y, Gui.SOFT);
+        kit.text("Переход между крайними", x, y, Gui.SOFT);
         y += 11;
         g.num("steps", steps, x, y, w);
         y += 22;
@@ -254,7 +254,7 @@ final class Tabs {
             else ed.palette = Ops.gradient(a, b, steps.i(), cubes());
         });
         y += 18;
-        kit.text("Порядок важен «Переходу» и «Шуму»", x, y, Gui.DIM);
+        kit.text("Порядок важен: переход, шум", x, y, Gui.DIM);
         y += 11;
         g.btn("Наоборот", x, y, w / 2 - 1, 13, Kit.NORMAL, () -> java.util.Collections.reverse(ed.palette.list));
         g.btn("Поровну", x + w / 2, y, w / 2, 13, Kit.NORMAL, () -> ed.palette.list.forEach(o -> o.weight = 1));
@@ -283,7 +283,7 @@ final class Tabs {
     private double masks(double y) throws Exception {
         g.toggle("Маски работают", x, y, w, ed.mask.on, () -> ed.mask.on = !ed.mask.on);
         y += 15;
-        kit.text("Правка идёт только туда, где верно всё:", x, y, Gui.DIM);
+        kit.text("Правит, где верно всё:", x, y, Gui.DIM);
         y += 13;
         for (int i = 0; i < ed.mask.list.size(); i++) {
             Mask.One o = ed.mask.list.get(i);
@@ -439,7 +439,7 @@ final class Tabs {
             });
             y += 16;
             int[] b = p.box();
-            kit.text((b[3] - b[0] + 1) + " × " + (b[4] - b[1] + 1) + " × " + (b[5] - b[2] + 1) + " у " + p.x + " " + p.y + " " + p.z, x, y, Gui.DIM);
+            kit.text(kit.fit((b[3] - b[0] + 1) + "×" + (b[4] - b[1] + 1) + "×" + (b[5] - b[2] + 1) + " у " + p.x + " " + p.y + " " + p.z, (int) w), x, y, Gui.DIM);
             y += 12;
             g.btn("Поставить", x, y, w / 2 - 1, 15, Kit.PRIMARY, () -> ed.confirm(false));
             g.btn("Убрать", x + w / 2, y, w / 2, 15, Kit.DANGER, () -> ed.place = null);
@@ -449,7 +449,7 @@ final class Tabs {
         }
         kit.text("В буфере", x, y, Gui.SOFT);
         y += 11;
-        kit.text(c == null ? "пусто — выдели и нажми Ctrl+C" : kit.fit((c.name.isEmpty() ? "" : c.name + " · ") + c.w + " × " + c.h + " × " + c.l, (int) w), x, y, c == null ? Gui.DIM : Gui.W);
+        kit.text(c == null ? "пусто: выдели и Ctrl+C" : kit.fit((c.name.isEmpty() ? "" : c.name + " · ") + c.w + " × " + c.h + " × " + c.l, (int) w), x, y, c == null ? Gui.DIM : Gui.W);
         y += 13;
         if (c != null) {
             g.field("save", name, "Имя постройки", x, y, w, 40, s -> name = s);
@@ -543,7 +543,7 @@ final class Tabs {
     // ---------- история ----------
 
     private double history(double y) throws Exception {
-        kit.text("Клик — вернуться к этому месту", x, y, Gui.DIM);
+        kit.text("Клик — вернуться сюда", x, y, Gui.DIM);
         y += 13;
         for (int i = ed.redo.size() - 1; i >= 0; i--) y = step(ed.redo.get(i), y, true, i);
         kit.rect(x, y, w, 11, 0xFF2E5BD8);
@@ -571,7 +571,7 @@ final class Tabs {
         y = num("glide", "Инерция, %", 30, 0, 95, 5, y);
         y = num("sense", "Чувствительность мыши", 1, 0.2, 3, 0.1, y);
         y = num("far", "Рука достаёт, блоков", 256, 16, 512, 16, y);
-        y = flag("flat", "Лететь ровно, не по взгляду", false, "Вперёд — всегда вдоль земли", y);
+        y = flag("flat", "Лететь не по взгляду", false, "Вперёд — всегда вдоль земли", y);
         y = flag("noclip", "Сквозь блоки", true, "Летать через стены, пока открыт редактор", y);
         y = num("bright", "Свет в темноте, %", 0, 0, 100, 5, y);
         y = flag("showSel", "Показывать выделение", true, "", y);
@@ -580,7 +580,7 @@ final class Tabs {
         Sym s = ed.sym;
         kit.text("Симметрия", x, y, Gui.SOFT);
         y += 11;
-        g.toggle("Повторять на другой стороне", x, y, w, s.on, () -> {
+        g.toggle("Повторять зеркально", x, y, w, s.on, () -> {
             s.on = !s.on;
             if (s.on && s.cx == 0 && s.cz == 0) {
                 int[] a = acts.at();
@@ -663,7 +663,7 @@ final class Tabs {
     }
 
     private double keys(double y) throws Exception {
-        kit.text("Клик и новая клавиша; Esc — оставить", x, y, Gui.DIM);
+        kit.text("Клик, потом новая клавиша", x, y, Gui.DIM);
         y += 13;
         String was = "-";
         for (Keys.Key k : Keys.ALL) {
@@ -672,14 +672,14 @@ final class Tabs {
                 kit.text(was.isEmpty() ? "Везде" : was, x, y + 2, Gui.SOFT);
                 y += 13;
             }
-            kit.text(kit.fit(k.name, (int) w - 70), x, y + 3, Gui.W);
-            g.btn(waiting == k ? "…" : Keys.name(win.keys.code(k.id)), x + w - 66, y, 66, 13, waiting == k ? Kit.PRIMARY : Kit.NORMAL, () -> waiting = k);
+            kit.text(kit.fit(k.name, (int) w - 78), x, y + 3, Gui.W);
+            g.btn(waiting == k ? "…" : Keys.name(win.keys.code(k.id)), x + w - 74, y, 74, 13, waiting == k ? Kit.PRIMARY : Kit.NORMAL, () -> waiting = k);
             g.areas.get(g.areas.size() - 1).alt = () -> ed.extra.remove("key." + k.id);
-            if (g.over(x + w - 66, y, 66, 13)) g.tip = "Правая кнопка — как было";
+            if (g.over(x + w - 74, y, 74, 13)) g.tip = "Правая кнопка — как было";
             y += 14;
         }
         y += 4;
-        for (String s : new String[] {"Ctrl+Z / Ctrl+Y — отменить / вернуть", "Ctrl+C X V — копия, вырезать, вставить", "Ctrl+D — копия рядом, Ctrl+M — двигать", "Ctrl+A — ящик вокруг выделенного", "Правая кнопка — смотреть, колесо — скорость", "Alt+правая — облёт вокруг точки", "Средняя — взять блок; вести — сдвиг", "1…9 — блок хотбара в палитру", "Стрелки, PgUp, PgDn — двигать"}) {
+        for (String s : new String[] {"Ctrl+Z — отменить", "Ctrl+Y — вернуть", "Ctrl+C, X, V — буфер", "Ctrl+D — копия рядом", "Ctrl+M — двигать", "Ctrl+A — ящик вокруг", "Правая — смотреть", "Колесо — скорость", "Alt+правая — облёт точки", "Средняя — взять блок, сдвиг", "1…9 — хотбар в палитру", "Стрелки, PgUp/Dn — двигать"}) {
             kit.text(kit.fit(s, (int) w), x, y, Gui.DIM);
             y += 10;
         }

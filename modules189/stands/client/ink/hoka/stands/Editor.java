@@ -6,6 +6,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import mc189.loader.Kit;
 import mc189.loader.Window;
+import org.lwjgl.opengl.GL11;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -254,6 +255,17 @@ final class Editor implements Window {
         area(x, y, w, 12).pull = (ux, uy) -> set.accept(Math.max(a, Math.min(b, a + (ux - x - 2) / (w - 4) * (b - a))));
     }
 
+    /** Подпись карточки посередине; не влезла — мельче. */
+    private void caption(String s, double x, double y, double w, int c) throws Exception {
+        double k = Math.min(1, Math.max(0.62, (w - 3) / kit.width(s)));
+        String t = kit.fit(s, (int) ((w - 3) / k) + 1);
+        GL11.glPushMatrix();
+        GL11.glTranslated(x + (w - kit.width(t) * k) / 2, y + 3.5 * (1 - k), 0);
+        GL11.glScaled(k, k, 1);
+        kit.text(t, 0, 0, c);
+        GL11.glPopMatrix();
+    }
+
     private void toggle(String t, double x, double y, double w, boolean on, Runnable r) throws Exception {
         boolean h = over(x, y, w, 14);
         kit.well(x, y + 1, 22, 11, h);
@@ -385,7 +397,7 @@ final class Editor implements Window {
             slider(x, sy + 12, w, v, -180, 180, cols[a], n -> angle(ax, kit.shift() ? n : Math.round(n / 5) * 5));
             sy += 30;
         }
-        kit.text("Ползунок — по 5°, с Shift — плавно", x + 1, sy, DIM);
+        kit.text("Ползунок — по 5°, Shift — плавно", x + 1, sy, DIM);
         sy += 13;
         btn("Сбросить часть", x, sy, bw, 16, Kit.NORMAL, () -> {
             m.pose[part] = Poses.ALL[0][part].clone();
@@ -452,8 +464,7 @@ final class Editor implements Window {
             if (hot) tip = name;
             kit.well(cx, cy, cw - 2, rh - 2, hot || same(p, m.pose));
             kit.image(thumb(p), cx + (cw - 2 - 44) / 2.0, cy + 1, 44, 48, 0xFFFFFFFF);
-            String t = kit.fit(name, cw - 5);
-            kit.text(t, cx + (cw - 2 - kit.width(t)) / 2.0, cy + rh - 11, own ? GOLD : hot ? W : SOFT);
+            caption(name, cx, cy + rh - 11, cw - 2, own ? GOLD : hot ? W : SOFT);
             clipped(cx, cy, cw - 2, rh - 2, top, vis, () -> setPose(p));
             if (own && hot) {
                 kit.rect(cx + cw - 13, cy + 2, 9, 9, 0xFFC01530);
@@ -762,7 +773,7 @@ final class Editor implements Window {
             return;
         }
         if (slot == 2) for (Kit.Item i : kit.items()) if (i.id == q.id && i.wear == 0) {
-            kit.text("Шлем сидит по голове, его не сдвинуть.", x + 1, y + 24, SOFT);
+            kit.text("Шлем на голове не сдвинуть.", x + 1, y + 24, SOFT);
             kit.text("Двигаются головы и блоки.", x + 1, y + 36, SOFT);
             return;
         }
@@ -860,7 +871,7 @@ final class Editor implements Window {
             };
         }
         draw(icons, 16);
-        toggle("Красить всю кожаную броню сразу", x, y + 27, w, allArmor, () -> allArmor = !allArmor);
+        toggle("Красить всю броню сразу", x, y + 27, w, allArmor, () -> allArmor = !allArmor);
         int py = y + 45;
         if (!any) {
             kit.text("Красится только кожаная броня.", x + 1, py + 2, SOFT);
@@ -979,7 +990,7 @@ final class Editor implements Window {
         btn("Сюда, где я", x + hw + 2, ry + 17, hw, 15, Kit.NORMAL, () -> ask("here"));
         btn("В центр блока", x, ry + 34, hw, 15, Kit.NORMAL, () -> ask("center"));
         btn("На землю", x + hw + 2, ry + 34, hw, 15, Kit.NORMAL, () -> ask("ground"));
-        kit.text("Стрелки — двигать, PgUp и PgDn — выше, ниже", x + 1, ry + 54, DIM);
+        kit.text("Стрелки, PgUp, PgDn — двигать", x + 1, ry + 54, DIM);
     }
 
     private double get(String k) {
@@ -1011,7 +1022,7 @@ final class Editor implements Window {
         ty = flag("Сама невидима, вещи видны", "invisible", x, ty, w);
         ty = flag("Падает, если под ней пусто", "gravity", x, ty, w);
         flag("Не мешает ходить и нажимать", "marker", x, ty, w);
-        if (m.flags.get("marker")) kit.text("Мышью её не нажать: открывай через /stand", x + 1, ty + 18, GOLD);
+        if (m.flags.get("marker")) kit.text("Открывай её через /stand", x + 1, ty + 18, GOLD);
     }
 
     private int flag(String t, String k, int x, int y, int w) throws Exception {

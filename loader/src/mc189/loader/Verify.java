@@ -412,6 +412,8 @@ final class Verify {
         if (HookTransformer.injectedResizable < 1) fail++;
         System.out.println("VERIFY: свой шрифт вшит в FontRenderer (методов): " + HookTransformer.injectedFont + " (без OptiFine 2, с ним 3)");
         if (HookTransformer.injectedFont < 2) fail++;
+        System.out.println("VERIFY: длинные надписи кнопок игры ужимаются (мест): " + HookTransformer.injectedButton + (HookTransformer.injectedButton == 1 ? " — верно" : " — НЕВЕРНО"));
+        if (HookTransformer.injectedButton != 1) fail++;
         if (!miss.isEmpty() || !HookTransformer.injectedPayload || !HookTransformer.injectedClouds || HookTransformer.injectedSkins != 3) fail++;
         fail += ships();
         fail += shipsV2();
@@ -734,6 +736,14 @@ final class Verify {
             for (int i = 0; i < lines.length; i++) {
                 draw.invoke(fr, lines[i], 4f, 4f + i * 12f, 0xFFFFFF, true);
                 ws.append(" ").append(width.invoke(fr, lines[i]));
+            }
+            // кнопки 150 шириной, как в настройках: длинная надпись — мельче
+            String[] long2 = {"Сложность: Мирная", "Расширенные настройки графики...", "Параметры производительности видео...", "Звук и музыка"};
+            for (int i = 0; i < long2.length; i++) {
+                int bx = 4 + i % 2 * 155, by = 66 + i / 2 * 16;
+                Ui.rect(bx, by, 150, 14, 0xFF6A6A6A);
+                org.lwjgl.opengl.GL11.glEnable(org.lwjgl.opengl.GL11.GL_TEXTURE_2D);
+                Fonts.button(null, fr, long2[i], bx + 75, by + 3, 0xE0E0E0, 150);
             }
             java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(W * H * 4);
             org.lwjgl.opengl.GL11.glReadPixels(0, 0, W, H, org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);

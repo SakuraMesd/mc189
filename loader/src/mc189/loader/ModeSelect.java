@@ -481,8 +481,8 @@ final class ModeSelect implements Window {
         float g = m.locked ? 0.5f : 1f;
         tinted(ic, icx - iw / 2, icy - ih / 2, iw, ih, g, g, m.locked ? 0.58f : 1f, a * (m.locked ? 0.8f : 1f));
         // название в нижней полосе
-        String n = Ui.fit(fr, m.name, CW - 8);
-        shadowTextA(n, x + (CW - Ui.width(fr, n)) / 2.0, y + CH * 0.855 - 1, m.locked ? 0x9AA3B8 : 0xFFFFFF, a);
+        int na = Math.max(4, Math.min(255, (int) (a * 255))) << 24;
+        Ui.line(fr, m.name, x, y + CH * 0.855 - 1, CW, 0.5, CW - 12, na | (m.locked ? 0x9AA3B8 : 0xFFFFFF), na | 0x0A1238);
         // онлайн в правом верхнем углу
         if (m.online >= 0 && !m.locked) {
             String o = String.valueOf(m.online);

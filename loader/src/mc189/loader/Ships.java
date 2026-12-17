@@ -1007,7 +1007,7 @@ public final class Ships {
                 GL11.glEnd();
             }
         }
-        // текст игры (свой шрифт Rostov подставляет Fonts); масштаб — как у интерфейса игры ×1…
+        // текст игры (свой шрифт Monocraft подставляет Fonts); масштаб — как у интерфейса игры ×1…
         int sc = Ui.scale(h);
         Object fr = fFont.get(mc);
         int prevTex = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);

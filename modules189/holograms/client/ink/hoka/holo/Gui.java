@@ -149,7 +149,7 @@ final class Gui {
         };
         boolean edit = focus.equals("#" + key);
         kit.well(x + w - vw, y, vw, 13, edit);
-        kit.text(edit ? typed + caret() : kit.fit(num(v), (int) vw - 6), x + w - vw + 4, y + 3, edit ? GOLD : W);
+        kit.text(edit ? typed + caret() : kit.fit(num(v), (int) vw - 4), x + w - vw + 4, y + 3, edit ? GOLD : W);
         area(x + w - vw, y, vw, 13).press = () -> type("#" + key, num(v), 9, "0123456789.-", t -> {
             try {
                 set.accept(Double.parseDouble(t)); // руками — и за пределы ползунка

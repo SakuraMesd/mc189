@@ -458,8 +458,7 @@ abstract class ListWindow implements Window {
             boolean hv = b.enabled && in(r, x, y);
             Ui.flat();
             Ui.button(r[0], r[1], r[2], r[3], st, hv);
-            String l = Ui.fit(fr, b.label, r[2] - 8);
-            Ui.text(fr, l, r[0] + (r[2] - Ui.width(fr, l)) / 2.0, r[1] + 4, hv && st == Ui.B_NORMAL ? Ui.TEXT : Ui.buttonText(st));
+            Ui.line(fr, b.label, r[0], r[1] + 4, r[2], 0.5, r[2] - 8, 0xFF000000 | (hv && st == Ui.B_NORMAL ? Ui.TEXT : Ui.buttonText(st)), 0);
         }
         UiModel.Detail d = m.detail;
         int cx = dx + 9, cw = dw - 18, top = dy + 8;
@@ -539,10 +538,9 @@ abstract class ListWindow implements Window {
                     Ui.rect(sx + 1, sy + 1, swk - 2, 13, s.dim ? 0xFF171B24 : 0xFF1F2433);
                     Ui.rect(sx + 1, sy + 1, swk - 2, 1, s.dim ? 0xFF1E2230 : 0xFF2A3042);
                     Ui.icon(Ui.ICON_MODULE, sx + 4, sy + 4, 0xFF000000 | (s.dim ? Ui.OFF : Ui.ACCENT));
-                    String lab = Ui.fit(fr, s.label, swk / 2 - 16);
-                    Ui.text(fr, lab, sx + 16, sy + 3, Ui.DIM);
-                    String v = Ui.fit(fr, s.value, swk - 16 - Ui.width(fr, lab) - 12);
-                    Ui.text(fr, v, sx + swk - 5 - Ui.width(fr, v), sy + 3, s.dim ? Ui.OFF : Ui.TEXT);
+                    int lw = Math.min(Ui.width(fr, s.label), swk / 2 - 14), vw = swk - 16 - lw - 11;
+                    Ui.line(fr, s.label, sx + 16, sy + 3, lw, 0, lw, 0xFF000000 | Ui.DIM, 0);
+                    Ui.line(fr, s.value, sx + swk - 5 - vw, sy + 3, vw, 1, vw, 0xFF000000 | (s.dim ? Ui.OFF : Ui.TEXT), 0);
                 }
             }
             cy += (d.slots.size() + cols - 1) / cols * 17;

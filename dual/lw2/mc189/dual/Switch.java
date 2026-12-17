@@ -322,8 +322,19 @@ public final class Switch {
 
     private static BufferedImage bg, logo;
     private static boolean art;
+    private static Font bold, plain;
     private static int tex = -1, texW, texH;
     private static String texTitle;
+
+    /** Monocraft из нашего jar; не прочёлся — обычный шрифт системы. */
+    private static Font font(String n, int style) {
+        try {
+            InputStream in = Switch.class.getResourceAsStream(n);
+            if (in != null) try { return Font.createFont(Font.TRUETYPE_FONT, in); } finally { in.close(); }
+        } catch (Throwable ignored) {
+        }
+        return new Font(Font.SANS_SERIF, style, 1);
+    }
 
     private static BufferedImage img(String n) {
         try {
@@ -341,6 +352,8 @@ public final class Switch {
             art = true;
             bg = img("/mc189/dual/bg.png");
             logo = img("/mc189/dual/logo.png");
+            bold = font("/mc189/dual/Monocraft-Bold.ttf", Font.BOLD);
+            plain = font("/mc189/dual/Monocraft.ttf", Font.PLAIN);
         }
         BufferedImage im = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = im.createGraphics();
@@ -362,14 +375,14 @@ public final class Switch {
                 g.drawImage(logo, (w - lw) / 2, y - lh - h / 20, lw, lh, null);
             }
             int fs = Math.max(14, h / 26);
-            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, fs));
+            g.setFont(bold.deriveFont((float) (Math.max(2, Math.round(fs / 9f)) * 9))); // пиксельный шрифт ровный в размерах ×9
             FontMetrics fm = g.getFontMetrics();
             String t = title == null || title.isEmpty() ? "Загрузка режима" : title;
             g.setColor(new Color(0, 0, 0, 140));
             g.drawString(t, (w - fm.stringWidth(t)) / 2 + 2, y + fs + 2);
             g.setColor(new Color(230, 240, 255));
             g.drawString(t, (w - fm.stringWidth(t)) / 2, y + fs);
-            g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, Math.max(11, fs * 2 / 3)));
+            g.setFont(plain.deriveFont((float) (Math.max(1, Math.round(fs * 2 / 27f)) * 9)));
             fm = g.getFontMetrics();
             g.setColor(new Color(160, 190, 235));
             g.drawString(s, (w - fm.stringWidth(s)) / 2, y + fs * 2 + fm.getAscent() / 2);

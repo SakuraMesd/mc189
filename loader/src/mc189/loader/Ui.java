@@ -157,7 +157,7 @@ final class Ui {
         }
     }
 
-    /** Строка основным шрифтом игры (Rostov), без тени. */
+    /** Строка основным шрифтом игры (Monocraft), без тени. */
     static void text(Object fr, String s, double x, double y, int rgb) throws Exception {
         ensure(fr);
         GL11.glEnable(GL11.GL_TEXTURE_2D);
@@ -179,21 +179,16 @@ final class Ui {
         return (Integer) mWidth.invoke(fr, s);
     }
 
-    /** Заголовок: КАПСОМ ванильными пиксельными глифами, разрядка +1 px. */
+    /** Заголовок: КАПСОМ, разрядка +1 px. */
     static void header(Object fr, String s, double x, double y, int rgb) throws Exception {
         ensure(fr);
         String u = s.toUpperCase(java.util.Locale.ROOT);
         GL11.glEnable(GL11.GL_TEXTURE_2D);
-        Fonts.vanilla = true;
-        try {
-            for (int i = 0; i < u.length(); i++) {
-                String c = u.substring(i, i + 1);
-                resetColorCache();
-                mDraw.invoke(fr, c, (float) x, (float) y, 0xFF000000 | rgb, false);
-                x += (Integer) mWidth.invoke(fr, c) + 1;
-            }
-        } finally {
-            Fonts.vanilla = false;
+        for (int i = 0; i < u.length(); i++) {
+            String c = u.substring(i, i + 1);
+            resetColorCache();
+            mDraw.invoke(fr, c, (float) x, (float) y, 0xFF000000 | rgb, false);
+            x += (Integer) mWidth.invoke(fr, c) + 1;
         }
     }
 
@@ -202,12 +197,7 @@ final class Ui {
         ensure(fr);
         String u = s.toUpperCase(java.util.Locale.ROOT);
         int w = 0;
-        Fonts.vanilla = true;
-        try {
-            for (int i = 0; i < u.length(); i++) w += (Integer) mWidth.invoke(fr, u.substring(i, i + 1)) + 1;
-        } finally {
-            Fonts.vanilla = false;
-        }
+        for (int i = 0; i < u.length(); i++) w += (Integer) mWidth.invoke(fr, u.substring(i, i + 1)) + 1;
         return Math.max(0, w - 1);
     }
 
@@ -310,13 +300,44 @@ final class Ui {
         text(fr, v, x + w - width(fr, v), y, vc);
     }
 
-    /** Обрезать строку под ширину с «…». */
+    /** Проверка окон: -Dmc189.fitlog=true — писать в журнал каждую обрезанную строку (по разу). */
+    private static final java.util.Set<String> FIT_LOG = Boolean.getBoolean("mc189.fitlog") ? new java.util.HashSet<String>() : null;
+
+    /** Вместить строку в ширину: сперва сузить пробелы (U+2009, вдвое уже обычного), не помогло — обрезать с «…». */
     static String fit(Object fr, String s, int maxW) throws Exception {
         if (s == null) return "";
-        if (width(fr, s) <= maxW) return s;
-        String t = s;
+        if (width(fr, s) - 1 <= maxW) return s; // −1: за последней буквой пустая точка
+        String t = s.replace(' ', '\u2009');
+        if (width(fr, t) - 1 <= maxW) return t;
         while (t.length() > 0 && width(fr, t + "…") > maxW) t = t.substring(0, t.length() - 1);
+        if (FIT_LOG != null && FIT_LOG.add(s + maxW)) System.out.println("[fit] " + width(fr, s) + " > " + maxW + ": " + s);
         return t + "…";
+    }
+
+    /** Предел ужатия надписи: мельче буквы уже не прочесть. */
+    private static final double SQUEEZE = 0.7;
+
+    /**
+     * Надпись, которая обязана влезть в maxW: не влезает — узкие пробелы, потом буквы мельче (до {@link #SQUEEZE}),
+     * и только потом «…». at — где стоять в полосе x…x+w: 0 слева, 0.5 посередине, 1 справа; shadow 0 — без тени.
+     */
+    static void line(Object fr, String s, double x, double y, double w, double at, int maxW, int argb, int shadow) throws Exception {
+        if (s == null || s.isEmpty() || maxW <= 0) return;
+        String t = width(fr, s) - 1 <= maxW ? s : fit(fr, s.replace(' ', '\u2009'), (int) Math.ceil(maxW / SQUEEZE));
+        int tw = width(fr, t);
+        if (tw - 1 <= maxW) {
+            double tx = x + (w - tw) * at;
+            if (shadow != 0) textA(fr, t, tx + 1, y + 1, shadow);
+            textA(fr, t, tx, y, argb);
+            return;
+        }
+        double k = maxW / (double) (tw - 1);
+        GL11.glPushMatrix();
+        GL11.glTranslated(x + (w - tw * k) * at, y + 3.5 * (1 - k), 0); // по середине высоты буквы
+        GL11.glScaled(k, k, 1);
+        if (shadow != 0) textA(fr, t, 1, 1, shadow);
+        textA(fr, t, 0, 0, argb);
+        GL11.glPopMatrix();
     }
 
     /** Заголовок с обрезкой под ширину. */

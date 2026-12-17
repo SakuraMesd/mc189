@@ -11,7 +11,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 /**
- * Свой шрифт (пиксельный TTF → атлас, tools/make_font.py) для ВСЕГО текста игры: меню, чат, предметы, таблички.
+ * Свой шрифт (Monocraft: TTF → атлас, tools/make_font.py) для ВСЕГО текста игры: меню, чат, предметы, таблички.
  * Вшито в начало FontRenderer.renderChar / getCharWidth (и getCharWidthFloat у OptiFine): если символ есть в нашем
  * шрифте — рисуем и меряем сами, иначе игра как обычно. Кнопка «Юникод» на это не влияет. Только основной шрифт
  * (textures/font/ascii.png), «галактический» шрифт стола зачарований остаётся как был.
@@ -23,7 +23,7 @@ public final class Fonts {
     static final boolean[] HAS = new boolean[MAX];
     static int cellH, capTop, texW, texH;
     static float scale;
-    /** векторный шрифт: атлас сглаженный, фильтр линейный (пиксельный — «ближайший») */
+    /** атлас крупнее экрана, фильтр линейный (заглавная 28 текселей; у пиксельного шрифта точка = 4×4) */
     static boolean smooth;
     static boolean ready, failed;
 
@@ -98,11 +98,8 @@ public final class Fonts {
         }
     }
 
-    /** Пока true — текст рисуется ванильными глифами игры (пиксельные заголовки окон {@link Ui}); только поток отрисовки. */
-    public static boolean vanilla;
-
     static boolean ours(Object fr, char c) {
-        return !vanilla && c < MAX && init(fr) && HAS[c] && isMain(fr);
+        return c < MAX && init(fr) && HAS[c] && isMain(fr);
     }
 
     /** renderChar: рисует символ на (posX, posY), возвращает шаг; −1 — не наш символ, рисует игра. */
@@ -153,6 +150,29 @@ public final class Fonts {
     /** getCharWidthFloat (OptiFine): ширина как у renderChar; −1 — не наш. */
     public static float widthF(Object fr, char c) {
         return ours(fr, c) ? ADV[c] * scale : -1f;
+    }
+
+    /**
+     * Надпись кнопки игры (GuiButton, вместо drawCenteredString): cx — середина кнопки, w — её ширина.
+     * Длинная («Расширенные настройки графики…») — мельче, чтобы не залезала на соседнюю кнопку.
+     */
+    public static void button(Object gui, Object fr, String s, int cx, int y, int color, int w) {
+        try {
+            Ui.ensure(fr);
+            int tw = Ui.width(fr, s);
+            double k = tw <= w - 4 ? 1 : Math.max(0.5, (w - 4) / (double) tw);
+            if (k == 1) {
+                Ui.mDraw.invoke(fr, s, (float) (cx - tw / 2), (float) y, color, true);
+                return;
+            }
+            GL11.glPushMatrix();
+            GL11.glTranslated(cx - tw * k / 2, y + 3.5 * (1 - k), 0);
+            GL11.glScaled(k, k, 1);
+            Ui.mDraw.invoke(fr, s, 0f, 0f, color, true);
+            GL11.glPopMatrix();
+        } catch (Exception e) {
+            throw new IllegalStateException("надпись кнопки: " + e, e);
+        }
     }
 
     private Fonts() {}

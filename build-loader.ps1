@@ -57,6 +57,7 @@ $s2 = @(Get-ChildItem -Recurse "$root\dual\api", "$root\dual\lw2" -Filter *.java
 javac -nowarn -encoding UTF-8 --release 8 -cp $lwjgl -d "$out\dual2" @s2
 if ($LASTEXITCODE) { throw 'javac dual lw2' }
 Copy-Item -Recurse -Force "$root\dual\res\*" "$out\dual2"
+Copy-Item -Force "$root\launcher-jar\res\fonts\Monocraft*" "$out\dual2\mc189\dual" # шрифт заставки и его лицензия
 $l3 = "$dl\lwjgl-3.4.3.jar;$dl\lwjgl-sdl-3.4.3.jar;$dl\lwjgl-opengl-3.4.3.jar"
 $s3 = @(Get-ChildItem -Recurse "$root\dual\lw3" -Filter *.java | ForEach-Object FullName)
 javac -nowarn -encoding UTF-8 --release 21 -cp "$l3;$out\dual2" -d "$out\dual3" @s3

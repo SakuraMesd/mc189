@@ -562,8 +562,8 @@ final class Menu implements Window {
 
     private void people(double x, double y, double w, double h, JsonObject s, boolean own) throws Exception {
         double cw = w / 2 - 4;
-        side("owner", "Владельцы", "строят и правят регион сами", x, y, cw, h, s.getAsJsonObject("r"), own);
-        side("member", "Жители", "строят, открывают двери и сундуки", x + cw + 8, y, cw, h, s.getAsJsonObject("r"), own);
+        side("owner", "Владельцы", "строят и правят регион", x, y, cw, h, s.getAsJsonObject("r"), own);
+        side("member", "Жители", "строят, открывают двери", x + cw + 8, y, cw, h, s.getAsJsonObject("r"), own);
     }
 
     private void side(String kind, String name, String about, double x, double y, double w, double h, JsonObject r, boolean own) throws Exception {
@@ -652,7 +652,7 @@ final class Menu implements Window {
         }
         py += 5;
         kit.text("Родитель", rx + 2, py, Gui.GOLD);
-        kit.text(kit.fit("— чего не задано здесь, берётся у него", (int) half - 56), rx + 54, py, Gui.DIM);
+        kit.text(kit.fit("— остальное берётся у него", (int) half - 56), rx + 54, py, Gui.DIM);
         py += 11;
         List<String> v = new ArrayList<>();
         v.add("");
@@ -683,7 +683,7 @@ final class Menu implements Window {
         double half = w / 2 - 6, ry = y;
         kit.text("Свои регионы игроков", x + 2, ry + 2, Gui.GOLD);
         ry += 14;
-        for (String t : new String[] {"Право regions.claim — занять место", "самому: /rg claim. Сколько и каких можно:"}) {
+        for (String t : new String[] {"Право regions.claim — занять место", "самому: /rg claim. Сколько можно:"}) {
             kit.text(kit.fit(t, (int) half), x + 2, ry, Gui.DIM);
             ry += 10;
         }

@@ -283,13 +283,13 @@ final class HoloEditor implements Window {
     void btn(int x, int y, int ww, int hh, String label, int st, Runnable r) throws Exception {
         Ui.flat();
         Ui.button(x, y, ww, hh, st, hover(x, y, ww, hh));
-        String t = Ui.fit(fr, label, ww - 4);
-        Ui.text(fr, t, x + (ww - Ui.width(fr, t)) / 2, y + (hh - 8) / 2, Ui.buttonText(st));
+        Ui.line(fr, label, x, y + (hh - 8) / 2, ww, 0.5, ww - 4, 0xFF000000 | Ui.buttonText(st), 0);
         hits.add(new Hit(x, y, ww, hh, r, null, null));
     }
 
     void label(String s, int x, int y, int c) throws Exception {
-        Ui.text(fr, s, x, y, c);
+        int w = PX + PW - 6 - x; // не дальше рамки окна
+        Ui.line(fr, s, x, y, w, 0, w, 0xFF000000 | c, 0);
     }
 
     /** Ползунок: значение obj[key] в [min,max]. */

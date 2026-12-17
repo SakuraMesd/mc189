@@ -392,15 +392,10 @@ final class Canvas implements Window {
             Ui.textA(fr, t, d, d, a);
             return;
         }
-        Fonts.vanilla = true;
-        try {
-            double x = d;
-            for (char q : t.toUpperCase(java.util.Locale.ROOT).toCharArray()) {
-                Ui.textA(fr, String.valueOf(q), x, d, a);
-                x += Ui.width(fr, String.valueOf(q)) + 1;
-            }
-        } finally {
-            Fonts.vanilla = false;
+        double x = d;
+        for (char q : t.toUpperCase(java.util.Locale.ROOT).toCharArray()) {
+            Ui.textA(fr, String.valueOf(q), x, d, a);
+            x += Ui.width(fr, String.valueOf(q)) + 1;
         }
     }
 

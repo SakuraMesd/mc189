@@ -68,7 +68,7 @@ final class BuildMenu implements Window {
             yy += 4;
             yy = num("reach", "Дальность, блоков", 128, 8, 512, 8, a, yy, 128);
             yy = num("fly", "Скорость полёта", 1, 0.2, 10, 0.1, a, yy, 128);
-            kit.text("Ctrl и колесо — в полёте", a, yy, Gui.DIM);
+            kit.text("Ctrl+колесо — в полёте", a, yy, Gui.DIM);
 
             double b = a + 142;
             kit.text("Инструмент в руке", b, top, Gui.SOFT);

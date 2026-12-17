@@ -51,7 +51,7 @@ public class HookTransformer implements IClassTransformer {
         boolean bakery = "bot".equals(transformedName);
         boolean reload = "bnn".equals(transformedName); // SimpleReloadableResourceManager: отметки времени слушателей
         boolean renderItem = "bjh".equals(transformedName);
-        boolean font = "avn".equals(transformedName);
+        boolean font = "avn".equals(transformedName), button = "avs".equals(transformedName);
         boolean tabs = "yz".equals(transformedName), creative = "ayu".equals(transformedName);
         boolean container = "ayl".equals(transformedName);
         boolean npc = "bln".equals(transformedName); // RenderPlayer: модель Blockbench у НПС (docs/LOBBY.md §7)
@@ -62,7 +62,7 @@ public class HookTransformer implements IClassTransformer {
                 || "bew".equals(transformedName) || "avo".equals(transformedName) || "wm".equals(transformedName);
         // свой загрузчик не трогаем: Hooks.setResizable сам вызывает Display.setResizable
         boolean resizable = !transformedName.startsWith("mc189.") && contains(bytes, RESIZABLE_BYTES);
-        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc && !eyeCls && !"bpz".equals(transformedName) && !ARENA.contains(transformedName)) return bytes;
+        if (!mc && !prof && !gl && !payload && !clouds && !skins && !bakery && !renderItem && !font && !button && !shipCls && !resizable && !tabs && !creative && !gunCls && !container && !hoClass && !reload && !npc && !eyeCls && !"bpz".equals(transformedName) && !ARENA.contains(transformedName)) return bytes;
         try {
             ClassNode cn = new ClassNode();
             new ClassReader(bytes).accept(cn, ClassReader.EXPAND_FRAMES); // полные кадры — можно вставлять переходы
@@ -81,6 +81,7 @@ public class HookTransformer implements IClassTransformer {
             if (renderItem) changed |= patchItemOverlay(cn);
             if (mc) changed |= patchRefresh(cn);
             if (font) changed |= patchFont(cn);
+            if (button) changed |= patchButton(cn);
             if ("avo".equals(transformedName)) changed |= patchHud(cn);
             if (shipCls) changed |= patchShips(cn);
             if (mc) changed |= patchShipClicks(cn);
@@ -657,6 +658,31 @@ public class HookTransformer implements IClassTransformer {
             m.instructions.insert(l);
             injectedFont++;
             changed = true;
+        }
+        return changed;
+    }
+
+    static volatile int injectedButton;
+
+    /** GuiButton.drawButton: drawCenteredString(…) → Fonts.button(…, ширина кнопки): длинная надпись сжимается. */
+    private boolean patchButton(ClassNode cn) {
+        boolean changed = false;
+        for (MethodNode m : cn.methods) {
+            if (!m.name.equals("a") || !m.desc.equals("(Lave;II)V")) continue;
+            for (AbstractInsnNode in : m.instructions.toArray()) {
+                if (in.getOpcode() != Opcodes.INVOKEVIRTUAL) continue;
+                MethodInsnNode mi = (MethodInsnNode) in;
+                if (!mi.name.equals("a") || !mi.desc.equals("(Lavn;Ljava/lang/String;III)V")) continue;
+                InsnList l = new InsnList();
+                l.add(new VarInsnNode(Opcodes.ALOAD, 0));
+                l.add(new FieldInsnNode(Opcodes.GETFIELD, "avs", "f", "I"));
+                l.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "mc189/loader/Fonts", "button",
+                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;IIII)V", false));
+                m.instructions.insertBefore(in, l);
+                m.instructions.remove(in);
+                injectedButton++;
+                changed = true;
+            }
         }
         return changed;
     }

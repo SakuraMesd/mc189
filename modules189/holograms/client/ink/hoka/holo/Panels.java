@@ -658,9 +658,9 @@ final class Panels {
         } else {
             g.choice("Вид", x, y, w, kind, new String[] {"round", "square", "spray"}, new String[] {"Круг", "Пикс.", "Спрей"}, k -> kind = k);
             y += 15;
-            g.toggle("Зеркально: левое ↔ правое", x, y, w, mirrorX, () -> mirrorX = !mirrorX);
+            g.toggle("Зеркало: лево ↔ право", x, y, w, mirrorX, () -> mirrorX = !mirrorX);
             y += 14;
-            g.toggle("Зеркально: верх ↔ низ", x, y, w, mirrorY, () -> mirrorY = !mirrorY);
+            g.toggle("Зеркало: верх ↔ низ", x, y, w, mirrorY, () -> mirrorY = !mirrorY);
             y += 14;
         }
         Layer l = e.one();
@@ -733,16 +733,16 @@ final class Panels {
         head("Размер");
         num("bw", "Ширина", b.w, 20, 1000, 10, v -> size(v, b.h));
         num("bh", "Высота", b.h, 20, 1000, 10, v -> size(b.w, v));
-        num("ppb", "В мире, бл.", b.w / b.ppb, 0.2, 20, 0.1, v -> b.ppb = Layer.clamp(b.w / Math.max(0.05, v), 5, 2000));
+        num("ppb", "В мире", b.w / b.ppb, 0.2, 20, 0.1, v -> b.ppb = Layer.clamp(b.w / Math.max(0.05, v), 5, 2000));
         g.btn("По содержимому", x, y, w, 14, Kit.NORMAL, this::crop);
         y += 17;
         g.number("grid", "Шаг сетки", x, y, w, e.stage.gridStep, 1, 50, 1, v -> e.stage.gridStep = Layer.clamp(v, 1, 500));
         y += 14;
-        tog("Обрезать по краю холста", b.clip, v -> b.clip = v);
+        tog("Обрезать по холсту", b.clip, v -> b.clip = v);
         head("Как видна");
         num("balpha", "Видна, %", b.alpha * 100, 0, 100, 5, v -> b.alpha = Layer.clamp(v / 100, 0, 1));
         tog("Видна сквозь стены", b.through, v -> b.through = v);
-        num("range", "Видна с, бл.", b.range, 4, 64, 1, v -> b.range = Layer.clamp(v, 2, 64));
+        num("range", "Видна с", b.range, 4, 64, 1, v -> b.range = Layer.clamp(v, 2, 64));
         pickOne("Сзади", b.back, new String[] {"read", "mirror", "none"}, new String[] {"Текст", "Зерк.", "Нет"}, k -> b.back = k);
         head("Движение всей голограммы");
         String[] k = {"none", "bob", "sway"}, n = {"Стоит", "Плавает", "Качается"};
@@ -806,7 +806,7 @@ final class Panels {
         Board b = e.board;
         head("Как стоит");
         pickOne("", b.look, new String[] {"fixed", "full", "y"}, new String[] {"Статична", "К игроку", "По кругу"}, k -> b.look = k);
-        kit.text(kit.fit(b.look.equals("fixed") ? "Стоит неподвижно, как вывеска" : b.look.equals("full") ? "Всегда лицом к каждому игроку" : "Поворачивается, но не наклоняется", (int) w), x, y + 1, Gui.DIM);
+        kit.text(kit.fit(b.look.equals("fixed") ? "Стоит, как вывеска" : b.look.equals("full") ? "Лицом к каждому игроку" : "Крутится, не наклоняясь", (int) w), x, y + 1, Gui.DIM);
         y += 13;
         if (b.look.equals("fixed")) {
             num("yaw", "Поворот °", b.yaw, -180, 180, 5, v -> b.yaw = Editor.wrap(v));

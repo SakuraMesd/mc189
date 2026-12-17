@@ -290,13 +290,13 @@ final class NpcEditor implements Window {
     void btn(int x, int y, int ww, int hh, String label, int st, Runnable r) throws Exception {
         Ui.flat();
         Ui.button(x, y, ww, hh, st, hover(x, y, ww, hh) && st != Ui.B_OFF);
-        String t = Ui.fit(fr, label, ww - 4);
-        Ui.text(fr, t, x + (ww - Ui.width(fr, t)) / 2, y + (hh - 8) / 2, Ui.buttonText(st));
+        Ui.line(fr, label, x, y + (hh - 8) / 2, ww, 0.5, ww - 4, 0xFF000000 | Ui.buttonText(st), 0);
         if (st != Ui.B_OFF) hit(x, y, ww, hh, r);
     }
 
     void label(String s, int x, int y, int c) throws Exception {
-        Ui.text(fr, s, x, y, c);
+        int w = PX + PW - 6 - x; // не дальше рамки окна
+        Ui.line(fr, s, x, y, w, 0, w, 0xFF000000 | c, 0);
     }
 
     void cycle(String title, String value, int x, int y, int ww, Runnable next) throws Exception {
@@ -620,7 +620,7 @@ final class NpcEditor implements Window {
         String sp = Holo.s(npc, "skin_player", ""), sf = Holo.s(npc, "skin_file", "");
         label("Скин сейчас:", x, y, Ui.DIM);
         String now = !sf.isEmpty() ? "файл " + sf : !sp.isEmpty() ? "игрока " + sp : "обычный";
-        label(Ui.fit(fr, now, iw - 70), x + 70, y, Ui.ACCENT);
+        label(Ui.fit(fr, now, iw - 76), x + 76, y, Ui.ACCENT);
         y += 14;
         label("Скин игрока по нику:", x, y, Ui.DIM);
         y += 11;
@@ -663,7 +663,7 @@ final class NpcEditor implements Window {
         y += 22;
         boolean hand = npc.has("hand") && !npc.get("hand").isJsonNull();
         label("Предмет в руке:", x, y, Ui.DIM);
-        label(hand ? "id " + Holo.s(npc, "hand", "") : "нет", x + 86, y, Ui.ACCENT);
+        label(hand ? "id " + Holo.s(npc, "hand", "") : "нет", x + 94, y, Ui.ACCENT);
         y += 12;
         btn(x, y, iw, 14, "Дать мой предмет из руки", Ui.B_NORMAL, new Runnable() {
             public void run() {
