@@ -169,7 +169,7 @@ pub fn turn(t: Turn, b: BlockState) -> BlockState {
         Some(Kind::Facing) => by(t, m, &HORIZ),
         Some(Kind::Gate) => (m & !3) | by(t, m & 3, &HORIZ),
         Some(Kind::Trapdoor) => ((m & !3) | by(t, m & 3, &TRAP)) ^ if y { 8 } else { 0 },
-        Some(Kind::Door) => door(t, m, &HORIZ),
+        Some(Kind::Door) => door(t, m, &DOOR), // свои двери — тот же класс игры, что и деревянная
         Some(Kind::Button) => (m & 8) | by(t, m & 7, &BUTTON),
         Some(Kind::Torch) => by(t, m, &TORCH),
         Some(Kind::Dir | Kind::DirH) => by(t, m, &DIR),

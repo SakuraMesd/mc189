@@ -50,6 +50,14 @@ public final class HokaEdit {
         return b > 0 && b < 65535 && afh.d.a(b) != null;
     }
 
+    /** Имя и свойства блока в игре: «minecraft:oak_stairs[facing=east,half=bottom,shape=straight]»; null — нет такого. */
+    public static IntFunction<String> states() {
+        return b -> {
+            alz s = b <= 15 || b > 65535 ? null : (alz) afh.d.a(b);
+            return s == null || id(s) != b ? null : s.toString();
+        };
+    }
+
     // ---------- мир ----------
 
     public static LongToIntFunction world() {

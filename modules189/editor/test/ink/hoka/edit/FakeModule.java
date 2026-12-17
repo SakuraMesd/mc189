@@ -30,6 +30,14 @@ public final class FakeModule implements ClientModule {
                 for (int i = 0; i < 5; i++) Fake.cam[i] = Double.parseDouble(q[i + 1]);
             } else if (s.startsWith("tool ")) m.ed.use(m.ed.find(s.substring(5)));
             else if (s.startsWith("cap ")) m.ed.set(s.substring(4), true);
+            else if (s.startsWith("states ")) { // снимок имён всех блоков настоящей игры — для EditTest
+                java.util.function.IntFunction<String> n = f.call("states");
+                StringBuilder o = new StringBuilder();
+                for (int b = 16; b < 65536; b++) if (n.apply(b) != null) o.append(b).append(' ').append(n.apply(b)).append('\n');
+                java.nio.file.Files.writeString(java.nio.file.Path.of(s.substring(7)), o.toString());
+            }
+            else if (s.startsWith("load ")) m.ed.loadLocal(new java.io.File(s.substring(5)));
+            else if (s.startsWith("swap ")) m.ed.swap(s.split(" ")[1], s.split(" ").length < 3 ? null : (Integer) Integer.parseInt(s.split(" ")[2]));
             else if (s.equals("sim")) new Sim(m, f).run();
             else if (s.startsWith("hand ")) m.build.use(s.substring(5));
             else if (s.startsWith("tab ")) m.window.tabs.tab = Integer.parseInt(s.substring(4));

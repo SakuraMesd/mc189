@@ -35,7 +35,7 @@ final class Tabs {
     private List<Integer> close = new ArrayList<>();
     private int closeTo = -1;
     private boolean server;
-    private String[] local;
+    private File[] local = {}, loads = {};
     private long localAt;
     /** ждём клавишу для этого действия */
     Keys.Key waiting;
@@ -468,6 +468,7 @@ final class Tabs {
             if (g.over(x + w * 2 / 3, y, w / 3, 13)) g.tip = "Файл для других программ (WorldEdit, MCEdit)";
             y += 18;
         }
+        if (c != null && c.notes != null) y = swaps(c.notes, y);
         kit.text("Библиотека", x, y, Gui.SOFT);
         y += 11;
         g.btn("на сервере", x, y, w / 2 - 1, 13, server ? Kit.PRIMARY : Kit.NORMAL, () -> {
@@ -484,19 +485,53 @@ final class Tabs {
             return y + 12;
         }
         if (System.currentTimeMillis() > localAt) {
-            local = ed.folder("buildings").list((d, n) -> n.endsWith(".mcs") || n.endsWith(".schematic"));
+            local = files(ed.folder("buildings"));
+            loads = files(ed.downloads());
             localAt = System.currentTimeMillis() + 2000;
         }
-        if (local != null) {
-            java.util.Arrays.sort(local);
-            for (String f : local) y = file(f, new File(ed.folder("buildings"), f).length(), y, () -> ed.loadLocal(f), () -> {
-                if (new File(ed.folder("buildings"), f).delete()) ed.say("«" + f + "» удалена", false);
-                localAt = 0;
-            });
+        for (File f : local) y = file(f.getName(), f.length(), y, () -> ed.loadLocal(f), () -> {
+            if (f.delete()) ed.say("«" + f.getName() + "» удалена", false);
+            localAt = 0;
+        });
+        if (loads.length > 0) {
+            kit.text("Из «Загрузок»", x, y + 2, Gui.SOFT);
+            y += 13;
+            for (File f : loads) y = file(f.getName(), f.length(), y, () -> ed.loadLocal(f), null);
         }
         g.btn("Открыть папку", x, y + 2, w, 13, Kit.NORMAL, () -> open(ed.folder("buildings")));
-        if (g.over(x, y + 2, w, 13)) g.tip = "Положи сюда свои .schematic — появятся в списке";
+        if (g.over(x, y + 2, w, 13)) g.tip = "Сюда или в «Загрузки»: .schem, .litematic, .schematic, .nbt, .bp";
         return y + 18;
+    }
+
+    private static File[] files(File d) {
+        File[] l = d.listFiles((q, n) -> Schem.fits(n));
+        if (l == null) return new File[0];
+        java.util.Arrays.sort(l, java.util.Comparator.comparingLong(File::lastModified).reversed());
+        return l;
+    }
+
+    /** Чем заменены блоки, которых у нас нет. Клик — поставить вместо выбранный блок. */
+    private double swaps(Modern.Notes n, double y) throws Exception {
+        java.util.List<Modern.Notes.One> l = n.list();
+        if (l.isEmpty()) return y;
+        kit.text("Заменены", x, y, Gui.SOFT);
+        kit.text("клик — своим блоком", x + w - kit.width("клик — своим блоком"), y, Gui.DIM);
+        y += 11;
+        for (Modern.Notes.One o : l) {
+            boolean over = g.over(x, y, w, 17);
+            kit.well(x, y, w, 17, over);
+            if (g.visible(y, 17)) win.icon(Math.max(0, o.b), x + 1, y);
+            String k = Editor.num(o.n);
+            kit.text(kit.fit(Modern.title(o.name), (int) w - 40 - kit.width(k)), x + 20, y + 5, o.how == Modern.GUESS ? Gui.GOLD : Gui.W);
+            kit.text(k, x + w - 16 - kit.width(k), y + 5, Gui.DIM);
+            boolean mine = o.how == Modern.SAME;
+            if (over) g.tip = (o.how == Modern.GUESS ? "Незнакомый блок. " : "") + Modern.title(o.name) + ". Стоит: " + (o.b <= 0 ? "ничего" : Info.name(o.b));
+            g.area(x, y, w - 14, 17).press = () -> ed.swap(o.name, ed.palette.first());
+            g.btn(mine ? "<" : "×", x + w - 13, y + 3, 11, 11, mine ? Kit.NORMAL : Kit.DANGER, () -> ed.swap(o.name, mine ? null : -1));
+            if (g.over(x + w - 13, y + 3, 11, 11)) g.tip = mine ? "Вернуть, как было" : "Ничего не ставить";
+            y += 19;
+        }
+        return y + 5;
     }
 
     static void open(File f) {

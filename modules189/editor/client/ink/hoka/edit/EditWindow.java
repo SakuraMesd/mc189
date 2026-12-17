@@ -300,9 +300,49 @@ final class EditWindow implements Window {
     }
 
     /** Значок блока; у воды и огня — похожий предмет. */
+    /** Каким предметом нарисовать блок, у которого своего предмета нет; 0 — предмет есть. */
+    private static int thing(int id) {
+        return switch (id) {
+            case 0 -> 166;
+            case 8, 9 -> 326;
+            case 10, 11 -> 327;
+            case 26 -> 355;
+            case 34, 36 -> 33;
+            case 51 -> 385;
+            case 55 -> 331;
+            case 59 -> 296;
+            case 62 -> 61;
+            case 63, 68 -> 323;
+            case 64 -> 324;
+            case 71 -> 330;
+            case 74 -> 73;
+            case 75 -> 76;
+            case 83 -> 338;
+            case 90, 119 -> 120;
+            case 92 -> 354;
+            case 93, 94 -> 356;
+            case 104 -> 361;
+            case 105 -> 362;
+            case 115 -> 372;
+            case 117 -> 379;
+            case 118 -> 380;
+            case 124 -> 123;
+            case 127 -> 351;
+            case 132 -> 287;
+            case 140 -> 390;
+            case 141 -> 391;
+            case 142 -> 392;
+            case 144 -> 397;
+            case 149, 150 -> 404;
+            case 176, 177 -> 425;
+            case 193, 194, 195, 196, 197 -> id + 234;
+            default -> 0;
+        };
+    }
+
     void icon(int b, double x, double y) throws Exception {
-        int id = b >> 4;
-        int[] i = id == 8 || id == 9 ? new int[] {326, 0} : id == 10 || id == 11 ? new int[] {327, 0} : id == 51 ? new int[] {385, 0} : id == 0 ? new int[] {166, 0} : ed.game.item(b);
+        int id = b >> 4, it = thing(id);
+        int[] i = it != 0 ? new int[] {it, 0} : ed.game.item(b);
         if (i != null) g.icon(i[0], i[1], x, y);
         else kit.text(String.valueOf(id), x + 1, y + 4, Gui.SOFT);
     }

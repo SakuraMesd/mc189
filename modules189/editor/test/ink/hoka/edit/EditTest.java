@@ -201,7 +201,7 @@ public final class EditTest {
         Clip back = Clip.load(c.save(), "x");
         ok(back.w == 4 && back.get(0, 2, 0) == GLASS && back.get(1, 2, 0) == 0, "свой файл");
         c.set(3, 2, 1, 1000 << 4 | 5);
-        Clip s = Clip.load(c.schematic(), "y");
+        Clip s = Clip.load(c.schematic(), "y", new Modern.Notes(new Modern(b -> null)));
         ok(s.w == 4 && s.h == 3 && s.l == 2 && s.get(0, 2, 0) == GLASS && s.get(3, 2, 1) == (1000 << 4 | 5), ".schematic туда и обратно");
         for (byte[] f : new byte[][] {{}, "мусор мусор".getBytes("UTF-8"), java.util.Arrays.copyOf(c.save(), 40)}) try {
             Clip.load(f, "");

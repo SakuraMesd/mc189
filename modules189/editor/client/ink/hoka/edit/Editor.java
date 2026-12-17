@@ -479,12 +479,49 @@ final class Editor implements Tool.Ctx {
         }
     }
 
-    void loadLocal(String file) {
+    private Modern modern;
+    /** последний открытый чужой файл — чтобы перечитать его с другими заменами */
+    private File opened;
+
+    private Modern modern() {
+        if (modern == null) {
+            modern = new Modern(game.call("states"));
+            if (extra.has("swap")) for (java.util.Map.Entry<String, JsonElement> e : extra.getAsJsonObject("swap").entrySet()) modern.own.put(e.getKey(), e.getValue().getAsInt());
+        }
+        return modern;
+    }
+
+    File downloads() {
+        return new File(System.getProperty("user.home"), "Downloads");
+    }
+
+    void loadLocal(File f) {
         try {
-            take(Clip.load(Files.readAllBytes(new File(folder("buildings"), file).toPath()), file), file.replaceAll("\\.\\w+$", ""));
+            if (f.length() > 64 << 20) throw new IOException("файл больше 64 МБ");
+            Modern.Notes n = new Modern.Notes(modern());
+            take(Clip.load(Files.readAllBytes(f.toPath()), f.getName(), n), f.getName().replaceAll("\\.\\w+$", ""));
+            opened = clip.notes == null ? null : f;
+            if (opened == null) return;
+            int k = 0;
+            for (Modern.Notes.One o : n.all.values()) k += o.n;
+            say(num(n.blocks) + " блоков" + (k == 0 ? ", все нашлись" : ", заменено " + num(k)) + ". Ctrl+V — вставить", false);
         } catch (IOException | RuntimeException e) {
             say("Не открылась: " + e.getMessage(), true);
+        } catch (OutOfMemoryError e) {
+            say("Не открылась: слишком большая", true);
         }
+    }
+
+    /** Вместо блока name ставить b: −1 — ничего, null — как решила программа. Запоминается и для следующих построек. */
+    void swap(String name, Integer b) {
+        Modern m = modern();
+        if (b == null) m.own.remove(name);
+        else m.own.put(name, b);
+        JsonObject o = new JsonObject();
+        m.own.forEach(o::addProperty);
+        extra.add("swap", o);
+        save();
+        if (opened != null && opened.isFile()) loadLocal(opened);
     }
 
     void saveServer(String name) {

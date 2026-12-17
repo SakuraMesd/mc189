@@ -2,15 +2,11 @@ package ink.hoka.edit;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.zip.DeflaterOutputStream;
-import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.InflaterInputStream;
 
@@ -20,6 +16,8 @@ final class Clip {
     int ox, oy, oz;
     final char[] d;
     String name = "";
+    /** из файла другой программы — что и чем заменено; иначе null */
+    Modern.Notes notes;
 
     Clip(int w, int h, int l) {
         if (w <= 0 || h <= 0 || l <= 0 || (long) w * h * l > 40_000_000 || w > 65535 || h > 65535 || l > 65535) throw new IllegalArgumentException("размер " + w + "×" + h + "×" + l + " не подходит");
@@ -129,7 +127,7 @@ final class Clip {
         }
     }
 
-    // ---------- файлы: наш .mcs (edit.rs) и .schematic (MCEdit, WorldEdit 1.8) ----------
+    // ---------- файлы: наш .mcs (edit.rs); чужие — Schem ----------
 
     private static final byte[] MAGIC = "MC189SC1".getBytes(StandardCharsets.US_ASCII);
 
@@ -158,6 +156,11 @@ final class Clip {
     }
 
     static Clip load(byte[] f, String name) throws IOException {
+        return load(f, name, null);
+    }
+
+    /** n — куда записать замены блоков (Schem); null — только свой .mcs. */
+    static Clip load(byte[] f, String name, Modern.Notes n) throws IOException {
         Clip c;
         if (f.length > 8 && Arrays.equals(Arrays.copyOf(f, 8), MAGIC)) {
             byte[] b = new InflaterInputStream(new ByteArrayInputStream(f, 8, f.length - 8)).readNBytes(90_000_000);
@@ -166,65 +169,13 @@ final class Clip {
             c = new Clip(q.getShort() & 65535, q.getShort() & 65535, q.getShort() & 65535);
             if (b.length < 18 + c.d.length * 2) throw new IOException("файл оборван");
             for (int i = 0; i < c.d.length; i++) c.d[i] = (char) le(b, 18 + i * 2, 2);
-        } else if (f.length > 2 && (f[0] & 255) == 0x1F && (f[1] & 255) == 0x8B) {
-            c = schematic(new DataInputStream(new GZIPInputStream(new ByteArrayInputStream(f))));
-        } else throw new IOException("не .mcs и не .schematic");
+        } else if (n != null && (Nbt.gzip(f) || Schem.axiom(f) || f.length > 3 && f[0] == 10)) {
+            c = Schem.read(f, n);
+            c.notes = n;
+            for (char v : c.d) if (v != Cells.NONE && !Info.air(v)) n.blocks++;
+        } else throw new IOException("не постройка: нужен файл " + String.join(", ", Schem.KINDS));
         c.name = name;
         return c.centered();
-    }
-
-    private static Clip schematic(DataInputStream in) throws IOException {
-        if (in.readByte() != 10) throw new IOException("не NBT");
-        in.readUTF();
-        Map<String, Object> m = tag(in, 0);
-        if (!(m.get("Blocks") instanceof byte[]) || !(m.get("Width") instanceof Number)) throw new IOException(m.containsKey("Palette") ? "это .schem новых версий; нужен .schematic (1.8)" : "в файле нет блоков");
-        Clip c = new Clip(((Number) m.get("Width")).shortValue() & 65535, ((Number) m.get("Height")).shortValue() & 65535, ((Number) m.get("Length")).shortValue() & 65535);
-        byte[] b = (byte[]) m.get("Blocks"), d = (byte[]) m.get("Data"), a = (byte[]) m.get("AddBlocks");
-        if (b.length < c.d.length || d == null || d.length < c.d.length) throw new IOException("файл оборван");
-        for (int i = 0; i < c.d.length; i++) {
-            int id = b[i] & 255;
-            if (a != null && i >> 1 < a.length) id |= ((i & 1) == 0 ? a[i >> 1] & 15 : a[i >> 1] >> 4 & 15) << 8;
-            c.d[i] = (char) (id << 4 | d[i] & 15);
-        }
-        return c;
-    }
-
-    /** Составной тег: только то, что нам нужно; остальное — прочитать и забыть. */
-    private static Map<String, Object> tag(DataInputStream in, int deep) throws IOException {
-        Map<String, Object> m = new LinkedHashMap<>();
-        for (int t; (t = in.readByte()) != 0; ) m.put(in.readUTF(), value(in, t, deep + 1));
-        return m;
-    }
-
-    private static Object value(DataInputStream in, int t, int deep) throws IOException {
-        if (deep > 64) throw new IOException("слишком глубоко");
-        switch (t) {
-            case 1: return in.readByte();
-            case 2: return in.readShort();
-            case 3: return in.readInt();
-            case 4: return in.readLong();
-            case 5: return in.readFloat();
-            case 6: return in.readDouble();
-            case 7: {
-                int n = in.readInt();
-                if (n < 0 || n > 60_000_000) throw new IOException("массив " + n);
-                byte[] b = new byte[n];
-                in.readFully(b);
-                return b;
-            }
-            case 8: return in.readUTF();
-            case 9: {
-                int e = in.readByte(), n = in.readInt();
-                for (int i = 0; i < n && e != 0; i++) value(in, e, deep + 1);
-                return null;
-            }
-            case 10: return tag(in, deep);
-            case 11: {
-                for (int n = in.readInt(); n > 0; n--) in.readInt();
-                return null;
-            }
-            default: throw new IOException("тег " + t);
-        }
     }
 
     /** Для WorldEdit и MCEdit на 1.8: свои блоки (номер от 198) там неизвестны, но номера сохраняются. */
@@ -238,6 +189,9 @@ final class Clip {
             t.writeUTF((String) q[0]);
             t.writeShort((Integer) q[1]);
         }
+        t.writeByte(1); // номера блоков наши: при чтении не путать с блоками 1.9–1.12 (Schem.old)
+        t.writeUTF("MC189");
+        t.writeByte(1);
         t.writeByte(8);
         t.writeUTF("Materials");
         t.writeUTF("Alpha");
