@@ -8385,7 +8385,21 @@ async fn npc_hitbox_step(addr: &str) -> Result<()> {
         if !w.chat.contains("клик дошёл") {
             bail!("N) клик по НПС не сработал");
         }
-        println!("N) зоны: при входе, по запросу, из редактора и командой; клик дошёл");
+        // поворот: тело ставит клиент — угол и «смотрит на игрока» должны прийти ему сразу после правки
+        let turn = |w: &W| w.boxes.last().map(|b| { let n = &b["npcs"][h.to_string()]; (n["yaw"].as_f64(), n["look"].as_bool()) });
+        for c in ["/npc look bothit off", "/npc rotate bothit 135"] {
+            b.send(Buf::packet(0x01).string(c).take()).await?;
+            look(&mut b, &mut w, 500).await?;
+        }
+        if turn(&w) != Some((Some(135.0), Some(false))) {
+            bail!("N) поворот до клиента не дошёл: {:?}", turn(&w));
+        }
+        b.send(ed(json!({ "op": "turn", "id": "bothit", "dyaw": -180 }))).await?;
+        look(&mut b, &mut w, 500).await?;
+        if turn(&w) != Some((Some(315.0), Some(false))) {
+            bail!("N) поворот из редактора: {:?}", turn(&w));
+        }
+        println!("N) зоны: при входе, по запросу, из редактора и командой; клик дошёл; поворот доходит до клиента");
         Ok(())
     }
     .await;

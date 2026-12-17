@@ -50,7 +50,7 @@ public final class Npcs implements ClientModule {
     public void enable(Kit k) throws Exception {
         kit = k;
         Class<?> g = k.game("HokaNpc");
-        tick = g.getMethod("tick", Function.class);
+        tick = g.getMethod("tick", Function.class, Function.class);
         clear = g.getMethod("clear");
         Class<?> e = Class.forName("mc189.loader.NpcEditor");
         edGot = open(e.getDeclaredMethod("onPayload", byte[].class));
@@ -110,11 +110,18 @@ public final class Npcs implements ClientModule {
     private void tick() {
         long now = System.currentTimeMillis();
         try {
-            tick.invoke(null, (Function<Object[], double[]>) this::zone);
+            tick.invoke(null, (Function<Object[], double[]>) this::zone, (Function<Integer, float[]>) this::pose);
         } catch (ReflectiveOperationException e) {
             throw new IllegalStateException(e.getCause() == null ? e : e.getCause());
         }
         seen.values().removeIf(s -> now - s.at > 1000);
+    }
+
+    /** {поворот, наклон, смотрит ли на игрока}; null — чужой НПС или сервер поворот не прислал. */
+    private float[] pose(Integer handle) {
+        JsonObject o = got.get(handle);
+        if (o == null || !o.has("yaw")) return null;
+        return new float[] {o.get("yaw").getAsFloat(), (float) num(o, "pitch", 0), o.has("look") && o.get("look").getAsBoolean() ? 1 : 0};
     }
 
     private double[] zone(Object[] q) {

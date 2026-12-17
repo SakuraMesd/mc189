@@ -435,7 +435,11 @@ impl Npcs {
     /// Зоны всех НПС: номер показанного НПС → id и настройка. to — одному игроку, None — всем.
     fn boxes(s: &Server, st: &St, to: Option<Player>) {
         let npcs: serde_json::Map<String, Value> =
-            st.handles.iter().filter_map(|(id, h)| Some((h.to_string(), json!({ "id": id, "hit": st.npcs.get(id)?.hit })))).collect();
+            st.handles.iter().filter_map(|(id, h)| {
+                let n = st.npcs.get(id)?;
+                // поворот и взгляд: игра сама тело за головой не поворачивает, это делает модуль клиента
+                Some((h.to_string(), json!({ "id": id, "hit": n.hit, "yaw": n.yaw, "pitch": n.pitch, "look": n.look })))
+            }).collect();
         let d = json!({ "npcs": npcs }).to_string();
         for p in to.map_or_else(|| s.players(), |p| vec![p]) {
             s.send_plugin(p, CH_BOX, d.as_bytes());
