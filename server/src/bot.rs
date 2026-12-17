@@ -370,6 +370,11 @@ async fn main() -> Result<()> {
         return rtt_step(&addr, n).await;
     }
     // только мини-режим «Хамелеон» (модуль chameleon; docs/CHAMELEON-MODE.md) — тестовый сервер, меняет мир
+    if std::env::args().nth(2).as_deref() == Some("--cham-maps") {
+        tokio::time::timeout(std::time::Duration::from_secs(90), cham_maps_step(&addr)).await??;
+        println!("ВСЁ ОК");
+        return Ok(());
+    }
     if std::env::args().nth(2).as_deref() == Some("--chameleon") {
         tokio::time::timeout(std::time::Duration::from_secs(90), chameleon_step(&addr)).await??;
         println!("ВСЁ ОК");
@@ -7249,6 +7254,151 @@ async fn admin_step(addr: &str) -> Result<()> {
 /// Мини-режим «Хамелеон» (модуль chameleon, docs/CHAMELEON-MODE.md): три бота играют раунд — арена /cham build,
 /// роли, подготовка, охота, охотник ловит сетью одного прячущегося, остальные доживают → «Прячущиеся победили».
 /// Только на тестовом сервере: /cham build меняет мир, /cham on|off — режим.
+/// Карты «Хамелеона» в своих мирах: раунд втроём на карте, вид карты у клиента, возврат в лобби. Только тестовый сервер, где карты уже положены
+/// (module/chameleon/config.json с maps). MC189_BOT_MAP — запись карты от tools/cham_map.py.
+async fn cham_maps_step(addr: &str) -> Result<()> {
+    #[derive(Default)]
+    struct V {
+        text: String,
+        at: Vec<(f64, f64, f64)>,
+        /// столбцы с блоками и байт в них с последнего переноса
+        cols: usize,
+        bytes: usize,
+        /// кого видит: сущности-игроки
+        seen: std::collections::HashSet<i32>,
+    }
+    async fn look(bs: &mut [(Bot, V)], ms: u64) -> Result<()> {
+        let t0 = tokio::time::Instant::now();
+        while t0.elapsed() < Duration::from_millis(ms) {
+            for (b, v) in bs.iter_mut() {
+                b.send(Buf::packet(0x03).u8(1).take()).await?;
+                while let Ok(p) = tokio::time::timeout(Duration::from_millis(4), b.rd.packet(b.comp.is_some())).await {
+                    let p = p?;
+                    let mut r = Reader::new(&p);
+                    match r.varint()? {
+                        0x00 => {
+                            let k = r.varint()?;
+                            b.send(Buf::packet(0x00).varint(k).take()).await?;
+                        }
+                        0x02 => v.text += &r.string(32767)?,
+                        0x3F if r.string(20)? == "MC189|Toast" => v.text += &String::from_utf8_lossy(r.rest()),
+                        0x08 => {
+                            let (x, y, z) = (r.f64()?, r.f64()?, r.f64()?);
+                            v.at.push((x, y, z));
+                            b.send(Buf::packet(0x06).f64(x).f64(y).f64(z).f32(0.0).f32(0.0).bool(true).take()).await?;
+                        }
+                        0x21 => {
+                            let (_, _, _, mask) = (r.i32()?, r.i32()?, r.u8()?, r.u16()?);
+                            if mask != 0 {
+                                v.cols += 1;
+                                v.bytes += p.len();
+                            }
+                        }
+                        0x26 => {
+                            v.cols += 1;
+                            v.bytes += p.len();
+                        }
+                        0x0C => {
+                            v.seen.insert(r.varint()?);
+                        }
+                        0x13 => {
+                            for _ in 0..r.varint()? {
+                                v.seen.remove(&r.varint()?);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    fn near(a: (f64, f64, f64), b: &serde_json::Value) -> bool {
+        // высота у обычного клиента — от низа его окна (кратен 16)
+        (a.0 - b[0].as_f64().unwrap_or(1e9)).abs() < 0.6 && (a.1 - b[1].as_f64().unwrap_or(0.5)).rem_euclid(16.0) < 0.1 && (a.2 - b[2].as_f64().unwrap_or(1e9)).abs() < 0.6
+    }
+    let map: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::env::var("MC189_BOT_MAP").context("нужна MC189_BOT_MAP")?)?)?;
+    let room = &map["rooms"]["4"];
+    let name = map["name"].as_str().unwrap_or("?");
+    let mut bs = Vec::new();
+    for n in ["BotA", "BotB", "BotC", "BotT"] {
+        bs.push((Bot::login(addr, n).await?, V::default()));
+    }
+    look(&mut bs, 2000).await?;
+    let lobby = *bs[0].1.at.last().context("M) не появились")?;
+    for t in ["/cham maps", "/cham set min 3", "/cham set wait 1", "/cham set prep 4", "/cham set hunt 20"] {
+        bs[0].0.send(Buf::packet(0x01).string(t).take()).await?;
+        look(&mut bs, 200).await?;
+    }
+    if !bs[0].1.text.contains(name) {
+        bail!("M) /cham maps не знает карту");
+    }
+    for (b, v) in &mut bs[..3] {
+        (v.cols, v.bytes) = (0, 0);
+        b.send(Buf::packet(0x01).string("/cham play 4").take()).await?;
+    }
+    look(&mut bs, 5500).await?;
+    let (mut hunter, mut hiders) = (None, 0);
+    for (i, (_, v)) in bs[..3].iter().enumerate() {
+        let p = *v.at.last().unwrap();
+        if !v.text.contains(&format!("Карта: {name}")) {
+            bail!("M) бот {i}: названия карты не видно: {}", v.text);
+        }
+        if near(p, &room["hunters_room"]) {
+            hunter = Some(i);
+        } else if room["spawns"].as_array().unwrap().iter().any(|s| near(p, s)) {
+            hiders += 1;
+        } else {
+            bail!("M) бот {i} не на карте: {p:?}");
+        }
+        if v.cols < 25 || v.bytes < 300_000 {
+            bail!("M) бот {i}: карта не пришла — столбцов {}, байт {}", v.cols, v.bytes);
+        }
+        if v.seen.len() != 2 {
+            bail!("M) бот {i} видит игроков {:?}, а на карте ещё двое", v.seen);
+        }
+    }
+    let h = hunter.context("M) нет охотника")?;
+    if hiders != 2 || !bs[3].1.seen.is_empty() {
+        bail!("M) прячущихся {hiders}; бот в лобби видит {:?}", bs[3].1.seen);
+    }
+    println!("M) раунд на карте «{name}»: охотник в комнате, двое на точках, карта пришла ({} КБ), из лобби их не видно", bs[h].1.bytes / 1024);
+    look(&mut bs, 3500).await?;
+    if !near(*bs[h].1.at.last().unwrap(), &room["center"]) {
+        bail!("M) охотник не вышел на карту: {:?}", bs[h].1.at.last());
+    }
+    for t in ["/cham set wait 30", "/cham stop 4"] {
+        bs[0].0.send(Buf::packet(0x01).string(t).take()).await?; // ожидание длинное — чтобы новый раунд не начался сразу
+    }
+    look(&mut bs, 2000).await?;
+    for (i, (_, v)) in bs[..3].iter().enumerate() {
+        let p = *v.at.last().unwrap();
+        if (p.0 - lobby.0).abs() + (p.2 - lobby.2).abs() > 1.0 {
+            bail!("M) бот {i} не вернулся в лобби: {p:?}, лобби {lobby:?}");
+        }
+        if v.seen.len() != 3 {
+            bail!("M) бот {i} в лобби видит {:?}, а там ещё трое", v.seen);
+        }
+    }
+    println!("M) охотник вышел на карту, после раунда все в лобби и видят друг друга");
+    // администратор ходит на карту сам
+    for t in ["/cham leave", "/cham go shizukana 16"] {
+        bs[0].0.send(Buf::packet(0x01).string(t).take()).await?;
+        look(&mut bs, 1200).await?;
+    }
+    if !near(*bs[0].1.at.last().unwrap(), &map["rooms"]["16"]["center"]) {
+        bail!("M) /cham go: {:?}", bs[0].1.at.last());
+    }
+    bs[0].0.send(Buf::packet(0x01).string("/spawn").take()).await?;
+    look(&mut bs, 1500).await?;
+    let p = *bs[0].1.at.last().unwrap();
+    if (p.0 - lobby.0).abs() + (p.2 - lobby.2).abs() > 1.0 {
+        bail!("M) /spawn с карты: {p:?}");
+    }
+    println!("M) /cham go и /spawn");
+    Ok(())
+}
+
 async fn chameleon_step(addr: &str) -> Result<()> {
     use std::sync::{Arc, Mutex};
     #[derive(Default)]

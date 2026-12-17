@@ -393,8 +393,8 @@ fn hub() -> (usize, f64, f64, f64, f32) {
 
 /// Название мира для сообщений.
 pub fn world_name(wid: usize) -> &'static str {
-    if mode::sao() && wid == EARTH {
-        return "мир";
+    if mode::sao() && (wid == EARTH || wid >= world::MAP0) {
+        return if wid == EARTH { "мир" } else { "карта" };
     }
     match wid {
         SPACE => "космос",
@@ -1069,6 +1069,17 @@ fn console(sh: &Arc<Shared>, line: &str) {
             println!("сохранено кубов: {c}");
         }
         // точка появления от модуля режима (лобби «Хамелеона»): x y z
+        // mapworld <номер мира> — перечитать карту world_mapN с диска (новую положили, старую заменили) без перезапуска
+        "mapworld" => match args.get(1).and_then(|v| v.parse::<usize>().ok()).filter(|w| world_kind(*w) == WorldKind::Map) {
+            Some(w) if sh.players.lock().unwrap().values().any(|p| p.wid == w) => println!("mapworld: на карте {w} есть игроки"),
+            Some(w) => {
+                let dir = std::env::var("MC189_WORLD").unwrap_or_else(|_| "world".into());
+                let n = World::new(world_dirs(&dir).swap_remove(w), WorldKind::Map);
+                *sh.worlds[w].lock().unwrap() = n;
+                println!("mapworld: карта {w} перечитана");
+            }
+            None => println!("mapworld <номер мира {}…{}>", world::MAP0, world::MAP0 + world::MAPS - 1),
+        },
         "sethub" => match args[1..].iter().map(|s| s.parse::<f64>().ok().filter(|v| v.is_finite())).collect::<Option<Vec<_>>>().as_deref() {
             Some(&[x, y, z]) => {
                 let h = hub();
@@ -2627,7 +2638,7 @@ impl Conn {
     /// Переход в другой мир сразу в точку at (x, y, z, yaw, pitch) — /tp к игроку или точке, /ship tp, возврат из
     /// мира построек: столбцы грузятся один раз и только у цели (не у точки появления мира). false — нельзя.
     fn go_world(&mut self, nw: usize, at: (f64, f64, f64, f32, f32)) -> bool {
-        if mode::sao() && nw != EARTH {
+        if mode::sao() && world::world_kind(nw) != world::WorldKind::Map && nw != EARTH {
             self.msg(SAO_OFF_MSG);
             return false;
         }

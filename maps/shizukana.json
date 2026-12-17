@@ -1,0 +1,6 @@
+{
+  "id": "shizukana", "name": "Сидзукана-мура", "first": 12, "margin": 112, "bottom": 32, "seed": 7,
+  "zones": {"4": {"at": [-119, -187], "half": 45}, "8": {"at": [-112, -172], "half": 70}, "16": {"at": [-128, -165], "half": 100}},
+  "center": [-120, -185],
+  "ground": ["grass_block", "dirt", "grass_path", "sand", "cobblestone", "mossy_cobblestone", "dead_brain_coral_block", "dead_bubble_coral_block", "dead_tube_coral_block", "dead_horn_coral_block", "dead_fire_coral_block", "end_stone", "gravel", "stone", "andesite"]
+}

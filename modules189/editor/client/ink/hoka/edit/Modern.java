@@ -69,12 +69,19 @@ final class Modern {
         water_cauldron=cauldron;lava_cauldron=~cauldron[level=3];powder_snow_cauldron=~cauldron[level=3];nether_portal=portal
         anvil=anvil[damage=0];chipped_anvil=anvil[damage=1];damaged_anvil=anvil[damage=2];hay_block=hay_block
         chain_command_block=command_block;repeating_command_block=command_block;moving_piston=air;structure_void=void;light=air
-        cave_air=air;void_air=air;red_bed=bed;{c}_bed=~bed;straw_bed=~bed;cake=cake
+        cave_air=air;void_air=air;red_bed=bed;{c}_bed=~{c}_wool_slab[type=bottom];straw_bed=~bed;cake=cake
         seagrass=~water[level=0];tall_seagrass=~water[level=0];bubble_column=~water[level=0]
         chain=iron_chain;grass_path=dirt_path;red_nether_brick=red_nether_bricks;kelp_plant=kelp
         {c}_candle_cake=~cake[bites=0];candle_cake=~cake[bites=0]
         white_shulker_box=~white_concrete;{c}_shulker_box=~{c}_concrete;shulker_box=~purpur_block
-        {c}_banner=~stained_glass_pane[color={o}];{c}_wall_banner=~stained_glass_pane[color={o}]
+        {c}_banner=~stained_glass_pane[color={o}];white_wall_banner=~pale_oak_trapdoor[open=true,half=bottom]
+        light_gray_wall_banner=~pale_oak_trapdoor[open=true,half=bottom];yellow_wall_banner=~bamboo_trapdoor[open=true,half=bottom]
+        gray_wall_banner=~dark_oak_trapdoor[open=true,half=bottom];black_wall_banner=~dark_oak_trapdoor[open=true,half=bottom]
+        brown_wall_banner=~spruce_trapdoor[open=true,half=bottom];orange_wall_banner=~acacia_trapdoor[open=true,half=bottom]
+        pink_wall_banner=~cherry_trapdoor[open=true,half=bottom];red_wall_banner=~mangrove_trapdoor[open=true,half=bottom]
+        purple_wall_banner=~crimson_trapdoor[open=true,half=bottom];magenta_wall_banner=~crimson_trapdoor[open=true,half=bottom]
+        blue_wall_banner=~warped_trapdoor[open=true,half=bottom];light_blue_wall_banner=~warped_trapdoor[open=true,half=bottom]
+        cyan_wall_banner=~warped_trapdoor[open=true,half=bottom];green_wall_banner=~warped_trapdoor[open=true,half=bottom];lime_wall_banner=~warped_trapdoor[open=true,half=bottom]
         skeleton_skull=skull[facing=up];skeleton_wall_skull=skull
         wither_skeleton_skull=~skull[facing=up];wither_skeleton_wall_skull=~skull;player_head=~skull[facing=up];player_wall_head=~skull
         zombie_head=~skull[facing=up];zombie_wall_head=~skull;creeper_head=~skull[facing=up];creeper_wall_head=~skull
@@ -84,7 +91,7 @@ final class Modern {
         potted_red_mushroom=flower_pot[legacy_data=7];potted_brown_mushroom=flower_pot[legacy_data=8];potted_cactus=flower_pot[legacy_data=9]
         potted_dead_bush=flower_pot[legacy_data=10];potted_fern=flower_pot[legacy_data=11];potted_acacia_sapling=flower_pot[legacy_data=12]
         potted_dark_oak_sapling=flower_pot[legacy_data=13];flower_pot=flower_pot[legacy_data=0]
-        bell=~gold_block;conduit=~sea_lantern;decorated_pot=~hardened_clay;crafter=~dispenser;heavy_core=~lodestone;reinforced_deepslate=~chiseled_deepslate
+        bell=~gold_block;conduit=~lantern[facing=down];decorated_pot=~hardened_clay;crafter=~dispenser;heavy_core=~lodestone;reinforced_deepslate=~chiseled_deepslate
         powder_snow=~snow;trial_spawner=~mob_spawner;vault=~mob_spawner;end_gateway=~end_portal;chorus_plant=~purpur_block
         big_dripleaf_stem=~bamboo;small_dripleaf=~tallgrass[type=fern];shelf_mushroom=~brown_mushroom;frosted_ice=ice
         structure_block=air;jigsaw=air;test_block=air;test_instance_block=air;item_frame=air;glow_item_frame=air

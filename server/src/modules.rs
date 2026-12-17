@@ -575,6 +575,8 @@ extern "C" fn h_player_op(_c: *mut c_void, p: i32, op: u32, a: f64, b: f64, c: f
         1 => Op::Clear,
         2 if (0.0..=3.0).contains(&a) => Op::Gm(a as u8),
         3 => Op::Tp(pl.wid, a, b, c),
+        // 3 и номер мира + 1 старшими битами — в точку другого мира (Server::move_to_world)
+        _ if op & 0xFF == 3 && crate::world::world_kind((op >> 8) as usize - 1) != crate::world::WorldKind::Off => Op::Tp((op >> 8) as usize - 1, a, b, c),
         4 => {
             pl.immortal = a != 0.0;
             return true;

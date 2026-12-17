@@ -41,7 +41,7 @@ pub struct Mode {
 pub const MODES: [Mode; 3] = [
     Mode { id: "4", name: "На 4 игроков", min: 3, max: 4, half: 45, icon: "sword", color: "#3FD0A0", desc: "До 4 игроков: 1 охотник, маленькая карта" },
     Mode { id: "8", name: "На 8 игроков", min: 5, max: 8, half: 70, icon: "rifle", color: "#5A8CFF", desc: "До 8 игроков: 2 охотника, средняя карта" },
-    Mode { id: "16", name: "На 16 игроков", min: 8, max: 16, half: 100, icon: "party", color: "#B05AFF", desc: "До 16 игроков: 4 охотника, вся деревня" },
+    Mode { id: "16", name: "На 16 игроков", min: 8, max: 16, half: 100, icon: "party", color: "#B05AFF", desc: "До 16 игроков: 4 охотника, большая карта" },
 ];
 /// режим на всей деревне — его карта записана прямо в настройках (lobby, center…)
 const BIG: usize = 2;
@@ -52,15 +52,36 @@ const COMPASS: i16 = 345;
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 pub struct Points {
+    /// мир карты: 0 — обычный, от 12 — world_mapN
+    pub world: u32,
     pub hunters_room: Option<[f64; 3]>,
     pub center: Option<[f64; 3]>,
     pub spawns: Vec<[f64; 3]>,
+}
+
+/// Карта из своего мира (tools/cham_map.py): у каждого режима — отдельная копия со своими границами.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Map {
+    pub id: String,
+    pub name: String,
+    /// играют на ней
+    pub on: bool,
+    /// режим ("4", "8", "16") → где что
+    pub rooms: std::collections::BTreeMap<String, Points>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Cfg {
     pub enabled: bool,
+    /// карты; перед каждым раундом — случайная, кроме прошлой. Ни одной включённой — играют на деревнях ниже
+    pub maps: Vec<Map>,
+    /// карта, на которой идёт раунд (St::room): мир и название
+    #[serde(skip)]
+    pub world: u32,
+    #[serde(skip)]
+    pub map: String,
     /// где ждут раунда
     pub lobby: Option<[f64; 3]>,
     /// закрытая комната охотников на время подготовки
@@ -93,6 +114,9 @@ impl Default for Cfg {
     fn default() -> Self {
         Cfg {
             enabled: false,
+            maps: Vec::new(),
+            world: 0,
+            map: String::new(),
             lobby: None,
             hunters_room: None,
             center: None,
@@ -160,8 +184,11 @@ pub enum Act {
     /// оповещение всем в этом режиме
     All(Note),
     To(i32, Note),
+    /// на карту в другом мире
+    Go(i32, u32, [f64; 3]),
     /// бессмертие (охотник)
     Immortal(i32, bool),
+    /// в точку обычного мира
     Tp(i32, [f64; 3]),
     Gm(i32, u8),
     Clear(i32),
@@ -199,6 +226,11 @@ impl Cfg {
             c.spawns = p.spawns.clone();
         }
         c
+    }
+
+    /// Перенести на карту раунда.
+    fn go(&self, p: i32, at: [f64; 3]) -> Act {
+        if self.world == 0 { Act::Tp(p, at) } else { Act::Go(p, self.world, at) }
     }
 
     /// Играет на общей карте.
@@ -309,7 +341,7 @@ impl Game {
             self.roles.insert(p, Role::Watcher);
             a.push(Act::Gm(p, 3));
             if let Some(c) = cfg.center {
-                a.push(Act::Tp(p, c));
+                a.push(cfg.go(p, c));
             }
             a.push(Act::To(p, note("info", "Раунд уже идёт", "Посмотри со стороны — следующий начнётся сам.")));
         } else {
@@ -385,14 +417,14 @@ impl Game {
             a.push(Act::Immortal(p, hunter));
             if hunter {
                 if let Some(r) = cfg.hunters_room.or(cfg.lobby) {
-                    a.push(Act::Tp(p, r));
+                    a.push(cfg.go(p, r));
                 }
                 a.push(Act::To(p, note("hunter", "Ты — охотник", format!("Жди {} с, пока прячущиеся маскируются. Ты бессмертен.", cfg.prep))));
             } else {
                 let spot = if cfg.spawns.is_empty() { cfg.center } else { Some(cfg.spawns[k % cfg.spawns.len()]) };
                 k += 1;
                 if let Some(s) = spot {
-                    a.push(Act::Tp(p, s));
+                    a.push(cfg.go(p, s));
                 }
                 a.push(Act::Skin(p, true));
                 a.push(Act::Tag(p, false));
@@ -405,12 +437,13 @@ impl Game {
             self.roles.insert(p, Role::Watcher);
             a.push(Act::Gm(p, 3));
             if let Some(c) = cfg.center.or_else(|| cfg.spawns.first().copied()) {
-                a.push(Act::Tp(p, c));
+                a.push(cfg.go(p, c));
             }
             a.push(Act::To(p, note("info", "Мест нет", "Этот раунд смотришь со стороны.")));
         }
         let hn: Vec<String> = ps.iter().filter(|p| hunters.contains(p)).map(|p| self.name(*p)).collect();
-        a.push(Act::All(note("info", "Раунд начался", format!("Охотники: {}. Прячущихся: {}.", hn.join(", "), ps.len() - hn.len()))));
+        let start = if cfg.map.is_empty() { "Раунд начался".to_string() } else { format!("Карта: {}", cfg.map) };
+        a.push(Act::All(note("info", start, format!("Охотники: {}. Прячущихся: {}.", hn.join(", "), ps.len() - hn.len()))));
         a.push(Act::Log(format!("раунд: игроков {}, охотники {}", ps.len(), hn.join(","))));
         self.phase = Phase::Prep(cfg.prep);
         a
@@ -422,7 +455,7 @@ impl Game {
         let hunters: Vec<i32> = self.roles.iter().filter(|(_, r)| **r == Role::Hunter).map(|(p, _)| *p).collect();
         for p in hunters {
             if let Some(c) = cfg.center.or_else(|| cfg.spawns.first().copied()) {
-                a.push(Act::Tp(p, c));
+                a.push(cfg.go(p, c));
             }
             a.push(Act::Arm(p));
             a.push(Act::To(p, note("hunter", "Автомат у тебя", "ЛКМ — огонь, ПКМ — прицел, R — перезарядка. Пуля в блок — минус сердце.")));
@@ -579,7 +612,7 @@ impl Game {
             _ => None,
         };
         if let Some(c) = spot {
-            a.push(Act::Tp(p, c));
+            a.push(cfg.go(p, c));
         }
         match self.roles.get(&p) {
             Some(Role::Caught | Role::Watcher) => a.push(Act::Gm(p, 3)),
@@ -633,6 +666,8 @@ impl Game {
 
 struct St {
     cfg: Cfg,
+    /// карта каждого режима на ближайший раунд (id); None — ещё не выбрана или карт нет
+    pick: [Option<String>; 3],
     /// по режиму из MODES
     rooms: [Game; 3],
     /// кто в каком режиме (очередь или раунд)
@@ -665,14 +700,55 @@ impl St {
         v.sort();
         v
     }
+    /// Выбранная карта режима i (выключили посреди раунда — доиграют на ней).
+    fn map(&self, i: usize) -> Option<(&Map, &Points)> {
+        let id = self.pick[i].as_deref()?;
+        let m = self.cfg.maps.iter().find(|m| m.id == id)?;
+        Some((m, m.rooms.get(MODES[i].id)?))
+    }
+    /// Выбрать карту для следующего раунда: случайную, но не ту же, если есть другие.
+    fn repick(&mut self, i: usize) {
+        let mut v: Vec<String> = self.cfg.maps.iter().filter(|m| m.on && m.rooms.contains_key(MODES[i].id)).map(|m| m.id.clone()).collect();
+        if v.len() > 1 {
+            v.retain(|id| Some(id) != self.pick[i].as_ref());
+        }
+        self.pick[i] = if v.is_empty() { None } else { Some(v.swap_remove((self.rooms[i].rnd() % v.len() as u64) as usize)) };
+    }
+    /// Карта есть (посреди раунда не меняем: его доигрывают там, где начали).
+    fn ready(&mut self, i: usize) {
+        if !self.map(i).is_some_and(|(m, _)| m.on) && matches!(self.rooms[i].phase, Phase::Waiting(_)) {
+            self.repick(i);
+        }
+    }
+    /// Настройки режима i вместе с его картой.
+    fn setup(&self, i: usize) -> Cfg {
+        let mut c = self.cfg.room(i);
+        if let Some((m, p)) = self.map(i) {
+            (c.world, c.map) = (p.world, m.name.clone());
+            (c.center, c.hunters_room, c.spawns) = (p.center, p.hunters_room, p.spawns.clone());
+        }
+        c
+    }
+    /// Где играет режим i, если там может играть и другой: мир карты или общая деревня.
+    fn place(&self, i: usize) -> Option<u32> {
+        match self.map(i) {
+            Some((_, p)) => Some(p.world),
+            None => self.cfg.shared(i).then_some(0),
+        }
+    }
     /// Общую карту сейчас занимает другой режим.
     fn busy(&self, i: usize) -> bool {
-        self.cfg.shared(i) && (0..3).any(|k| k != i && self.cfg.shared(k) && !matches!(self.rooms[k].phase, Phase::Waiting(_)))
+        self.place(i).is_some_and(|w| (0..3).any(|k| k != i && self.place(k) == Some(w) && !matches!(self.rooms[k].phase, Phase::Waiting(_))))
     }
     /// Сделать что-то с режимом i: оповещения «всем» — тем, кто в нём.
     fn with(&mut self, i: usize, f: impl FnOnce(&mut Game, &Cfg, &[i32]) -> Vec<Act>) -> Vec<Act> {
-        let (cfg, who) = (self.cfg.room(i), self.members(i));
+        self.ready(i);
+        let (cfg, who) = (self.setup(i), self.members(i));
+        let played = !matches!(self.rooms[i].phase, Phase::Waiting(_));
         let acts = f(&mut self.rooms[i], &cfg, &who);
+        if played && matches!(self.rooms[i].phase, Phase::Waiting(_)) {
+            self.repick(i); // раунд кончился — следующий на другой карте
+        }
         let mut out = Vec::new();
         for a in acts {
             match a {
@@ -711,7 +787,8 @@ impl St {
         if self.member.get(&p) == Some(&i) {
             return vec![Act::To(p, note("info", MODES[i].name, "Ты уже в этом режиме."))];
         }
-        if self.cfg.room(i).center.is_none() && self.cfg.spawns.is_empty() {
+        self.ready(i);
+        if self.setup(i).center.is_none() && self.cfg.spawns.is_empty() {
             return vec![Act::To(p, note("warn", MODES[i].name, "Карта ещё не построена."))];
         }
         if !self.rooms[i].running() && self.members(i).len() >= MODES[i].max {
@@ -730,12 +807,12 @@ impl St {
                 let n = self.members(i).len();
                 let here = self.member.get(&p) == Some(&i);
                 let state = match self.rooms[i].phase {
-                    Phase::Waiting(None) => format!("ждём игроков: {n} из {}", self.cfg.room(i).min_players),
+                    Phase::Waiting(None) => format!("ждём игроков: {n} из {}", self.setup(i).min_players),
                     Phase::Waiting(Some(l)) => format!("начало через {l} с"),
                     Phase::Prep(_) | Phase::Hunt(_) => "идёт раунд — можно посмотреть".into(),
                     Phase::End(_) => "раунд заканчивается".into(),
                 };
-                let mut j = serde_json::json!({ "id": format!("cham:{}", MODES[i].id), "name": MODES[i].name, "icon": MODES[i].icon, "color": MODES[i].color, "desc": format!("{}. Сейчас {state}", MODES[i].desc), "online": n });
+                let mut j = serde_json::json!({ "id": format!("cham:{}", MODES[i].id), "name": MODES[i].name, "icon": MODES[i].icon, "color": MODES[i].color, "desc": format!("{}. {}Сейчас {state}", MODES[i].desc, self.map(i).map_or(String::new(), |(m, _)| format!("Карта «{}». ", m.name))), "online": n });
                 if here {
                     j["badge"] = "new".into();
                     j["badge_text"] = "Ты здесь".into();
@@ -778,7 +855,7 @@ struct Chameleon {
 impl Default for Chameleon {
     fn default() -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64);
-        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), rooms: [Game::new(seed), Game::new(seed ^ 0x5bd1e995), Game::new(seed ^ 0x27d4eb2f)], member: HashMap::new(), menu_at: HashMap::new(), ticks: 0, build: None, hits: HashMap::new(), missed: HashMap::new(), jam: HashMap::new(), unarmed: HashMap::new(), health: HashMap::new() }) }
+        Chameleon { st: Mutex::new(St { cfg: Cfg::default(), pick: Default::default(), rooms: [Game::new(seed), Game::new(seed ^ 0x5bd1e995), Game::new(seed ^ 0x27d4eb2f)], member: HashMap::new(), menu_at: HashMap::new(), ticks: 0, build: None, hits: HashMap::new(), missed: HashMap::new(), jam: HashMap::new(), unarmed: HashMap::new(), health: HashMap::new() }) }
     }
 }
 
@@ -963,7 +1040,14 @@ fn run(s: &Server, acts: Vec<Act>) {
             }
             Act::Log(t) => s.log(&t),
             Act::Tp(p, c) => {
-                s.move_to(p, c[0], c[1], c[2]);
+                if !s.move_to_world(p, 0, c[0], c[1], c[2]) {
+                    s.move_to(p, c[0], c[1], c[2]); // ядро старше карт
+                }
+            }
+            Act::Go(p, w, c) => {
+                if !s.move_to_world(p, w, c[0], c[1], c[2]) {
+                    s.log(&format!("карта: мира {w} нет — нужно обновить ядро сервера"));
+                }
             }
             Act::Gm(p, g) => {
                 if g == 3 {
@@ -1244,7 +1328,7 @@ impl Module for Chameleon {
             }
             for p in s.players() {
                 let j = match st.member.get(&p) {
-                    Some(&i) => st.rooms[i].hud(&st.cfg.room(i), i, p, st.members(i).len(), st.busy(i)),
+                    Some(&i) => st.rooms[i].hud(&st.setup(i), i, p, st.members(i).len(), st.busy(i)),
                     None => serde_json::json!({ "state": "lobby" }),
                 };
                 s.send_plugin(p, "MC189|Round", j.to_string().as_bytes());
@@ -1484,6 +1568,32 @@ impl Module for Chameleon {
                 Err(e) => format!("§c{e}"),
             },
             _ if !st.cfg.enabled && sub != "info" => "§cРежим выключен: /cham on".into(),
+            "maps" => {
+                let l: Vec<String> = st.cfg.maps.iter().map(|m| format!("{}{} §7— {} (на {})", if m.on { "§a" } else { "§8" }, m.id, m.name, m.rooms.keys().cloned().collect::<Vec<_>>().join(", "))).collect();
+                if l.is_empty() { "§7Карт нет, играют на деревнях".into() } else { format!("§6Карты§7 (зелёные — играют):\n{}", l.join("\n")) }
+            }
+            "map" => {
+                let on = a.get(2).copied();
+                match st.cfg.maps.iter_mut().find(|m| Some(m.id.as_str()) == a.get(1).copied()).filter(|_| matches!(on, Some("on" | "off"))) {
+                    Some(m) => {
+                        m.on = on == Some("on");
+                        changed = true;
+                        format!("§aКарта «{}» {}", m.name, if m.on { "включена" } else { "выключена: раунд доиграют, новых на ней не будет" })
+                    }
+                    None => "§c/cham map <id> on|off — список: /cham maps".into(),
+                }
+            }
+            // посмотреть карту или достроить её
+            "go" => match st.cfg.maps.iter().find(|m| Some(m.id.as_str()) == a.get(1).copied()).and_then(|m| m.rooms.get(a.get(2).copied().unwrap_or("16")).or_else(|| m.rooms.values().last()).cloned().map(|r| (m.name.clone(), r))) {
+                _ if p < 0 => "§cТолько в игре".into(),
+                _ if st.member.contains_key(&p) => "§cСначала выйди из режима: /cham leave".into(),
+                Some((name, Points { world, center: Some(c), .. })) => {
+                    acts.push(Act::Gm(p, 1));
+                    acts.push(Act::Go(p, world, c));
+                    format!("§aКарта «{name}». §7Обратно — /spawn")
+                }
+                _ => "§c/cham go <id> [4|8|16] — список: /cham maps".into(),
+            },
             // /cham start|stop [4|8|16]; без числа — мой режим, из консоли — все
             "start" | "stop" => {
                 let one = a.get(1).and_then(|m| MODES.iter().position(|x| x.id == *m)).or_else(|| st.member.get(&p).copied());
@@ -1603,7 +1713,7 @@ impl Module for Chameleon {
                     c.spawns.len(), c.min_players, c.max_players, c.lobby_wait, c.prep, c.hunt, c.end, c.hunters_per, c.caught_becomes_hunter
                 )
             }
-            _ => "§7/cham [start|stop|on|off|build|setlobby|sethunters|setcenter|addspawn|clearspawns|set …|info|reload]".into(),
+            _ => "§7/cham [start|stop|on|off|maps|map|go|build|setlobby|sethunters|setcenter|addspawn|clearspawns|set …|info|reload]".into(),
         };
         let saved = if changed { save(&st.cfg).err() } else { None };
         if matches!(sub, "on" | "off" | "reload") {
@@ -1793,7 +1903,7 @@ impl Chameleon {
         let spawns: Vec<[f64; 3]> = b.plan.spawns.iter().map(|p| w(*p)).collect();
         if b.mode != BIG {
             let n = spawns.len();
-            let pts = Points { center: Some(w(b.plan.center)), hunters_room: Some(w(b.plan.hunters)), spawns };
+            let pts = Points { world: b.world, center: Some(w(b.plan.center)), hunters_room: Some(w(b.plan.hunters)), spawns };
             let msg = format!("§aКарта «{}» готова (блоков поставлено {}), точек прячущихся {n}.", MODES[b.mode].name, b.changed);
             st.cfg.arenas.insert(MODES[b.mode].id.to_string(), pts);
             return Some(msg);
@@ -2105,6 +2215,47 @@ mod tests {
         assert!(a.contains(&Act::Skin(hider, false)) && a.contains(&Act::Tp(hider, cfg().lobby.unwrap())) && st.room(hider).is_none());
         let m: serde_json::Value = serde_json::from_slice(&st.menu(if hider == 1 { 2 } else { 1 })).unwrap(); // кто остался
         assert!(m["modes"].as_array().unwrap().len() == 4 && m["modes"][0]["badge_text"] == "Ты здесь" && m["modes"][1]["online"] == 3);
+    }
+
+    #[test]
+    fn maps_in_their_own_worlds() {
+        let mut st = state(6);
+        let pts = |w: u32| Points { world: w, center: Some([w as f64, 70.0, 0.0]), hunters_room: Some([w as f64, 36.0, 0.0]), spawns: vec![[w as f64, 70.0, 9.0]] };
+        let map = |id: &str, w: u32| Map { id: id.into(), name: id.to_uppercase(), on: true, rooms: [("4".to_string(), pts(w)), ("8".to_string(), pts(w + 1))].into() };
+        st.cfg.maps = vec![map("a", 12), map("b", 15)];
+        for p in 1..=3 {
+            st.enter(p, &format!("p{p}"), 0);
+        }
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let w = st.setup(0).world;
+            let a = st.with(0, |g, c, who| g.start(c, who));
+            // все на карте, в её мире; название — в оповещении
+            assert_eq!(a.iter().filter(|x| matches!(x, Act::Go(_, q, _) if *q == w)).count(), 3);
+            assert!(!a.iter().any(|x| matches!(x, Act::Tp(..))));
+            assert!(a.iter().any(|x| matches!(x, Act::To(_, n) if n.title == format!("Карта: {}", st.setup(0).map))));
+            // у режима на 8 своя копия — не мешают друг другу; на 16 карт нет — деревня
+            st.ready(1);
+            st.ready(2);
+            assert!(!st.busy(1) && !st.busy(2) && st.setup(2).world == 0 && st.setup(2).center == cfg().center);
+            // выключили посреди раунда — доигрывают здесь же
+            let id = st.pick[0].clone();
+            let other = st.cfg.maps.iter().position(|m| Some(&m.id) == id.as_ref()).unwrap();
+            st.cfg.maps[other].on = false;
+            assert_eq!(st.setup(0).world, w);
+            st.cfg.maps[other].on = true;
+            let a = st.with(0, |g, c, who| g.stop(c, who));
+            assert!(a.contains(&Act::Tp(1, cfg().lobby.unwrap()))); // лобби — в обычном мире
+            seen.push(w);
+        }
+        assert!(seen[0] != seen[1] && seen[1] != seen[2]); // две карты — по очереди
+        // выключили все — снова деревни
+        st.cfg.maps.iter_mut().for_each(|m| m.on = false);
+        st.ready(0);
+        assert!(st.pick[0].is_none() && st.setup(0).world == 0);
+        // прежние настройки без карт читаются
+        let c: Cfg = serde_json::from_str(r#"{"enabled":true,"arenas":{"4":{"center":[1,2,3]}}}"#).unwrap();
+        assert!(c.maps.is_empty() && c.arenas["4"].world == 0);
     }
 
     #[test]

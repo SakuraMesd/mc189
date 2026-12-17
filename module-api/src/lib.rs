@@ -559,6 +559,10 @@ impl Server {
     pub fn move_to(&self, p: Player, x: f64, y: f64, z: f64) -> bool {
         self.op(p, 3, x, y, z)
     }
+    /// В точку мира world (0 — обычный, от 12 — карты world_mapN режима sao). false — такого мира нет или ядро старое (до 17 дек 2026).
+    pub fn move_to_world(&self, p: Player, world: u32, x: f64, y: f64, z: f64) -> bool {
+        world < 1 << 16 && self.op(p, 3 | (world + 1) << 8, x, y, z)
+    }
     /// ABI 7: бессмертие — никакой урон не опустит здоровье ниже 1.
     pub fn set_immortal(&self, p: Player, on: bool) -> bool {
         self.op(p, 4, on as u8 as f64, 0.0, 0.0)

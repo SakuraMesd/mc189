@@ -448,7 +448,7 @@ impl GenSrc {
             WorldKind::Earth => earth_cube(cx, cy, cz, col),
             WorldKind::Planet(r) => crate::planet_world::get(r as usize).gen(cx, cy, cz),
             WorldKind::Flat => flat_cube(cy),
-            WorldKind::Off => None,
+            WorldKind::Map | WorldKind::Off => None,
         }
     }
 
@@ -469,6 +469,8 @@ pub enum WorldKind {
     Planet(u8),
     /// обычный плоский мир режима sao (flat_cube; docs/SAO-MODE.md §2)
     Flat,
+    /// карта мини-режима (режим sao, wid от MAP0): пустота, а всё, что есть, — в папке world_mapN (tools/cham_map.py)
+    Map,
     /// выключенный мир (режим sao, wid ≠ 0): воздух, без папки на диске, править нельзя
     Off,
 }
@@ -478,8 +480,15 @@ pub enum WorldKind {
 pub fn world_dirs(dir: &str) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = vec![dir.into(), format!("{dir}_space").into(), format!("{dir}_build").into()];
     v.extend((0..crate::planet_world::PLANET_COUNT).map(|r| PathBuf::from(format!("{dir}_planet{r}"))));
+    if crate::mode::sao() {
+        v.extend((1..=MAPS).map(|n| PathBuf::from(format!("{dir}_map{n}"))));
+    }
     v
 }
+
+/// Миры карт в режиме sao: номера MAP0…MAP0+MAPS−1, папки world_map1…. Номера 1…11 заняты космосом, стройкой и планетами.
+pub const MAP0: usize = 12;
+pub const MAPS: usize = 36;
 
 /// Вид мира по номеру (порядок — как в world_dirs).
 pub const WORLD_KINDS: [WorldKind; 12] = [
@@ -504,8 +513,9 @@ pub fn world_kind(wid: usize) -> WorldKind {
 
 pub fn world_kind_in(mode: crate::mode::Mode, wid: usize) -> WorldKind {
     match mode {
-        crate::mode::Mode::Space => WORLD_KINDS[wid],
+        crate::mode::Mode::Space => WORLD_KINDS.get(wid).copied().unwrap_or(WorldKind::Off),
         crate::mode::Mode::Sao if wid == 0 => WorldKind::Flat,
+        crate::mode::Mode::Sao if (MAP0..MAP0 + MAPS).contains(&wid) => WorldKind::Map,
         crate::mode::Mode::Sao => WorldKind::Off,
     }
 }
@@ -543,7 +553,9 @@ impl World {
         if kind == WorldKind::Off {
             return Self::off(dir);
         }
-        std::fs::create_dir_all(&dir).ok();
+        if kind != WorldKind::Map {
+            std::fs::create_dir_all(&dir).ok(); // папка карты — когда в ней что-то построят
+        }
         let wrap = match kind {
             WorldKind::Planet(r) => Some(crate::planet_world::get(r as usize).w),
             _ => None,
@@ -613,7 +625,9 @@ impl World {
             }
             println!("мир: старые столбцы переведены в кубы");
         }
-        println!("мир: изменённых кубов {}", self.cubes.len());
+        if self.kind != WorldKind::Map || !self.cubes.is_empty() {
+            println!("мир {}: изменённых кубов {}", self.dir.display(), self.cubes.len());
+        }
     }
 
     /// Куб целиком из непрозрачных полных блоков (без генерации, если можно).
@@ -629,7 +643,7 @@ impl World {
                 WorldKind::Build => false,
                 WorldKind::Space => crate::space::full(cx, cy, cz), // недра планет
                 WorldKind::Earth => y0 + 15 < 0,                    // камень земли
-                WorldKind::Flat | WorldKind::Off => false,
+                WorldKind::Flat | WorldKind::Map | WorldKind::Off => false,
             },
         }
     }
@@ -767,6 +781,9 @@ impl World {
     pub fn save(&mut self) -> usize {
         self.drill_save_pre();
         let dirty: Vec<_> = self.dirty.drain().collect();
+        if !dirty.is_empty() && self.kind == WorldKind::Map {
+            std::fs::create_dir_all(&self.dir).ok();
+        }
         for &(cx, cy, cz) in &dirty {
             let Some(c) = self.cubes.get(&(cx, cy, cz)) else { continue };
             let mut raw = Vec::with_capacity(8192);
@@ -859,6 +876,8 @@ mod sao_tests {
         assert_eq!(world_kind_in(Mode::Space, 0), WorldKind::Earth);
         assert_eq!(world_kind_in(Mode::Sao, 1), WorldKind::Off);
         assert_eq!(world_kind_in(Mode::Sao, 11), WorldKind::Off);
+        assert_eq!(world_kind_in(Mode::Sao, MAP0), WorldKind::Map);
+        assert!(crate::planet_world::planet_of(MAP0).is_none());
         for i in 0..WORLD_KINDS.len() {
             assert_eq!(world_kind_in(Mode::Space, i), WORLD_KINDS[i]);
         }
@@ -888,6 +907,21 @@ mod sao_tests {
         assert!(w.protected(0, 10, 0));
         assert_eq!(w.save(), 0);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn map_world() {
+        let dir = std::env::temp_dir().join(format!("mc189-map-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut w = World::new(dir.clone(), WorldKind::Map);
+        assert_eq!(w.save(), 0);
+        assert!(!dir.exists()); // пустая карта папки не заводит
+        assert_eq!(w.get(0, 0, 0), AIR);
+        assert!(w.set(5, 70, -3, STONE));
+        assert_eq!(w.save(), 1);
+        let w = World::new(dir.clone(), WorldKind::Map);
+        assert_eq!((w.get(5, 70, -3), w.get(5, 71, -3)), (STONE, AIR));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
