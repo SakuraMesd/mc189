@@ -35,9 +35,9 @@ final class Modes {
 
     static List<Mode> builtin() {
         List<Mode> l = new ArrayList<Mode>();
-        l.add(mode("sao", "Лобби", "Все режимы в одном месте", "odyssey", "2.152.87.39:25591", ""));
-        l.add(mode("cham", "Хамелеон", "Прятки с раскраской", "nebula", "2.152.87.39:25592", ""));
-        l.add(mode("paper", "Призон", "На новом Minecraft 26.3", "outpost", "2.152.87.39:25591", "paper"));
+        l.add(mode("sao", "Лобби", "Все режимы в одном месте", "odyssey", "play.mc-ru.org:25565", ""));
+        l.add(mode("cham", "Хамелеон", "Прятки с раскраской", "nebula", "cham.mc-ru.org:25565", ""));
+        l.add(mode("paper", "Призон", "На новом Minecraft 26.3", "outpost", "play.mc-ru.org:25565", "paper"));
         return l;
     }
 

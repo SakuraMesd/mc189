@@ -21,7 +21,8 @@ import java.util.List;
  */
 public final class Main {
     /** вход через прокси на главный сервер (docs/BRIDGE.md); 25590 — старый космос, остановлен */
-    static final String DEFAULT_SERVER = "2.152.87.39:25591";
+    /** имя, а не IP игрового сервера: игра идёт через MineGuard (docs/WEB-HOST.md) */
+    static final String DEFAULT_SERVER = "play.mc-ru.org:25565";
 
     /** launcher.json (поля как у Rust-лаунчера) */
     static final class Config {
@@ -57,7 +58,7 @@ public final class Main {
             c = null;
         }
         if (c == null) c = new Config();
-        if (c.server == null || c.server.trim().isEmpty() || c.server.equals("127.0.0.1:25565") || c.server.trim().equals("2.152.87.39:25590")) c.server = DEFAULT_SERVER;
+        if (c.server == null || c.server.trim().isEmpty() || c.server.equals("127.0.0.1:25565") || c.server.trim().startsWith("2.152.87.39:2559")) c.server = DEFAULT_SERVER;
         // на Mac старый LWJGL 2 надёжнее всего на Java 8; на Windows/Linux — 25
         // везде 25: режимы на 26.3 (docs/DUAL.md) идут только на ней; окно у 1.8.9 теперь своё (SDL), белого экрана Mac нет
         if (c.java == null) c.java = 25;
