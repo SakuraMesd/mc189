@@ -1,4 +1,6 @@
 # редактор без игры (docs/EDITOR.md §7): TEST — команды FakeModule; координаты — единицы интерфейса (640×360)
+# стройка в мире, тик за тиком (Sim.java)
+msg TEST sim
 msg TEST editor
 msg TEST pal 16 80 720
 msg TEST tool draw
@@ -56,6 +58,7 @@ msg TEST hand stack
 msg TEST do wheel
 msg TEST do wheel
 shot 11-stack
+msg TEST do left
 msg TEST hand 
 msg TEST cap c.far
 msg TEST cap c.replace
@@ -77,6 +80,13 @@ msg TEST do wheel
 msg TEST do wheel
 msg TEST do rotate
 shot 11d-move
+msg TEST do left
+msg TEST hand clone
+msg TEST do left
+shot 11e-corner
+msg TEST do left
+msg TEST do cancel
+msg TEST hand 
 size 1920 1080
 msg TEST editor
 msg TEST tab 0

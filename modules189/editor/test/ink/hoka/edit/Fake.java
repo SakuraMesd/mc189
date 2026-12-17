@@ -2,12 +2,18 @@ package ink.hoka.edit;
 
 import mc189.loader.Kit;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 /** Игра для снимков без игры: холмы, озеро, домик; камера стоит (docs/EDITOR.md §7). */
 final class Fake extends Game {
     final Cells land = new Cells();
     static double[] cam = {0, 78, -34, 18, 32, 1.62};
+    /** кнопки, которые «держат», ячейка хотбара и что поставили с начала шага */
+    boolean left, right;
+    int slot;
+    final List<int[]> log = new ArrayList<>();
     /** где земля сменилась */
     boolean fresh = true;
     private final World toy = (x, y, z) -> {
@@ -42,6 +48,13 @@ final class Fake extends Game {
         switch (name) {
             case "ready", "creative" -> { return (T) Boolean.TRUE; }
             case "entity" -> { return (T) Boolean.FALSE; }
+            case "pressed" -> { return (T) (Boolean) ((Boolean) a[0] ? right : left); }
+            case "current" -> { return (T) (Integer) slot; }
+            case "select" -> {
+                slot = (Integer) a[0];
+                return null;
+            }
+            case "swing" -> { return null; }
             case "player" -> { return (T) cam.clone(); }
             case "placed" -> { return (T) (Integer) (5 << 4); }
             case "held" -> { return (T) new int[] {5, 0}; }
@@ -54,6 +67,7 @@ final class Fake extends Game {
             }
             case "put" -> {
                 long[] l = (long[]) a[0];
+                for (int i = 0; i < l.length; i += 2) log.add(new int[] {(int) (l[i] >> 40), (short) l[i], (int) (l[i] << 24 >> 40), (int) l[i + 1]});
                 for (int i = 0; i < l.length; i += 2) land.put((int) (l[i] >> 40), (short) l[i], (int) (l[i] << 24 >> 40), (int) l[i + 1]);
                 fresh = true;
                 return null;

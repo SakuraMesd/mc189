@@ -305,6 +305,21 @@ public final class HokaEdit {
         return ave.A().h.bi.c;
     }
 
+    public static void select(int i) {
+        ave.A().h.bi.c = i;
+    }
+
+    /** Держат ли кнопку «ломать» или «использовать» — по игре, а не по мыши: щелчок в окне сюда не попадает. */
+    public static boolean pressed(boolean use) {
+        avh o = ave.A().t;
+        return (use ? o.ag : o.ai).d();
+    }
+
+    /** Взмахнуть рукой. */
+    public static void swing() {
+        ave.A().h.bw();
+    }
+
     /** Взять этот блок в руку: есть в хотбаре — выбрать, иначе положить. */
     public static void pick(int id, int damage) {
         wm inv = ave.A().h.bi;

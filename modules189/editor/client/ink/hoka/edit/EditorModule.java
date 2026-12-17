@@ -118,7 +118,7 @@ public final class EditorModule implements ClientModule {
             build.reset();
             editor();
         } else if (build.may()) {
-            menu.since = System.currentTimeMillis();
+            menu.opened();
             kit.open(menu);
         }
     }

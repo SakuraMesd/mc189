@@ -2,7 +2,6 @@ package ink.hoka.edit;
 
 import mc189.loader.HoBuild;
 import mc189.loader.Kit;
-import org.lwjgl.input.Mouse;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,22 +14,22 @@ final class Build {
     /** {ключ, название, что делает} */
     static final String[][] CAPS = {
             {"c.far", "Дальняя рука", "Ломать и ставить далеко: до предела, который выбран ниже"},
-            {"c.replace", "Замена", "Правая кнопка меняет блок на тот, что в руке"},
+            {"c.replace", "Замена", "Правая кнопка меняет блок на тот, что в руке; держи и веди — меняет всё по пути"},
             {"c.keep", "Замена с поворотом", "При замене ступеньки и брёвна остаются повёрнуты так же"},
-            {"c.fast", "Быстрая стройка", "Держи правую кнопку и веди — блоки ложатся подряд, в одной плоскости"},
+            {"c.fast", "Быстрая стройка", "Держи правую и веди — блок на каждую грань по пути; лети с зажатой — ряд тянется за тобой"},
             {"c.angel", "Ставить в воздухе", "Блок встаёт перед тобой, даже если не на что опереться"},
-            {"c.dozer", "Бульдозер", "Держи левую кнопку — блоки ломаются очень быстро"},
+            {"c.dozer", "Бульдозер", "Держи левую кнопку — ломает всё быстрее, потом всё, по чему ведёшь"},
             {"c.tinker", "Крутить рукой", "Правой кнопкой пустой рукой: следующий вид блока; с Shift — поворот"},
             {"c.noclip", "Сквозь блоки", "В полёте проходить через стены"},
     };
     static final String[][] TOOLS = {
             {"", "Обычная рука", "Без инструмента"},
-            {"move", "Двигать", "Выдели два угла левой, крути колесо — кусок едет, правая — поставить"},
-            {"clone", "Копия", "То же, но прежнее остаётся на месте"},
-            {"stack", "Ряд копий", "Колесо — сколько раз повторить в сторону взгляда"},
-            {"smear", "Размазать", "Колесо — протянуть выделенное след в след"},
-            {"extrude", "Вытянуть", "Левая — вытянуть грань, правая — вдавить, колесо — насколько"},
-            {"erase", "Стереть", "Два угла левой, правая — удалить; средняя — удалить всё связанное"},
+            {"move", "Двигать", "Левая — первый угол, правая — второй; колесо — везти, правая — поставить, левая — отмена"},
+            {"clone", "Копия", "То же, но прежнее остаётся: поставил — крути дальше и ставь ещё"},
+            {"stack", "Ряд копий", "Два угла, потом колесо — сколько раз повторить в сторону взгляда; можно в две и три стороны"},
+            {"smear", "Размазать", "Два угла, потом колесо — протянуть выделенное след в след"},
+            {"extrude", "Вытянуть", "Правая — вырастить грань, левая — срезать, колесо — насколько"},
+            {"erase", "Стереть", "Два угла и Delete; правая без угла — удалить всё связанное"},
             {"sym", "Симметрия", "Левая — поставить середину, колесо — сдвинуть, правая — включить ось по взгляду, средняя — по кругу"},
     };
     private static final Set<Integer> USED = new HashSet<>(Arrays.asList(23, 25, 26, 54, 58, 61, 62, 64, 69, 71, 77, 84, 92, 93, 94, 96, 107, 116, 117, 118, 120, 122, 130, 131, 137, 138, 143, 145, 146, 149, 150, 151, 154, 158, 178, 183, 184, 185, 186, 187, 193, 194, 195, 196, 197));
@@ -40,13 +39,27 @@ final class Build {
     private final View view;
     private final Keys keys;
     String tool = "";
-    private int[] a;
-    private int[] dir;
-    private int times;
+    /** последний инструмент: к нему возвращает колесо за край хотбара */
+    private String past = "";
+    /** вставка из буфера: поставил или отменил — вернуться к инструменту back */
+    private boolean once;
+    private String back = "";
+    /** копия уже стоит: правая не повторит, пока её не сдвинули */
+    private boolean done;
+    /** углы выделения: левая — первый, правая — второй */
+    private int[] a, b;
+    /** сколько раз повторить по осям (ряд копий) или куда протянуть (размазать) */
+    private int[] count;
     private Cells row;
     private int group;
-    private int layer = Integer.MIN_VALUE, axis;
+    /** кнопку забрали мы: игра зовёт обработчик и второй раз за то же нажатие, и каждый тик, пока держат */
     private boolean right, left;
+    /** этим нажатием ломаем; этим — ставим */
+    private boolean dig, lay;
+    /** тиков до следующего блока; разгон бульдозера 0…10 */
+    private int digWait, layWait, warm;
+    private int slot = -1;
+    private final Stroke stroke = new Stroke(), broom = new Stroke();
     private Tool.Hit hit;
     /** выключатель «сквозь блоки» включили мы */
     private boolean clip;
@@ -82,15 +95,56 @@ final class Build {
 
     void use(String t) {
         reset();
+        once = false;
         tool = t;
+        if (!t.isEmpty()) past = t;
+        if (t.equals("extrude")) ed.find(t).opts.get(1).num(1);
+        slot = -1;
     }
 
+    /** Бросить начатое; выделение остаётся. */
     void reset() {
-        a = null;
+        a = b = null;
         row = null;
-        times = 0;
-        dir = null;
+        count = null;
+        done = false;
         ed.place = null;
+        if (once) {
+            once = false;
+            tool = back;
+        }
+    }
+
+    /** Закончить: и начатое, и выделение. */
+    private void end() {
+        boolean p = once;
+        reset();
+        if (!p) ed.sel = new Sel();
+    }
+
+    /** Есть что отменить: кусок на весу, ряд, углы. */
+    private boolean pending() {
+        return ed.place != null || row != null || a != null;
+    }
+
+    /** Выделение могло прийти из окна: продолжить с его углов. */
+    private void corners() {
+        int[] q = ed.sel.solid;
+        if (a != null || q == null) return;
+        a = new int[] {q[0], q[1], q[2]};
+        b = new int[] {q[3], q[4], q[5]};
+    }
+
+    private void box() {
+        if (a == null || b == null) {
+            ed.sel = new Sel();
+            return;
+        }
+        int[] q = Selects.norm(a, b);
+        if (Sel.volume(q) > Sel.MAX) {
+            b = null;
+            ed.say("Слишком большая область", true);
+        } else ed.sel = Sel.box(q);
     }
 
     // ---------- каждый кадр и тик ----------
@@ -121,9 +175,8 @@ final class Build {
             t.hover(hit);
             t.lines(l);
         }
-        if (a != null) {
-            int[] b = hit == null ? a : new int[] {hit.x, hit.y, hit.z};
-            int[] q = Selects.norm(a, b);
+        if (a != null && b == null) {
+            int[] q = Selects.norm(a, hit == null ? a : new int[] {hit.x, hit.y, hit.z});
             Tool.boxLines(l, q[0] - 0.01, q[1] - 0.01, q[2] - 0.01, q[3] + 1.01, q[4] + 1.01, q[5] + 1.01, 0xFFD65A);
         }
     }
@@ -142,15 +195,44 @@ final class Build {
             ed.set("flew", ed.get("fly", 1) != 1);
             ed.game.call("flySpeed", (float) ed.get("fly", 1));
         }
+        boolean l = go && ed.game.<Boolean>call("pressed", false), r = go && ed.game.<Boolean>call("pressed", true);
+        stroke.tick();
+        if (!l) {
+            left = dig = false;
+            warm = Math.max(0, warm - 1);
+        }
+        if (!r) right = lay = false;
         if (window || !go || kit.busy() || kit.current() != null) {
-            left = right = false;
+            dig = lay = false; // left и right — пока кнопку не отпустят
             return;
         }
-        boolean l = Mouse.isButtonDown(0), r = Mouse.isButtonDown(1);
-        if (!l) left = false;
-        if (!r) right = false;
-        if (tool.isEmpty() && left && on("c.dozer")) for (int i = 0; i < 3; i++) if (aim() != null) smash(group);
-        if (tool.isEmpty() && right && on("c.fast") && aim() != null) put(true);
+        int now = ed.game.<Integer>call("current");
+        if (!tool.isEmpty() && slot >= 0 && now != slot && ed.place == null && row == null) use("");
+        slot = now;
+        if (!tool.isEmpty()) return;
+        // вёл обычной рукой вблизи и увёл вдаль — дальше ломаем мы
+        if (l && !left && on("c.far") && aim() != null && !near() && !ed.game.<Boolean>call("entity")) {
+            left = dig = true;
+            group = ed.group();
+            digWait = 0;
+            broom.press();
+        }
+        if (dig) {
+            boolean dozer = on("c.dozer");
+            if (dozer) warm = Math.min(10, warm + 1);
+            if (--digWait <= 0) {
+                digWait = dozer ? 5 - warm / 2 : 5;
+                if (!dozer || warm < 10) broom.press(); // ещё не разогнались: только под прицелом
+                smash();
+            }
+        }
+        if (lay) {
+            if (on("c.replace") || on("c.fast")) put(false);
+            else if (--layWait <= 0) {
+                layWait = Stroke.FRESH - 1;
+                put(true);
+            }
+        }
     }
 
     void off() {
@@ -163,46 +245,61 @@ final class Build {
 
     boolean left() {
         if (!may()) return false;
+        left = false;
         aim();
         if (!tool.isEmpty()) {
+            left = true;
             click();
             return true;
         }
         if (hit == null || ed.game.<Boolean>call("entity")) return false;
-        if (!on("c.dozer") && !ed.sym.active() && near()) return false;
-        if (!on("c.dozer") && !on("c.far") && !ed.sym.active()) return false;
-        left = true;
+        if (!on("c.dozer") && !ed.sym.active() && (near() || !on("c.far"))) return false;
+        left = dig = true;
         group = ed.group();
-        smash(group);
+        digWait = on("c.dozer") ? 6 - warm / 2 : 6; // с нынешним тиком
+        broom.press();
+        smash();
         return true;
     }
 
-    /** Держат левую: копать обычным способом нельзя, если блок ломаем мы. */
+    /** Держат левую: копать обычным способом нельзя, если нажатие забрали мы. */
     boolean hold() {
         if (!may()) return false;
         if (!tool.isEmpty() || left) return true;
         return on("c.far") && hit != null && !near();
     }
 
-    private void smash(int g) {
-        int b = ed.world().get(hit.x, hit.y, hit.z);
+    private void smash() {
+        World w = ed.world(); // лучи — по миру до этого тика: иначе пробурили бы вглубь
         Cells c = new Cells();
-        c.put(hit.x, hit.y, hit.z, 0);
-        if (ed.commit(c, "Сломать", g)) ed.game.call("sound", b, true);
+        int[] first = {-1};
+        Stroke.Act act = h -> {
+            if (first[0] < 0) first[0] = w.get(h.x, h.y, h.z);
+            c.put(h.x, h.y, h.z, 0);
+            return new int[] {h.x, h.y, h.z};
+        };
+        // полосой — только вблизи: сквозь пробитую дыру не снести то, что далеко за ней; вдали — ровно под прицелом
+        if (!broom.go(w, ed.look, Math.min(16, reach()), 0, false, act) && reach() > 16) new Stroke().go(w, ed.look, reach(), 0, false, act);
+        if (!c.isEmpty() && ed.commit(c, "Сломать", group)) {
+            ed.game.call("sound", first[0], true);
+            ed.game.call("swing");
+        }
     }
 
     boolean right() {
         if (!may()) return false;
+        if (right) return true; // то же нажатие: дальше — tick
         aim();
         if (!tool.isEmpty()) {
+            right = true;
             confirm();
             return true;
         }
         if (ed.game.<Boolean>call("entity")) return false;
-        if (right && on("c.fast")) return true; // дальше ставит tick
         int[] it = ed.game.call("held");
         if (it == null) {
             if (!on("c.tinker") || hit == null) return false;
+            right = true;
             tinker();
             return true;
         }
@@ -213,53 +310,62 @@ final class Build {
             if (!on("c.replace") && !kit.shift() && USED.contains(ed.world().get(hit.x, hit.y, hit.z) >> 4)) return false;
         } else if (hit == null ? !on("c.angel") : !mine && !on("c.far")) return false;
         group = ed.group();
-        right = true;
-        layer = Integer.MIN_VALUE;
-        put(false);
+        right = lay = true;
+        layWait = Stroke.FRESH;
+        stroke.press();
+        put(true);
         return true;
     }
 
-    /** Поставить блок из руки. more — продолжение ведения: только в той же плоскости. */
-    private void put(boolean more) {
+    /** Поставить или заменить всё от прошлого взгляда до нынешнего; one — только под прицелом. */
+    private void put(boolean one) {
         int[] it = ed.game.call("held");
-        if (it == null) return;
-        int[] p;
-        int side = 1;
-        float[] f = {0.5f, 0, 0.5f};
-        boolean swap = on("c.replace") && hit != null;
-        double[] e = ed.look;
-        if (hit == null) {
-            p = new int[] {(int) Math.floor(e[0] + e[3] * 4), (int) Math.floor(e[1] + e[4] * 4), (int) Math.floor(e[2] + e[5] * 4)};
-        } else {
-            side = hit.side;
-            p = swap ? new int[] {hit.x, hit.y, hit.z} : hit.next();
-            for (int i = 0; i < 3; i++) f[i] = (float) Math.max(0, Math.min(1, hit.p[i] - (i == 0 ? hit.x : i == 1 ? hit.y : hit.z)));
-            // по траве и снегу — вместо них
-            int b = ed.world().get(hit.x, hit.y, hit.z);
-            if (!swap && !Info.solid(b) && (b >> 4 == 31 || b >> 4 == 32 || b >> 4 == 78 || b >> 4 == 106)) p = new int[] {hit.x, hit.y, hit.z};
-        }
-        int ax = side >> 1 == 0 ? 1 : side >> 1 == 1 ? 2 : 0;
-        if (!more) {
-            axis = ax;
-            layer = p[ax];
-        } else if (p[axis] != layer) return;
-        int was = ed.world().get(p[0], p[1], p[2]);
-        if (!swap && Info.solid(was)) return;
-        int b = ed.game.call("placed", it[0], it[1], p[0], p[1], p[2], side, f[0], f[1], f[2]);
-        if (b < 0) return;
-        if (swap && on("c.keep")) b = b & ~15 | was & 15;
-        if (was == b || !swap && !clip && Info.solid(b) && inside(p)) return;
+        if (it == null || ed.game.block(it[0], it[1]) < 0) return;
+        boolean swap = on("c.replace");
+        if (one) stroke.press();
         Cells c = new Cells();
+        World w = c.over(ed.world());
+        // по пустому месту и «Замена» ставит, если можно ставить в воздухе
+        stroke.go(w, ed.look, reach(), on("c.angel") ? Math.min(5, reach()) : 0, !swap, h -> {
+            int v = w.get(h.x, h.y, h.z);
+            return lay(h, swap && !Info.air(v) && !Info.liquid(v), one, it, c, w);
+        });
+        if (c.isEmpty()) return;
+        int[] s = {0};
+        c.each((x, y, z, v) -> s[0] = v);
+        if (ed.commit(c, swap ? "Заменить" : "Поставить", group)) {
+            ed.game.call("sound", s[0], false);
+            ed.game.call("swing");
+        }
+    }
+
+    /** Блок из руки на эту грань: куда лёг; null — нельзя. */
+    private int[] lay(Tool.Hit h, boolean swap, boolean one, int[] it, Cells c, World w) {
+        int old = w.get(h.x, h.y, h.z);
+        // ведём мимо сундука или двери — не облеплять
+        if (!swap && !one && !kit.shift() && USED.contains(old >> 4)) return null;
+        int[] p = swap ? new int[] {h.x, h.y, h.z} : h.next();
+        // по траве и снегу — вместо них
+        if (!swap && !Info.solid(old) && (old >> 4 == 31 || old >> 4 == 32 || old >> 4 == 78 || old >> 4 == 106)) p = new int[] {h.x, h.y, h.z};
+        float[] f = new float[3];
+        for (int i = 0; i < 3; i++) f[i] = (float) Math.max(0, Math.min(1, h.p[i] - (i == 0 ? h.x : i == 1 ? h.y : h.z)));
+        int was = w.get(p[0], p[1], p[2]);
+        if (!swap && Info.solid(was)) return null;
+        int b = ed.game.call("placed", it[0], it[1], p[0], p[1], p[2], h.side, f[0], f[1], f[2]);
+        if (b < 0) return null;
+        if (swap && on("c.keep")) b = b & ~15 | was & 15;
+        if (was == b || !swap && !clip && Info.solid(b) && inside(p)) return null;
         c.put(p[0], p[1], p[2], b);
-        // двери и кровати — из двух половин
+        // двери и высокие растения — из двух половин
         int id = b >> 4;
         if (!swap && (id == 64 || id == 71 || id >= 193 && id <= 197)) {
+            double[] e = ed.look;
             int[] d = {1, 2, 3, 0};
             double yaw = Math.toDegrees(Math.atan2(-e[3], e[5]));
             c.put(p[0], p[1], p[2], id << 4 | d[(int) Math.floor(yaw * 4 / 360 + 0.5) & 3]);
             c.put(p[0], p[1] + 1, p[2], id << 4 | 8);
         } else if (!swap && id == 175) c.put(p[0], p[1] + 1, p[2], id << 4 | 8);
-        if (ed.commit(c, swap ? "Заменить" : "Поставить", group)) ed.game.call("sound", b, false);
+        return p;
     }
 
     private boolean inside(int[] p) {
@@ -287,14 +393,40 @@ final class Build {
             ed.sym.turn = ed.sym.turn == 0 ? 4 : ed.sym.turn == 4 ? 2 : 0;
             return true;
         }
-        if (!tool.isEmpty() && !tool.equals("extrude")) {
+        if (tool.equals("extrude")) return true;
+        if (!tool.isEmpty()) {
+            if (ed.place != null) {
+                if (hit != null) sit(ed.place, hit);
+                else {
+                    double[] e = ed.game.player(1);
+                    sit(ed.place, new Tool.Hit((int) Math.floor(e[0]), (int) Math.floor(e[1]) - 1, (int) Math.floor(e[2]), 1, null));
+                }
+                done = false;
+                return true;
+            }
             if (hit == null) return true;
-            Sel s = Ops.magic(ed.world(), hit.x, hit.y, hit.z, "solid", 200_000, true, 128);
-            if (kit.shift()) s = ed.sel.with("add", s);
-            reset();
-            ed.sel = s;
-            if (tool.equals("erase") && !kit.shift()) ed.erase();
-            else ed.say("Выделено блоков: " + Editor.num(s.count), false);
+            if (row != null) {
+                reach(hit);
+                return true;
+            }
+            corners();
+            if (kit.ctrl()) {
+                Sel s = Ops.magic(ed.world(), hit.x, hit.y, hit.z, "solid", 200_000, true, 128);
+                ed.sel = ed.sel.with("add", s);
+                a = b = null;
+                ed.say("Выделено блоков: " + Editor.num(ed.sel.count), false);
+                return true;
+            }
+            int[] p = {hit.x, hit.y, hit.z};
+            if (a == null) a = p;
+            else if (b == null) b = p;
+            else {
+                int[] q = Selects.norm(a, b);
+                Cells.grow(q, p[0], p[1], p[2]);
+                a = new int[] {q[0], q[1], q[2]};
+                b = new int[] {q[3], q[4], q[5]};
+            }
+            box();
             return true;
         }
         if (hit == null || near()) return false;
@@ -313,7 +445,13 @@ final class Build {
             ticks = 9;
             return true;
         }
-        if (tool.isEmpty()) return false;
+        if (tool.isEmpty()) {
+            // за край хотбара — к инструменту, который брали последним
+            int at = ed.game.<Integer>call("current");
+            if (past.isEmpty() || at != (d < 0 ? 8 : 0)) return false;
+            use(past);
+            return true;
+        }
         if (tool.equals("extrude")) return ed.find("extrude").wheel(d);
         int[] v = facing();
         if (tool.equals("sym")) {
@@ -322,51 +460,81 @@ final class Build {
             ed.sym.cz += v[2] * d;
             return true;
         }
-        if (ed.sel.isEmpty() || tool.equals("erase")) return false;
+        if (ed.place == null && row == null && (ed.sel.isEmpty() || tool.equals("erase"))) {
+            // возить нечего — обратно к хотбару
+            reset();
+            tool = "";
+            slot = d < 0 ? 0 : 8;
+            ed.game.call("select", slot);
+            return true;
+        }
+        if (kit.shift() && ed.place == null && row == null) {
+            corners();
+            if (a == null || b == null) return true;
+            // дальнюю сторону выделения — вперёд или назад
+            for (int i = 0; i < 3; i++) if (v[i] != 0) {
+                boolean first = v[i] > 0 == a[i] > b[i];
+                int[] far = first ? a : b, near = first ? b : a;
+                if (a[i] != b[i] || d > 0) far[i] += v[i] * d;
+                else {
+                    far[i] += v[i] * d;
+                    near[i] += v[i] * d;
+                }
+            }
+            box();
+            return true;
+        }
         if (tool.equals("move") || tool.equals("clone")) {
             if (ed.place == null) ed.lift(tool.equals("move"));
             if (ed.place != null) ed.place.shift(v[0] * d, v[1] * d, v[2] * d);
+            done = false;
             return true;
         }
-        if (dir == null) {
-            dir = d > 0 ? v : new int[] {-v[0], -v[1], -v[2]};
-            times = 1;
-        } else {
-            int k = dir[0] * v[0] + dir[1] * v[1] + dir[2] * v[2];
-            if (k == 0) {
-                dir = d > 0 ? v : new int[] {-v[0], -v[1], -v[2]};
-                times = 1;
-            } else times += k * d;
-        }
-        if (times <= 0) {
-            dir = null;
-            row = null;
-            return true;
-        }
-        rebuild();
+        int[] n = count == null ? new int[3] : count.clone();
+        for (int i = 0; i < 3; i++) n[i] += v[i] * d;
+        rebuild(n);
         return true;
     }
 
-    private void rebuild() {
-        int[] b = ed.sel.box();
-        int[] s = tool.equals("stack") ? new int[] {b[3] - b[0] + 1, b[4] - b[1] + 1, b[5] - b[2] + 1} : new int[] {1, 1, 1};
+    private void rebuild(int[] n) {
         try {
-            row = Ops.stack(ed.world(), ed.sel, dir[0] * s[0], dir[1] * s[1], dir[2] * s[2], times, false, false);
+            row = Ops.array(ed.world(), ed.sel, n, tool.equals("smear"));
+            count = n;
         } catch (Ops.TooBig e) {
-            times--;
             ed.say(e.getMessage(), true);
         }
     }
 
+    /** Ряд копий или след — до этого блока. */
+    private void reach(Tool.Hit h) {
+        int[] q = ed.sel.box(), t = tool.equals("smear") ? h.next() : new int[] {h.x, h.y, h.z}, n = new int[3];
+        for (int i = 0; i < 3; i++) {
+            int size = tool.equals("smear") ? 1 : q[i + 3] - q[i] + 1;
+            n[i] = t[i] < q[i] ? -((q[i] - t[i] + size - 1) / size) : t[i] > q[i + 3] ? (t[i] - q[i + 3] + size - 1) / size : 0;
+        }
+        rebuild(n);
+    }
+
+    /** Посадить кусок на грань: вплотную к ней, по бокам — серединой к блоку. */
+    static void sit(Place p, Tool.Hit h) {
+        int[] q = p.box(), d = Sel.SIDES[h.side], at = {h.x, h.y, h.z}, m = new int[3];
+        for (int i = 0; i < 3; i++) m[i] = d[i] > 0 ? at[i] + 1 - q[i] : d[i] < 0 ? at[i] - 1 - q[i + 3] : at[i] - Math.floorDiv(q[i] + q[i + 3], 2);
+        p.shift(m[0], m[1], m[2]);
+    }
+
     private int[] facing() {
         double[] e = ed.look;
-        int i = Math.abs(e[4]) > 0.75 ? 1 : Math.abs(e[3]) > Math.abs(e[5]) ? 0 : 2;
+        int i = Stroke.axis(e[3], e[4], e[5]);
         int[] r = new int[3];
         r[i] = e[3 + i] > 0 ? 1 : -1;
         return r;
     }
 
     private void click() {
+        if (ed.place != null || row != null) { // на весу — отменить
+            end();
+            return;
+        }
         if (hit == null) return;
         if (tool.equals("sym")) {
             ed.sym.at(hit.x, hit.y, hit.z);
@@ -374,19 +542,12 @@ final class Build {
             return;
         }
         if (tool.equals("extrude")) {
-            extrude("out");
+            extrude("in");
             return;
         }
-        if (a == null) {
-            reset();
-            ed.sel = new Sel();
-            a = new int[] {hit.x, hit.y, hit.z};
-        } else {
-            int[] q = Selects.norm(a, new int[] {hit.x, hit.y, hit.z});
-            a = null;
-            if (Sel.volume(q) > Sel.MAX) ed.say("Слишком большая область", true);
-            else ed.sel = Sel.box(q);
-        }
+        corners();
+        a = new int[] {hit.x, hit.y, hit.z};
+        box();
     }
 
     private void extrude(String way) {
@@ -405,25 +566,26 @@ final class Build {
                 else ed.sym.z = !ed.sym.z;
             }
             case "extrude" -> {
-                if (hit != null) extrude("in");
-            }
-            case "erase" -> ed.erase();
-            case "stack", "smear" -> {
-                if (row == null) return;
-                ed.commit(row, TOOLS[tool.equals("stack") ? 3 : 4][1]);
-                row = null;
-                dir = null;
-                times = 0;
+                if (hit != null) extrude("out");
             }
             default -> {
-                if (ed.place != null) ed.confirm(false);
-                else if (!ed.sel.isEmpty() && hit != null) {
-                    ed.lift(tool.equals("move"));
-                    int[] p = hit.next();
-                    ed.place.x = p[0];
-                    ed.place.y = p[1];
-                    ed.place.z = p[2];
-                    ed.place.moved();
+                if (ed.place != null) {
+                    if (done) return;
+                    boolean copy = tool.equals("clone") && !once;
+                    if (!ed.confirm(copy)) return;
+                    if (copy) done = true;
+                    else end();
+                } else if (row != null) {
+                    if (ed.put(row, tool.equals("stack") ? "Ряд копий" : "Размазать")) end();
+                } else if (hit != null) {
+                    corners();
+                    if (a != null) {
+                        b = new int[] {hit.x, hit.y, hit.z};
+                        box();
+                    } else if (tool.equals("erase")) {
+                        Sel s = Ops.magic(ed.world(), hit.x, hit.y, hit.z, "solid", 20_000, true, 128);
+                        ed.put(Ops.erase(ed.world(), s), "Удалить");
+                    }
                 }
             }
         }
@@ -436,36 +598,66 @@ final class Build {
         switch (id) {
             case "cancel" -> {
                 if (tool.equals("sym") && ed.sym.on) ed.sym.on = false;
-                else if (a != null || row != null || ed.place != null) reset();
+                else if (pending()) end();
                 else if (!ed.sel.isEmpty()) ed.sel = new Sel();
                 else tool = "";
             }
+            case "hand" -> {
+                if (tool.isEmpty()) use(past.isEmpty() ? "move" : past);
+                else use("");
+            }
             case "gdelete" -> {
-                if (!ed.sel.isEmpty()) ed.erase();
+                if (ed.sel.isEmpty() || ed.place != null && tool.equals("clone")) return;
+                ed.erase();
+                end();
             }
             case "gundo" -> {
-                if (kit.ctrl()) ed.send(kit.shift() ? 3 : 2, (byte) 1);
+                if (!kit.ctrl()) return;
+                if (kit.shift()) ed.send(3, (byte) 1);
+                else if (ed.place != null && !done || row != null) end(); // на весу — сперва бросить его
+                else ed.send(2, (byte) 1);
             }
             case "gredo" -> {
                 if (kit.ctrl()) ed.send(3, (byte) 1);
             }
             case "gcopy" -> {
-                if (kit.ctrl() && !ed.sel.isEmpty()) ed.copy(false);
+                if (kit.ctrl()) ed.copy(false);
+            }
+            case "gcut" -> {
+                if (!kit.ctrl() || ed.sel.isEmpty()) return;
+                ed.cut();
+                end();
             }
             case "gpaste" -> {
-                if (!kit.ctrl() || ed.clip == null || aim() == null) return;
-                if (!tool.equals("move") && !tool.equals("clone")) use("clone");
-                ed.paste(hit.next());
+                if (kit.ctrl()) paste();
             }
-            case "rotate" -> {
-                if (ed.place != null) ed.place.turn(Info.RIGHT);
-            }
-            case "flip" -> {
+            case "rotate", "flip" -> {
+                if (ed.place == null && !ed.sel.isEmpty() && (tool.equals("move") || tool.equals("clone"))) ed.lift(tool.equals("move"));
+                if (ed.place == null) return;
                 int[] v = facing();
-                if (ed.place != null) ed.place.turn(v[1] != 0 ? Info.FLIP_Y : v[0] != 0 ? Info.FLIP_X : Info.FLIP_Z);
+                ed.place.turn(id.equals("rotate") ? Info.RIGHT : v[1] != 0 ? Info.FLIP_Y : v[0] != 0 ? Info.FLIP_X : Info.FLIP_Z);
+                done = false;
             }
             default -> { }
         }
+    }
+
+    /** Кусок из буфера — на весу под прицелом: одна правая ставит, одна левая отменяет. */
+    void paste() {
+        if (ed.clip == null) {
+            ed.say("Буфер пуст: выдели и нажми Ctrl+C", true);
+            return;
+        }
+        String t = once ? back : tool;
+        reset();
+        Tool.Hit h = aim();
+        double[] e = ed.look;
+        ed.paste(h != null ? h.next() : new int[] {(int) Math.floor(e[0] + e[3] * 6), (int) Math.floor(e[1] + e[4] * 6), (int) Math.floor(e[2] + e[5] * 6)});
+        if (h != null) sit(ed.place, h);
+        back = t;
+        once = true;
+        tool = "clone";
+        slot = -1;
     }
 
     // ---------- подписи на экране ----------
@@ -475,7 +667,7 @@ final class Build {
         List<String> l = new ArrayList<>();
         if (!tool.isEmpty()) {
             for (String[] t : TOOLS) if (t[0].equals(tool)) {
-                l.add(t[1] + (times > 0 ? " × " + times : ""));
+                l.add((once ? "Вставка" : t[1]) + size());
                 l.add(state());
             }
         }
@@ -507,15 +699,28 @@ final class Build {
         }
     }
 
+    private String size() {
+        if (ed.place != null) {
+            int[] q = ed.place.box();
+            return "  " + (q[3] - q[0] + 1) + " × " + (q[4] - q[1] + 1) + " × " + (q[5] - q[2] + 1);
+        }
+        if (count != null) return "  +" + Math.abs(count[0]) + " +" + Math.abs(count[1]) + " +" + Math.abs(count[2]);
+        int[] q = ed.sel.solid;
+        if (ed.sel.isEmpty()) return "";
+        return q == null ? "  блоков: " + Editor.num(ed.sel.count) : "  " + (q[3] - q[0] + 1) + " × " + (q[4] - q[1] + 1) + " × " + (q[5] - q[2] + 1);
+    }
+
     private String state() {
-        String no = ". " + Keys.name(keys.code("cancel")) + " — сбросить";
-        if (tool.equals("sym")) return "Левая — середина, колесо — сдвинуть, правая — ось, средняя — по кругу" + no;
-        if (tool.equals("extrude")) return "Левая — вытянуть, правая — вдавить, колесо — насколько: " + ed.find("extrude").opts.get(1).i();
-        if (a != null) return "Левая — второй угол" + no;
-        if (ed.sel.isEmpty()) return "Левая — первый угол, средняя — всё связанное";
-        if (tool.equals("erase")) return "Правая — удалить" + no;
-        if (ed.place != null) return "Колесо — двигать, " + Keys.name(keys.code("rotate")) + " — повернуть, " + Keys.name(keys.code("flip")) + " — отразить, правая — поставить" + no;
-        if (row != null) return "Правая — построить, колесо — больше или меньше" + no;
-        return tool.equals("stack") || tool.equals("smear") ? "Колесо — в сторону взгляда" + no : "Колесо — двигать, правая — перенести сюда" + no;
+        String turn = Keys.name(keys.code("rotate")) + " — повернуть, " + Keys.name(keys.code("flip")) + " — отразить";
+        if (tool.equals("sym")) return "Левая — середина, колесо — сдвинуть, правая — ось, средняя — по кругу, " + Keys.name(keys.code("cancel")) + " — выключить";
+        if (tool.equals("extrude")) return "Правая — вырастить, левая — срезать, колесо — насколько: " + ed.find("extrude").opts.get(1).i();
+        if (done) return "Стоит. Колесо — везти ещё одну, левая — закончить";
+        if (ed.place != null) return "Колесо — везти, средняя — сюда, " + turn + ", правая — поставить, левая — отмена";
+        if (row != null) return "Колесо — больше или меньше, средняя — досюда, правая — построить, левая — отмена";
+        if (a != null && b == null) return "Правая — второй угол";
+        String del = Keys.name(keys.code("gdelete")) + " — удалить";
+        if (ed.sel.isEmpty()) return "Левая — первый угол, Ctrl и средняя — всё связанное" + (tool.equals("erase") ? ", правая — удалить связанное" : "");
+        if (tool.equals("erase")) return del + ", средняя — расширить";
+        return "Колесо — " + (tool.equals("stack") || tool.equals("smear") ? "повторять в сторону взгляда" : "везти") + ", Shift и колесо — размер, средняя — расширить, " + del;
     }
 }

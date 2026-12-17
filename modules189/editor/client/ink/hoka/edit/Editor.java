@@ -425,14 +425,20 @@ final class Editor implements Tool.Ctx {
         place(p);
     }
 
-    void confirm(boolean keep) {
+    /** Правка из рук: прошла ли. */
+    boolean put(Cells c, String name) {
+        return commit(c, name, 0);
+    }
+
+    /** Поставить кусок; keep — оставить его на весу. Ответ — поставлен ли. */
+    boolean confirm(boolean keep) {
         Place p = place;
-        if (p == null) return;
+        if (p == null) return false;
         try {
-            if (!commit(p.cells(view, mask, sel, seed()).copy(), p.name, 0)) return;
+            if (!commit(p.cells(view, mask, sel, seed()).copy(), p.name, 0)) return false;
         } catch (Ops.TooBig e) {
             say(e.getMessage(), true);
-            return;
+            return false;
         }
         if (p.from != null) {
             // выделение едет вместе с перенесённым
@@ -442,6 +448,7 @@ final class Editor implements Tool.Ctx {
         }
         if (keep && p.from == null) p.moved();
         else place = null;
+        return true;
     }
 
     // ---------- свои файлы ----------

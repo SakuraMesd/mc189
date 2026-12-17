@@ -221,6 +221,31 @@ final class Ops {
         return clean(r, w);
     }
 
+    /** Повторить выделенное: n — сколько копий по каждой оси (решёткой); smear — след от выделенного до сдвига n. */
+    static Cells array(World w, Sel s, int[] n, boolean smear) {
+        int[] b = s.box();
+        java.util.List<int[]> at = new ArrayList<>();
+        int ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
+        if (smear) {
+            int m = Math.max(ax, Math.max(ay, az));
+            for (int i = 1; i <= m; i++) at.add(new int[] {Math.round((float) n[0] * i / m), Math.round((float) n[1] * i / m), Math.round((float) n[2] * i / m)});
+        } else {
+            if ((ax + 1L) * (ay + 1L) * (az + 1L) > MAX) throw new TooBig();
+            for (int x = 0; x <= ax; x++) for (int y = 0; y <= ay; y++) for (int z = 0; z <= az; z++) if (x + y + z > 0)
+                at.add(new int[] {x * Integer.signum(n[0]) * (b[3] - b[0] + 1), y * Integer.signum(n[1]) * (b[4] - b[1] + 1), z * Integer.signum(n[2]) * (b[5] - b[2] + 1)});
+        }
+        Cells r = new Cells();
+        long[] work = {0};
+        s.each((x, y, z) -> {
+            int v = w.get(x, y, z);
+            if (Info.air(v)) return;
+            if ((work[0] += at.size()) > 4L * MAX) throw new TooBig();
+            for (int[] d : at) r.put(x + d[0], y + d[1], z + d[2], v);
+            if (r.size() > MAX) throw new TooBig();
+        });
+        return clean(r, w);
+    }
+
     /** Убрать из правки то, что и так стоит. */
     static Cells clean(Cells r, World w) {
         Cells q = new Cells();

@@ -15,7 +15,9 @@ final class BuildMenu implements Window {
     private final Runnable editor;
     private final Gui g;
     private int uw, uh;
-    long since;
+    /** когда открыли; клавишу с тех пор не отпускали */
+    private long since;
+    private boolean held;
 
     BuildMenu(Kit k, Editor e, Build b, Keys ks, Runnable editor) {
         kit = k;
@@ -24,6 +26,11 @@ final class BuildMenu implements Window {
         keys = ks;
         this.editor = editor;
         g = new Gui(k);
+    }
+
+    void opened() {
+        since = System.currentTimeMillis();
+        held = keys.down("menu");
     }
 
     @Override
@@ -38,6 +45,13 @@ final class BuildMenu implements Window {
     public void draw(int mx, int my, float pt) {
         g.mx = (double) mx / g.sc;
         g.my = (double) my / g.sc;
+        if (held && !keys.down("menu")) {
+            held = false;
+            if (System.currentTimeMillis() - since > 350) {
+                kit.close(this);
+                return;
+            }
+        }
         kit.begin(g.sc);
         try {
             g.begin();
@@ -102,7 +116,7 @@ final class BuildMenu implements Window {
             }
             g.flush();
             kit.rect(x + 12, y + H - 24, W - 24, 1, 0xFF33489A);
-            kit.text(kit.fit(g.tip.isEmpty() ? "Alt или Esc — закрыть. Всё строится только в творческом режиме" : g.tip, W - 30), x + 14, y + H - 17, Gui.DIM);
+            kit.text(kit.fit(g.tip.isEmpty() ? "Держи Alt или нажми коротко. Стройка — только в творческом режиме" : g.tip, W - 30), x + 14, y + H - 17, Gui.DIM);
         } catch (Exception e) {
             kit.log("меню строителя: " + e);
         } finally {
@@ -163,7 +177,7 @@ final class BuildMenu implements Window {
     @Override
     public void key(char c, int code) {
         if (g.key(c, code)) return;
-        if (code == 1 || keys.is("menu", code) && System.currentTimeMillis() - since > 300) kit.close(this);
+        if (code == 1 || keys.is("menu", code) && !held) kit.close(this);
         else if (keys.is("open", code)) editor.run();
     }
 

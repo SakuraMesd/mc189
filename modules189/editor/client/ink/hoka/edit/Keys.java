@@ -23,11 +23,13 @@ final class Keys {
     static final List<Key> ALL = Arrays.asList(
             new Key("open", "Открыть редактор", GAME, Keyboard.KEY_RSHIFT),
             new Key("menu", "Меню строителя", GAME, Keyboard.KEY_LMENU),
+            new Key("hand", "Инструмент или рука", GAME, Keyboard.KEY_APOSTROPHE),
             new Key("cancel", "Бросить начатое", GAME, Keyboard.KEY_BACK),
             new Key("gdelete", "Удалить выделенное", GAME, Keyboard.KEY_DELETE),
             new Key("gundo", "Отменить (с Ctrl)", GAME, Keyboard.KEY_Z),
             new Key("gredo", "Вернуть (с Ctrl)", GAME, Keyboard.KEY_Y),
             new Key("gcopy", "Копировать (с Ctrl)", GAME, Keyboard.KEY_C),
+            new Key("gcut", "Вырезать (с Ctrl)", GAME, Keyboard.KEY_X),
             new Key("gpaste", "Вставить (с Ctrl)", GAME, Keyboard.KEY_V),
             new Key("rotate", "Повернуть кусок", "", Keyboard.KEY_R),
             new Key("flip", "Отразить кусок", "", Keyboard.KEY_F),
