@@ -74,7 +74,10 @@ public final class Main {
 
     static void saveConfig(Config c) {
         try {
-            Install.write(configFile(), GSON.toJson(c).getBytes(Install.UTF8));
+            com.google.gson.JsonObject o = GSON.toJsonTree(c).getAsJsonObject();
+            // наш адрес — пустым: сменится в новом выпуске — подхватят и старый лаунчер, и новый
+            if (c.server != null && c.server.trim().equals(DEFAULT_SERVER)) o.addProperty("server", "");
+            Install.write(configFile(), GSON.toJson(o).getBytes(Install.UTF8));
         } catch (IOException ignored) {
         }
     }
