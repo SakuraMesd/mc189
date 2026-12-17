@@ -371,7 +371,7 @@ public final class HokaText {
             double a = Math.toRadians(s.ang);
             if (dx * Math.sin(a) + dz * Math.cos(a) > 0.6) continue;
             if (s.list == 0 && !signList(s)) return false;
-            if (s.list < 0) continue;
+            if (s.list == -1) continue;
             if (!begun) {
                 bfl.d();
                 bfl.i(atlas);
@@ -384,7 +384,11 @@ public final class HokaText {
             GL11.glTranslatef(0, s.up, s.out);
             GL11.glScalef(s.scale, -s.scale, s.scale);
             GL11.glNormal3f(0, 0, -s.scale);
-            GL11.glCallList(s.list);
+            if (s.list > 0) GL11.glCallList(s.list);
+            else {
+                for (int i = 0; i < 4; i++) if (s.text[i] != null && !s.text[i].isEmpty()) main.a(s.text[i], -main.a(s.text[i]) / 2, i * 10 - 20, 0);
+                bfl.i(atlas);
+            }
             GL11.glPopMatrix();
         }
         if (begun) {
@@ -401,7 +405,10 @@ public final class HokaText {
         for (int i = 0; i < 4; i++) {
             if (s.text[i] == null || s.text[i].isEmpty()) continue;
             d[i] = mesh(main, s.text[i], 0, false, new float[2]);
-            if (d[i] == null) return false; // чужие знаки — все таблички рисует загрузчик
+            if (d[i] == null) { // чужие знаки или подчёркнуто — эту табличку строками, как обычный текст
+                s.list = -2;
+                return true;
+            }
             n += d[i].length;
         }
         if (n == 0) {
