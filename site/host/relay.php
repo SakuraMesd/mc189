@@ -66,7 +66,8 @@ if ($op === 'status') {
 if ($op === 'mods') {
     $b = cached('paper.txt', '/modes/paper.txt', 30, fn($b) => str_starts_with($b, 'honoka-mods 1'));
     if ($b === '') fail(502, 'server');
-    $here = 'https://' . ($conf['host'] ?? $_SERVER['HTTP_HOST']) . '/upd/files/mods26/';
+    $h = (string)($_SERVER['HTTP_HOST'] ?? '');
+    $here = 'https://' . (in_array($h, $conf['hosts'] ?? [], true) ? $h : $conf['host']) . '/upd/files/mods26/';
     answer(200, preg_replace('~https://[^ /]+/cadance/upd/files/mods26/~', $here, $b), 'text/plain; charset=utf-8');
 }
 
