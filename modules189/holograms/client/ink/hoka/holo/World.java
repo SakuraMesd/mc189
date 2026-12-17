@@ -56,6 +56,8 @@ final class World {
     final Map<Integer, Item> items = new HashMap<>();
     /** какую голограмму правит редактор: её рисуем из памяти редактора, присланное сервером — старее */
     String editing;
+    /** до этого мига место правимой голограммы — наше: с сервера ещё идут прежние */
+    long held;
 
     World(Kit k) {
         kit = k;
@@ -130,10 +132,12 @@ final class World {
         // без мигания: правка чужой голограммы меняет прежнюю запись, часы анимаций идут дальше
         Item i = items.get(id);
         if (i == null) items.put(id, i = new Item(id));
-        i.x = x;
-        i.y = y;
-        i.z = z;
         i.tag = o.has("tag") ? o.get("tag").getAsString() : "";
+        if (!i.tag.equals(editing) || System.currentTimeMillis() > held) {
+            i.x = x;
+            i.y = y;
+            i.z = z;
+        }
         i.errors = 0;
         if (o.has("online") && o.get("online").getAsInt() > 0) Text.online = o.get("online").getAsInt();
         assets(i.media, o);

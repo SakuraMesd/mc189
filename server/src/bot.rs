@@ -8254,6 +8254,39 @@ async fn holo_step(addr: &str) -> Result<()> {
         if by_tag(&w, &id).is_none_or(|(at, _)| (at[1] - y - 3.0).abs() > 0.01) {
             bail!("H) не переехала");
         }
+        // шаблон: сохранить, посмотреть вид и картинку, поставить на голограмму и новой, удалить
+        let tpl = "Бот: проверка";
+        let style = json!({ "board": { "w": 200, "h": 100, "look": "full", "pages": [[paint, text]] } });
+        let r = ask(&mut b, &mut w, json!({ "op": "tpl_save", "name": tpl, "style": style })).await?;
+        if r["op"] != "tpls" || !r["names"].as_array().is_some_and(|n| n.contains(&json!(tpl))) {
+            bail!("H) шаблон не сохранился: {r}");
+        }
+        let r = ask(&mut b, &mut w, json!({ "op": "tpl_get", "name": tpl })).await?;
+        let pic = r["style"]["board"]["pages"][0][0]["src"].as_str().unwrap_or("").to_string();
+        if !pic.starts_with("paint_tpl") || r["use"] != false {
+            bail!("H) у шаблона нет своего рисунка: {r}");
+        }
+        let r = ask(&mut b, &mut w, json!({ "op": "pic", "name": pic, "at": 0 })).await?;
+        let foreign = ask(&mut b, &mut w, json!({ "op": "pic", "name": "../holograms.json", "at": 0 })).await?;
+        if r["data"] != png || foreign["all"] != 0 {
+            bail!("H) картинка шаблона: {r}; чужой файл: {foreign}");
+        }
+        let r = ask(&mut b, &mut w, json!({ "op": "tpl_get", "name": tpl, "use": true, "id": id })).await?;
+        let own = r["style"]["board"]["pages"][0][0]["src"].as_str().unwrap_or("");
+        if r["use"] != true || !own.starts_with(&format!("paint_{id}_")) || own == name {
+            bail!("H) шаблон на голограмму: {r}");
+        }
+        let r = ask(&mut b, &mut w, json!({ "op": "create", "tpl": tpl })).await?;
+        let three = r["id"].as_str().context("H) из шаблона не создалась")?.to_string();
+        mine.push(three.clone());
+        if r["style"]["board"]["look"] != "full" || by_tag(&w, &three).is_none_or(|(_, v)| v["assets"].as_object().is_none_or(|a| a.is_empty())) {
+            bail!("H) новая из шаблона: {r}");
+        }
+        let r = ask(&mut b, &mut w, json!({ "op": "tpl_delete", "name": tpl })).await?;
+        if r["names"].as_array().is_none_or(|n| n.contains(&json!(tpl))) {
+            bail!("H) шаблон не удалился: {r}");
+        }
+        println!("H) шаблон: сохранён со своим рисунком, поставлен, новая из него, удалён");
         Ok(())
     }
     .await;
@@ -8263,6 +8296,7 @@ async fn holo_step(addr: &str) -> Result<()> {
             bail!("H) {m} не удалилась");
         }
     }
+    ask(&mut b, &mut w, json!({ "op": "tpl_delete", "name": "Бот: проверка" })).await?;
     res
 }
 

@@ -13,6 +13,10 @@ use std::sync::Mutex;
 
 const DIR: &str = "module/holograms";
 const FILE: &str = "module/holograms/holograms.json";
+const TPL_FILE: &str = "module/holograms/templates.json";
+const MAX_TPL: usize = 100;
+/// картинки для вида шаблона в списке: крупнее не показываем
+const MAX_PIC: u64 = 1_500_000;
 const PERM: &str = "holograms.admin";
 const CH: &str = "MC189|HoloEd";
 const MAX_LINES: usize = 32;
@@ -41,6 +45,8 @@ struct St {
     handles: BTreeMap<String, u32>,
     online: usize,
     ticks: u64,
+    /// шаблоны: название → стиль с холстом; рисунки у каждого свои
+    tpls: BTreeMap<String, Value>,
     /// недокачанные картинки редактора: игрок → файл
     up: HashMap<Player, Up>,
 }
@@ -218,13 +224,18 @@ fn base64(s: &str) -> Option<Vec<u8>> {
 
 /// У копии и у переименованной — свои файлы рисунков.
 fn own_paints(style: &mut Value, id: &str) {
+    copy_paints(style, id, "");
+}
+
+/// Свои копии рисунков; mark — чтобы не задеть прежний файл этой же голограммы.
+fn copy_paints(style: &mut Value, id: &str, mark: &str) {
     let Some(pages) = style.pointer_mut("/board/pages").and_then(Value::as_array_mut) else { return };
     for l in pages.iter_mut().filter_map(Value::as_array_mut).flatten() {
         if l["type"] != "paint" {
             continue;
         }
         let Some(src) = l["src"].as_str().filter(|s| upload_name(s)).map(str::to_string) else { continue };
-        let to = format!("paint_{id}_{}.png", l["id"].as_str().unwrap_or("l"));
+        let to = format!("paint_{id}_{}{mark}.png", l["id"].as_str().unwrap_or("l"));
         if to != src && upload_name(&to) && std::fs::copy(format!("{DIR}/images/{src}"), format!("{DIR}/images/{to}")).is_ok() {
             l["src"] = json!(to);
         }
@@ -232,8 +243,9 @@ fn own_paints(style: &mut Value, id: &str) {
 }
 
 /// Рисунки, которых неделю нет ни на одной голограмме (удалены, отменены), — убрать.
-fn sweep(holos: &BTreeMap<String, Holo>) {
-    let used: HashSet<&str> = holos.values().filter_map(|h| board(&h.style)).flat_map(layers).filter_map(|l| l["src"].as_str()).collect();
+fn sweep(holos: &BTreeMap<String, Holo>, tpls: &BTreeMap<String, Value>) {
+    let styles = holos.values().map(|h| &h.style).chain(tpls.values());
+    let used: HashSet<&str> = styles.filter_map(board).flat_map(layers).filter_map(|l| l["src"].as_str()).collect();
     for n in files("images", &[".png"]).iter().filter(|n| n.starts_with("paint_") && !used.contains(n.as_str())) {
         let p = format!("{DIR}/images/{n}");
         let old = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
@@ -260,6 +272,50 @@ fn spec(id: &str, h: &Holo, online: usize) -> String {
 
 fn uses_online(h: &Holo) -> bool {
     h.style.to_string().contains("{online}")
+}
+
+/// Название шаблона: любые буквы, без переносов и крайних пробелов.
+fn tpl_name(n: &str) -> Option<String> {
+    let n = n.trim();
+    (!n.is_empty() && n.chars().count() <= 32 && !n.chars().any(char::is_control)).then(|| n.to_string())
+}
+
+/// Чьё имя в файлах рисунков шаблона: название может быть и русским.
+fn tpl_key(name: &str) -> String {
+    let h = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    format!("tpl{h:016x}")
+}
+
+/// Метка, какой ещё не было.
+fn mark() -> String {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    format!("_{t:x}")
+}
+
+fn load_tpls() -> Result<BTreeMap<String, Value>, String> {
+    match std::fs::read_to_string(TPL_FILE) {
+        Ok(t) => serde_json::from_str(&t).map_err(|e| format!("{TPL_FILE}: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(e) => Err(format!("{TPL_FILE}: {e}")),
+    }
+}
+
+fn save_tpls(t: &BTreeMap<String, Value>) -> Result<(), String> {
+    let tmp = format!("{TPL_FILE}.tmp");
+    std::fs::write(&tmp, serde_json::to_string_pretty(t).unwrap()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, TPL_FILE).map_err(|e| e.to_string())
+}
+
+fn to_base64(d: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(d.len().div_ceil(3) * 4);
+    for c in d.chunks(3) {
+        let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i > c.len() { '=' } else { A[(v >> (18 - 6 * i) & 63) as usize] as char });
+        }
+    }
+    s
 }
 
 fn load() -> Result<BTreeMap<String, Holo>, String> {
@@ -462,6 +518,16 @@ impl Holograms {
         self.reply(s, p, json!({ "op": "uploaded", "name": name }));
     }
 
+    /// Список шаблонов; done — что сделали: (название, слово).
+    fn tpls(&self, s: &Server, p: Player, st: &St, done: Option<(&str, &str)>) {
+        let mut v = json!({ "op": "tpls", "names": st.tpls.keys().collect::<Vec<_>>() });
+        if let Some((name, how)) = done {
+            v["changed"] = json!(name);
+            (v["msg"], v["ok"]) = (json!(format!("Шаблон «{name}» {how}")), json!(true));
+        }
+        self.reply(s, p, v);
+    }
+
     fn new_id(st: &St) -> String {
         (1..).map(|n| format!("holo{n}")).find(|id| !st.holos.contains_key(id)).unwrap()
     }
@@ -487,11 +553,25 @@ impl Holograms {
             }
             "create" => {
                 let nid = Self::new_id(&st);
-                let given = Some(&v["style"]).filter(|x| board(x).is_some() && x.to_string().len() <= MAX_STYLE);
+                let tpl = v["tpl"].as_str().and_then(|n| st.tpls.get(n)).cloned();
+                if v["tpl"].is_string() && tpl.is_none() {
+                    return self.reply(s, p, json!({ "msg": "Такого шаблона уже нет" }));
+                }
+                let given = tpl.as_ref().or(Some(&v["style"])).filter(|x| board(x).is_some() && x.to_string().len() <= MAX_STYLE);
                 let h = if let Some(style) = given {
                     let Some((world, at, yaw)) = Self::front(s, p) else { return };
                     let mut style = style.clone();
                     pose(&mut style, yaw, 0.0, false);
+                    if let Some(t) = &tpl {
+                        // из шаблона: как смотрит и крен — его, поворот — к игроку
+                        for k in ["look", "roll"] {
+                            match t["board"].get(k) {
+                                Some(q) => style["board"][k] = q.clone(),
+                                None => drop(style["board"].as_object_mut().map(|o| o.remove(k))),
+                            }
+                        }
+                        copy_paints(&mut style, &nid, &mark());
+                    }
                     Holo { world, x: at[0], y: at[1] - half(&style), z: at[2], style, lines: Vec::new() }
                 } else {
                     let Some((world, x, y, z, _)) = Self::here(s, p) else { return };
@@ -509,6 +589,58 @@ impl Holograms {
                 self.reply(s, p, self.state(s, p, &st, "state", next.as_deref()));
             }
             "upload" => self.upload(s, p, &mut st, v),
+            "tpls" => self.tpls(s, p, &st, None),
+            "tpl_save" => {
+                let Some(name) = tpl_name(v["name"].as_str().unwrap_or("")) else {
+                    return self.reply(s, p, json!({ "msg": "Назови шаблон: до 32 знаков" }));
+                };
+                let mut style = json!({ "board": v["style"]["board"] });
+                if board(&style).is_none() || style.to_string().len() > MAX_STYLE {
+                    return self.reply(s, p, json!({ "msg": "Шаблон не сохранён: голограмма слишком большая" }));
+                }
+                if !st.tpls.contains_key(&name) && st.tpls.len() >= MAX_TPL {
+                    return self.reply(s, p, json!({ "msg": format!("Больше {MAX_TPL} шаблонов нельзя — удали лишние") }));
+                }
+                copy_paints(&mut style, &tpl_key(&name), &mark());
+                let was = st.tpls.insert(name.clone(), style);
+                if let Err(e) = save_tpls(&st.tpls) {
+                    match was {
+                        Some(w) => st.tpls.insert(name, w),
+                        None => st.tpls.remove(&name),
+                    };
+                    return self.reply(s, p, json!({ "msg": format!("Шаблон не сохранён: {e}") }));
+                }
+                self.tpls(s, p, &st, Some((&name, if was.is_some() { "заменён" } else { "сохранён" })));
+            }
+            "tpl_delete" => {
+                let name = v["name"].as_str().unwrap_or("");
+                let Some(was) = st.tpls.remove(name) else { return self.tpls(s, p, &st, None) };
+                if let Err(e) = save_tpls(&st.tpls) {
+                    st.tpls.insert(name.to_string(), was);
+                    return self.reply(s, p, json!({ "msg": format!("Не удалилось: {e}") }));
+                }
+                self.tpls(s, p, &st, Some((name, "удалён")));
+            }
+            // вид для списка; use — поставить на голограмму id: у неё будут свои рисунки
+            "tpl_get" => {
+                let name = v["name"].as_str().unwrap_or("");
+                let Some(mut style) = st.tpls.get(name).cloned() else { return self.tpls(s, p, &st, None) };
+                let using = v["use"] == true && st.holos.contains_key(&id);
+                if using {
+                    copy_paints(&mut style, &id, &mark());
+                }
+                self.reply(s, p, json!({ "op": "tpl", "name": name, "style": style, "use": using, "for": id }));
+            }
+            "pic" => {
+                let (name, at) = (v["name"].as_str().unwrap_or(""), v["at"].as_u64().unwrap_or(0) as usize);
+                let path = format!("{DIR}/images/{name}");
+                // только картинки из шаблонов
+                let known = st.tpls.values().filter_map(board).flat_map(layers).any(|l| l["src"] == name);
+                let fits = known && !name.contains(['/', '\\', ':']) && std::fs::metadata(&path).is_ok_and(|m| m.len() <= MAX_PIC);
+                let d = if fits { std::fs::read(&path).unwrap_or_default() } else { Vec::new() };
+                let part = d.get(at..(at + 18_000).min(d.len())).unwrap_or(&[]);
+                self.reply(s, p, json!({ "op": "pic", "name": name, "at": at, "all": d.len(), "data": to_base64(part) }));
+            }
             "dup" => {
                 let Some(mut h) = st.holos.get(&id).cloned() else { return };
                 let nid = Self::new_id(&st);
@@ -636,8 +768,18 @@ impl Module for Holograms {
             Ok(h) => st.holos = h,
             Err(e) => s.log(&format!("§c{e}")),
         }
+        let mut whole = true;
+        match load_tpls() {
+            Ok(t) => st.tpls = t,
+            Err(e) => {
+                whole = false;
+                s.log(&format!("§c{e}"));
+            }
+        }
         st.online = s.players().len();
-        sweep(&st.holos);
+        if whole {
+            sweep(&st.holos, &st.tpls); // шаблоны не прочитались — их рисунки не трогать
+        }
         self.show_all(s, &mut st);
         s.log(&format!("голограмм: {}", st.holos.len()));
     }
@@ -838,6 +980,10 @@ impl Module for Holograms {
             ["reload"] => match load() {
                 Ok(h) => {
                     st.holos = h;
+                    match load_tpls() {
+                        Ok(t) => st.tpls = t,
+                        Err(e) => msg(&format!("§c{e}")),
+                    }
                     self.show_all(s, &mut st);
                     msg(&format!("§aПеречитано: {}", st.holos.len()));
                 }
@@ -853,7 +999,7 @@ impl Module for Holograms {
     }
 }
 
-module!(Holograms, "holograms", "1.0.0");
+module!(Holograms, "holograms", "1.1.0");
 
 #[cfg(test)]
 mod tests {
@@ -897,6 +1043,16 @@ mod tests {
         assert_eq!(base64("iVBORw==").unwrap(), b"\x89PNG");
         assert_eq!(base64("TWE=").unwrap(), b"Ma");
         assert!(base64("a b").is_none());
+        for d in [&b""[..], b"M", b"Ma", b"Man", b"\x89PNG\xff\x00"] {
+            assert_eq!(base64(&to_base64(d)).unwrap(), d);
+        }
+    }
+    #[test]
+    fn template_names() {
+        assert_eq!(tpl_name("  Вывеска спавна "), Some("Вывеска спавна".into()));
+        assert!(tpl_name(" ").is_none() && tpl_name("a\nb").is_none() && tpl_name(&"ы".repeat(33)).is_none());
+        assert_ne!(tpl_key("А"), tpl_key("Б"));
+        assert!(upload_name(&format!("paint_{}_layer12{}.png", tpl_key("А"), mark())));
     }
     #[test]
     fn style_values() {

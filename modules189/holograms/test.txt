@@ -4,13 +4,31 @@ shot 01-open
 # образцы
 click 100 34
 shot 02-presets
-click 60 70
+msg MC189|HoloEd {"op": "tpls", "names": ["Вывеска магазина", "Портал"]}
+msg MC189|HoloEd {"op": "tpl", "use": false, "for": "", "name": "Портал", "style": {"board": {"w": 200, "h": 100, "pages": [[{"id": "l1", "type": "shape", "shape": "ellipse", "x": 40, "y": 0, "w": 120, "h": 100, "fillColor": "#FF7B4DFF"}, {"id": "l2", "type": "paint", "src": "paint_tpl1_l2_a.png", "x": 60, "y": 20, "w": 80, "h": 60}]]}}}
+msg MC189|HoloEd {"op": "pic", "name": "paint_tpl1_l2_a.png", "at": 0, "all": 70, "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}
+click 60 56
+type Портал
+shot 02a-templates
+key 28
+click 60 150
+shot 02b-asked
+msg MC189|HoloEd {"op": "tpls", "names": []}
+click 100 34
+click 60 150
 shot 03-welcome
 # выбрать заголовок
 click 300 180
 shot 04-select
 key 15
 shot 05-world
+click 293 318
+release
+click 250 300
+release
+key 17
+key 18
+shot 05a-moved
 key 15
 # кисть
 click 293 12

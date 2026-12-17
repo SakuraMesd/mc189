@@ -123,16 +123,176 @@ final class Editor implements Window {
         place[1] = x;
         place[2] = y;
         place[3] = z;
-        JsonObject o = op("place");
-        o.addProperty("x", x);
-        o.addProperty("y", y);
-        o.addProperty("z", z);
-        send(o);
+        moved = true;
+        world.held = System.currentTimeMillis() + 700;
         World.Item i = world.byTag(tag);
         if (i != null) {
             i.x = x;
             i.y = y;
             i.z = z;
+        }
+    }
+
+    private boolean moved;
+    private long movedAt;
+
+    private void sendPlace(boolean now) {
+        if (!moved || place == null || tag == null || !now && System.currentTimeMillis() - movedAt < 100) return;
+        moved = false;
+        movedAt = System.currentTimeMillis();
+        JsonObject o = op("place");
+        o.addProperty("x", place[1]);
+        o.addProperty("y", place[2]);
+        o.addProperty("z", place[3]);
+        send(o);
+    }
+
+    /** Поставить голограмму силами сервера: к стене, перед собой. Отменяется. */
+    void put(String how) {
+        if (place == null) return;
+        editPlace("");
+        world.held = 0;
+        ask(how);
+        world.held = 0;
+    }
+
+    // ---------- шаблоны ----------
+
+    /** названия с сервера; null — ещё не спрашивали */
+    List<String> tpls;
+    final Map<String, Board> tplBoards = new HashMap<>();
+    /** о чём уже спросили: вид шаблона или картинка */
+    private final java.util.Set<String> asked = new java.util.HashSet<>();
+    private final Map<String, java.io.ByteArrayOutputStream> pics = new HashMap<>();
+    private final ArrayDeque<String> wantPics = new ArrayDeque<>();
+    private String picNow;
+
+    /** Вид шаблона; null — ещё едет. */
+    Board tpl(String name) {
+        Board b = tplBoards.get(name);
+        if (b == null && asked.add("t/" + name)) {
+            JsonObject o = new JsonObject();
+            o.addProperty("op", "tpl_get");
+            o.addProperty("name", name);
+            send(o);
+        }
+        return b;
+    }
+
+    void askTpls() {
+        if (tpls != null || !asked.add("tpls")) return;
+        JsonObject o = new JsonObject();
+        o.addProperty("op", "tpls");
+        send(o);
+    }
+
+    void saveTpl(String name) {
+        if (board == null || name.trim().isEmpty()) return;
+        queuePaints(true);
+        pump(true); // рисунки — раньше шаблона: он заберёт их копии
+        JsonObject o = new JsonObject(), s = new JsonObject();
+        s.add("board", board.json());
+        o.addProperty("op", "tpl_save");
+        o.addProperty("name", name.trim());
+        o.add("style", s);
+        if (o.toString().getBytes(StandardCharsets.UTF_8).length > MAX_JSON) say("Шаблон не сохранён: слишком много слоёв или текста", true);
+        else send(o);
+    }
+
+    void dropTpl(String name) {
+        JsonObject o = new JsonObject();
+        o.addProperty("op", "tpl_delete");
+        o.addProperty("name", name);
+        send(o);
+    }
+
+    /** На эту голограмму; fresh — новой голограммой перед собой. */
+    void useTpl(String name, boolean fresh) {
+        flush();
+        JsonObject o = fresh || tag == null ? new JsonObject() : op("tpl_get");
+        if (fresh || tag == null) {
+            o.addProperty("op", "create");
+            o.addProperty("tpl", name);
+        } else {
+            o.addProperty("name", name);
+            o.addProperty("use", true);
+        }
+        send(o);
+    }
+
+    private void gotTpl(JsonObject o) {
+        Board b = Board.of(o.getAsJsonObject("style").getAsJsonObject("board"));
+        if (!o.get("use").getAsBoolean()) {
+            tplBoards.put(o.get("name").getAsString(), b);
+            for (List<Layer> p : b.pages) for (Layer l : p) if ((l.is("image") || l.is("paint")) && !l.src.isEmpty() && asked.add("p/" + l.src)) wantPics.add(l.src);
+            nextPic();
+            return;
+        }
+        if (board == null || !o.get("for").getAsString().equals(tag)) return; // уже открыли другую
+        edit("");
+        // как стоит — прежнее, остальное — из шаблона
+        b.look = board.look;
+        b.yaw = board.yaw;
+        b.pitch = board.pitch;
+        b.roll = board.roll;
+        b.anchor = board.anchor;
+        // у слоёв — новые номера: прежние помнят свои рисунки, к ним вернёт «Отменить»
+        java.util.Set<String> was = new java.util.HashSet<>(media.live.keySet());
+        for (List<Layer> p : board.pages) for (Layer l : p) was.add(l.id);
+        int n = 1;
+        for (List<Layer> p : b.pages) for (Layer l : p) {
+            while (was.contains("l" + n)) n++;
+            l.id = "l" + n++;
+        }
+        board = b;
+        page = 0;
+        sel.clear();
+        box.focus = false;
+        stage.fitted = false;
+        sync();
+        touch();
+        say("Шаблон на голограмме. Прежнее вернёт «Отменить»", false);
+    }
+
+    private void nextPic() {
+        if (picNow != null || wantPics.isEmpty()) return;
+        picNow = wantPics.poll();
+        pics.put(picNow, new java.io.ByteArrayOutputStream());
+        askPic(0);
+    }
+
+    private void askPic(int at) {
+        JsonObject o = new JsonObject();
+        o.addProperty("op", "pic");
+        o.addProperty("name", picNow);
+        o.addProperty("at", at);
+        send(o);
+    }
+
+    private void gotPic(JsonObject o) {
+        String name = o.get("name").getAsString();
+        java.io.ByteArrayOutputStream b = pics.get(name);
+        if (b == null || !name.equals(picNow)) return;
+        byte[] d = Base64.getDecoder().decode(o.get("data").getAsString());
+        int all = o.get("all").getAsInt();
+        if (o.get("at").getAsInt() == b.size()) b.write(d, 0, d.length);
+        if (d.length > 0 && b.size() < all) {
+            askPic(b.size());
+            return;
+        }
+        pics.remove(name);
+        if (all > 0 && b.size() == all) Media.OWN.put(name, b.toByteArray());
+        picNow = null;
+        nextPic();
+    }
+
+    private void gotTpls(JsonObject o) {
+        tpls = new ArrayList<>();
+        for (JsonElement e : o.getAsJsonArray("names")) tpls.add(e.getAsString());
+        if (o.has("changed")) {
+            String n = o.get("changed").getAsString();
+            tplBoards.remove(n);
+            asked.remove("t/" + n);
         }
     }
 
@@ -153,6 +313,9 @@ final class Editor implements Window {
         }
         String op = o.has("op") ? o.get("op").getAsString() : "";
         if (op.equals("uploaded")) uploaded(o.get("name").getAsString());
+        if (op.equals("tpls")) gotTpls(o);
+        if (op.equals("tpl")) gotTpl(o);
+        if (op.equals("pic")) gotPic(o);
         if (op.equals("state") || op.equals("open") || op.equals("style")) {
             String id = o.has("id") ? o.get("id").getAsString() : null;
             if (o.has("place") && o.get("place").isJsonArray()) {
@@ -180,6 +343,9 @@ final class Editor implements Window {
 
     private void load(String id, JsonObject style) {
         leave();
+        moved = false;
+        world.held = 0;
+        holding = null;
         tag = id;
         sel.clear();
         undo.clear();
@@ -362,6 +528,8 @@ final class Editor implements Window {
     private static final class Step {
         String json;
         final Map<String, int[]> paints = new HashMap<>();
+        /** шаг менял и место; null — нет */
+        double[] place;
     }
 
     private final ArrayDeque<Step> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
@@ -370,14 +538,24 @@ final class Editor implements Window {
 
     /** Перед правкой: запомнить холст. Подряд идущие правки одной группы (ползунок, набор текста) — один шаг. */
     void edit(String gr) {
-        long now = System.currentTimeMillis();
         touch();
-        boolean same = !gr.isEmpty() && gr.equals(group) && (g.drag != null || now - groupAt < 900);
+        edit(gr, false);
+    }
+
+    /** Перед сдвигом в мире. */
+    void editPlace(String gr) {
+        edit(gr, true);
+    }
+
+    private void edit(String gr, boolean withPlace) {
+        long now = System.currentTimeMillis();
+        boolean same = !gr.isEmpty() && gr.equals(group) && (g.drag != null || holding != null || now - groupAt < 900);
         group = gr;
         groupAt = now;
         if (same) return;
         Step s = new Step();
         s.json = board.json().toString();
+        if (withPlace && place != null) s.place = place.clone();
         push(undo, s);
         redo.clear();
     }
@@ -409,6 +587,10 @@ final class Editor implements Window {
         if (a.isEmpty() || board == null) return;
         Step s = a.pop(), now = new Step();
         now.json = board.json().toString();
+        if (s.place != null && place != null && s.place[0] == place[0]) {
+            now.place = place.clone();
+            place(s.place[1], s.place[2], s.place[3]);
+        }
         for (Map.Entry<String, int[]> e : s.paints.entrySet()) {
             Paint p = media.live.get(e.getKey());
             if (p == null || p.px.length != e.getValue().length) continue;
@@ -612,11 +794,13 @@ final class Editor implements Window {
         try {
             g.begin();
             if (board != null && !worldView) stage.draw(dh);
+            else kit.drawItems(new double[] {-1, 0, -1, 0, 0, 0}, 1); // игра снова знает, какая картинка привязана: иначе вместо букв — квадраты
             top();
             if (!worldView) {
                 panels.left(3, TOP + 3, LEFT, uh - TOP - 6);
                 panels.right(uw - RIGHT - 3, TOP + 3, RIGHT, uh - TOP - 6);
             }
+            else if (board != null) mover();
             hint();
             panels.popup();
             stage.sample(x, y, dh);
@@ -626,8 +810,111 @@ final class Editor implements Window {
             kit.unclip();
             kit.end();
         }
+        if (holding != null && System.currentTimeMillis() >= holdAt) {
+            holdAt = System.currentTimeMillis() + 50;
+            holding.run();
+        }
+        sendPlace(false);
         save(false);
         pump(false);
+    }
+
+    // ---------- «В мире»: кнопки ----------
+
+    /** кнопку держат: повторять */
+    private Runnable holding;
+    private long holdAt;
+
+    private void hold(String icon, String hint, double x, double y, boolean can, Runnable r) throws Exception {
+        g.icon(icon, hint, x, y, 20, 16, false, can, () -> {
+            r.run();
+            holding = r;
+            holdAt = System.currentTimeMillis() + 350;
+        });
+    }
+
+    /** Сдвинуть, как видит игрок: вправо, вверх, от себя. Едет вдоль самой голограммы — вдоль своей стены. */
+    void move(double right, double up, double away) {
+        if (place == null) return;
+        editPlace("move");
+        double y = Math.toRadians(board.look.equals("fixed") ? board.yaw : 0), v;
+        try {
+            v = Math.toRadians(World.view(1)[0]);
+        } catch (Exception e) { // без игры
+            v = y;
+        }
+        double fx = -Math.sin(v), fz = Math.cos(v), ax = 0, az = 0, best = -2;
+        for (int i = 0; i < 4; i++) { // какая из сторон голограммы ближе к взгляду — та и «от себя»
+            double a = y + i * Math.PI / 2, x = -Math.sin(a), z = Math.cos(a);
+            if (x * fx + z * fz <= best) continue;
+            best = x * fx + z * fz;
+            ax = x;
+            az = z;
+        }
+        place(place[1] + ax * away - az * right, place[2] + up, place[3] + az * away + ax * right);
+    }
+
+    /** Шаг сдвига; с Shift — в десять раз мельче. */
+    private double step() {
+        return Panels.STEPS[panels.step] * (kit.shift() ? 0.1 : 1);
+    }
+
+    private void turnBy(double yaw, double pitch) {
+        edit("turn");
+        double k = kit.shift() ? 1 : 5;
+        board.yaw = wrap(board.yaw + yaw * k);
+        board.pitch = Layer.clamp(board.pitch + pitch * k, -90, 90);
+    }
+
+    private void scale(double k) {
+        edit("scale");
+        double w = Layer.clamp(board.w / board.ppb * k, 0.1, 40);
+        board.ppb = Layer.clamp(board.w / w, 5, 2000);
+    }
+
+    private void mover() throws Exception {
+        double w = 332, h = 70, x = Math.floor((uw - w) / 2), y = uh - 20 - h;
+        kit.box(x, y, w, h, 0.93);
+        g.area(x, y, w, h).press = () -> { };
+        boolean at = place != null, fixed = board.look.equals("fixed");
+        double a = x + 6, b = y + 6, n = panels.step < 0 ? 0 : Panels.STEPS[panels.step];
+        String by = " (шаг " + Gui.num(n) + ", держи — едет)";
+        kit.text("Сдвиг", a, b + 4, Gui.SOFT);
+        hold("goaway", "Дальше от тебя — W" + by, a + 34, b, at, () -> move(0, 0, step()));
+        hold("goleft", "Влево — A или стрелка" + by, a + 13, b + 18, at, () -> move(-step(), 0, 0));
+        hold("gonear", "Ближе к тебе — S" + by, a + 34, b + 18, at, () -> move(0, 0, -step()));
+        hold("goright", "Вправо — D или стрелка" + by, a + 55, b + 18, at, () -> move(step(), 0, 0));
+        hold("up", "Выше — стрелка вверх или колесо" + by, a + 84, b, at, () -> move(0, step(), 0));
+        hold("down", "Ниже — стрелка вниз или колесо" + by, a + 84, b + 18, at, () -> move(0, -step(), 0));
+        hold("turnleft", fixed ? "Повернуть влево — Q; с Shift — по градусу" : "Голограмма сама смотрит на игрока", a + 113, b, fixed, () -> turnBy(-1, 0));
+        hold("turnright", fixed ? "Повернуть вправо — E; с Shift — по градусу" : "Голограмма сама смотрит на игрока", a + 134, b, fixed, () -> turnBy(1, 0));
+        hold("tiltup", fixed ? "Наклонить лицом вверх" : "Голограмма сама смотрит на игрока", a + 113, b + 18, fixed, () -> turnBy(0, 1));
+        hold("tiltdown", fixed ? "Наклонить лицом вниз" : "Голограмма сама смотрит на игрока", a + 134, b + 18, fixed, () -> turnBy(0, -1));
+        hold("bigger", "Крупнее", a + 163, b, true, () -> scale(1.05));
+        hold("smaller", "Мельче", a + 163, b + 18, true, () -> scale(1 / 1.05));
+        double c = a + 192, cw = w - 204;
+        g.btn("К стене", c, b, cw / 2 - 1, 16, at ? Kit.NORMAL : Kit.OFF, () -> put("wall"));
+        g.btn("Ко мне", c + cw / 2, b, cw / 2, 16, at ? Kit.NORMAL : Kit.OFF, () -> put("front"));
+        g.btn("Лицом", c, b + 18, cw / 2 - 1, 16, at ? Kit.NORMAL : Kit.OFF, () -> put("face"));
+        g.btn("По сетке", c + cw / 2, b + 18, cw / 2, 16, at ? Kit.NORMAL : Kit.OFF, () -> {
+            editPlace("");
+            place(Math.round(place[1] * 2) / 2.0, Math.round(place[2] * 2) / 2.0, Math.round(place[3] * 2) / 2.0);
+        });
+        if (g.over(c, b, cw / 2 - 1, 16)) g.tip = "На стену, пол или потолок, куда смотрит прицел";
+        if (g.over(c + cw / 2, b, cw / 2, 16)) g.tip = "Поставить перед тобой, лицом к тебе";
+        if (g.over(c, b + 18, cw / 2 - 1, 16)) g.tip = "Повернуть лицом к тебе, не сдвигая";
+        if (g.over(c + cw / 2, b + 18, cw / 2, 16)) g.tip = "Ровно по половинкам блоков";
+        double d = b + 41;
+        kit.rect(x + 6, d - 3, w - 12, 1, 0xFF33489A);
+        kit.text("Шаг", a, d + 4, Gui.SOFT);
+        for (int i = 0; i < Panels.STEPS.length; i++) {
+            int k = i;
+            g.btn(Gui.num(Panels.STEPS[i]), a + 26 + i * 28, d, 27, 14, panels.step == i ? Kit.PRIMARY : Kit.NORMAL, () -> panels.step = k);
+        }
+        if (at) {
+            String t = String.format(java.util.Locale.ROOT, "%.2f  %.2f  %.2f", place[1], place[2], place[3]);
+            kit.text(t, x + w - 8 - kit.width(t), d + 4, Gui.W);
+        }
     }
 
     private void top() throws Exception {
@@ -685,7 +972,7 @@ final class Editor implements Window {
         else if (fresh) {
             t = note;
             c = noteBad ? 0xFF8A8A : Gui.GOLD;
-        } else if (t.isEmpty()) t = board == null ? "Создай голограмму кнопкой «+» или выбери из списка" : worldView ? "Мышью — повернуть, колесом — выше и ниже, стрелки — двигать" : stage.hint();
+        } else if (t.isEmpty()) t = board == null ? "Создай голограмму кнопкой «+» или выбери из списка" : worldView ? "Мышью по миру — повернуть, колесом — выше и ниже, WASD и стрелки — двигать. Ctrl+Z — отменить" : stage.hint();
         double a = worldView ? 0 : LEFT + 6, b = worldView ? uw : uw - RIGHT - 6;
         t = kit.fit(t, (int) (b - a) - 12);
         double w = kit.width(t) + 12, x = (a + b - w) / 2;
@@ -742,6 +1029,7 @@ final class Editor implements Window {
     @Override
     public void release(int x, int y) {
         g.drag = null;
+        holding = null;
         stage.up();
         panels.released();
         group = "";
@@ -753,7 +1041,7 @@ final class Editor implements Window {
         int s = d > 0 ? 1 : -1;
         if (g.roll(s) || board == null) return;
         if (worldView) {
-            if (place != null) place(place[1], place[2] + s * (kit.shift() ? 0.01 : 0.1), place[3]);
+            move(0, s * (kit.shift() ? 0.01 : 0.1), 0);
         } else if (stage.over()) stage.wheel(s);
     }
 
@@ -804,6 +1092,23 @@ final class Editor implements Window {
             }
             return;
         }
+        if (worldView) {
+            double q = step();
+            switch (code) {
+                case 15 -> worldView = false;
+                case 17 -> move(0, 0, q);
+                case 31 -> move(0, 0, -q);
+                case 30, 203 -> move(-q, 0, 0);
+                case 32, 205 -> move(q, 0, 0);
+                case 200 -> move(0, q, 0);
+                case 208 -> move(0, -q, 0);
+                case 16, 18 -> {
+                    if (board.look.equals("fixed")) turnBy(code == 16 ? -1 : 1, 0);
+                }
+                default -> { }
+            }
+            return;
+        }
         double s = kit.shift() ? 10 : 1;
         switch (code) {
             case 211, 14 -> remove();
@@ -817,13 +1122,6 @@ final class Editor implements Window {
     }
 
     private void arrow(double dx, double dy) {
-        if (worldView) {
-            if (place == null) return;
-            // по экрану: вправо — вдоль голограммы, вверх — выше
-            double a = Math.toRadians(board.yaw), k = 0.05;
-            place(place[1] - Math.cos(a) * dx * k, place[2] - dy * k, place[3] - Math.sin(a) * dx * k);
-            return;
-        }
         if (sel.isEmpty()) return;
         edit("arrows");
         for (Layer l : sel) if (!l.lock) {
@@ -836,6 +1134,13 @@ final class Editor implements Window {
 
     void opened() {
         worldView = false;
+        holding = null;
+        tpls = null; // могли сменить другие
+        asked.clear();
+        tplBoards.clear();
+        wantPics.clear();
+        pics.clear();
+        picNow = null;
         g.blur();
         box.focus = false;
         stage.tool = "select";
@@ -844,6 +1149,7 @@ final class Editor implements Window {
     @Override
     public void close() {
         g.drag = null;
+        holding = null;
         stage.up();
         flush();
         leave();
@@ -855,6 +1161,7 @@ final class Editor implements Window {
     }
 
     private void flush() {
+        sendPlace(true);
         queuePaints(true);
         pump(true);
         save(true);

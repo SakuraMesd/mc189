@@ -26,12 +26,17 @@ final class Media {
     /** id слоя → холст рисунка в редакторе */
     final Map<String, Paint> live = new HashMap<>();
 
+    /** картинки шаблонов: пришли по каналу редактора, у ресурсов сервера их нет */
+    static final Map<String, byte[]> OWN = new HashMap<>();
+
     Pic image(String name) {
         String s = sha.get("images/" + name);
+        byte[] own = s == null ? OWN.get(name) : null;
+        if (own != null) s = "own/" + name;
         if (s == null) return null;
         Pic p = PICS.get(s);
         if (p != null) return p.tex < 0 ? null : p;
-        byte[] d = Assets.get(s);
+        byte[] d = own != null ? own : Assets.get(s);
         if (d == null) return null;
         p = new Pic();
         try {

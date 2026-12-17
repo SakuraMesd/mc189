@@ -71,7 +71,7 @@ final class Panels {
 
     void left(double x, double y, double w, double h) throws Exception {
         kit.box(x, y, w, h, 0.95);
-        String[] t = {"Слои", "Образцы"};
+        String[] t = {"Слои", "Шаблоны"};
         for (int i = 0; i < 2; i++) {
             int k = i;
             g.btn(t[i], x + 5 + i * (w - 10) / 2, y + 5, (w - 10) / 2 - 1, 14, leftTab == i ? Kit.PRIMARY : Kit.NORMAL, () -> {
@@ -197,18 +197,68 @@ final class Panels {
         });
     }
 
+    private String tplName = "", sureTpl = "";
+    private long sureTplAt;
+
     private void presets(double x, double y, double w, double h) throws Exception {
+        e.askTpls();
+        if (e.board != null) { // сохранить эту голограмму
+            g.field("tpl", tplName, "Название шаблона", x, y, w, 32, s -> tplName = s);
+            boolean named = !tplName.trim().isEmpty(), same = e.tpls != null && e.tpls.contains(tplName.trim());
+            g.btn(same ? "Заменить шаблон" : "Сохранить шаблон", x, y + 16, w, 14, !named ? Kit.OFF : same ? Kit.DANGER : Kit.PRIMARY, () -> {
+                e.saveTpl(tplName);
+                tplName = "";
+                g.blur();
+            });
+            if (g.over(x, y + 16, w, 14)) g.tip = same ? "Такой шаблон уже есть: запишется поверх" : "Запомнить весь вид голограммы — пригодится для новых";
+            y += 34;
+            h -= 34;
+        }
         List<Presets.Item> l = Presets.all();
-        double rh = 62;
-        leftMax = Math.max(0, l.size() * rh + 24 - h);
+        List<String> own = e.tpls == null ? List.of() : e.tpls;
+        double rh = 62, below = 14 + Math.max(own.size() * rh, 14);
+        leftMax = Math.max(0, below + l.size() * rh + 24 - h);
         leftScroll = Layer.clamp(leftScroll, 0, leftMax);
         g.area(x, y, w, h).wheel = d -> leftScroll = Layer.clamp(leftScroll - d * 24, 0, leftMax);
         g.clip(x, y, w, h);
-        kit.text(kit.fit(e.board == null ? "Нажми — новая голограмма" : "Нажми на образец", (int) w - 6), x + 2, y + 3 - leftScroll, Gui.DIM);
+        kit.text("Свои", x + 2, y + 3 - leftScroll, Gui.SOFT);
+        if (own.isEmpty()) kit.text(kit.fit(e.tpls == null ? "загружаю…" : "пока пусто", (int) w - 6), x + 4, y + 16 - leftScroll, Gui.DIM);
+        for (int i = 0; i < own.size(); i++) {
+            String n = own.get(i);
+            double ry = y + 14 + i * rh - leftScroll;
+            if (ry + rh < y || ry > y + h) continue;
+            boolean hot = g.over(x, ry, w - 6, rh - 2);
+            kit.well(x, ry, w - 6, rh - 2, hot);
+            Board b = e.tpl(n);
+            if (b != null) e.stage.preview(b, x + 3, ry + 3, w - 12, rh - 18);
+            else kit.text("…", x + w / 2, ry + 20, Gui.DIM);
+            kit.text(kit.fit(n, (int) w - 42), x + 4, ry + rh - 12, hot ? Gui.W : Gui.SOFT);
+            if (hot) g.tip = e.board == null ? "Нажми — новая голограмма перед тобой" : "Нажми — эта голограмма станет такой; место останется";
+            g.area(x, ry, w - 6, rh - 2).press = () -> {
+                e.useTpl(n, false);
+                leftTab = 0;
+            };
+            g.icon("plus", "Новая голограмма из шаблона — перед тобой", x + w - 35, ry + rh - 16, 13, 13, false, true, () -> {
+                e.useTpl(n, true);
+                leftTab = 0;
+            });
+            boolean sure = n.equals(sureTpl) && System.currentTimeMillis() - sureTplAt < 3000;
+            g.icon("trash", sure ? "Нажми ещё раз — удалить шаблон" : "Удалить шаблон", x + w - 21, ry + rh - 16, 13, 13, sure, true, () -> {
+                if (sure) {
+                    sureTpl = "";
+                    e.dropTpl(n);
+                } else {
+                    sureTpl = n;
+                    sureTplAt = System.currentTimeMillis();
+                }
+            });
+        }
+        y += below;
+        kit.text(kit.fit("Готовые", (int) w - 6), x + 2, y + 3 - leftScroll, Gui.SOFT);
         for (int i = 0; i < l.size(); i++) {
             Presets.Item p = l.get(i);
             double ry = y + 14 + i * rh - leftScroll;
-            if (ry + rh < y || ry > y + h) continue;
+            if (ry + rh < y - below || ry > y - below + h) continue;
             boolean hot = g.over(x, ry, w - 6, rh - 2);
             kit.well(x, ry, w - 6, rh - 2, hot);
             e.stage.preview(p.board(), x + 3, ry + 3, w - 12, rh - 18);
@@ -232,7 +282,7 @@ final class Panels {
             };
         }
         g.noClip();
-        g.bar(x + w - 3, y, h, leftScroll, leftMax);
+        g.bar(x + w - 3, y - below, h, leftScroll, leftMax);
     }
 
     // ---------- справа ----------
@@ -749,8 +799,8 @@ final class Panels {
 
     // ---------- вкладка «Место» ----------
 
-    private static final double[] STEPS = {0.01, 0.1, 0.5, 1};
-    private int step = 1;
+    static final double[] STEPS = {0.01, 0.1, 0.5, 1};
+    int step = 1;
 
     private void placeTab() throws Exception {
         Board b = e.board;
@@ -764,8 +814,8 @@ final class Panels {
         }
         num("roll", "Крен °", b.roll, -180, 180, 5, v -> b.roll = Editor.wrap(v));
         head("Поставить");
-        half("К стене", "К стене, полу или потолку, куда смотрит прицел", () -> e.ask("wall"), "Передо мной", "В двух блоках перед тобой, лицом к тебе", () -> e.ask("front"));
-        half("Лицом ко мне", "Повернуть, не сдвигая", () -> e.ask("face"), "К голограмме", "Перенести тебя к ней", () -> e.ask("goto"));
+        half("К стене", "К стене, полу или потолку, куда смотрит прицел", () -> e.put("wall"), "Передо мной", "В двух блоках перед тобой, лицом к тебе", () -> e.put("front"));
+        half("Лицом ко мне", "Повернуть, не сдвигая", () -> e.put("face"), "К голограмме", "Перенести тебя к ней", () -> e.ask("goto"));
         if (e.place == null) return;
         head("Координаты");
         double bw = (w - 34) / 4;
@@ -806,6 +856,7 @@ final class Panels {
     }
 
     private void nudge(int k, double d) {
+        e.editPlace("nudge");
         double[] p = e.place.clone();
         p[k] += d;
         e.place(p[1], p[2], p[3]);
