@@ -207,7 +207,10 @@ final class Build {
             return;
         }
         int now = ed.game.<Integer>call("current");
-        if (!tool.isEmpty() && slot >= 0 && now != slot && ed.place == null && row == null) use("");
+        if (!tool.isEmpty() && slot >= 0 && now != slot && ed.place == null && row == null) {
+            if (a != null) ed.sel = new Sel(); // выделяли рукой — убрать вместе с инструментом
+            use("");
+        }
         slot = now;
         if (!tool.isEmpty()) return;
         // вёл обычной рукой вблизи и увёл вдаль — дальше ломаем мы
