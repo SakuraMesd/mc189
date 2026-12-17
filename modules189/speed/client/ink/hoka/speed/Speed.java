@@ -35,6 +35,18 @@ public final class Speed implements ClientModule {
             k.log("выключено" + (k.canHook() ? "" : ": нужен лаунчер выпуска 42"));
             return;
         }
+        // первые минуты — настоящий FPS в журнал: видно, что дало
+        long[] f = {0, 0, 0}; // кадров, с какого мига, сколько раз написали
+        k.world((w, h, pt) -> {
+            long now = System.nanoTime();
+            if (f[2] >= 8) return;
+            if (f[0]++ == 0) f[1] = now;
+            else if (now - f[1] > 20_000_000_000L) {
+                k.log("кадров в секунду: " + Math.round((f[0] - 1) * 1e9 / (now - f[1])));
+                f[0] = 0;
+                f[2]++;
+            }
+        });
         part(k, "видео", () -> {
             clips = new Clips();
             k.before("mc189/loader/Holo", "frame", "(Lmc189/loader/Holo$Video;FZ)I", (self, a) -> clips.frame(a[0], (Float) a[1], (Boolean) a[2]));
@@ -52,6 +64,12 @@ public final class Speed implements ClientModule {
             k.before("avn", "a", "(Ljava/lang/String;FFIZ)I", (self, a) -> {
                 Integer r = (Integer) h.invokeExact(self, (String) a[0], (float) (Float) a[1], (float) (Float) a[2], (int) (Integer) a[3], (boolean) (Boolean) a[4]);
                 return r == null ? Kit.GO : r;
+            });
+            part(k, "таблички", () -> {
+                Class<?> g = Class.forName("Mc189Sign", true, t.getClassLoader());
+                t.getMethod("signsInit", Class.class).invoke(null, g);
+                java.lang.invoke.MethodHandle s = java.lang.invoke.MethodHandles.lookup().unreflect(t.getMethod("signs", double[].class));
+                k.before("Mc189Sign", "render", "([D)V", (self, a) -> (boolean) s.invokeExact((double[]) a[0]) ? null : Kit.GO);
             });
             k.every(() -> {
                 try {

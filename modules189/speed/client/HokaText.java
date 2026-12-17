@@ -194,6 +194,16 @@ public final class HokaText {
         return (int) (x + (shadow ? 1 : 0) + l.end);
     }
 
+    private static void put(float[] d, float x, float y) {
+        int was = 0;
+        for (int i = 0; i < d.length; i += 5) {
+            int c = Float.floatToRawIntBits(d[i + 4]);
+            if (i == 0 || c != was) color(was = c);
+            GL11.glTexCoord2f(d[i + 2], d[i + 3]);
+            GL11.glVertex3f(d[i] + x, d[i + 1] + y, 0);
+        }
+    }
+
     private static boolean write(avn f, String s, int c, boolean shadow, Line l) throws Exception {
         if (GL11.glGetInteger(GL11.GL_LIST_INDEX) != 0) return false; // кто-то уже записывает свой список
         int list = GL11.glGenLists(1);
@@ -223,12 +233,7 @@ public final class HokaText {
         if (d != null) {
             GL11.glNewList(list, GL11.GL_COMPILE);
             GL11.glBegin(GL11.GL_TRIANGLES);
-            float was = Float.NaN;
-            for (int i = 0; i < d.length; i += 5) {
-                if (i == 0 || Float.floatToRawIntBits(d[i + 4]) != Float.floatToRawIntBits(was)) color(Float.floatToRawIntBits(was = d[i + 4]));
-                GL11.glTexCoord2f(d[i + 2], d[i + 3]);
-                GL11.glVertex3f(d[i], d[i + 1], 0);
-            }
+            put(d, 0, 0);
             GL11.glEnd();
             int last = Float.floatToRawIntBits(at[1]);
             color(last);
@@ -265,11 +270,12 @@ public final class HokaText {
     }
 
     /** Раз в тик: забыть ненужное; сменился шрифт (набор ресурсов, «Юникод») — забыть всё. */
-    public static void tick() {
+    public static void tick() throws Exception {
         ave mc = ave.A();
         if (mc == null || mc.k == null) return;
         bmk q = mc.P().b(new jy("textures/font/mc189_font.png"));
         font(mc.k, q == null ? -1 : q.b());
+        signsTick(mc);
         long now = System.currentTimeMillis();
         for (Iterator<Line> i = lines.values().iterator(); i.hasNext(); ) {
             Line l = i.next();
@@ -288,7 +294,135 @@ public final class HokaText {
         unicode = main.a();
     }
 
+    // ---------- таблички 26.3 (Mc189Sign): раз в тик — где стоят и как повёрнуты, текст — одним списком на табличку ----------
+
+    private static final class Sign {
+        String[] text;
+        int list, state = -1;
+        double x, y, z;
+        float ang, up, out, scale;
+        boolean near;
+    }
+
+    private static final Map<Long, Sign> signs = new HashMap<Long, Sign>();
+    private static java.lang.reflect.Method kind;
+    private static Map<Long, String[]> texts;
+
+    @SuppressWarnings("unchecked")
+    public static void signsInit(Class<?> sign) throws Exception {
+        kind = sign.getDeclaredMethod("type", afh.class);
+        kind.setAccessible(true);
+        texts = (Map<Long, String[]>) open(sign, "TEXT").get(null);
+    }
+
+    private static void forget(Sign s) {
+        if (s.list > 0) GL11.glDeleteLists(s.list, 1);
+    }
+
+    private static void signsTick(ave mc) throws Exception {
+        if (texts == null || mc.f == null || mc.h == null) return;
+        for (Iterator<Map.Entry<Long, Sign>> i = signs.entrySet().iterator(); i.hasNext(); ) {
+            Map.Entry<Long, Sign> e = i.next();
+            if (texts.containsKey(e.getKey())) continue;
+            forget(e.getValue());
+            i.remove();
+        }
+        for (Map.Entry<Long, String[]> e : texts.entrySet()) {
+            Sign s = signs.get(e.getKey());
+            if (s == null) signs.put(e.getKey(), s = new Sign());
+            cj pos = cj.a(e.getKey().longValue());
+            s.x = pos.n() + 0.5;
+            s.y = pos.o();
+            s.z = pos.p() + 0.5;
+            double dx = s.x - mc.h.s, dy = s.y - mc.h.t, dz = s.z - mc.h.u;
+            s.near = dx * dx + dy * dy + dz * dz < 50 * 50;
+            if (!s.near) continue;
+            alz st = mc.f.p(pos);
+            afh b = st.c();
+            int t = (Integer) kind.invoke(null, b), m = t < 0 ? 0 : b.c(st);
+            if (s.text != e.getValue()) { // новый текст — новый список
+                forget(s);
+                s.list = 0;
+                s.text = e.getValue();
+            }
+            if (t < 0) {
+                s.near = false;
+                continue;
+            }
+            int state = t << 4 | m;
+            if (state == s.state) continue;
+            s.state = state;
+            s.scale = 0.015625f * 0.6666667f * (t == 1 || t == 3 ? 0.85f : 1);
+            s.up = (t == 0 ? 13.333f : t == 2 ? 8.333f : 4.5f) / 16f;
+            s.out = (t == 0 ? 8.667f : t == 2 ? 1.667f : 9f) / 16f - 0.5f + 0.008f;
+            s.ang = t == 0 ? -m * 22.5f : t == 1 ? -((m + 2) / 4 % 4) * 90f : m == 2 ? -180f : m == 4 ? -90f : m == 5 ? -270f : 0f;
+        }
+    }
+
+    /** Вместо Mc189Sign.render; false — пусть рисует загрузчик. */
+    public static boolean signs(double[] cam) throws Exception {
+        if (texts == null || atlas <= 0 || main == null || main.a()) return false;
+        boolean begun = false;
+        for (Sign s : signs.values()) {
+            if (!s.near || s.text == null) continue;
+            double dx = s.x - cam[0], dy = s.y - cam[1], dz = s.z - cam[2];
+            if (dx * dx + dy * dy + dz * dz > 48 * 48) continue;
+            // текст только с лица: со спины его закрывает доска
+            double a = Math.toRadians(s.ang);
+            if (dx * Math.sin(a) + dz * Math.cos(a) > 0.6) continue;
+            if (s.list == 0 && !signList(s)) return false;
+            if (s.list < 0) continue;
+            if (!begun) {
+                bfl.d();
+                bfl.i(atlas);
+                bfl.a(false);
+                begun = true;
+            }
+            GL11.glPushMatrix();
+            GL11.glTranslated(dx, dy, dz);
+            GL11.glRotatef(s.ang, 0, 1, 0);
+            GL11.glTranslatef(0, s.up, s.out);
+            GL11.glScalef(s.scale, -s.scale, s.scale);
+            GL11.glNormal3f(0, 0, -s.scale);
+            GL11.glCallList(s.list);
+            GL11.glPopMatrix();
+        }
+        if (begun) {
+            bfl.a(true);
+            bfl.G();
+            bfl.c(1f, 1f, 1f, 1f);
+        }
+        return true;
+    }
+
+    private static boolean signList(Sign s) throws Exception {
+        float[][] d = new float[4][];
+        int n = 0;
+        for (int i = 0; i < 4; i++) {
+            if (s.text[i] == null || s.text[i].isEmpty()) continue;
+            d[i] = mesh(main, s.text[i], 0, false, new float[2]);
+            if (d[i] == null) return false; // чужие знаки — все таблички рисует загрузчик
+            n += d[i].length;
+        }
+        if (n == 0) {
+            s.list = -1; // пустая
+            return true;
+        }
+        if (GL11.glGetInteger(GL11.GL_LIST_INDEX) != 0) return false;
+        int l = GL11.glGenLists(1);
+        if (l == 0) return false;
+        GL11.glNewList(l, GL11.GL_COMPILE);
+        GL11.glBegin(GL11.GL_TRIANGLES);
+        for (int i = 0; i < 4; i++) if (d[i] != null) put(d[i], -main.a(s.text[i]) / 2, i * 10 - 20);
+        GL11.glEnd();
+        GL11.glEndList();
+        s.list = l;
+        return true;
+    }
+
     public static void clear() {
+        for (Sign s : signs.values()) forget(s);
+        signs.clear();
         for (Line l : lines.values()) if (l.list != 0) GL11.glDeleteLists(l.list, 1);
         lines.clear();
     }
