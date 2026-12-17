@@ -34,10 +34,11 @@ final class Mods {
     /** Набор: ключ — по содержимому; files — null у набора лаунчера (его папку берём как есть). */
     record Set(String key, List<Mod> files) {}
 
-    private static final String URL = System.getProperty("mc189.dual.modlist", "https://node.hoka.ink:8444/cadance/modes/paper.txt");
+    /** сайт (docs/WEB-HOST.md), за ним прежний адрес — запасной на время переезда */
+    private static final String[] URLS = System.getProperty("mc189.dual.modlist", "https://mc-ru.org/modes/paper.txt https://node.hoka.ink:8444/cadance/modes/paper.txt").trim().split("\\s+");
     /** своя проверка на этом же компьютере (-Dmc189.dual.modlist=http://127.0.0.1…) */
-    private static final boolean LOCAL = URL.startsWith("http://127.0.0.1:");
-    private static final List<String> HOSTS = List.of("cdn.modrinth.com", "node.hoka.ink");
+    private static final boolean LOCAL = URLS[0].startsWith("http://127.0.0.1:");
+    private static final List<String> HOSTS = List.of("cdn.modrinth.com", "mc-ru.org", "node.hoka.ink");
     private static final long MAX = 200L << 20;
 
     /** моды лаунчера (system/mods): оттуда же наш honoka-dual.jar */
@@ -91,8 +92,8 @@ final class Mods {
 
     /** Что должно стоять сейчас. Никогда не бросает: без связи — прошлый набор, иначе моды лаунчера. */
     Set want() {
-        try {
-            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(URL)).timeout(Duration.ofSeconds(6)).header("User-Agent", "cadance-launcher").build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        for (String url : URLS) try {
+            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(6)).header("User-Agent", "cadance-launcher").build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (r.statusCode() != 200) throw new IOException("ответ " + r.statusCode());
             if (r.body().length() > 1 << 20) throw new IOException("слишком длинный");
             Set s = set(parse(r.body()));
@@ -100,9 +101,10 @@ final class Mods {
             Files.writeString(dir.resolve("last.txt"), r.body());
             return s;
         } catch (Exception e) {
-            System.out.println("[моды] список с сервера не пришёл (" + e + ") — прежний набор");
-            return saved("last.txt");
+            System.out.println("[моды] " + url + ": список не пришёл (" + e + ")");
         }
+        System.out.println("[моды] беру прежний набор");
+        return saved("last.txt");
     }
 
     private Set saved(String n) {

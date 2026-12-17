@@ -20,7 +20,6 @@ final class Modes {
         int online = -1;
     }
 
-    static final String URL = Accounts.URL + "status";
     static final int MAX = 3;
 
     private static Mode mode(String id, String name, String desc, String image, String server, String go) {
@@ -81,10 +80,18 @@ final class Modes {
 
     /** Спросить сервер (не в потоке окна); null — не ответил. */
     static List<Mode> ask() {
+        for (String u : Accounts.URLS) {
+            List<Mode> l = ask(u + "status");
+            if (l != null) return l;
+        }
+        return null;
+    }
+
+    private static List<Mode> ask(String url) {
         try {
-            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(URL).openConnection();
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(8000);
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(6000);
             c.setRequestProperty("User-Agent", "mc189-launcher");
             if (c.getResponseCode() != 200) return null;
             java.io.InputStream in = c.getInputStream();

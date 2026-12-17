@@ -614,7 +614,7 @@ fn check_updates(p: &Shared, paths: &Paths) {
     status(p, "Обновления клиента");
     let mut fresh = Fresh { loader: None, retexture: None, modern_sounds: None };
     // выключены (CADANCE_UPD=0, проверки свежей сборки) — только вшитое, без сохранённого выпуска
-    if crate::update::base().is_none() {
+    if !crate::update::on() {
         log(p, "Обновления клиента выключены (CADANCE_UPD=0) — играю на вшитом");
         *FRESH.lock().unwrap() = Some(fresh);
         return;

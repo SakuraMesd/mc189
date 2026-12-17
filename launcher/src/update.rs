@@ -1,6 +1,6 @@
 //! Обновления клиента с нашего хоста без перекачивания лаунчера (docs/CLIENT-UPDATES.md).
 //!
-//! На хосте (BASE): `manifest.json` — что сейчас актуально, `manifest.sig` — подпись ed25519 (hex) его байтов
+//! На хосте (BASES): `manifest.json` — что сейчас актуально, `manifest.sig` — подпись ed25519 (hex) его байтов
 //! закрытым ключом проекта (tools/cadance-sign; открытый — PUBKEY ниже), и `files/<sha256>` — сами файлы.
 //! Лаунчер: скачать список → проверить подпись → номер `seq` не меньше уже принятого (нельзя подсунуть старый
 //! подписанный список) → нужные файлы из кэша `<данные>/upd/files/<sha256>` или с хоста (проверка sha256 и размера).
@@ -14,7 +14,8 @@ use std::time::Duration;
 
 /// Открытый ключ подписи обновлений (закрытый — ~/.mc189-sign.key у разработчиков и /root/keys на сервере).
 pub const PUBKEY: &str = "15579be6886c3dd438413a23baa1b2f1cd37402d30d7434b09a269b76372a8e6";
-pub const BASE: &str = "https://node.hoka.ink:8444/cadance/upd/";
+/// Сайт (docs/WEB-HOST.md); последний — прежний адрес, запасной на время переезда. Между ними — зеркала из подписанного списка.
+const BASES: [&str; 2] = ["https://mc-ru.org/upd/", "https://node.hoka.ink:8444/cadance/upd/"];
 /// Больше не качаем (защита от подмены размера на хосте).
 const MAX_FILE: u64 = 256 << 20;
 
@@ -34,13 +35,48 @@ impl Manifest {
     }
 }
 
-/// Адрес хоста: CADANCE_UPD_BASE (проверки на своём HTTP) или BASE; CADANCE_UPD=0 — обновления выключены.
-pub fn base() -> Option<String> {
-    if std::env::var("CADANCE_UPD").as_deref() == Ok("0") {
-        return None;
+/// Обновления включены (CADANCE_UPD=0 — нет).
+pub fn on() -> bool {
+    std::env::var("CADANCE_UPD").as_deref() != Ok("0")
+}
+
+/// Откуда качать, по очереди: CADANCE_UPD_BASE (проверки на своём HTTP; через пробел — несколько) или сайт, зеркала
+/// («mirrors» в списке m) и прежний адрес.
+fn bases(m: Option<&Value>) -> Vec<String> {
+    if !on() {
+        return Vec::new();
     }
-    let b = std::env::var("CADANCE_UPD_BASE").unwrap_or_else(|_| BASE.to_string());
-    Some(if b.ends_with('/') { b } else { format!("{b}/") })
+    if let Ok(b) = std::env::var("CADANCE_UPD_BASE") {
+        return b.split_whitespace().map(str::to_string).collect();
+    }
+    let extra = m.and_then(|m| m["mirrors"].as_array()).into_iter().flatten().filter_map(Value::as_str);
+    let mut out = vec![BASES[0].to_string()];
+    for b in extra.filter(|b| b.starts_with("https://")).take(4).chain([BASES[1]]) {
+        if !out.iter().any(|x| x == b) {
+            out.push(b.to_string());
+        }
+    }
+    out
+}
+
+/// Адрес файла. В зеркале с «{}» папок нет (выпуски GitHub) — на его место встаёт одно имя.
+fn at(base: &str, path: &str) -> String {
+    if base.contains("{}") {
+        return base.replace("{}", path.rsplit('/').next().unwrap_or(path));
+    }
+    format!("{}/{path}", base.trim_end_matches('/'))
+}
+
+/// Первый адрес, с которого получилось; ошибка — все причины.
+fn first<T>(bases: &[String], f: impl Fn(&str) -> Result<T, String>) -> Result<T, String> {
+    let mut why = Vec::new();
+    for b in bases {
+        match f(b) {
+            Ok(v) => return Ok(v),
+            Err(e) => why.push(e),
+        }
+    }
+    Err(if why.is_empty() { "обновления выключены (CADANCE_UPD=0)".into() } else { why.join("; ") })
 }
 
 fn agent() -> ureq::Agent {
@@ -123,11 +159,18 @@ pub fn cached(root: &Path) -> Option<Manifest> {
 
 /// Скачать и проверить список. Ошибка — строка для журнала (лаунчер играет на сохранённом или вшитом).
 pub fn fetch(root: &Path) -> Result<Manifest, String> {
-    let b = base().ok_or("обновления выключены (CADANCE_UPD=0)")?;
-    let data = get(&format!("{b}manifest.json"), 1 << 20)?;
-    let sig = get(&format!("{b}manifest.sig"), 4096)?;
-    let sig = String::from_utf8_lossy(&sig).trim().to_string();
-    let m = parse(&data, &sig)?;
+    let old = cached(root);
+    let floor = seen(&dir(root));
+    let (data, sig, m) = first(&bases(old.as_ref().map(|m| &m.json)), |b| {
+        let data = get(&at(b, "manifest.json"), 1 << 20)?;
+        let sig = String::from_utf8_lossy(&get(&at(b, "manifest.sig"), 4096)?).trim().to_string();
+        let m = parse(&data, &sig).map_err(|e| format!("{b}: {e}"))?;
+        // зеркало отстало — спросить следующее
+        if m.seq < floor {
+            return Err(format!("{b}: список обновлений старее принятого ({} < {floor})", m.seq));
+        }
+        Ok((data, sig, m))
+    })?;
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let d = dir(root);
     let seen = seen(&d);
@@ -153,12 +196,11 @@ pub fn file(root: &Path, m: &Manifest, name: &str) -> Result<Option<Vec<u8>>, St
             return Ok(Some(b));
         }
     }
-    let base = base().ok_or("обновления выключены")?;
     // без связи с хостом файла нет в кэше — не скачать
-    let b = get(&format!("{base}files/{sha}"), if size > 0 { size.min(MAX_FILE) } else { MAX_FILE })?;
-    if !ok(&b) {
-        return Err(format!("{name}: sha256 не сошёлся — не беру"));
-    }
+    let b = first(&bases(Some(&m.json)), |b| {
+        let d = get(&at(b, &format!("files/{sha}")), if size > 0 { size.min(MAX_FILE) } else { MAX_FILE })?;
+        if ok(&d) { Ok(d) } else { Err(format!("{b}: {name}: sha256 не сошёлся — не беру")) }
+    })?;
     std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
     let tmp = cache.join(format!("{sha}.part{}", std::process::id()));
     std::fs::write(&tmp, &b).map_err(|e| e.to_string())?;
@@ -188,6 +230,17 @@ mod tests {
         assert!(!verify(b"{}", "a\u{43d}a")); // не-ASCII чётной длины в байтах — отказ, не паника
         assert_eq!(unhex("0aFf"), Some(vec![10, 255]));
         assert_eq!(unhex("+1"), None);
+    }
+
+    #[test]
+    fn mirrors_between_site_and_old_host() {
+        let m = serde_json::json!({"mirrors": ["https://github.com/x/y/releases/latest/download/{}", "http://нет", BASES[0]]});
+        let b = bases(Some(&m));
+        assert_eq!(b, [BASES[0], "https://github.com/x/y/releases/latest/download/{}", BASES[1]]);
+        assert_eq!(at(&b[0], "files/ab"), "https://mc-ru.org/upd/files/ab");
+        assert_eq!(at(&b[1], "files/ab"), "https://github.com/x/y/releases/latest/download/ab");
+        assert_eq!(first(&b, |u| if u.contains("github") { Ok(1) } else { Err("нет".into()) }), Ok(1));
+        assert_eq!(first::<u8>(&b[..2], |_| Err("а".into())), Err("а; а".into()));
     }
 
     #[test]

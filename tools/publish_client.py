@@ -13,7 +13,8 @@
 
 Ключ подписи: ~/.mc189-sign.key (или MC189_SIGN_KEY). Подписывает tools/cadance-sign (cargo build -p cadance-sign).
 Публикуется закоммиченное: незакоммиченные правки загрузчика/лаунчера — отказ (как tools/deploy.sh).
-На хосте: honoka-ru:/opt/cadance/upd → https://node.hoka.ink:8444/cadance/upd/ (manifest.json, manifest.sig, files/<sha256>).
+Куда: сайт honoka-web:public_html/upd → https://mc-ru.org/upd/ (manifest.json, manifest.sig, files/<sha256>; docs/WEB-HOST.md) и прежний
+адрес honoka-ru:/opt/cadance/upd → https://node.hoka.ink:8444/cadance/upd/ — пока им пользуются старые лаунчеры.
 Серверам SAO/космоса пишется client_build.txt — номер выпуска загрузчика: игрокам со старым клиентом сервер скажет
 «перезапусти лаунчер».
 """
@@ -33,6 +34,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOST = "honoka-ru"
 REMOTE = "/opt/cadance/upd"
 URL = "https://node.hoka.ink:8444/cadance/upd/"
+WEB = "honoka-web"
+WEB_DIR = "public_html"
+WEB_URL = "https://mc-ru.org/upd/"
+# запасные зеркала: попадают в подписанный список, лаунчер берёт их после сайта. «{}» — место имени файла (папок нет, как в
+# выпусках GitHub: https://github.com/<кто>/<что>/releases/latest/download/{})
+MIRRORS = []
 # серверы, которым сообщаем номер выпуска (tools/deploy-remote.sh: uuid томов Pterodactyl)
 VOLUMES = {"sao": "173411ac-e251-448b-903e-8b4b843a9b98", "space": "f1d52094-1b8b-4da0-8d1d-121ee3572eac", "cham": "a078c817-62e2-4618-af8a-126fcdfc812a"}
 
@@ -146,6 +153,8 @@ def main():
         files[name] = {"sha256": h, "size": len(b)}
     build = loader_build(jar)
     man = {"v": 1, "seq": seq, "time": int(time.time()), "loader_build": build, "files": files}
+    if MIRRORS:
+        man["mirrors"] = MIRRORS
     if app:
         man["app"] = {"build": seq}
     data = json.dumps(man, ensure_ascii=False, indent=1).encode("utf-8")
@@ -163,6 +172,17 @@ def main():
     run(["scp", "-q", os.path.join(out, "manifest.json"), "%s:%s/manifest.json.new" % (HOST, REMOTE)])
     run(["scp", "-q", os.path.join(out, "manifest.sig"), "%s:%s/manifest.sig.new" % (HOST, REMOTE)])
     remote = "cd %s && mv manifest.sig.new manifest.sig && mv manifest.json.new manifest.json && chmod -R a+rX ." % REMOTE
+    # на сайт — то же: файлы, потом список (до прежнего адреса: отказ сайта остановит выпуск целиком)
+    run(["ssh", WEB, "mkdir -p %s/upd/files %s/dl" % (WEB_DIR, WEB_DIR)])
+    run(["scp", "-q"] + [os.path.join(out, "files", f["sha256"]) for f in files.values()] + ["%s:%s/upd/files/" % (WEB, WEB_DIR)])
+    run(["scp", "-q", os.path.join(out, "manifest.json"), "%s:%s/upd/manifest.json.new" % (WEB, WEB_DIR)])
+    run(["scp", "-q", os.path.join(out, "manifest.sig"), "%s:%s/upd/manifest.sig.new" % (WEB, WEB_DIR)])
+    if stub:
+        run(["scp", "-q", stub, "%s:%s/dl/cadance-exe.new" % (WEB, WEB_DIR)])
+    sums = "".join("%s  files/%s\n" % (f["sha256"], f["sha256"]) for f in files.values())
+    run(["ssh", WEB, "cd %s/upd && sha256sum -c --quiet - && cp files/%s ../dl/cadance-jar.new && chmod 644 files/* *.new ../dl/*.new"
+         " && for f in ../dl/*.new manifest.sig.new manifest.json.new; do mv \"$f\" \"${f%%.new}\" || exit 1; done" % (WEB_DIR, files["launcher_jar"]["sha256"])],
+        input=sums.encode())
     # номер выпуска загрузчика — серверам (предупреждение «обнови клиент»)
     for vol in VOLUMES.values():
         remote += " && (d=/var/lib/pterodactyl/volumes/%s; [ -d $d ] && printf %%s '%s' > $d/client_build.txt && chown pterodactyl:pterodactyl $d/client_build.txt || true)" % (vol, build)
@@ -171,11 +191,16 @@ def main():
     if stub:  # прямая ссылка для новых игроков — тот же выпуск
         run(["scp", "-q", stub, "%s:/opt/cadance/dist/launcher/Cadance.exe.new" % HOST])
         run(["ssh", HOST, "cd /opt/cadance/dist/launcher && chmod 644 Cadance.exe.new && mv Cadance.exe.new Cadance.exe"])
+    run(["ssh", HOST, "install -m 644 %s/files/%s /opt/cadance/dist/launcher/Cadance.jar" % (REMOTE, files["launcher_jar"]["sha256"])])
     shutil.rmtree(out, ignore_errors=True)
     # проверка: что отдаёт хост
-    with urllib.request.urlopen(URL + "manifest.json", timeout=10) as r:
-        got = json.loads(r.read())
-    print("на хосте выпуск", got["seq"], "— готово" if got["seq"] == seq else "— НЕ ТОТ (кэш?)")
+    for u in (WEB_URL, URL):
+        try:
+            req = urllib.request.Request(u + "manifest.json", headers={"User-Agent": "cadance-publish"})
+            got = json.loads(urllib.request.urlopen(req, timeout=15).read())["seq"]
+            print("%s: выпуск %s %s" % (u, got, "— готово" if got == seq else "— НЕ ТОТ (кэш?)"))
+        except Exception as e:
+            print("%s: НЕ ПРОВЕРИЛ: %s" % (u, e))
 
 
 if __name__ == "__main__":

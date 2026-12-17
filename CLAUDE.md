@@ -68,6 +68,7 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
   клиенте — только запас, когда сервер не ответил.
 
 ## Обновления клиента (docs/CLIENT-UPDATES.md)
+- Сайт, лаунчер, обновления и вход — https://mc-ru.org (хостинг, docs/WEB-HOST.md); прежний адрес node.hoka.ink — запасной до смены IP.
 - Игроки не перекачивают Cadance: правки клиента (loader/, списки в launcher/assets) выпускаются командой
   `python tools/publish_client.py` (новый лаунчер — `--cadance` из ветки pc/launcher-tauri). Скрипт не выпустит коммит без всего
   origin/main (иначе у игроков пропала бы чужая работа) — сначала влить main. Только по просьбе юзера,

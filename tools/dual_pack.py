@@ -17,7 +17,7 @@ import hashlib, io, json, os, shutil, subprocess, sys, urllib.parse, urllib.requ
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UA = {"User-Agent": "cadance-launcher (mc189 dual mods)", "Content-Type": "application/json"}
-HOST_URL = "https://node.hoka.ink:8444/cadance/upd/files/mods/"
+HOST_URL = "https://mc-ru.org/upd/files/mods/"
 HOST_DIR = "/opt/cadance/upd/files/mods/"
 # не ставим: ломают общее окно или вредят в нём (docs/DUAL.md «Скорость в игре»)
 SKIP_MODS = {

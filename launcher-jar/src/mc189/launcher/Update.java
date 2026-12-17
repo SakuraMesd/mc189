@@ -11,7 +11,11 @@ import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -22,7 +26,8 @@ import com.google.gson.JsonParser;
  */
 final class Update {
     static final String PUBKEY = "15579be6886c3dd438413a23baa1b2f1cd37402d30d7434b09a269b76372a8e6";
-    static final String BASE = "https://node.hoka.ink:8444/cadance/upd/";
+    /** Сайт (docs/WEB-HOST.md); последний — прежний адрес, запасной на время переезда. Между ними — зеркала из подписанного списка. */
+    static final String[] BASES = {"https://mc-ru.org/upd/", "https://node.hoka.ink:8444/cadance/upd/"};
     static final long MAX_FILE = 256L << 20;
 
     /** Свежие файлы этого запуска (null — вшитые). */
@@ -47,13 +52,31 @@ final class Update {
         }
     }
 
-    static String base() {
-        if ("0".equals(System.getenv("CADANCE_UPD"))) return null;
+    static boolean on() {
         // проверочный jar (MC189_LAUNCHER_TEST=1 при сборке): только вшитый клиент, выпуск с хоста его не подменит
-        if (Update.class.getResource("/launcher_test.txt") != null) return null;
-        String b = System.getenv("CADANCE_UPD_BASE");
-        if (b == null || b.isEmpty()) b = BASE;
-        return b.endsWith("/") ? b : b + "/";
+        return !"0".equals(System.getenv("CADANCE_UPD")) && Update.class.getResource("/launcher_test.txt") == null;
+    }
+
+    /** Откуда качать, по очереди: CADANCE_UPD_BASE (проверки; через пробел — несколько) или сайт, «mirrors» списка m, прежний адрес. */
+    static List<String> bases(JsonObject m) {
+        List<String> out = new ArrayList<String>();
+        if (!on()) return out;
+        String env = System.getenv("CADANCE_UPD_BASE");
+        if (env != null && !env.trim().isEmpty()) return Arrays.asList(env.trim().split("\\s+"));
+        out.add(BASES[0]);
+        if (m != null && m.has("mirrors") && m.get("mirrors").isJsonArray())
+            for (JsonElement e : m.getAsJsonArray("mirrors")) {
+                String u = e.isJsonPrimitive() ? e.getAsString() : "";
+                if (u.startsWith("https://") && !out.contains(u) && out.size() < 5) out.add(u);
+            }
+        if (!out.contains(BASES[1])) out.add(BASES[1]);
+        return out;
+    }
+
+    /** Адрес файла. В зеркале с «{}» папок нет (выпуски GitHub) — на его место встаёт одно имя. */
+    static String at(String base, String path) {
+        if (base.contains("{}")) return base.replace("{}", path.substring(path.lastIndexOf('/') + 1));
+        return (base.endsWith("/") ? base : base + "/") + path;
     }
 
     static byte[] get(String url, long limit) throws IOException {
@@ -129,14 +152,27 @@ final class Update {
 
     /** Один поток за раз: обновление клиента и самого лаунчера пишут одни файлы upd/. */
     static synchronized Manifest fetch(File root) throws Exception {
-        String b = base();
-        if (b == null) throw new IOException("обновления выключены (CADANCE_UPD=0)");
-        byte[] data = get(b + "manifest.json", 1 << 20);
-        String sig = new String(get(b + "manifest.sig", 4096), "UTF-8").trim();
-        Manifest m = parse(data, sig);
+        if (!on()) throw new IOException("обновления выключены (CADANCE_UPD=0)");
         File d = new File(root, "upd");
         long seen = seen(d);
-        if (m.seq < seen) throw new IOException("список обновлений старее принятого (" + m.seq + " < " + seen + ") — не беру");
+        Manifest old = cached(root), m = null;
+        byte[] data = null;
+        String sig = null;
+        StringBuilder why = new StringBuilder();
+        for (String b : bases(old == null ? null : old.json)) {
+            try {
+                data = get(at(b, "manifest.json"), 1 << 20);
+                sig = new String(get(at(b, "manifest.sig"), 4096), "UTF-8").trim();
+                Manifest x = parse(data, sig);
+                // зеркало отстало — спросить следующее
+                if (x.seq < seen) throw new IOException("список обновлений старее принятого (" + x.seq + " < " + seen + ")");
+                m = x;
+                break;
+            } catch (IOException | RuntimeException e) {
+                why.append(why.length() > 0 ? "; " : "").append(b).append(": ").append(e.getMessage());
+            }
+        }
+        if (m == null) throw new IOException(why.toString());
         d.mkdirs();
         Install.write(new File(d, "seq"), String.valueOf(m.seq).getBytes("UTF-8"));
         Install.write(new File(d, "manifest.json"), data);
@@ -166,10 +202,20 @@ final class Update {
             byte[] b = Install.read(f);
             if (sha.equals(sha256(b)) && (size == 0 || b.length == size)) return b;
         }
-        String base = base();
-        if (base == null) return null;
-        byte[] b = get(base + "files/" + sha, size > 0 ? Math.min(size, MAX_FILE) : MAX_FILE);
-        if (!sha.equals(sha256(b)) || (size > 0 && b.length != size)) throw new IOException(name + ": sha256 не сошёлся — не беру");
+        if (!on()) return null;
+        byte[] b = null;
+        StringBuilder why = new StringBuilder();
+        for (String base : bases(m.json)) {
+            try {
+                byte[] x = get(at(base, "files/" + sha), size > 0 ? Math.min(size, MAX_FILE) : MAX_FILE);
+                if (!sha.equals(sha256(x)) || (size > 0 && x.length != size)) throw new IOException(name + ": sha256 не сошёлся — не беру");
+                b = x;
+                break;
+            } catch (IOException e) {
+                why.append(why.length() > 0 ? "; " : "").append(base).append(": ").append(e.getMessage());
+            }
+        }
+        if (b == null) throw new IOException(why.toString());
         cache.mkdirs();
         Install.write(f, b);
         // старые версии файлов не копим: оставить только упомянутые в текущем списке
@@ -185,7 +231,7 @@ final class Update {
     static void check(Install.Progress p, File root) {
         loader = null;
         retexture = modernSounds = null;
-        if (base() == null) { // выключены (CADANCE_UPD=0) — только вшитое
+        if (!on()) { // выключены (CADANCE_UPD=0) — только вшитое
             p.log("Обновления клиента выключены (CADANCE_UPD=0) — играю на вшитом");
             return;
         }

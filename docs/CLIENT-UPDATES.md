@@ -26,7 +26,9 @@ python tools/publish_client.py --cadance   # то же + новый Cadance; и�
   `--seq N` задаёт номер вручную.
 
 ## Как устроено
-- **Хост:** `https://node.hoka.ink:8444/cadance/upd/` (папка `honoka-ru:/opt/cadance/upd`, nginx `pack.node.hoka.ink`).
+- **Адреса, по очереди:** сайт `https://mc-ru.org/upd/` (docs/WEB-HOST.md), зеркала из поля `mirrors` подписанного списка (`MIRRORS` в
+  `tools/publish_client.py`; «{}» в адресе — место имени файла, для выпусков GitHub), прежний хост — до смены IP игрового сервера.
+- **Прежний хост:** `https://node.hoka.ink:8444/cadance/upd/` (папка `honoka-ru:/opt/cadance/upd`, nginx `pack.node.hoka.ink`).
   - `manifest.json`: `{"v":1,"seq":N,"time":…,"loader_build":"<коммит>-<время>","files":{"loader"|"retexture"|"modern_sounds"|"app_win":{"sha256","size"}},"app":{"build":N}}`.
     Отдаётся без кэша.
   - `manifest.sig`: подпись ed25519 (hex) байтов `manifest.json`.

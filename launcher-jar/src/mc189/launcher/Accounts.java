@@ -13,7 +13,8 @@ import java.net.URL;
  * пароля (Auth.key), сам пароль остаётся на этом компьютере.
  */
 final class Accounts {
-    static final String URL = System.getProperty("cadance.accounts", "https://node.hoka.ink:8444/account/");
+    /** Сайт (docs/WEB-HOST.md), за ним прежний адрес — запасной на время переезда; через пробел. */
+    static final String[] URLS = System.getProperty("cadance.accounts", "https://mc-ru.org/account/ https://node.hoka.ink:8444/account/").trim().split("\\s+");
 
     /** null — да; иначе код: none, wrong, taken, wait, nick, key, net (база не ответила). */
     static String ask(String op, String nick, String key, String fresh) {
@@ -21,8 +22,14 @@ final class Accounts {
         q.addProperty("nick", nick);
         if (key != null) q.addProperty("key", key);
         if (fresh != null) q.addProperty("new", fresh);
+        String r = "net";
+        for (String u : URLS) if (!"net".equals(r = ask(u, op, q))) break; // не ответил — следующий
+        return r;
+    }
+
+    private static String ask(String url, String op, JsonObject q) {
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(URL + op).openConnection();
+            HttpURLConnection c = (HttpURLConnection) new URL(url + op).openConnection();
             c.setConnectTimeout(8000);
             c.setReadTimeout(8000);
             c.setRequestMethod("POST");
