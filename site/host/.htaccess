@@ -9,7 +9,7 @@ RewriteRule ^modes/paper\.txt$ relay.php?op=mods [L]
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule ^upd/files/mods26/([0-9a-f]{64})$ relay.php?op=mod&sha=$1 [L]
 <IfModule mod_headers.c>
-<FilesMatch "^(manifest\.(json|sig)|index\.html|site\.(css|js)|cadance-(exe|jar))$">
+<FilesMatch "^(manifest\.(json|sig)|index\.html|cadance-(exe|jar))$">
 Header set Cache-Control "no-cache"
 </FilesMatch>
 <FilesMatch "^cadance-(exe|jar)$">
