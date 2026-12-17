@@ -103,6 +103,12 @@ public final class SpeedTest implements ClientModule {
         for (Class<?> c = fr.getClass(); c != null && draw == null; c = c.getSuperclass()) try {
             draw = c.getDeclaredMethod("a", String.class, float.class, float.class, int.class, boolean.class);
         } catch (NoSuchMethodException e) { /* выше */ }
+        // «Юникод» — как у игры на русском языке
+        Method uni = fr.getClass().getMethod("a", boolean.class);
+        uni.invoke(fr, true);
+        List<Object> u0 = text(fr, draw);
+        byte[] uniWas = shot();
+        uni.invoke(fr, false);
         List<Object> r0 = text(fr, draw);
         byte[] was = shot();
         long t0 = time(fr, draw);
@@ -120,6 +126,18 @@ public final class SpeedTest implements ClientModule {
                 System.out.println("МОДУЛЬ speed: показ " + i + ": точек иначе " + d + ", ширины " + (r.equals(r0) ? "те же" : r + " вместо " + r0));
             }
         }
+        uni.invoke(fr, true);
+        m.text.getMethod("font", Object.class, int.class).invoke(null, fr, atlas);
+        int ub = 0;
+        for (int i = 0; i < 3; i++) {
+            List<Object> u = text(fr, draw);
+            ub += diff(uniWas, shot()) + (u.equals(u0) ? 0 : 1);
+        }
+        uni.invoke(fr, false);
+        m.text.getMethod("font", Object.class, int.class).invoke(null, fr, atlas);
+        Field sf = m.text.getDeclaredField("solid");
+        sf.setAccessible(true);
+        say("«Юникод»: точек иначе " + ub + ", одним куском строк " + sf.getInt(null), ub == 0);
         long t1 = time(fr, draw);
         shot();
         long cpu = System.nanoTime();

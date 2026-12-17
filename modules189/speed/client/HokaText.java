@@ -67,6 +67,8 @@ public final class HokaText {
     private static int atlas = -1;
     public static int drawn, kept;
     private static int odd;
+    /** сколько строк сложено одним куском — для проверки */
+    static int solid;
 
     /** Раз за запуск модуля; исключение — не та игра, модуль работает без надписей. */
     public static void init() throws Exception {
@@ -97,7 +99,7 @@ public final class HokaText {
 
     /** {x, y, u, v, цвет} по вершинам треугольников; в at — {где кончили, последний цвет}. null — в строке есть что-то не по нашей части. */
     private static float[] mesh(avn f, String s, int color, boolean shadow, float[] at) throws Exception {
-        if (atlas <= 0 || f != main || f.a() || s.indexOf("§m") >= 0 || s.indexOf("§n") >= 0 || s.indexOf("§M") >= 0 || s.indexOf("§N") >= 0) return null;
+        if (atlas <= 0 || f != main || s.indexOf("§m") >= 0 || s.indexOf("§n") >= 0 || s.indexOf("§M") >= 0 || s.indexOf("§N") >= 0) return null;
         if (cell == 0) {
             Class<?> c = Class.forName("mc189.loader.Fonts");
             scale = open(c, "scale").getFloat(null);
@@ -109,6 +111,7 @@ public final class HokaText {
         if ((color & 0xFC000000) == 0) color |= 0xFF000000;
         int[] table = (int[]) codes.get(f);
         float off = bold == null ? 1 : bold.getFloat(f);
+        boolean uni = f.a(); // «Юникод» игра включает сама, когда язык русский: тень и жирный — на полточки
         float[] d = new float[s.length() * (shadow ? 2 : 1) * 2 * 30];
         int n = 0;
         for (int pass = shadow ? 0 : 1; pass < 2; pass++) {
@@ -131,8 +134,8 @@ public final class HokaText {
                     continue;
                 }
                 if (!has[c]) return null;
-                boolean odd = PLAIN.indexOf(c) < 0;
-                float shift = odd && blend != null ? 0.5f : off, back = (c == 0 || odd) && dark ? shift : 0, step = adv[c] * scale;
+                boolean odd = uni || PLAIN.indexOf(c) < 0;
+                float shift = uni || odd && blend != null ? 0.5f : off, back = (c == 0 || odd) && dark ? shift : 0, step = adv[c] * scale;
                 if (c != ' ') {
                     n = glyph(d, n, c, x - back, y - back, slant, now);
                     if (fat) n = glyph(d, n, c, x - back + shift, y - back, slant, now);
@@ -250,6 +253,7 @@ public final class HokaText {
             bfl.c(l.r, l.g, l.b, l.a);
             l.list = list;
             drawn++;
+            solid++;
             return true;
         }
         // список сам ставит текстуру и цвет — так узнаём, какие
@@ -361,7 +365,7 @@ public final class HokaText {
 
     /** Вместо Mc189Sign.render; false — пусть рисует загрузчик. */
     public static boolean signs(double[] cam) throws Exception {
-        if (texts == null || atlas <= 0 || main == null || main.a()) return false;
+        if (texts == null || atlas <= 0 || main == null) return false;
         boolean begun = false;
         for (Sign s : signs.values()) {
             if (!s.near || s.text == null) continue;
