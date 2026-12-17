@@ -211,8 +211,8 @@ final class Update {
                 if (!sha.equals(sha256(x)) || (size > 0 && x.length != size)) throw new IOException(name + ": sha256 не сошёлся — не беру");
                 b = x;
                 break;
-            } catch (IOException e) {
-                why.append(why.length() > 0 ? "; " : "").append(base).append(": ").append(e.getMessage());
+            } catch (IOException err) {
+                why.append(why.length() > 0 ? "; " : "").append(base).append(": ").append(err.getMessage());
             }
         }
         if (b == null) throw new IOException(why.toString());
