@@ -51,6 +51,7 @@ function cached(string $name, string $path, int $ttl, callable $ok): string {
     [$code, $b] = ask($path, null, 5);
     if ($code === 200 && $ok($b)) {
         put($f, $b);
+        @touch("$f.ok"); // когда сервер ответил сам, а не из кэша
         return $b;
     }
     return is_file($f) ? (string)file_get_contents($f) : '';
@@ -61,6 +62,13 @@ if (!is_array($conf)) fail(503, 'setup');
 if ($op === 'status') {
     $b = cached('status', '/account/status', 3, fn($b) => is_array(json_decode($b, true)));
     $b === '' ? fail(502, 'server') : answer(200, $b);
+}
+
+if ($op === 'online') { // для страницы сайта: только названия и онлайн, без адресов игры; live = сервер отвечал в последние две минуты
+    $d = json_decode(cached('status', '/account/status', 3, fn($b) => is_array(json_decode($b, true))), true);
+    $live = is_array($d) && is_file("$cache/status.ok") && time() - filemtime("$cache/status.ok") < 120;
+    $modes = array_map(fn($m) => ['id' => $m['id'] ?? '', 'name' => $m['name'] ?? '', 'online' => $live ? ($m['online'] ?? null) : null], $d['modes'] ?? []);
+    answer(200, json_encode(['ok' => true, 'live' => $live, 'modes' => $modes], JSON_UNESCAPED_UNICODE));
 }
 
 if ($op === 'mods') {
