@@ -1,9 +1,9 @@
 <?php
 // Посредник сайта (docs/WEB-HOST.md): вход в аккаунт, онлайн и список модов берёт у игрового сервера сам — игроки его адреса не видят.
-// Настройки — ~/relay.json, вне папки сайта: {"url": "https://…", "secret": "…", "pin": "sha256//…", "http_ok": false}.
-$home = dirname(__DIR__);
-$conf = json_decode((string)@file_get_contents($home . '/relay.json'), true);
-$cache = $home . '/relay-cache';
+// Настройки — private/conf.php: <?php return ['url' => 'https://…', 'secret' => '…', 'pin' => 'sha256//…', 'host' => '…', 'hosts' => […], 'http_ok' => false];
+// За пределы public_html хостинг сайту выйти не даёт, поэтому они внутри: PHP их выполняет, а не показывает, и .htaccess папку закрывает.
+$conf = @include __DIR__ . '/private/conf.php';
+$cache = __DIR__ . '/private/cache';
 $op = (string)($_GET['op'] ?? '');
 
 function answer(int $code, string $body, string $type = 'application/json; charset=utf-8'): never {
@@ -59,12 +59,12 @@ function cached(string $name, string $path, int $ttl, callable $ok): string {
 if (!is_array($conf)) fail(503, 'setup');
 
 if ($op === 'status') {
-    $b = cached('status.json', '/account/status', 3, fn($b) => is_array(json_decode($b, true)));
+    $b = cached('status', '/account/status', 3, fn($b) => is_array(json_decode($b, true)));
     $b === '' ? fail(502, 'server') : answer(200, $b);
 }
 
 if ($op === 'mods') {
-    $b = cached('paper.txt', '/modes/paper.txt', 30, fn($b) => str_starts_with($b, 'honoka-mods 1'));
+    $b = cached('mods', '/modes/paper.txt', 30, fn($b) => str_starts_with($b, 'honoka-mods 1'));
     if ($b === '') fail(502, 'server');
     $h = (string)($_SERVER['HTTP_HOST'] ?? '');
     $here = 'https://' . (in_array($h, $conf['hosts'] ?? [], true) ? $h : $conf['host']) . '/upd/files/mods26/';
@@ -74,7 +74,7 @@ if ($op === 'mods') {
 if ($op === 'mod') { // наш мод 26.3, которого тут ещё нет: взять с сервера один раз, дальше отдаёт сам хостинг
     $sha = (string)($_GET['sha'] ?? '');
     if (!preg_match('/^[0-9a-f]{64}$/', $sha)) fail(404, 'path');
-    if (strpos(cached('paper.txt', '/modes/paper.txt', 30, fn($b) => str_starts_with($b, 'honoka-mods 1')), "\n$sha ") === false) fail(404, 'path');
+    if (strpos(cached('mods', '/modes/paper.txt', 30, fn($b) => str_starts_with($b, 'honoka-mods 1')), "\n$sha ") === false) fail(404, 'path');
     [$code, $b] = ask('/mods26/' . $sha, null, 60);
     if ($code !== 200 || hash('sha256', $b) !== $sha) fail(502, 'server');
     put(__DIR__ . '/upd/files/mods26/' . $sha, $b);

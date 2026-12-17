@@ -1,6 +1,7 @@
 Options -Indexes
 AddDefaultCharset utf-8
 RewriteEngine On
+RewriteRule ^private(/|$) - [F,L]
 # хостинг сам отдаёт *.exe с кэшем на год — лежит без расширения, чтобы после выпуска качался новый
 RewriteRule ^Cadance\.(exe|jar)$ dl/cadance-$1 [L,E=dl:Cadance.$1]
 RewriteRule ^account/([a-z]+)$ relay.php?op=$1 [L]
