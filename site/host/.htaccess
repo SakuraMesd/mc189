@@ -1,0 +1,23 @@
+Options -Indexes
+AddDefaultCharset utf-8
+RewriteEngine On
+# хостинг сам отдаёт *.exe с кэшем на год — лежит без расширения, чтобы после выпуска качался новый
+RewriteRule ^Cadance\.(exe|jar)$ dl/cadance-$1 [L,E=dl:Cadance.$1]
+RewriteRule ^account/([a-z]+)$ relay.php?op=$1 [L]
+RewriteRule ^modes/paper\.txt$ relay.php?op=mods [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^upd/files/mods26/([0-9a-f]{64})$ relay.php?op=mod&sha=$1 [L]
+<IfModule mod_headers.c>
+<FilesMatch "^(manifest\.(json|sig)|index\.html|cadance-(exe|jar))$">
+Header set Cache-Control "no-cache"
+</FilesMatch>
+<FilesMatch "^cadance-(exe|jar)$">
+ForceType application/octet-stream
+Header set Content-Disposition "attachment; filename=%{REDIRECT_dl}e" env=REDIRECT_dl
+</FilesMatch>
+<FilesMatch "^[0-9a-f]{64}$">
+Header set Cache-Control "public, max-age=31536000, immutable"
+ForceType application/octet-stream
+</FilesMatch>
+</IfModule>
+AddType application/octet-stream .sig
