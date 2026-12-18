@@ -165,4 +165,4 @@ codex/port26-auth — после Login Hello до Login Success отправит
 Ответ: как собрать, как запустить, что проверено.
 
 ### Ответ C8
-(пусто)
+codex/port26-launcher — отдельный egui в port26/launcher26. Собрать cargo +stable-x86_64-pc-windows-gnu build --release --locked, запуск target/release/Cadance26.exe. Указать CADANCE26_LOADER или собрать соседний loader26. Windows debug: 3 теста прошли, --prepare-only скачал Java 25 и 26.4.1 с 5404 файлами ресурсов в изолированный каталог, повторная проверка прошла. В команде нет ключа и Fabric. Аккаунты, окно, macOS и запуск игры не тестировались. Агент локальный, удалённое обновление отложено до upd26. Подробности в README.md.
