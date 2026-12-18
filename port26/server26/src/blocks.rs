@@ -1,0 +1,176 @@
+//! Справочник блоков 26.x: имя состояния ↔ номер. Источник — отчёт Mojang `blocks.json` из `port26/data26/`
+//! (делает `port26/tools/gen_data26.py`; в git не лежит). Мир хранит блоки ИМЕНАМИ (`minecraft:oak_stairs[facing=east,…]`),
+//! номера — только на проводе к клиенту: так смена версии Minecraft не ломает карты.
+//!
+//! Имя состояния — каноническое: свойства по алфавиту (`minecraft:grass_block[snowy=false]`); у блока без свойств — без скобок.
+//! Неполное имя (не все свойства) дополняется свойствами состояния по умолчанию.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::PathBuf,
+    sync::OnceLock,
+};
+
+pub type State = u32;
+
+pub struct Blocks {
+    by_name: HashMap<String, State>,
+    names: Vec<String>,
+    defaults: HashMap<String, (State, BTreeMap<String, String>)>,
+    /// блок, у которого состояние: имя без свойств
+    block_of: Vec<u32>,
+    block_names: Vec<String>,
+}
+
+static BLOCKS: OnceLock<Blocks> = OnceLock::new();
+
+/// Папка данных: $MC26_DATA, иначе `data26/` рядом с текущей папкой или выше (запуск из port26/ или из target/).
+pub fn data_dir() -> PathBuf {
+    if let Ok(d) = std::env::var("MC26_DATA") {
+        return d.into();
+    }
+    let mut here = std::env::current_dir().unwrap_or_default();
+    loop {
+        let c = here.join("data26");
+        if c.join("blocks.json").is_file() {
+            return c;
+        }
+        if !here.pop() {
+            return "data26".into();
+        }
+    }
+}
+
+pub fn get() -> &'static Blocks {
+    BLOCKS.get_or_init(|| {
+        let p = data_dir().join("blocks.json");
+        let text = std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| panic!("{}: {e} — сделай данные: python port26/tools/gen_data26.py", p.display()));
+        Blocks::parse(&text)
+    })
+}
+
+impl Blocks {
+    pub fn parse(text: &str) -> Self {
+        let json: serde_json::Value = serde_json::from_str(text).expect("blocks.json");
+        let obj = json.as_object().expect("blocks.json: объект");
+        let mut b = Blocks { by_name: HashMap::new(), names: Vec::new(), defaults: HashMap::new(), block_of: Vec::new(), block_names: Vec::new() };
+        for (bi, (name, v)) in obj.iter().enumerate() {
+            b.block_names.push(name.clone());
+            for s in v["states"].as_array().expect("states") {
+                let id = s["id"].as_u64().unwrap() as State;
+                let props: BTreeMap<String, String> = s["properties"]
+                    .as_object()
+                    .map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string())).collect())
+                    .unwrap_or_default();
+                let full = canon(name, &props);
+                if b.names.len() <= id as usize {
+                    b.names.resize(id as usize + 1, String::new());
+                    b.block_of.resize(id as usize + 1, 0);
+                }
+                b.names[id as usize] = full.clone();
+                b.block_of[id as usize] = bi as u32;
+                b.by_name.insert(full, id);
+                if s["default"].as_bool() == Some(true) {
+                    b.defaults.insert(name.clone(), (id, props));
+                }
+            }
+        }
+        b
+    }
+
+    /// Номер состояния по имени; неполное имя — со свойствами по умолчанию. None — такого блока/свойства нет.
+    pub fn id(&self, name: &str) -> Option<State> {
+        if let Some(&id) = self.by_name.get(name) {
+            return Some(id);
+        }
+        let (block, given) = split(name)?;
+        let (def_id, def) = self.defaults.get(&block)?;
+        if given.is_empty() {
+            return Some(*def_id);
+        }
+        let mut props = def.clone();
+        for (k, v) in given {
+            if !props.contains_key(&k) {
+                return None;
+            }
+            props.insert(k, v);
+        }
+        self.by_name.get(&canon(&block, &props)).copied()
+    }
+
+    pub fn name(&self, id: State) -> Option<&str> {
+        self.names.get(id as usize).map(String::as_str).filter(|s| !s.is_empty())
+    }
+
+    /// Имя блока без свойств (`minecraft:oak_stairs`).
+    pub fn block_name(&self, id: State) -> Option<&str> {
+        self.block_of.get(id as usize).and_then(|&b| self.block_names.get(b as usize)).map(String::as_str)
+    }
+
+    pub fn count(&self) -> usize {
+        self.by_name.len()
+    }
+}
+
+pub fn canon(name: &str, props: &BTreeMap<String, String>) -> String {
+    if props.is_empty() {
+        name.to_string()
+    } else {
+        let inner: Vec<String> = props.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        format!("{name}[{}]", inner.join(","))
+    }
+}
+
+/// `minecraft:x[a=1,b=2]` → ("minecraft:x", {a:1,b:2}); без пространства имён — `minecraft:`.
+pub fn split(s: &str) -> Option<(String, BTreeMap<String, String>)> {
+    let (n, rest) = match s.find('[') {
+        Some(i) => (&s[..i], Some(s[i + 1..].strip_suffix(']')?)),
+        None => (s, None),
+    };
+    let n = if n.contains(':') { n.to_string() } else { format!("minecraft:{n}") };
+    let mut props = BTreeMap::new();
+    if let Some(r) = rest.filter(|r| !r.is_empty()) {
+        for kv in r.split(',') {
+            let (k, v) = kv.split_once('=')?;
+            props.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    Some((n, props))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINI: &str = r#"{
+      "minecraft:air": {"states": [{"id": 0, "default": true}]},
+      "minecraft:grass_block": {"properties": {"snowy": ["true","false"]},
+        "states": [{"id": 8, "properties": {"snowy": "true"}}, {"id": 9, "default": true, "properties": {"snowy": "false"}}]},
+      "minecraft:oak_stairs": {"states": [
+        {"id": 100, "properties": {"facing": "north", "half": "top", "shape": "straight", "waterlogged": "true"}},
+        {"id": 101, "default": true, "properties": {"facing": "north", "half": "bottom", "shape": "straight", "waterlogged": "false"}},
+        {"id": 102, "properties": {"facing": "east", "half": "bottom", "shape": "straight", "waterlogged": "false"}}]}
+    }"#;
+
+    #[test]
+    fn names_and_defaults() {
+        let b = Blocks::parse(MINI);
+        assert_eq!(b.id("minecraft:grass_block[snowy=false]"), Some(9));
+        assert_eq!(b.id("grass_block"), Some(9));
+        assert_eq!(b.id("minecraft:oak_stairs[facing=east]"), Some(102));
+        assert_eq!(b.id("minecraft:oak_stairs[color=red]"), None);
+        assert_eq!(b.name(102), Some("minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"));
+        assert_eq!(b.block_name(100), Some("minecraft:oak_stairs"));
+    }
+
+    #[test]
+    fn real_report_if_present() {
+        let p = data_dir().join("blocks.json");
+        let Ok(t) = std::fs::read_to_string(&p) else { return };
+        let b = Blocks::parse(&t);
+        assert_eq!(b.count(), 37840);
+        assert_eq!(b.id("minecraft:bedrock"), Some(88));
+        assert_eq!(b.id("minecraft:grass_block"), Some(9));
+    }
+}

@@ -3,6 +3,7 @@
 //!
 //! Запуск: `cargo run --release -p server26` (из `port26/`), адрес `MC26_BIND` (по умолчанию 127.0.0.1:25699).
 
+mod blocks;
 mod chunk;
 mod game;
 mod login;
