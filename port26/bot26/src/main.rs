@@ -34,10 +34,12 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     let addr = args.get(1).cloned().unwrap_or_else(|| "127.0.0.1:25699".into());
     let name = args.get(2).cloned().unwrap_or_else(|| "BotA".into());
-    match tokio::time::timeout(Duration::from_secs(30), run(&addr, &name)).await {
+    // общий срок: 30 с + сколько бот должен простоять (BOT_STAY)
+    let limit = 30 + std::env::var("BOT_STAY").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+    match tokio::time::timeout(Duration::from_secs(limit), run(&addr, &name)).await {
         Ok(Ok(())) => println!("ГОТОВО: всё прошло"),
         Ok(Err(e)) => fail(e.to_string()),
-        Err(_) => fail("не уложился в 30 с".into()),
+        Err(_) => fail(format!("не уложился в {limit} с")),
     }
 }
 
@@ -206,6 +208,81 @@ async fn drop_pick(
             _ => {}
         }
     }
+}
+
+async fn stay(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    secs: u64,
+) -> Result<(), Err> {
+    let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+    let me = std::env::args().nth(2).unwrap_or_default();
+    // BOT_HUNT=1: охотник в фазе охоты подходит к каждому игроку рядом и бьёт его (3 раза)
+    let hunt = std::env::var("BOT_HUNT").is_ok();
+    let mut others: std::collections::HashMap<i32, Vec3> = Default::default();
+    let mut role = String::new();
+    let mut hunted: std::collections::HashSet<i32> = Default::default();
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => break,
+        };
+        match p {
+            ClientboundGamePacket::AddEntity(a) if format!("{:?}", a.entity_type) == "Player" => {
+                others.insert(a.id.0, a.position);
+            }
+            ClientboundGamePacket::TeleportEntity(t) => {
+                if let Some(p) = others.get_mut(&t.id.0) {
+                    *p = t.change.pos;
+                }
+            }
+            ClientboundGamePacket::RemoveEntities(r) => {
+                for e in &r.entity_ids {
+                    others.remove(&e.0);
+                }
+            }
+            ClientboundGamePacket::SetTitleText(t) => println!("[{me}] заголовок: {}", t.text.to_string()),
+            ClientboundGamePacket::SetSubtitleText(t) => println!("[{me}] подзаголовок: {}", t.text.to_string()),
+            ClientboundGamePacket::SetActionBarText(t) => println!("[{me}] над хотбаром: {}", t.text.to_string()),
+            ClientboundGamePacket::SystemChat(c) if !c.overlay => println!("[{me}] чат: {}", c.content.to_string()),
+            ClientboundGamePacket::SystemChat(c) => println!("[{me}] над хотбаром: {}", c.content.to_string()),
+            ClientboundGamePacket::Respawn(r) => {
+                println!("[{me}] мир: {}", r.common.dimension);
+                conn.write(Default::default(), ServerboundChunkBatchReceived { desired_chunks_per_tick: 20.0 }).await?;
+            }
+            ClientboundGamePacket::ChunkBatchFinished(_) => conn.write(Default::default(), ServerboundChunkBatchReceived { desired_chunks_per_tick: 20.0 }).await?,
+            ClientboundGamePacket::PlayerPosition(p) => {
+                println!("[{me}] позиция {:.1} {:.1} {:.1}", p.change.pos.x, p.change.pos.y, p.change.pos.z);
+                conn.write(Default::default(), ServerboundAcceptTeleportation { id: p.id, position: p.change.pos, direction: p.change.look_direction }).await?;
+            }
+            ClientboundGamePacket::ContainerSetSlot(c) if c.container_id == 0 && !c.item_stack.is_empty() => println!("[{me}] ячейка {}: {}", c.slot, c.item_stack.kind()),
+            ClientboundGamePacket::CustomPayload(c) => {
+                let id = c.identifier.to_string();
+                if id == "honoka:round" {
+                    let j: serde_json::Value = serde_json::from_slice(&c.data).unwrap_or_default();
+                    role = j["role"].as_str().unwrap_or("").to_string();
+                    println!("[{me}] раунд: {:?}", String::from_utf8_lossy(&c.data));
+                    if hunt && role == "hunter" && j["state"] == "hunt" {
+                        let targets: Vec<(i32, Vec3)> = others.iter().filter(|(k, _)| !hunted.contains(*k)).map(|(k, v)| (*k, *v)).collect();
+                        for (e, at) in targets {
+                            hunted.insert(e);
+                            conn.write(Default::default(), ServerboundMovePlayerPos { pos: Vec3::new(at.x + 1.5, at.y, at.z), flags: MoveFlags { on_ground: true, horizontal_collision: false } }).await?;
+                            for _ in 0..3 {
+                                conn.write(Default::default(), azalea_protocol::packets::game::s_attack::ServerboundAttack { entity_id: azalea_core::entity_id::MinecraftEntityId(e) }).await?;
+                                tokio::time::sleep(Duration::from_millis(300)).await;
+                            }
+                            println!("[{me}] ударил игрока {e} ×3");
+                        }
+                    }
+                } else if id != "honoka:panel" && id != "honoka:npcbox" {
+                    println!("[{me}] канал {id} ({} байт)", c.data.len());
+                }
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 async fn zone_wait(
@@ -618,6 +695,15 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:skin".parse().unwrap(), data: d.into() }).await?;
                         println!("скин отправлен");
                         let _ = zone_wait_secs(&mut conn, vanilla, 6).await;
+                    }
+                    // BOT_STAY=сек: остаться в игре и печатать, что происходит (раунды режимов): заголовки, чат, переходы
+                    // между мирами (с подтверждением телепорта), предметы в руку, скины
+                    // BOT_MODE="cham:4": выбрать режим, как кнопка меню режимов (канал honoka:modesc)
+                    if let Ok(m) = std::env::var("BOT_MODE") {
+                        conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:modesc".parse().unwrap(), data: m.into_bytes().into() }).await?;
+                    }
+                    if let Ok(secs) = std::env::var("BOT_STAY") {
+                        stay(&mut conn, vanilla, secs.parse().unwrap_or(30)).await?;
                     }
                     // BOT_ZONE=1: постоять 4 с и показать, что прислала зона (время, дождь, способности, скорость, эффекты)
                     if std::env::var("BOT_ZONE").is_ok() {

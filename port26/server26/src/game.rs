@@ -990,6 +990,12 @@ pub async fn play(
                         ServerboundGamePacket::Attack(a) => {
                             if let Some((owner, h)) = crate::lobby::owner_of(a.entity_id.0) {
                                 crate::modules::entity_click(&owner, eid, h, 1);
+                            } else if let Some(t) = world.seen(a.entity_id.0).filter(|t| t.wid == wid) {
+                                // удар по игроку: до оружия — «попадание» для модулей (claim_hits); дальше 6 блоков — не считаем
+                                let d = ((t.pos.x - pos.x).powi(2) + (t.pos.y - pos.y).powi(2) + (t.pos.z - pos.z).powi(2)).sqrt();
+                                if d <= 6.0 && gm != 3 {
+                                    crate::modules::melee_hit(eid, a.entity_id.0, [t.pos.x, t.pos.y + 0.9, t.pos.z], d);
+                                }
                             }
                         }
                         // только в творческом (иначе выдать себе что угодно) — как on_creative_slot 1.8.9

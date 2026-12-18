@@ -414,8 +414,29 @@ extern "C" fn n_set_nametag(_c: *mut c_void, p: i32, visible: bool) -> bool {
     w().set_tag_hidden(&st.name, !visible);
     true
 }
-extern "C" fn n_claim_hits(_c: *mut c_void, _on: bool) {
-    not_yet("claim_hits");
+/// Модули, которые разбирают попадания сами (claim_hits, ABI 6). Оружия на 26.4.1 пока нет — попаданием считается
+/// удар рукой по игроку (melee_hit): так «Хамелеон» ловит прячущихся до переноса огнестрела.
+static CLAIMS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+extern "C" fn n_claim_hits(c: *mut c_void, on: bool) {
+    let id = ctx_id(c);
+    let mut v = CLAIMS.lock().unwrap();
+    v.retain(|x| *x != id);
+    if on {
+        v.push(id);
+    }
+}
+/// Удар рукой игрока shooter по игроку target (точка — середина цели): модулям, что забрали попадания; true — забрали
+/// (урон от удара не наносить).
+pub fn melee_hit(shooter: i32, target: i32, at: [f64; 3], dist: f64) -> bool {
+    let owners = CLAIMS.lock().unwrap().clone();
+    if owners.is_empty() {
+        return false;
+    }
+    let h = Hit { kind: Hit::PLAYER, player: target, head: false, x: at[0], y: at[1], z: at[2], dist, ..Hit::default() };
+    for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 6 && owners.contains(&m.id)) {
+        (m.vt.bullet_hit)(m.vt.state, shooter, &h);
+    }
+    true
 }
 extern "C" fn n_report_hit(_c: *mut c_void, _p: i32, _h: *const Hit) -> bool {
     false
