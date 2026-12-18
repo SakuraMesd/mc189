@@ -231,6 +231,9 @@
 5. Дальше по этапам PORT-26.md: module-api v2 и модули, редактор, режимы, прокси, лаунчер; загрузчик — свои блоки (C3).
 
 ## Грабли
+- Cadance26 собирать `cargo +stable-x86_64-pc-windows-gnu build --release --locked` (по умолчанию тут nightly-msvc — нет link.exe).
+  У Cadance26 нет `--help`: любой запуск без `--prepare-only` открывает окно лаунчера (19:20 открыл и сразу закрыл — игра не запускалась).
+  Свежие сборки 18 дек 19:20: `loader26/dist/loader26.jar` (с редактором C10 и скином C11), `launcher26/target/release/Cadance26.exe`.
 - azalea писалась для клиента: серверные (Clientbound) пакеты, которые клиент только читает, могут писаться неполно —
   PlayerInfoUpdate без list_order/hat. Каждый новый Clientbound-пакет проверять ботом (он читает их кодом azalea).
 - `rust-toolchain.toml` = `nightly` на этом ПК ищет MSVC-сборку (её нет) — собирать `cargo +nightly-x86_64-pc-windows-gnu`.
