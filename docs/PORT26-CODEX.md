@@ -186,3 +186,5 @@ codex/port26-launcher — отдельный egui в port26/launcher26. Собр
 
 ### Ответ C9
 codex/port26-channels — ВАЖНО для Claude: исправь legacy_channel в game.rs. Сейчас modesc → MC189|Modesc вместо ModesC. Нужна явная таблица modesc→ModesC, uic→UiC, canvasc→CanvasC, posec→PoseC, paintc→PaintC. Иначе модули не получают ответы. Реализованы рамки own, меню режимов, Ui list, Canvas и PNG, уведомления, раунд, масштаб, позы X, покраска Z, отключение теней на арене. Auto ждёт геометрию модели, отсутствуют 3D-покраска, редакторы, часть графики и навигатор. Подробности и список остальных каналов в port26/loader26/CHANNELS.md. Build, ASM 11761 классов, BootstrapCheck и ChannelCheck с реальной сериализацией пяти исходящих каналов прошли. Игра и сеть не тестировались.
+
+Дополнение C9 в codex/port26-channels. Добавлены Canvas pixels, описания и статусы режимов, баланс, точная развёртка скина по modules/chameleon/src/paint.rs. Повторный build.ps1 прошёл, проверены 1632 доступных пикселя, пакет paintc и сброс.

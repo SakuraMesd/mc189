@@ -34,6 +34,30 @@ public final class Channels {
     static JsonObject modes,canvasHud;
     static final int[] pixels=new int[4096];
 
+    // Match modules/chameleon/src/paint.rs exactly, including the unpaintable outer layer.
+    static void resetPaint(){
+        Arrays.fill(pixels,0);
+        for(int[] part:new int[][]{{0,0,8,8,8},{16,16,8,12,4},{40,16,4,12,4},
+                {0,16,4,12,4},{16,48,4,12,4},{32,48,4,12,4}}){
+            int u=part[0],v=part[1],w=part[2],h=part[3],d=part[4];
+            for(int[] f:new int[][]{{u+d,v,w,d},{u+d+w,v,w,d},{u,v+d,d,h},
+                    {u+d,v+d,w,h},{u+d+w,v+d,d,h},{u+2*d+w,v+d,w,h}}){
+                for(int y=0;y<f[3];y++)for(int x=0;x<f[2];x++){
+                    boolean edge=x==0 || y==0 || x==f[2]-1 || y==f[3]-1;
+                    pixels[(f[1]+y)*64+f[0]+x]=edge?0xffd6d6d6:0xfff6f6f6;
+                }
+            }
+        }
+        pixels[12*64+10]=pixels[12*64+13]=0xffbcbcbc;
+    }
+    static byte[] stroke(int index,int rgb){
+        int value=0xff000000|rgb;
+        if(index<0 || index>=pixels.length || pixels[index]==0 || pixels[index]==value)return null;
+        pixels[index]=value;
+        return ByteBuffer.allocate(8).put((byte)1).putShort((short)1).putShort((short)index)
+            .put((byte)(rgb>>16)).put((byte)(rgb>>8)).put((byte)rgb).array();
+    }
+
     record Raw(Identifier id,byte[] body) implements CustomPacketPayload {
         public Type<Raw> type(){return new Type<>(id);}
     }
@@ -90,7 +114,7 @@ public final class Channels {
     static JsonObject json(String s){return JsonParser.parseString(s).getAsJsonObject();}
     static void clear(){
         CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=roundEnd=paintEnd=0;
-        arena=false;modes=canvasHud=null;Arrays.fill(pixels,0xffffffff);
+        arena=false;modes=canvasHud=null;resetPaint();
     }
     static void handle(String tag,byte[] b){
         long now=System.currentTimeMillis();
@@ -131,7 +155,7 @@ public final class Channels {
             }
             case "paint" -> {
                 if("open".equals(get(o,"op",""))){
-                    paintEnd=now+1000L*(long)num(o,"secs",60); Arrays.fill(pixels,0xffffffff);
+                    paintEnd=now+1000L*(long)num(o,"secs",60); resetPaint();
                 }else{paintEnd=0;ModuleScreen.close("paint","");}
             }
             case "scale" -> {

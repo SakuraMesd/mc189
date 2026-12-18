@@ -25,6 +25,12 @@ final class ChannelCheck {
         Channels.handle("paint",Channels.utf("{\"op\":\"open\",\"secs\":10}"));
         if(!Channels.arena || Channels.poses.get("bob")!=2 || Channels.scales.get("bob")!=.5f ||
            !Channels.round.contains("01:15") || Channels.paintEnd==0) throw new AssertionError("round");
+        if(Arrays.stream(Channels.pixels).filter(v->v!=0).count()!=1632)throw new AssertionError("skin UV");
+        if(Channels.stroke(0,0)!=null || !Arrays.equals(Channels.stroke(8,0x123456),
+                new byte[]{1,0,1,0,8,0x12,0x34,0x56}) || Channels.stroke(8,0x123456)!=null)
+            throw new AssertionError("paint packet");
+        Channels.resetPaint();
+        if(Channels.pixels[8]!=0xffd6d6d6)throw new AssertionError("paint reset");
         var buf=new FriendlyByteBuf(Unpooled.buffer());
         try{
             for(String ch:Channels.OUT){

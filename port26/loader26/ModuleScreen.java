@@ -82,7 +82,9 @@ final class ModuleScreen extends Screen {
         int w=Math.min(width-20,450),x=(width-w)/2,y=15;
         g.fill(x-5,8,x+w+5,height-8,BG);
         g.text(font,get(data,"title",mode?"Режимы":"Honoka"),x,y,LIGHT);
-        g.text(font,get(data,"subtitle",get(data,"online","")),x,y+12,MUTED);
+        String meta=get(data,"subtitle","");
+        if(mode)meta="В сети  "+get(data,"online","—")+(data.has("currency")?"      Баланс  "+get(data,"currency",""):"");
+        g.text(font,font.plainSubstrByWidth(meta,w),x,y+12,MUTED);
         y+=27;
         var tabs=objects(data,"tabs");
         if(!tabs.isEmpty()){
@@ -94,19 +96,32 @@ final class ModuleScreen extends Screen {
             y+=20;
         }
         var rows=objects(data,mode?"modes":"items");
-        int visible=Math.max(1,(height-38-y)/20);
+        int step=mode?32:20;
+        int visible=Math.max(1,(height-38-y)/step);
         offset=Math.clamp(offset,0,Math.max(0,rows.size()-visible));
         int rw=mode?w:w/2;
         if(rows.isEmpty())g.text(font,get(data,"empty","—"),x,y,MUTED);
         for(int i=offset;i<Math.min(rows.size(),offset+visible);i++){
             var r=rows.get(i);
             String key=get(r,mode?"id":"key","");
-            boolean locked=mode && flag(r,"locked",false);
-            String label=get(r,mode?"name":"title",key)+"  "+get(r,mode?"online":"right","")+" "+get(r,"sub","");
-            button(g,x,y+20*(i-offset),rw-2,(locked?"× ":"")+label,selected.equals(key),locked?null:()->{
-                if(mode){send("modesc",utf(key));close(kind,id);}
-                else {selected=key;send("uic",ui(2,id,key));}
-            });
+            int top=y+step*(i-offset);
+            if(mode){
+                boolean locked=flag(r,"locked",false);
+                int accent=locked?MUTED:argb(get(r,"color",""),0xff71ddcd);
+                String badge=get(r,"badge_text",get(r,"badge",""));
+                String right=(locked?"Закрыто  ":"")+badge+"  "+get(r,"online","");
+                right=font.plainSubstrByWidth(right,w/2);
+                int rightX=x+w-7-font.width(right);
+                g.fill(x,top,x+w,top+29,locked?0xff1a2030:0xff23314a);
+                g.fill(x,top,x+2,top+29,accent);
+                g.text(font,font.plainSubstrByWidth(get(r,"name",key),Math.max(1,rightX-x-12)),x+7,top+4,locked?MUTED:LIGHT);
+                g.text(font,right,rightX,top+4,accent);
+                g.text(font,font.plainSubstrByWidth(get(r,"desc",""),w-14),x+7,top+16,MUTED);
+                if(!locked && !key.isBlank())targets.add(new Button(x,top,w,29,()->{send("modesc",utf(key));close(kind,id);}));
+            }else{
+                String label=get(r,"title",key)+"  "+get(r,"right","")+" "+get(r,"sub","");
+                button(g,x,top,rw-2,label,selected.equals(key),()->{selected=key;send("uic",ui(2,id,key));});
+            }
         }
         if(!mode && data.has("detail") && data.get("detail").isJsonObject()){
             var d=data.getAsJsonObject("detail");
@@ -135,12 +150,33 @@ final class ModuleScreen extends Screen {
         }
     }
     static boolean flag(JsonObject o,String key,boolean def){return Boolean.parseBoolean(get(o,key,""+def));}
+    static void pixelArt(GuiGraphicsExtractor g,JsonObject e,int x,int y,int width){
+        if(!e.has("rows") || !e.get("rows").isJsonArray() || !e.has("pal") || !e.get("pal").isJsonObject())return;
+        var pal=e.getAsJsonObject("pal");
+        var rows=e.getAsJsonArray("rows");
+        int cols=1;
+        for(int i=0;i<Math.min(64,rows.size());i++)if(rows.get(i).isJsonPrimitive())
+            cols=Math.max(cols,Math.min(64,rows.get(i).getAsString().length()));
+        float pitch=width>0?(float)width/cols:1;
+        for(int i=0;i<Math.min(64,rows.size());i++){
+            if(!rows.get(i).isJsonPrimitive())continue;
+            String row=rows.get(i).getAsString();
+            for(int a=0;a<Math.min(64,row.length());){
+                int b=a+1;
+                while(b<Math.min(64,row.length()) && row.charAt(a)==row.charAt(b))b++;
+                int color=argb(get(pal,String.valueOf(row.charAt(a)),""),0);
+                if(color!=0)g.fill(x+Math.round(pitch*a),y+Math.round(pitch*i),
+                    x+Math.round(pitch*b),y+Math.round(pitch*(i+1)),color);
+                a=b;
+            }
+        }
+    }
     static void canvas(GuiGraphicsExtractor g,JsonObject o,String tab,ModuleScreen screen){
         var font=Minecraft.getInstance().font;
         double w=Math.max(40,num(o,"w",640)),h=Math.max(40,num(o,"h",360));
         double k=Math.min(g.guiWidth()/w,g.guiHeight()/h);
         int left=(int)((g.guiWidth()-w*k)/2),top=(int)((g.guiHeight()-h*k)/2);
-        int index=0;
+        int index=0,artCount=0;
         for(var e:objects(o,"els")){
             String el=get(e,"id","el"+index++),group=get(e,"tab","");
             if(!group.isEmpty() && !group.equals(tab))continue;
@@ -148,6 +184,10 @@ final class ModuleScreen extends Screen {
             int a=(int)(num(e,"w",0)*k),b=(int)(num(e,"h",0)*k);
             int color=argb(get(e,"color",""),0xff304566);
             String type=get(e,"type","rect"),action=get(e,"action",""),text=get(e,"text","");
+            if(type.equals("pixels")){
+                if(artCount++<16)pixelArt(g,e,x,y,a);
+                continue;
+            }
             if(type.equals("image"))CanvasImages.draw(g,get(e,"img",""),x,y,a,b);
             else if(type.equals("line")){
                 float dx=(float)((num(e,"x2",0)-num(e,"x",0))*k),dy=(float)((num(e,"y2",0)-num(e,"y",0))*k);
@@ -184,9 +224,8 @@ final class ModuleScreen extends Screen {
         if(System.currentTimeMillis()>=paintEnd)return false;
         int cell=cell(),x=(int)Math.floor((mx-(width/2-32*cell))/cell),y=(int)Math.floor((my-22)/cell);
         if(x<0 || y<0 || x>=64 || y>=64)return false;
-        int i=x+y*64;pixels[i]=0xff000000|color;
-        send("paintc",ByteBuffer.allocate(8).put((byte)1).putShort((short)1).putShort((short)i)
-            .put((byte)(color>>16)).put((byte)(color>>8)).put((byte)color).array());
+        byte[] stroke=Channels.stroke(x+y*64,color);
+        if(stroke!=null)send("paintc",stroke);
         return true;
     }
     void paintScreen(GuiGraphicsExtractor g){
@@ -195,7 +234,8 @@ final class ModuleScreen extends Screen {
         for(int y=0;y<64;y++)for(int i=0;i<64;){
             int end=i+1;
             while(end<64 && pixels[y*64+i]==pixels[y*64+end])end++;
-            g.fill(x+i*c,22+y*c,x+end*c,22+(y+1)*c,pixels[y*64+i]);i=end;
+            if(pixels[y*64+i]!=0)g.fill(x+i*c,22+y*c,x+end*c,22+(y+1)*c,pixels[y*64+i]);
+            i=end;
         }
         int sw=Math.min(16,(width-65)/COLORS.length);
         for(int i=0;i<COLORS.length;i++){
@@ -204,7 +244,7 @@ final class ModuleScreen extends Screen {
             g.fill(xx,height-26,xx+sw-1,height-10,0xff000000|ink);
             targets.add(new Button(xx,height-26,sw,16,()->color=ink));
         }
-        button(g,width-55,height-27,50,"Сброс",false,()->{Arrays.fill(pixels,-1);send("paintc",new byte[]{2});});
+        button(g,width-55,height-27,50,"Сброс",false,()->{resetPaint();send("paintc",new byte[]{2});});
     }
     @Override public void extractRenderState(GuiGraphicsExtractor g){
         targets.clear();g.fill(0,0,width,height,0xa0081020);
