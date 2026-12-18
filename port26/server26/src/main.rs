@@ -83,7 +83,11 @@ async fn main() -> std::io::Result<()> {
     });
     println!("server26: слушаю {bind} (Minecraft {})", azalea_protocol::packets::VERSION_NAME);
     loop {
-        let (stream, addr) = listener.accept().await?;
+        let (stream, addr) = tokio::select! {
+            r = listener.accept() => r?,
+            _ = tokio::signal::ctrl_c() => break,
+            _ = STOP.notified() => break,
+        };
         let world = world.clone();
         tokio::spawn(async move {
             // студия (docs/DOT-STUDIO.md): HTTP на порту игры — к модулям
@@ -98,6 +102,27 @@ async fn main() -> std::io::Result<()> {
             }
         });
     }
+    shutdown(&world).await;
+    Ok(())
+}
+
+/// /stop (оператор) — штатная остановка, как Ctrl+C.
+pub static STOP: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Остановка: всех выкинуть с объяснением (каждое соединение при выходе пишет профиль), дождаться, записать сундуки.
+async fn shutdown(world: &std::sync::Arc<game::World>) {
+    println!("остановка: сохраняю…");
+    for p in world.player_ids() {
+        world.send_to(p, game::Out::Kick("§eСервер перезапускается — зайди через минуту".into()));
+    }
+    for _ in 0..50 {
+        if world.player_ids().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    chests::save();
+    println!("остановка: готово (игроков не вышло: {})", world.player_ids().len());
 }
 
 /// `server26 port-world <старый мир 1.8.9> <blocks26.json> <новый мир>` — перевод карты (docs/PORT-26.md §5).

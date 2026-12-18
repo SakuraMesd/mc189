@@ -29,6 +29,17 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
             true
         }
         // перейти в мир (операторам): /goworld <номер> [x y z] — как консольная mapworld у 1.8.9
+        // штатная остановка (операторам): всех выкинуть, сохранить, выйти — как Ctrl+C
+        "stop" => {
+            let name = world.seen(p).map(|s| s.name).unwrap_or_default();
+            if world.perms.lock().unwrap().is_op(&name) {
+                println!("{name}: /stop");
+                crate::STOP.notify_one();
+            } else {
+                reply("§cТолько операторам".into());
+            }
+            true
+        }
         "goworld" => {
             let name = world.seen(p).map(|s| s.name).unwrap_or_default();
             if !world.perms.lock().unwrap().is_op(&name) {
@@ -277,7 +288,7 @@ fn transfer(world: &World, p: i32, id: &str, reply: &dyn Fn(String)) {
 pub const BUILTIN: &[&str] = &[
     "modules", "help", "list", "goworld", "gm", "gamemode", "tp", "tphere", "kick", "say", "bc", "broadcast", "clear", "spawn", "hub",
     "heal", "kill", "falldamage", "weather", "ban", "unban", "pardon", "banlist", "time", "day", "night", "noon", "midnight", "server",
-    "/pos1", "/pos2",
+    "/pos1", "/pos2", "stop",
 ];
 
 /// Дерево команд (пакет Commands): корень → имя команды (можно выполнить) → необязательный хвост «args» (вся строка).
