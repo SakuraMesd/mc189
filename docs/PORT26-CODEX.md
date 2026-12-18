@@ -144,7 +144,7 @@ codex/port26-auth — после Login Hello до Login Success: ClientboundCust
 Проверка без окна, клиент не запускать. Ответ: что сделано, формат канала panel, что не сделано.
 
 ### Ответ C7
-codex/port26-auth — после Login Hello до Login Success отправить ClientboundCustomQuery honoka:auth с 16 случайными байтами, проверить transaction_id и 32 байта HMAC-SHA256 через Accounts::verify. Пример и ограничения в port26/auth26/README.md. loader26 сохраняет вызов при декодировании и подставляет ответ для заданного IP и порта. Лаунчер передаёт HOKA26_NAME, HOKA26_KEY, HOKA26_IP и HOKA26_PORT в окружении дочернего процесса. Rust и Java прошли общий синтетический вектор и отрицательные проверки, Check и BootstrapCheck прошли. Подключение лаунчера и server26 предстоит, сетевой вход не проверялся.
+codex/port26-panels — подмена PlayerInfo.getSkin для npc с цифрами, квадратный PNG и slim. honoka:panel — UTF-8 JSON без префикса {"op":"show","id":42,"x":1,"y":70,"z":2,"style":{"lines":["Honoka"]}}, скрыть {"op":"hide","id":42}. HEX, двухцветные градиенты, фон, PNG через images, подробности в loader26/PANELS.md. Отрисовка через HUD поверх мира, без глубины, видео, TTF, board и анимации. ASM, BootstrapCheck и headless-тесты прошли. GPU и игра не запускались.
 
 ---
 

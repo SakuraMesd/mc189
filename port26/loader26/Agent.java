@@ -15,6 +15,8 @@ public final class Agent implements ClassFileTransformer {
     static final String QUERY = "L"+LOGIN+"ClientboundCustomQueryPacket;";
     static final String CONN = "Lnet/minecraft/network/Connection;";
     static final String READ = "(Lnet/minecraft/resources/Identifier;Lnet/minecraft/network/FriendlyByteBuf;)L"+LOGIN+"custom/CustomQueryPayload;";
+    static final String SKIN = "Lnet/minecraft/world/entity/player/PlayerSkin;";
+    static final String HUD = "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V";
     static final List<Patch> patches = List.of(
         new Patch("ownblocks", "net/minecraft/core/registries/BuiltinRegistryBuilder", "freeze", "()V",
                   Point.ENTRY, "register", "()V"),
@@ -23,6 +25,13 @@ public final class Agent implements ClassFileTransformer {
         new Patch("auth", LOGIN+"ClientboundCustomQueryPacket", "readPayload", READ, Point.QUERY, "read", READ),
         new Patch("authAnswer", "net/minecraft/client/multiplayer/ClientHandshakePacketListenerImpl",
             "handleCustomQuery", "("+QUERY+")V", Point.ANSWER, "answer", "("+QUERY+CONN+")L"+LOGIN+"custom/CustomQueryAnswerPayload;"),
+        new Patch("honokaPayload","net/minecraft/network/protocol/common/custom/DiscardedPayload","lambda$codec$1",
+            "(ILnet/minecraft/resources/Identifier;Lnet/minecraft/network/FriendlyByteBuf;)Lnet/minecraft/network/protocol/common/custom/DiscardedPayload;",
+            Point.ENTRY,"receive","(Lnet/minecraft/resources/Identifier;Lnet/minecraft/network/FriendlyByteBuf;)V"),
+        new Patch("npcSkin","net/minecraft/client/multiplayer/PlayerInfo","getSkin","()"+SKIN,Point.RETURN,
+            "skin","("+SKIN+"Lnet/minecraft/client/multiplayer/PlayerInfo;)"+SKIN),
+        new Patch("panels","net/minecraft/client/gui/Hud","extractRenderState",HUD,Point.ENTRY,"draw",HUD),
+        new Patch("panelClear","net/minecraft/client/multiplayer/ClientPacketListener","close","()V",Point.ENTRY,"clear","()V"),
         new Patch("title", "net/minecraft/client/Minecraft", "createTitle", "()Ljava/lang/String;",
                   Point.RETURN, "title", "(Ljava/lang/String;)Ljava/lang/String;")
     );
@@ -64,8 +73,20 @@ public final class Agent implements ClassFileTransformer {
                         target.instructions.set(insn,new MethodInsnNode(INVOKESTATIC,"honoka/loader26/Auth",p.hook,p.signature,false));
                         inserted++;
                     } else if (p.point == Point.ENTRY || (op >= IRETURN && op <= RETURN)) {
+                        int[] args = switch(p.id) {
+                            case "honokaPayload" -> new int[]{1,2};
+                            case "npcSkin" -> new int[]{0};
+                            case "panels" -> new int[]{1};
+                            default -> new int[]{};
+                        };
+                        for(int arg:args)target.instructions.insertBefore(insn,new VarInsnNode(ALOAD,arg));
+                        String owner=switch(p.id){
+                            case "title" -> Type.getInternalName(Agent.class);
+                            case "ownblocks","resources" -> "honoka/loader26/Own";
+                            default -> "honoka/loader26/Panels";
+                        };
                         target.instructions.insertBefore(insn, new MethodInsnNode(INVOKESTATIC,
-                            p.id.equals("title") ? Type.getInternalName(Agent.class) : "honoka/loader26/Own", p.hook, p.signature, false));
+                            owner, p.hook, p.signature, false));
                         inserted++;
                         if (p.point == Point.ENTRY) break;
                     }
