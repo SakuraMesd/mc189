@@ -24,6 +24,9 @@ pub struct Blocks {
 
 static BLOCKS: OnceLock<Blocks> = OnceLock::new();
 
+/// Наши блоки (`honoka:`): договор сервера и загрузчика `loader26` — тот же файл, тот же порядок (docs/PORT26-CODEX.md C3).
+const OWN: &str = include_str!("../../tools/blocks26/own26.json");
+
 /// Папка данных: $MC26_DATA, иначе `data26/` рядом с текущей папкой или выше (запуск из port26/ или из target/).
 pub fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("MC26_DATA") {
@@ -50,7 +53,9 @@ pub fn get() -> &'static Blocks {
         let p = data_dir().join("blocks.json");
         let text = std::fs::read_to_string(&p)
             .unwrap_or_else(|e| panic!("{}: {e} — сделай данные: python port26/tools/gen_data26.py", p.display()));
-        Blocks::parse(&text)
+        let mut b = Blocks::parse(&text);
+        b.add_own(OWN);
+        b
     })
 }
 
@@ -81,6 +86,46 @@ impl Blocks {
             }
         }
         b
+    }
+
+    /// Дописать наши блоки: номера с `first_state`; состояния — как у игры: свойства по имени, последнее меняется быстрее.
+    pub fn add_own(&mut self, json: &str) {
+        let v: serde_json::Value = serde_json::from_str(json).expect("own26.json");
+        for b in v.as_array().expect("own26.json: список") {
+            let name = b["name"].as_str().unwrap().to_string();
+            let first = b["first_state"].as_u64().unwrap() as State;
+            let props: Vec<(String, Vec<String>)> = b["properties"]
+                .as_object()
+                .map(|o| {
+                    let mut v: Vec<_> = o.iter().map(|(k, vs)| (k.clone(), vs.as_array().unwrap().iter().map(|x| x.as_str().map(String::from).unwrap_or_else(|| x.to_string())).collect())).collect();
+                    v.sort_by(|a: &(String, Vec<String>), b| a.0.cmp(&b.0));
+                    v
+                })
+                .unwrap_or_default();
+            let total: usize = props.iter().map(|p| p.1.len()).product::<usize>().max(1);
+            let bi = self.block_names.len() as u32;
+            self.block_names.push(name.clone());
+            for i in 0..total {
+                let mut rest = i;
+                let mut m = BTreeMap::new();
+                for (k, vals) in props.iter().rev() {
+                    m.insert(k.clone(), vals[rest % vals.len()].clone());
+                    rest /= vals.len();
+                }
+                let id = first + i as State;
+                let full = canon(&name, &m);
+                if self.names.len() <= id as usize {
+                    self.names.resize(id as usize + 1, String::new());
+                    self.block_of.resize(id as usize + 1, 0);
+                }
+                self.names[id as usize] = full.clone();
+                self.block_of[id as usize] = bi;
+                self.by_name.insert(full, id);
+                if i == 0 {
+                    self.defaults.insert(name.clone(), (id, m));
+                }
+            }
+        }
     }
 
     /// Номер состояния по имени; неполное имя — со свойствами по умолчанию. None — такого блока/свойства нет.
@@ -172,8 +217,12 @@ mod tests {
     fn real_report_if_present() {
         let p = data_dir().join("blocks.json");
         let Ok(t) = std::fs::read_to_string(&p) else { return };
-        let b = Blocks::parse(&t);
+        let mut b = Blocks::parse(&t);
         assert_eq!(b.count(), 37840);
+        b.add_own(OWN);
+        assert_eq!(b.count(), 37945); // как у loader26 (C3): 37 840 + 105 наших
+        assert_eq!(b.id("honoka:mc189_asteroid_basalt"), Some(37840));
+        assert_eq!(b.id("honoka:mc189_hydrant[facing=south]"), Some(37858));
         assert_eq!(b.id("minecraft:bedrock"), Some(88));
         assert_eq!(b.id("minecraft:grass_block"), Some(9));
     }
