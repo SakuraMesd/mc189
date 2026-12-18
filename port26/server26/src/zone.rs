@@ -18,6 +18,64 @@ use azalea_protocol::packets::{
 use azalea_registry::builtin::{Attribute, MobEffect};
 use serde_json::Value;
 
+/// Время мира (как admin::tod 1.8.9): ≥0 — солнце стоит на этом времени (лобби — полдень), −1 — сутки идут.
+static FROZEN: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+/// Сдвиг идущих суток: время = (сдвиг + тики с запуска) mod 24000.
+static OFFSET: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1000);
+fn started() -> std::time::Instant {
+    static S: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *S.get_or_init(std::time::Instant::now)
+}
+fn ticks() -> i64 {
+    (started().elapsed().as_millis() / 50) as i64
+}
+
+/// При запуске: главный сервер сети (MC26_SERVER_ID задан и он хаб) — лобби, вечный полдень, как у 1.8.9.
+pub fn init_time() {
+    started();
+    if crate::bridge::server_id().is_some() && crate::bridge::is_hub() {
+        FROZEN.store(6000, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Часы мира сейчас: (время суток, скорость: 0 — стоит, 1 — идёт).
+pub fn world_clock() -> (u64, f32) {
+    match FROZEN.load(std::sync::atomic::Ordering::Relaxed) {
+        f if f >= 0 => (f as u64, 0.0),
+        _ => ((OFFSET.load(std::sync::atomic::Ordering::Relaxed) + ticks()).rem_euclid(24000) as u64, 1.0),
+    }
+}
+
+/// /time set: стоящее солнце — переставить; идущие сутки — сдвинуть, чтобы сейчас было t.
+pub fn set_time(t: i64) {
+    let t = t.rem_euclid(24000);
+    if FROZEN.load(std::sync::atomic::Ordering::Relaxed) >= 0 {
+        FROZEN.store(t, std::sync::atomic::Ordering::Relaxed);
+    } else {
+        OFFSET.store(t - ticks(), std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub fn parse_time(s: &str) -> Option<i64> {
+    match s {
+        "day" | "день" => Some(1000),
+        "noon" | "полдень" => Some(6000),
+        "sunset" | "закат" | "evening" => Some(12000),
+        "night" | "ночь" => Some(13000),
+        "midnight" | "полночь" => Some(18000),
+        "sunrise" | "рассвет" | "morning" => Some(23000),
+        n => n.parse::<i64>().ok().map(|t| t.rem_euclid(24000)),
+    }
+}
+
+/// Пакет времени мира (часы overworld 26.4).
+pub fn time_packet() -> ClientboundGamePacket {
+    let (t, rate) = world_clock();
+    let mut clocks = indexmap::IndexMap::new();
+    clocks.insert(azalea_registry::data::WorldClock::Overworld, ClockState { total_ticks: t, partial_tick: 0.0, rate });
+    ClientboundSetTime { game_time: t, clock_updates: clocks }.into_variant()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fx {
     pub fly: Option<bool>,
@@ -89,7 +147,7 @@ pub fn changed(eid: i32, gm: u8, old: &Fx, new: &Fx) -> Vec<ClientboundGamePacke
         // своё время — часы стоят (rate 0); зона кончилась — часы снова идут
         let (t, rate) = match new.time {
             Some(t) => (t as u64, 0.0),
-            None => (6000, 1.0),
+            None => world_clock(), // зона кончилась — время мира
         };
         let mut clocks = indexmap::IndexMap::new();
         clocks.insert(azalea_registry::data::WorldClock::Overworld, ClockState { total_ticks: t, partial_tick: 0.0, rate });

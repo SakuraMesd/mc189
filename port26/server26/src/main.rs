@@ -60,6 +60,7 @@ async fn main() -> std::io::Result<()> {
         let w = world.clone();
         std::thread::spawn(move || w.warm());
     }
+    zone::init_time();
     modules::init(world.clone());
     // тик модулей — 20 раз в секунду, как у сервера 1.8.9
     {

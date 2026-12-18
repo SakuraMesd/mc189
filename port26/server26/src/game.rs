@@ -903,6 +903,7 @@ pub async fn play(
         send!(wr, add_player(*oid, o)).await?;
         visible.insert(*oid);
     }
+    wr.write(crate::registries::ctx(), crate::zone::time_packet()).await?;
     crate::skins::join(eid, &name);
     for b in crate::skins::known(eid) {
         send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: crate::skins::CHANNEL.parse().unwrap(), data: b.into() }).await?;
@@ -1474,6 +1475,8 @@ pub async fn play(
                             for p in crate::lobby::spawn_all(wid).into_iter().chain(world.ground.spawn_all(wid)) {
                                 wr.write(crate::registries::ctx(), p).await?;
                             }
+                            // новый мир — часы заново (зона своё время пришлёт сама при входе в неё)
+                            wr.write(crate::registries::ctx(), crate::zone::time_packet()).await?;
                             for (ch, data) in crate::lobby::payloads_all(wid) {
                                 if let Ok(id) = ch.parse() {
                                     send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: id, data: data.into() }).await?;

@@ -49,6 +49,32 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
             }
             true
         }
+        // время суток (admin.rs 1.8.9): /time set|add, /day /night /noon /midnight — право time; всем сразу
+        "time" | "day" | "night" | "noon" | "midnight" => {
+            let say = |t: String| {
+                world.send_to(p, Out::System(t));
+            };
+            if !world.has_perm(p, "time") {
+                say("§cНет права time".into());
+                return true;
+            }
+            let a: Vec<&str> = args.split_whitespace().collect();
+            let t = match (cmd, a.first().copied()) {
+                ("time", Some("set")) => a.get(1).and_then(|s| crate::zone::parse_time(s)),
+                ("time", Some("add")) => a.get(1).and_then(|s| s.parse::<i64>().ok()).filter(|d| *d > 0).map(|d| crate::zone::world_clock().0 as i64 + d),
+                ("time", _) => None,
+                (c, _) => crate::zone::parse_time(c),
+            };
+            match t {
+                Some(t) => {
+                    crate::zone::set_time(t);
+                    world.to_all(vec![crate::zone::time_packet()]);
+                    say(format!("§aВремя: {}", crate::zone::world_clock().0));
+                }
+                None => say("§c/time set <day|noon|night|midnight|sunrise|sunset|тики>, /time add <тики>".into()),
+            }
+            true
+        }
         // выделение (selection.rs): //pos1, //pos2 — блок под ногами; право edit (как у 1.8.9)
         "/pos1" | "/pos2" => {
             if !world.has_perm(p, "edit") {

@@ -757,6 +757,11 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     loop {
         match conn.read(vanilla.into()).await? {
             ClientboundGamePacket::Login(p) => println!("игра: сущность {}, мир {}", p.entity_id.0, p.common.dimension),
+            ClientboundGamePacket::SetTime(t) => {
+                if let Some(c) = t.clock_updates.values().next() {
+                    println!("время мира: {} ({})", c.total_ticks, if c.rate == 0.0 { "стоит" } else { "идёт" });
+                }
+            }
             ClientboundGamePacket::PlayerInfoUpdate(i) if i.actions.update_list_order => {
                 for e in &i.entries {
                     println!("порядок в Tab: {} → {}", e.profile.uuid, e.list_order);
