@@ -20,6 +20,7 @@ mod place;
 mod profile;
 mod ray;
 mod registries;
+mod survival;
 mod world;
 
 use std::sync::Arc;

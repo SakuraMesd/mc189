@@ -149,6 +149,10 @@ pub enum Out {
     GameMode(u8),
     /// выкинуть с сервера с причиной
     Kick(String),
+    /// урон (модуль), лечение (0 — всё), бессмертие
+    Damage(f32, String),
+    Heal(f32),
+    Immortal(bool),
 }
 
 /// События между соединениями игроков.
@@ -568,6 +572,11 @@ fn block_update(p: (i32, i32, i32), id: u32) -> ClientboundBlockUpdate {
     ClientboundBlockUpdate { pos: BlockPos::new(p.0, p.1, p.2), block_state: azalea_block::BlockState::try_from(id).unwrap_or_default() }
 }
 
+/// Здоровье игроку.
+fn health_packet(h: f32) -> azalea_protocol::packets::game::c_set_health::ClientboundSetHealth {
+    azalea_protocol::packets::game::c_set_health::ClientboundSetHealth { health: h, food: 20, saturation: 5.0 }
+}
+
 /// Строка списка игроков: добавить, режим, показывать в Tab.
 fn info_add<'a>(ps: impl Iterator<Item = &'a Seen>) -> ClientboundPlayerInfoUpdate {
     use azalea_protocol::packets::game::c_player_info_update::{ActionEnumSet, PlayerInfoEntry};
@@ -672,6 +681,7 @@ pub async fn play(
         .filter(|p| world.level(p.0).is_some() && p.2 >= -64.0 && p.2 < 320.0)
         .unwrap_or((0, world.spawn.0, world.spawn.1, world.spawn.2, world.spawn.3, 0.0));
     let mut gm = profile.gamemode();
+    let mut life = crate::survival::Life::new(profile.raw["health"].as_f64().unwrap_or(20.0) as f32);
     let game_mode = |g: u8| match g {
         0 => GameMode::Survival,
         2 => GameMode::Adventure,
@@ -763,7 +773,35 @@ pub async fn play(
     }
     println!("{name} вошёл (entity {eid}), онлайн {}", world.online());
     let mut keep = tokio::time::interval(Duration::from_secs(10));
+    let mut second = tokio::time::interval(Duration::from_secs(1));
     let (mut pos, mut yaw, mut pitch) = (me.pos, me.yaw, me.pitch);
+    send!(wr, health_packet(life.health)).await?;
+    // итог выживания → пакеты: здоровье, вздрогнуть всем, смерть
+    macro_rules! apply {
+        ($e:expr) => {
+            match $e {
+                crate::survival::Effect::None => {}
+                crate::survival::Effect::Health => send!(wr, health_packet(life.health)).await?,
+                crate::survival::Effect::Hurt => {
+                    send!(wr, health_packet(life.health)).await?;
+                    world.to_world(wid, vec![azalea_protocol::packets::Packet::<ClientboundGamePacket>::into_variant(
+                        azalea_protocol::packets::game::c_hurt_animation::ClientboundHurtAnimation { id: azalea_core::entity_id::MinecraftEntityId(eid), yaw: 0.0 },
+                    )]);
+                }
+                crate::survival::Effect::Died(why) => {
+                    send!(wr, health_packet(0.0)).await?;
+                    send!(wr, azalea_protocol::packets::game::c_player_combat_kill::ClientboundPlayerCombatKill {
+                        player_id: azalea_core::entity_id::MinecraftEntityId(eid),
+                        message: format!("§7{why}").into(),
+                    }).await?;
+                    world.to_world(wid, vec![azalea_protocol::packets::Packet::<ClientboundGamePacket>::into_variant(
+                        azalea_protocol::packets::game::c_entity_event::ClientboundEntityEvent { entity_id: azalea_core::entity_id::MinecraftEntityId(eid), event_id: 3 },
+                    )]);
+                    world.broadcast(&format!("§7{name} {why}"));
+                }
+            }
+        };
+    }
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
     // лобби: команда, прячущая ники НПС, и все виртуальные сущности (до регистрации в очереди — без дублей)
     {
@@ -840,6 +878,15 @@ pub async fn play(
                             let (cmd, args) = c.command.split_once(' ').unwrap_or((c.command.as_str(), ""));
                             if !crate::commands::run(&world, eid, cmd, args) && !crate::modules::command(eid, cmd, args) {
                                 send!(wr, ClientboundSystemChat { content: format!("§cНеизвестная команда /{cmd}").into(), overlay: false }).await?;
+                            }
+                        }
+                        ServerboundGamePacket::ClientCommand(c) if c.action == azalea_protocol::packets::game::s_client_command::Action::PerformRespawn => {
+                            if life.respawn() {
+                                // «Возродиться»: в хаб полным переходом (пакет возрождения нужен клиенту и в том же мире)
+                                send!(wr, health_packet(life.health)).await?;
+                                let s = world.spawn;
+                                wid = u32::MAX;
+                                world.send_to(eid, Out::MoveWorld(0, s.0, s.1, s.2));
                             }
                         }
                         ServerboundGamePacket::SetCarriedItem(c) => held = (c.slot as usize).min(8),
@@ -943,6 +990,11 @@ pub async fn play(
                     }
                     if let Some((p2, y2, x2, ground)) = moved {
                         (pos, yaw, pitch) = (p2, y2, x2);
+                        let bits = world.zones.lock().unwrap().get(&eid).copied().unwrap_or(0);
+                        let can = (gm == 0 || gm == 2) && bits & mc189_module_api::zone::GOD == 0;
+                        let feet = world.name_at(wid, (pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32));
+                        let e = life.fall(pos.y, ground, &feet, bits & mc189_module_api::zone::NO_FALL != 0, can);
+                        apply!(e);
                         view.move_to(&mut wr, &world, wid, (pos.x.floor() as i32 >> 4, pos.z.floor() as i32 >> 4), plains).await?;
                         if let Some(s) = world.players.lock().unwrap().get_mut(&eid) {
                             (s.pos, s.yaw, s.pitch) = (pos, yaw, pitch);
@@ -1049,6 +1101,8 @@ pub async fn play(
                                 },
                                 data_to_keep: 0,
                             }).await?;
+                            // после возрождения клиент создаёт игрока заново — здоровье прислать ещё раз
+                            send!(wr, health_packet(life.health)).await?;
                             send!(wr, ClientboundGameEvent { event: EventType::WaitForLevelChunks, param: 0.0 }).await?;
                             pos = Vec3::new(x, y, z);
                             view = View::default();
@@ -1077,6 +1131,16 @@ pub async fn play(
                             let _ = world.events.send(Event::Move(eid, wid, pos, yaw, pitch, true));
                         }
                         Some(Out::MoveWorld(nw, ..)) => println!("{name}: нет мира {nw}"),
+                        Some(Out::Damage(a, why)) => {
+                            let bits = world.zones.lock().unwrap().get(&eid).copied().unwrap_or(0);
+                            let e = life.damage(a, &why, (gm == 0 || gm == 2) && bits & mc189_module_api::zone::GOD == 0);
+                            apply!(e);
+                        }
+                        Some(Out::Heal(a)) => {
+                            let e = life.heal(a);
+                            apply!(e);
+                        }
+                        Some(Out::Immortal(on)) => life.immortal = on,
                         Some(Out::Kick(why)) => {
                             send!(wr, azalea_protocol::packets::game::c_disconnect::ClientboundDisconnect { reason: why.into() }).await?;
                             return Err("выкинут".into());
@@ -1098,6 +1162,11 @@ pub async fn play(
                         send!(wr, ClientboundSystemChat { content: m.into(), overlay: false }).await?;
                     }
                 }
+                _ = second.tick() => {
+                    let bits = world.zones.lock().unwrap().get(&eid).copied().unwrap_or(0);
+                    let e = life.regen(bits & mc189_module_api::zone::NO_REGEN != 0);
+                    apply!(e);
+                }
                 _ = keep.tick() => {
                     send!(wr, ClientboundKeepAlive { id: 1 }).await?;
                 }
@@ -1109,6 +1178,7 @@ pub async fn play(
     // профиль: место, мир, режим, инвентарь (номерами 1.8.9); прочие поля — как были
     profile.set_place(wid, pos.x, pos.y, pos.z, yaw, pitch);
     profile.set_gamemode(gm);
+    profile.raw.as_object_mut().unwrap().insert("health".into(), serde_json::json!(if life.dead { crate::survival::MAX_HEALTH } else { life.health }));
     let items: Vec<(usize, i16, u8, i16)> = (0..crate::inv::SLOTS)
         .filter(|s| !world.invs.is_locked(eid, *s))
         .filter_map(|s| world.invs.get(eid, s).flatten().map(|(id, c, d)| (s, id, c, d)))

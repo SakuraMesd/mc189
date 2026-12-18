@@ -280,9 +280,12 @@ extern "C" fn n_set_slot(_c: *mut c_void, p: i32, slot: i32, expect: i32, it: It
         None => false,
     }
 }
-extern "C" fn n_damage(_c: *mut c_void, _p: i32, _a: f32, _r: Str) -> bool {
-    not_yet("damage_player");
-    false
+extern "C" fn n_damage(_c: *mut c_void, p: i32, a: f32, why: Str) -> bool {
+    if !a.is_finite() || a <= 0.0 {
+        return false;
+    }
+    let why = if s(why).is_empty() { "погиб".to_string() } else { s(why).chars().take(100).collect() };
+    w().send_to(p, Out::Damage(a, why))
 }
 /// Звук: имя 1.8.9 (random.click…) → имя 26.x; кто в мире и ближе range — слышит.
 extern "C" fn n_sound(_c: *mut c_void, wid: u32, x: f64, y: f64, z: f64, n: Str, v: f32, p: f32, range: f64) {
@@ -405,8 +408,8 @@ extern "C" fn n_player_op(_c: *mut c_void, p: i32, op: u32, a: f64, b: f64, d: f
         return false;
     }
     match op {
-        // здоровья на сервере 26 пока нет (все в творческом) — лечение и бессмертие принимаются как сделанные
-        0 | 4 => true,
+        0 => w().send_to(p, Out::Heal(a.max(0.0) as f32)),
+        4 => w().send_to(p, Out::Immortal(a != 0.0)),
         1 => {
             let pk: Vec<_> = (0..crate::inv::SLOTS).filter_map(|s| w().invs.set_old(p, s, i32::MIN, None)).collect();
             w().send_to(p, Out::Packets(pk))

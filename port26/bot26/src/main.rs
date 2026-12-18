@@ -128,6 +128,45 @@ async fn go_world(
     }
 }
 
+async fn fall(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    at: Vec3,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    use azalea_protocol::packets::game::s_client_command::{Action, ServerboundClientCommand};
+    let step = |y: f64, ground: bool| ServerboundMovePlayerPos { pos: Vec3::new(at.x, y, at.z), flags: MoveFlags { on_ground: ground, horizontal_collision: false } };
+    conn.write(Default::default(), step(at.y + 10.0, false)).await?;
+    conn.write(Default::default(), step(at.y, true)).await?;
+    let (mut hurt, mut died, mut back) = (None, false, false);
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("падение: урон {hurt:?}, смерть {died}, возрождение {back}").into()),
+        };
+        match p {
+            ClientboundGamePacket::SetHealth(h) if hurt.is_none() && h.health < 20.0 => {
+                hurt = Some(h.health);
+                println!("падение с 10: здоровье {}", h.health);
+                conn.write(Default::default(), step(at.y + 100.0, false)).await?;
+                conn.write(Default::default(), step(at.y, true)).await?;
+            }
+            ClientboundGamePacket::PlayerCombatKill(k) => {
+                died = true;
+                println!("смерть: {}", k.message);
+                conn.write(Default::default(), ServerboundClientCommand { action: Action::PerformRespawn }).await?;
+            }
+            ClientboundGamePacket::Respawn(_) if died => back = true,
+            ClientboundGamePacket::SetHealth(h) if back && h.health >= 20.0 => {
+                println!("возрождение: здоровье {}", h.health);
+                return Ok(());
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+}
+
 async fn edit(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     at: Vec3,
@@ -366,6 +405,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     // BOT_WORLD="12 -119.5 67 -184.5": перейти в мир (оператор), дождаться возрождения и чанков нового мира
                     if let Ok(spec) = std::env::var("BOT_WORLD") {
                         go_world(&mut conn, &spec, vanilla).await?;
+                    }
+                    // BOT_FALL=1: упасть с 10 блоков (урон), потом с 100 (смерть), «Возродиться» — снова в хабе с полным здоровьем
+                    if std::env::var("BOT_FALL").is_ok() {
+                        fall(&mut conn, pos.unwrap(), vanilla).await?;
                     }
                     // BOT_EDIT=1: поставить камень на траву под точкой появления и сломать его — ждать подтверждения сервера
                     if std::env::var("BOT_EDIT").is_ok() {
