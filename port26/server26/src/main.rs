@@ -17,6 +17,7 @@ mod modules;
 mod perms;
 mod neighbors;
 mod place;
+mod profile;
 mod ray;
 mod registries;
 mod world;

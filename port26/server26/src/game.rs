@@ -665,7 +665,20 @@ pub async fn play(
     // DimensionKind::Overworld уходит номером 0 — тем же, что у overworld в присланном реестре
     assert_eq!(registries::id_of("minecraft:dimension_type", "minecraft:overworld"), Some(0));
     let plains = registries::id_of("minecraft:worldgen/biome", "minecraft:plains").expect("plains");
-    let dim: azalea_core::identifier::Identifier = "minecraft:overworld".parse().unwrap();
+    // профиль 1.8.9 (players/<ник>.json): где был, в каком мире, режим, инвентарь
+    let mut profile = crate::profile::Profile::load(&name).unwrap_or_else(|| crate::profile::Profile::new(&name));
+    let (start_wid, sx, sy, sz, syaw, spitch) = profile
+        .place()
+        .filter(|p| world.level(p.0).is_some() && p.2 >= -64.0 && p.2 < 320.0)
+        .unwrap_or((0, world.spawn.0, world.spawn.1, world.spawn.2, world.spawn.3, 0.0));
+    let mut gm = profile.gamemode();
+    let game_mode = |g: u8| match g {
+        0 => GameMode::Survival,
+        2 => GameMode::Adventure,
+        3 => GameMode::Spectator,
+        _ => GameMode::Creative,
+    };
+    let dim: azalea_core::identifier::Identifier = dim_name(start_wid).parse().unwrap();
 
     send!(
         wr,
@@ -682,9 +695,9 @@ pub async fn play(
             common: CommonPlayerSpawnInfo {
                 dimension_type: azalea_registry::data::DimensionKind::Overworld,
                 dimension: dim.clone(),
-                game_type: GameMode::Creative,
+                game_type: game_mode(gm),
                 previous_game_type: OptionalGameType(None),
-                is_flat: true,
+                is_flat: start_wid == 0,
                 last_death_location: None,
                 portal_cooldown: 0,
                 sea_level: 3,
@@ -710,17 +723,17 @@ pub async fn play(
     // чанки вокруг игрока: при переходе в другой чанк — досылка новых и забывание дальних (`View`)
     let mut view = View::default();
     // в каком мире игрок (0 — главный; карты «Хамелеона» — 12…47)
-    let mut wid: u32 = 0;
-    let at = (world.spawn.0.floor() as i32 >> 4, world.spawn.2.floor() as i32 >> 4);
+    let mut wid: u32 = start_wid;
+    let at = (sx.floor() as i32 >> 4, sz.floor() as i32 >> 4);
     view.move_to(&mut wr, &world, wid, at, plains).await?;
     send!(
         wr,
         ClientboundPlayerPosition {
             id: 1,
             change: PositionMoveRotation {
-                pos: Vec3::new(world.spawn.0, world.spawn.1, world.spawn.2),
+                pos: Vec3::new(sx, sy, sz),
                 delta: Vec3::ZERO,
-                look_direction: azalea_entity::LookDirection::new(world.spawn.3, 0.0),
+                look_direction: azalea_entity::LookDirection::new(syaw, spitch),
             },
             relative: RelativeMovements::default(),
         },
@@ -728,7 +741,7 @@ pub async fn play(
     .await?;
 
     world.online.fetch_add(1, Ordering::Relaxed);
-    let me = Seen { wid: 0, name: name.clone(), uuid, pos: Vec3::new(world.spawn.0, world.spawn.1, world.spawn.2), yaw: world.spawn.3, pitch: 0.0 };
+    let me = Seen { wid: start_wid, name: name.clone(), uuid, pos: Vec3::new(sx, sy, sz), yaw: syaw, pitch: spitch };
     // подписка до объявления о себе — ни одно событие о других не потеряется
     let mut ev_rx = world.events.subscribe();
     let mut chat_rx = world.chat.subscribe();
@@ -770,10 +783,10 @@ pub async fn play(
                 crate::lobby::npc_names(),
             )),
         }).await?;
-        for p in crate::lobby::spawn_all(0) {
+        for p in crate::lobby::spawn_all(wid) {
             wr.write(crate::registries::ctx(), p).await?;
         }
-        for (ch, data) in crate::lobby::payloads_all(0) {
+        for (ch, data) in crate::lobby::payloads_all(wid) {
             if let Ok(id) = ch.parse() {
                 send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: id, data: data.into() }).await?;
             }
@@ -781,6 +794,18 @@ pub async fn play(
     }
     world.outbox.lock().unwrap().insert(eid, out_tx);
     world.invs.join(eid);
+    {
+        // инвентарь из профиля (номера 1.8.9 → предметы 26 по items26.json)
+        let mut pk = Vec::new();
+        for (slot, id, c, d) in profile.inventory() {
+            if let Some(x) = world.invs.set_old(eid, slot, i32::MIN, Some((id, c, d))) {
+                pk.push(x);
+            }
+        }
+        for p in pk {
+            wr.write(crate::registries::ctx(), p).await?;
+        }
+    }
     {
         let ps: Vec<(String, Uuid)> = world.players.lock().unwrap().values().map(|s| (s.name.clone(), s.uuid)).collect();
         for (n, u) in ps.iter().filter(|(n, _)| *n != name) {
@@ -857,7 +882,10 @@ pub async fn play(
                         }
                         ServerboundGamePacket::PlayerAction(a) => {
                             // творческий режим: удар — сразу ломает (как в ванили), коренную породу на y=0 — нет (как SAO)
-                            if a.action == azalea_protocol::packets::game::s_player_action::Action::StartDestroyBlock && a.pos.y > 0 {
+                            use azalea_protocol::packets::game::s_player_action::Action as A;
+                            // творческий — ломается ударом; выживание — когда клиент доломал; приключение и наблюдатель — нельзя
+                            let breaks = match gm { 1 => a.action == A::StartDestroyBlock, 0 => a.action == A::StopDestroyBlock, _ => false };
+                            if breaks && a.pos.y > 0 {
                                 let old = world.name_at(wid, (a.pos.x, a.pos.y, a.pos.z));
                                 if crate::modules::block_break(eid, a.pos.x, a.pos.y, a.pos.z, &old) {
                                     // модуль (регионы и т.п.) запретил — вернуть блок клиенту
@@ -1012,7 +1040,7 @@ pub async fn play(
                                 common: CommonPlayerSpawnInfo {
                                     dimension_type: azalea_registry::data::DimensionKind::Overworld,
                                     dimension: dim_name(wid).parse().unwrap(),
-                                    game_type: GameMode::Creative,
+                                    game_type: game_mode(gm),
                                     previous_game_type: OptionalGameType(None),
                                     is_flat: wid == 0,
                                     last_death_location: None,
@@ -1054,6 +1082,7 @@ pub async fn play(
                             return Err("выкинут".into());
                         }
                         Some(Out::GameMode(g)) => {
+                            gm = g;
                             send!(wr, ClientboundGameEvent { event: EventType::ChangeGameMode, param: g as f32 }).await?;
                         }
                         Some(Out::Payload(ch, data)) => {
@@ -1077,6 +1106,15 @@ pub async fn play(
     }
     .await;
     world.outbox.lock().unwrap().remove(&eid);
+    // профиль: место, мир, режим, инвентарь (номерами 1.8.9); прочие поля — как были
+    profile.set_place(wid, pos.x, pos.y, pos.z, yaw, pitch);
+    profile.set_gamemode(gm);
+    let items: Vec<(usize, i16, u8, i16)> = (0..crate::inv::SLOTS)
+        .filter(|s| !world.invs.is_locked(eid, *s))
+        .filter_map(|s| world.invs.get(eid, s).flatten().map(|(id, c, d)| (s, id, c, d)))
+        .collect();
+    profile.set_inventory(&items);
+    profile.save(&name);
     world.invs.quit(eid);
     if let Some((owner, id)) = crate::menus::closed_by(eid) {
         crate::modules::menu_closed(&owner, eid, &id);
