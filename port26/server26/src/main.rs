@@ -11,6 +11,7 @@ mod chunk;
 mod editor;
 mod game;
 mod ground;
+mod http;
 mod inv;
 mod legacy;
 mod light;
@@ -82,6 +83,13 @@ async fn main() -> std::io::Result<()> {
         let (stream, addr) = listener.accept().await?;
         let world = world.clone();
         tokio::spawn(async move {
+            // студия (docs/DOT-STUDIO.md): HTTP на порту игры — к модулям
+            if http::is_http(&stream).await {
+                if let Err(e) = http::serve(stream).await {
+                    println!("{addr} http: {e}");
+                }
+                return;
+            }
             if let Err(e) = login::handle(stream, world).await {
                 println!("{addr}: {e}");
             }
