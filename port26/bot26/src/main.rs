@@ -757,6 +757,13 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     loop {
         match conn.read(vanilla.into()).await? {
             ClientboundGamePacket::Login(p) => println!("игра: сущность {}, мир {}", p.entity_id.0, p.common.dimension),
+            ClientboundGamePacket::Commands(c) => {
+                let names: Vec<String> = c.entries[c.root_index as usize].children.iter().filter_map(|&i| match &c.entries[i as usize].node_type {
+                    azalea_protocol::packets::common::c_commands::NodeType::Literal { id } => Some(id.clone()),
+                    _ => None,
+                }).collect();
+                println!("дерево команд: {} — {}", names.len(), names.iter().take(60).cloned().collect::<Vec<_>>().join(" "));
+            }
             ClientboundGamePacket::SetTime(t) => {
                 if let Some(c) = t.clock_updates.values().next() {
                     println!("время мира: {} ({})", c.total_ticks, if c.rate == 0.0 { "стоит" } else { "идёт" });

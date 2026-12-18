@@ -903,6 +903,7 @@ pub async fn play(
         send!(wr, add_player(*oid, o)).await?;
         visible.insert(*oid);
     }
+    wr.write(crate::registries::ctx(), crate::commands::tree()).await?;
     wr.write(crate::registries::ctx(), crate::zone::time_packet()).await?;
     if crate::zone::raining() {
         for pk in crate::zone::rain_packets(true) {

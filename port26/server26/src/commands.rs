@@ -272,3 +272,35 @@ fn transfer(world: &World, p: i32, id: &str, reply: &dyn Fn(String)) {
         None => reply(format!("§cНет режима «{id}»§7 — есть: {}", crate::bridge::known().join(", "))),
     }
 }
+
+/// Встроенные команды сервера (для дерева команд клиента).
+pub const BUILTIN: &[&str] = &[
+    "modules", "help", "list", "goworld", "gm", "gamemode", "tp", "tphere", "kick", "say", "bc", "broadcast", "clear", "spawn", "hub",
+    "heal", "kill", "falldamage", "weather", "ban", "unban", "pardon", "banlist", "time", "day", "night", "noon", "midnight", "server",
+    "/pos1", "/pos2",
+];
+
+/// Дерево команд (пакет Commands): корень → имя команды (можно выполнить) → необязательный хвост «args» (вся строка).
+/// Без него клиент 26.x подсвечивает команды красным и не дополняет их по Tab.
+pub fn tree() -> azalea_protocol::packets::game::ClientboundGamePacket {
+    use azalea_protocol::packets::{
+        Packet,
+        common::c_commands::{ArgumentNode, ClientboundCommands, CommandArgument, Entry, NodeType},
+    };
+    let mut names: Vec<String> = BUILTIN.iter().map(|s| s.to_string()).collect();
+    names.extend(crate::modules::help().into_iter().map(|(n, _)| n));
+    names.sort();
+    names.dedup();
+    let mut entries = vec![Entry { node_type: NodeType::Root, ..Default::default() }];
+    for n in names {
+        let lit = entries.len() as u32;
+        entries[0].children.push(lit);
+        entries.push(Entry { is_executable: true, children: vec![lit + 1], node_type: NodeType::Literal { id: n }, ..Default::default() });
+        entries.push(Entry {
+            is_executable: true,
+            node_type: NodeType::Argument(ArgumentNode { id: "args".into(), argument: CommandArgument::GreedyString, custom_suggestion: None }),
+            ..Default::default()
+        });
+    }
+    ClientboundCommands { entries, root_index: 0 }.into_variant()
+}
