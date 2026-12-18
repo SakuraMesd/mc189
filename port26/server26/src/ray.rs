@@ -42,33 +42,28 @@ pub fn cast(w: &World, wid: u32, o: [f64; 3], d: [f64; 3], max: f64, except: i32
             last = c;
             let name = w.name_at(wid, c);
             if let Some(id) = crate::blocks::get().id(&name).filter(|&i| i != 0) {
-                if let Ok(state) = azalea_block::BlockState::try_from(id) {
-                    if !state.is_collision_shape_empty() {
-                        let shape = state.collision_shape(azalea_core::position::BlockPos::new(c.0, c.1, c.2));
-                        let mut hit_t: Option<f64> = None;
-                        for a in shape.to_aabbs() {
-                            let lo = [c.0 as f64 + a.min.x, c.1 as f64 + a.min.y, c.2 as f64 + a.min.z];
-                            let hi = [c.0 as f64 + a.max.x, c.1 as f64 + a.max.y, c.2 as f64 + a.max.z];
-                            if let Some(tt) = ray_box(o, d, lo, hi) {
-                                hit_t = Some(hit_t.map_or(tt, |h: f64| h.min(tt)));
-                            }
-                        }
-                        if let Some(tt) = hit_t.filter(|tt| *tt <= max) {
-                            if best.as_ref().is_none_or(|b| tt < b.0) {
-                                return Hit {
-                                    kind: Hit::BLOCK,
-                                    x: o[0] + d[0] * tt,
-                                    y: o[1] + d[1] * tt,
-                                    z: o[2] + d[2] * tt,
-                                    dist: tt,
-                                    bx: c.0,
-                                    by: c.1,
-                                    bz: c.2,
-                                    block: crate::legacy::get().old_id(&name),
-                                    ..Default::default()
-                                };
-                            }
-                        }
+                let mut hit_t: Option<f64> = None;
+                for a in boxes(id) {
+                    let lo = [c.0 as f64 + a[0], c.1 as f64 + a[1], c.2 as f64 + a[2]];
+                    let hi = [c.0 as f64 + a[3], c.1 as f64 + a[4], c.2 as f64 + a[5]];
+                    if let Some(tt) = ray_box(o, d, lo, hi) {
+                        hit_t = Some(hit_t.map_or(tt, |h: f64| h.min(tt)));
+                    }
+                }
+                if let Some(tt) = hit_t.filter(|tt| *tt <= max) {
+                    if best.as_ref().is_none_or(|b| tt < b.0) {
+                        return Hit {
+                            kind: Hit::BLOCK,
+                            x: o[0] + d[0] * tt,
+                            y: o[1] + d[1] * tt,
+                            z: o[2] + d[2] * tt,
+                            dist: tt,
+                            bx: c.0,
+                            by: c.1,
+                            bz: c.2,
+                            block: crate::legacy::get().old_id(&name),
+                            ..Default::default()
+                        };
                     }
                 }
             }
@@ -105,5 +100,34 @@ mod tests {
     fn box_hit() {
         assert_eq!(super::ray_box([-1.0, 0.5, 0.5], [1.0, 0.0, 0.0], [0.0; 3], [1.0; 3]), Some(1.0));
         assert_eq!(super::ray_box([-1.0, 1.5, 0.5], [1.0, 0.0, 0.0], [0.0; 3], [1.0; 3]), None);
+    }
+}
+
+/// Коробки формы столкновения состояния в долях блока (x0 y0 z0 x1 y1 z1): ванильные — по azalea; наши `honoka:` —
+/// модели по own_shapes26.json (выгружает loader26 при сборке тем же расчётом, что у клиента, C16), остальные — полный куб.
+pub fn boxes(id: u32) -> Vec<[f64; 6]> {
+    if id >= 37_840 {
+        static OWN: std::sync::OnceLock<std::collections::HashMap<u32, Vec<[f64; 6]>>> = std::sync::OnceLock::new();
+        let m = OWN.get_or_init(|| serde_json::from_str(include_str!("../../tools/blocks26/own_shapes26.json")).map(|m: std::collections::HashMap<String, Vec<[f64; 6]>>| m.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect()).unwrap_or_default());
+        return m.get(&id).cloned().unwrap_or_else(|| vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
+    }
+    let Ok(state) = azalea_block::BlockState::try_from(id) else { return Vec::new() };
+    if state.is_collision_shape_empty() {
+        return Vec::new();
+    }
+    state.collision_shape(azalea_core::position::BlockPos::new(0, 0, 0)).to_aabbs().iter().map(|a| [a.min.x, a.min.y, a.min.z, a.max.x, a.max.y, a.max.z]).collect()
+}
+
+#[cfg(test)]
+mod shape_tests {
+    #[test]
+    fn own_and_vanilla() {
+        // модель (37857) — меньше куба; свой куб — целый; камень — целый; воздух — пусто
+        let m = super::boxes(37857);
+        assert!(!m.is_empty() && m.iter().all(|b| b[3] - b[0] <= 1.0) && m != vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
+        assert_eq!(super::boxes(37840), vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
+        let stone = crate::blocks::get().id("minecraft:stone").unwrap();
+        assert_eq!(super::boxes(stone).len(), 1);
+        assert!(super::boxes(0).is_empty());
     }
 }
