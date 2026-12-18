@@ -22,7 +22,7 @@ import net.minecraft.world.phys.*;
 
 public final class Channels {
     static final Set<String> IN=Set.of("hobuild","horeset","regions","roles","npced","standed","holoed","headl","ed","editsel","asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint");
-    static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","modesc","uic","canvasc","posec","paintc");
+    static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","editsel","modesc","uic","canvasc","posec","paintc");
     static final Map<String,AABB> boxes=new HashMap<>();
     static final Map<String,Float> scales=new ConcurrentHashMap<>();
     static final Map<String,Integer> poses=new ConcurrentHashMap<>();
@@ -213,7 +213,7 @@ public final class Channels {
             mc.crosshairPickEntity=npc;
         }
     }
-    public static void hello(){Admin.reset();send("hohello",Admin.hello());send("ed",new byte[]{0});send("canvasc",new byte[]{0,1});}
+    public static void hello(){Admin.reset();Editor.reset();send("hohello",Admin.hello());send("ed",new byte[]{0});send("canvasc",new byte[]{0,1});}
     public static void key(int action,KeyEvent e){
         if(action!=1)return;
         var mc=Minecraft.getInstance();

@@ -49,10 +49,33 @@ final class EditorCheck {
         }
         var packets=EditWire.parts(new byte[30001],123);
         if(packets.size()!=2 || packets.getFirst().length!=30009 || packets.getLast().length!=10)throw new AssertionError();
+        Editor.reset();
+        var a=new BlockPos(-7,55,0);
+        var b=new BlockPos(0x1020304,-64,123);
+        Editor.selectLocal(a,b);
+        if(Editor.a!=null || Editor.b!=null || !Channels.outgoing("editsel"))throw new AssertionError("selection permission");
+        for(int mask=0;mask<4;mask++){
+            var first=(mask&1)==0?null:a;
+            var second=(mask&2)==0?null:b;
+            var actual=EditWire.selection(first,second);
+            var expected=new ByteArrayOutputStream();
+            try(var out=new DataOutputStream(expected)){
+                out.writeBoolean(first!=null);
+                if(first!=null){out.writeInt(-7);out.writeInt(55);out.writeInt(0);}
+                out.writeBoolean(second!=null);
+                if(second!=null){out.writeInt(0x1020304);out.writeInt(-64);out.writeInt(123);}
+            }
+            if(!java.util.Arrays.equals(actual,expected.toByteArray()) ||
+                !java.util.Arrays.equals(EditWire.selection(actual),new BlockPos[]{first,second}))
+                throw new AssertionError("editsel mask "+mask);
+        }
         Editor.update("ed",Channels.canvas(0,"{\"can\":true,\"max\":4000000}"));
         Editor.update("editsel",ByteBuffer.allocate(14).put((byte)1).putInt(-7).putInt(55).putInt(0).put((byte)0).array());
         if(!Editor.allowed || Editor.a.getX()!=-7 || Editor.b!=null)throw new AssertionError();
+        Editor.update("ed",Channels.canvas(0,"{\"can\":false}"));
+        Editor.selectLocal(a,b);
+        if(Editor.allowed || Editor.a!=null || Editor.b!=null)throw new AssertionError("selection revoked");
         Editor.reset();
-        System.out.println("Editor: permissions, imports x3, rotation, selection, palette, zlib, chunks OK");
+        System.out.println("Editor: editsel x4, permissions, imports x3, rotation, selection, palette, zlib, chunks OK");
     }
 }

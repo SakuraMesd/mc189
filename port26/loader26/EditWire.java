@@ -71,6 +71,14 @@ final class EditWire {
         }
         return list;
     }
+    static byte[] selection(BlockPos a,BlockPos b){
+        var out=ByteBuffer.allocate(2+(a==null?0:12)+(b==null?0:12));
+        for(var p:new BlockPos[]{a,b}){
+            out.put((byte)(p==null?0:1));
+            if(p!=null)out.putInt(p.getX()).putInt(p.getY()).putInt(p.getZ());
+        }
+        return out.array();
+    }
     static BlockPos[] selection(byte[] packet){
         var b=ByteBuffer.wrap(packet);
         BlockPos[] points=new BlockPos[2];
