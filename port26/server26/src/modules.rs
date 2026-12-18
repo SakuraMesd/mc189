@@ -147,6 +147,11 @@ pub fn menu_closed(owner: &str, p: i32, menu: &str) {
         (m.vt.menu_closed)(m.vt.state, p, Str::new(menu));
     }
 }
+/// ПКМ предметом в руке (номера 1.8.9): true — модуль забрал действие.
+pub fn use_item(p: i32, slot: usize, it: (i16, u8, i16)) -> bool {
+    let item = Item::new(it.0, it.1, it.2);
+    MODS.read().unwrap().iter().filter(|m| m.abi >= 2).any(|m| (m.vt.use_item)(m.vt.state, p, mc189_module_api::use_kind::RIGHT, slot as i32, item))
+}
 pub fn tick() {
     for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4) {
         (m.vt.tick)(m.vt.state);
@@ -261,13 +266,22 @@ extern "C" fn h_client_y_base(_c: *mut c_void, _p: i32, out: *mut i32) -> bool {
 }
 
 // ---------- ещё не перенесено: ответ «нет» + одна строка в журнал ----------
-extern "C" fn n_get_slot(_c: *mut c_void, _p: i32, _s: i32, _o: *mut Item) -> bool {
-    not_yet("get_slot");
-    false
+extern "C" fn n_get_slot(_c: *mut c_void, p: i32, slot: i32, out: *mut Item) -> bool {
+    let Some(it) = (slot >= 0).then(|| w().invs.get(p, slot as usize)).flatten() else { return false };
+    if !out.is_null() {
+        unsafe { *out = it.map_or(Item::EMPTY, |(id, c, d)| Item::new(id, c, d)) };
+    }
+    true
 }
-extern "C" fn n_set_slot(_c: *mut c_void, _p: i32, _s: i32, _w: i32, _i: Item) -> bool {
-    not_yet("set_slot");
-    false
+extern "C" fn n_set_slot(_c: *mut c_void, p: i32, slot: i32, expect: i32, it: Item) -> bool {
+    if slot < 0 {
+        return false;
+    }
+    let v = (!it.is_empty()).then_some((it.id, it.count, it.damage));
+    match w().invs.set_old(p, slot as usize, expect, v) {
+        Some(pk) => w().send_to(p, Out::Packets(vec![pk])),
+        None => false,
+    }
 }
 extern "C" fn n_damage(_c: *mut c_void, _p: i32, _a: f32, _r: Str) -> bool {
     not_yet("damage_player");
@@ -341,12 +355,19 @@ extern "C" fn n_give_head(_c: *mut c_void, _p: i32, _h: Str, _n: Str, _k: u8) ->
 extern "C" fn n_http_reply(_c: *mut c_void, _id: u64, _st: u16, _ct: Str, _b: *const u8, _n: usize) -> bool {
     false
 }
-extern "C" fn n_lock_items(_c: *mut c_void, _p: i32, _s: Str) -> bool {
-    not_yet("lock_items");
-    false
+extern "C" fn n_lock_items(c: *mut c_void, p: i32, spec: Str) -> bool {
+    match w().invs.lock(p, s(spec)) {
+        Ok(pk) => w().send_to(p, Out::Packets(pk)),
+        Err(e) => {
+            println!("[{}] lock_items: {e}", ctx_id(c));
+            false
+        }
+    }
 }
-extern "C" fn n_locked_at(_c: *mut c_void, _p: i32, _s: i32) -> i32 {
-    -1
+extern "C" fn n_locked_at(_c: *mut c_void, p: i32, slot: i32) -> i32 {
+    // ячейка хотбара 0..8 → номер закреплённой ячейки окна или −1
+    let s = crate::inv::HOTBAR as i32 + slot;
+    if slot >= 0 && w().invs.is_locked(p, s as usize) { slot } else { -1 }
 }
 extern "C" fn n_head_at(_c: *mut c_void, _p: i32, _s: i32, _b: *mut u8, _n: usize) -> usize {
     0

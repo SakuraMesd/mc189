@@ -99,6 +99,29 @@ mod tests {
 
 /// Предметы 1.8.9 (id, урон) → предмет 26.x по таблице items26.json (port26/tools/items26, Codex C4).
 static ITEMS: OnceLock<HashMap<String, String>> = OnceLock::new();
+static ITEMS_BACK: OnceLock<HashMap<String, (i16, i16)>> = OnceLock::new();
+
+/// Предмет 26.x (имя) → номер и урон 1.8.9 (самый первый в таблице).
+pub fn old_item(name: &str) -> Option<(i16, i16)> {
+    ITEMS_BACK
+        .get_or_init(|| {
+            let mut pairs: Vec<((i16, i16), String)> = items()
+                .iter()
+                .filter_map(|(k, v)| {
+                    let (a, b) = k.split_once(':')?;
+                    Some(((a.parse().ok()?, b.parse().ok()?), v.clone()))
+                })
+                .collect();
+            pairs.sort();
+            let mut m = HashMap::new();
+            for (k, v) in pairs {
+                m.entry(v).or_insert(k);
+            }
+            m
+        })
+        .get(name)
+        .copied()
+}
 
 fn items() -> &'static HashMap<String, String> {
     ITEMS.get_or_init(|| {

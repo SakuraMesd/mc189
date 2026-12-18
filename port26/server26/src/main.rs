@@ -7,6 +7,7 @@ mod blocks;
 mod commands;
 mod chunk;
 mod game;
+mod inv;
 mod legacy;
 mod light;
 mod lobby;

@@ -90,6 +90,8 @@ pub struct World {
     outbox: Mutex<HashMap<i32, tokio::sync::mpsc::UnboundedSender<Out>>>,
     /// права и группы (server/src/perms.rs без изменений: perms.json, операторы, роли от модуля ролей)
     pub perms: Mutex<crate::perms::Perms>,
+    /// инвентари игроков для модулей (inv.rs)
+    pub invs: crate::inv::Invs,
     /// посчитанный свет колонок (сбрасывается правкой блоков рядом — этап «ломать/ставить»)
     lights: Mutex<HashMap<(i32, i32), Arc<crate::light::Light>>>,
 }
@@ -152,6 +154,7 @@ impl World {
             events: broadcast::channel(1024).0,
             lights: Mutex::new(HashMap::new()),
             outbox: Mutex::new(HashMap::new()),
+            invs: Default::default(),
             perms: Mutex::new(crate::perms::Perms::load()),
         }
     }
@@ -605,6 +608,7 @@ pub async fn play(
         }
     }
     world.outbox.lock().unwrap().insert(eid, out_tx);
+    world.invs.join(eid);
     crate::modules::join(eid);
     // хотбар (творческий режим присылает предметы сам) и выбранная ячейка
     let mut hotbar: [Option<String>; 9] = Default::default();
@@ -658,6 +662,11 @@ pub async fn play(
                             }
                         }
                         ServerboundGamePacket::SetCreativeModeSlot(c) => {
+                            let st = match &c.item_stack {
+                                azalea_protocol::packets::game::s_set_creative_mode_slot::UntrustedItemStack::Present(d) => azalea_inventory::ItemStack::Present(d.clone()),
+                                _ => azalea_inventory::ItemStack::Empty,
+                            };
+                            world.invs.set_from_client(eid, c.slot_num as usize, st);
                             if (36..45).contains(&c.slot_num) {
                                 hotbar[c.slot_num as usize - 36] = match &c.item_stack {
                                     azalea_protocol::packets::game::s_set_creative_mode_slot::UntrustedItemStack::Present(d) => Some(d.kind.to_string()),
@@ -679,8 +688,23 @@ pub async fn play(
                             }
                             send!(wr, ClientboundBlockChangedAck { seq: a.seq }).await?;
                         }
+                        ServerboundGamePacket::UseItem(u) => {
+                            // ПКМ в воздух — модулю (компас лобби и т.п.)
+                            let slot = crate::inv::HOTBAR + held;
+                            if let Some(Some(it)) = world.invs.get(eid, slot) {
+                                crate::modules::use_item(eid, slot, it);
+                            }
+                            send!(wr, ClientboundBlockChangedAck { seq: u.seq }).await?;
+                        }
                         ServerboundGamePacket::UseItemOn(u) => {
-                            if let Some(item) = hotbar[held].clone() {
+                            let slot = crate::inv::HOTBAR + held;
+                            let taken = match world.invs.get(eid, slot) {
+                                Some(Some(it)) => crate::modules::use_item(eid, slot, it) || world.invs.is_locked(eid, slot),
+                                _ => false,
+                            };
+                            if taken {
+                                // модуль забрал действие (или предмет закреплён) — ничего не ставим
+                            } else if let Some(item) = hotbar[held].clone() {
                                 let h = &u.block_hit;
                                 let clicked = world.name_at((h.block_pos.x, h.block_pos.y, h.block_pos.z));
                                 let hit_y = h.location.y - h.block_pos.y as f64;
@@ -777,6 +801,7 @@ pub async fn play(
     }
     .await;
     world.outbox.lock().unwrap().remove(&eid);
+    world.invs.quit(eid);
     if let Some((owner, id)) = crate::menus::closed_by(eid) {
         crate::modules::menu_closed(&owner, eid, &id);
     }

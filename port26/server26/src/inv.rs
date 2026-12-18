@@ -1,0 +1,107 @@
+//! Инвентарь игрока на сервере для модулей (get_slot / set_slot / lock_items, module-api ABI 2 и 10).
+//! Ячейки — как окно игрока 1.8.9 и 26.x: 0 результат, 1–4 крафт, 5–8 броня, 9–35 рюкзак, 36–44 хотбар, 45 вторая рука.
+//! Хранится и предмет 26.x (что видит клиент), и его номер 1.8.9 (что видят модули) — перевод по items26.json.
+
+use std::{collections::HashMap, sync::Mutex};
+
+use azalea_inventory::ItemStack;
+use azalea_protocol::packets::{
+    Packet,
+    game::{ClientboundGamePacket, c_container_set_slot::ClientboundContainerSetSlot},
+};
+
+pub const SLOTS: usize = 46;
+pub const HOTBAR: usize = 36;
+
+#[derive(Clone)]
+pub struct Inv {
+    pub stacks: Vec<ItemStack>,
+    /// номер, количество, урон 1.8.9 (как Item у module-api); None — пусто
+    pub old: Vec<Option<(i16, u8, i16)>>,
+    /// закреплённые ячейки лобби (lock_items)
+    pub locked: Vec<usize>,
+}
+
+impl Default for Inv {
+    fn default() -> Self {
+        Inv { stacks: vec![ItemStack::Empty; SLOTS], old: vec![None; SLOTS], locked: Vec::new() }
+    }
+}
+
+#[derive(Default)]
+pub struct Invs(Mutex<HashMap<i32, Inv>>);
+
+fn set_packet(slot: usize, st: &ItemStack) -> ClientboundGamePacket {
+    ClientboundContainerSetSlot { container_id: 0, state_id: 0, slot: slot as u16, item_stack: st.clone() }.into_variant()
+}
+
+impl Invs {
+    pub fn join(&self, p: i32) {
+        self.0.lock().unwrap().insert(p, Inv::default());
+    }
+    pub fn quit(&self, p: i32) {
+        self.0.lock().unwrap().remove(&p);
+    }
+    pub fn get(&self, p: i32, slot: usize) -> Option<Option<(i16, u8, i16)>> {
+        self.0.lock().unwrap().get(&p).and_then(|i| i.old.get(slot).copied())
+    }
+    pub fn stack(&self, p: i32, slot: usize) -> ItemStack {
+        self.0.lock().unwrap().get(&p).and_then(|i| i.stacks.get(slot).cloned()).unwrap_or(ItemStack::Empty)
+    }
+    /// Модуль кладёт предмет (номера 1.8.9). `expect` — что должно лежать (номер 1.8.9, −1 пусто; i32::MIN — не проверять).
+    pub fn set_old(&self, p: i32, slot: usize, expect: i32, it: Option<(i16, u8, i16)>) -> Option<ClientboundGamePacket> {
+        let mut m = self.0.lock().unwrap();
+        let inv = m.get_mut(&p)?;
+        let cur = inv.old.get(slot)?.map_or(-1, |i| i.0 as i32);
+        if expect != i32::MIN && cur != expect {
+            return None;
+        }
+        let st = it.and_then(|(id, c, d)| crate::legacy::item(id as i32, d as i32, c as i32)).unwrap_or(ItemStack::Empty);
+        inv.old[slot] = it.filter(|_| !st.is_empty());
+        inv.stacks[slot] = st.clone();
+        Some(set_packet(slot, &st))
+    }
+    /// Клиент сам положил предмет (творческий режим).
+    pub fn set_from_client(&self, p: i32, slot: usize, st: ItemStack) {
+        let mut m = self.0.lock().unwrap();
+        let Some(inv) = m.get_mut(&p) else { return };
+        if slot >= SLOTS {
+            return;
+        }
+        inv.old[slot] = st.as_present().and_then(|d| {
+            let (id, dmg) = crate::legacy::old_item(&d.kind.to_string())?;
+            Some((id, d.count.clamp(0, 127) as u8, dmg))
+        });
+        inv.stacks[slot] = st;
+    }
+    /// Закреплённые предметы лобби: описание `[{"slot":0..8,"id","damage","name","lore","glow","head"}]` (как locks.rs 1.8.9).
+    pub fn lock(&self, p: i32, spec: &str) -> Result<Vec<ClientboundGamePacket>, String> {
+        let v: serde_json::Value = serde_json::from_str(spec).map_err(|e| format!("JSON: {e}"))?;
+        let mut m = self.0.lock().unwrap();
+        let inv = m.get_mut(&p).ok_or("нет игрока")?;
+        let mut out = Vec::new();
+        // прежние закреплённые — убрать
+        for s in std::mem::take(&mut inv.locked) {
+            inv.stacks[s] = ItemStack::Empty;
+            inv.old[s] = None;
+            out.push(set_packet(s, &ItemStack::Empty));
+        }
+        for e in v.as_array().ok_or("нужен список")? {
+            let (slot, st) = crate::menus::slot_item(e).ok_or("предмет: id/head")?;
+            if slot >= 9 {
+                return Err("slot: 0…8".into());
+            }
+            let s = HOTBAR + slot;
+            let id = e.get("id").and_then(|x| x.as_i64()).unwrap_or(397) as i16;
+            let dmg = e.get("damage").and_then(|x| x.as_i64()).unwrap_or(if e.get("head").is_some() { 3 } else { 0 }) as i16;
+            inv.old[s] = Some((id, 1, dmg));
+            inv.stacks[s] = st.clone();
+            inv.locked.push(s);
+            out.push(set_packet(s, &st));
+        }
+        Ok(out)
+    }
+    pub fn is_locked(&self, p: i32, slot: usize) -> bool {
+        self.0.lock().unwrap().get(&p).is_some_and(|i| i.locked.contains(&slot))
+    }
+}

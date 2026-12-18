@@ -289,6 +289,9 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
             }
             ClientboundGamePacket::KeepAlive(p) => conn.write(Default::default(), ServerboundKeepAlive { id: p.id }).await?,
             ClientboundGamePacket::AddEntity(a) => *ents.entry(format!("{:?}", a.entity_type)).or_default() += 1,
+            ClientboundGamePacket::ContainerSetSlot(c) if c.container_id == 0 && !c.item_stack.is_empty() => {
+                *ents.entry(format!("ячейка {}: {}", c.slot, c.item_stack.kind())).or_default() += 1
+            }
             ClientboundGamePacket::SystemChat(p) => {
                 let t = p.content.to_string();
                 println!("чат: {t}");

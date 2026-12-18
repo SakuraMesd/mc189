@@ -69,7 +69,7 @@ fn base64(b: &[u8]) -> String {
     s
 }
 
-fn slot_item(v: &Value) -> Option<(usize, ItemStack)> {
+pub fn slot_item(v: &Value) -> Option<(usize, ItemStack)> {
     use azalea_registry::item::components::{CustomName, EnchantmentGlintOverride, Lore};
     let slot = v.get("slot")?.as_u64()? as usize;
     let hash = v.get("head").and_then(Value::as_str).map(str::to_ascii_lowercase);
