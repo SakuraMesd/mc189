@@ -653,6 +653,7 @@ dependencies = [
  "azalea-protocol",
  "azalea-registry",
  "azalea-world",
+ "flate2",
  "hmac 0.12.1",
  "indexmap",
  "serde_json",

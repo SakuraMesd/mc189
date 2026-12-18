@@ -8,6 +8,7 @@ mod bridge;
 mod commands;
 mod chests;
 mod chunk;
+mod editor;
 mod game;
 mod ground;
 mod inv;

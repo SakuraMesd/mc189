@@ -230,6 +230,93 @@ async fn drop_pick(
     }
 }
 
+async fn editor(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    at: Vec3,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    use std::io::Write;
+    let ed = |b: Vec<u8>| azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:ed".parse().unwrap(), data: b.into() };
+    conn.write(Default::default(), ed(vec![0])).await?;
+    // правка: три блока стекла в ряд на высоте ног +2
+    let (bx, by, bz) = (at.x.floor() as i32 + 3, at.y.floor() as i32 + 2, at.z.floor() as i32);
+    let mut body = Vec::new();
+    let s = |b: &mut Vec<u8>, t: &str| {
+        b.push(t.len() as u8);
+        b.extend_from_slice(t.as_bytes());
+    };
+    s(&mut body, "проба");
+    body.extend_from_slice(&1i32.to_be_bytes());
+    body.extend_from_slice(&(-26i32).to_be_bytes());
+    body.extend_from_slice(&1i32.to_be_bytes());
+    s(&mut body, "minecraft:glass");
+    body.extend_from_slice(&1i32.to_be_bytes());
+    for v in [bx >> 4, by >> 4, bz >> 4] {
+        body.extend_from_slice(&v.to_be_bytes());
+    }
+    body.extend_from_slice(&3u16.to_be_bytes());
+    for k in 0..3 {
+        let x = bx + k;
+        let i = (((by & 15) << 8) | ((bz & 15) << 4) | (x & 15)) as u16;
+        body.extend_from_slice(&i.to_be_bytes());
+        body.extend_from_slice(&0u16.to_be_bytes());
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    z.write_all(&body)?;
+    let zb = z.finish()?;
+    let mut m = vec![1u8];
+    m.extend_from_slice(&5i32.to_be_bytes());
+    m.extend_from_slice(&0u16.to_be_bytes());
+    m.extend_from_slice(&1u16.to_be_bytes());
+    m.extend_from_slice(&zb);
+    let (mut can, mut placed, mut undone, mut asked_undo) = (None, 0, 0, false);
+    let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("редактор: can {can:?}, поставлено {placed}, отменено {undone}").into()),
+        };
+        match p {
+            ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:ed" => {
+                let (op, b) = (c.data[0], &c.data[1..]);
+                match op {
+                    0 => {
+                        let j: serde_json::Value = serde_json::from_slice(b)?;
+                        println!("редактор: привет {j}");
+                        can = j["can"].as_bool();
+                        if can != Some(true) {
+                            return Err("редактор: нет права edit".into());
+                        }
+                        conn.write(Default::default(), ed(m.clone())).await?;
+                    }
+                    1 => println!("редактор: ответ на правку — блоков {}, «{}»", u32::from_be_bytes([b[4], b[5], b[6], b[7]]), String::from_utf8_lossy(&b[8..])),
+                    2 => println!("редактор: история {}", String::from_utf8_lossy(b)),
+                    6 => println!("редактор: сообщение {}", String::from_utf8_lossy(&b[1..])),
+                    _ => {}
+                }
+            }
+            ClientboundGamePacket::BlockUpdate(u) if u.pos.y == by && (bx..bx + 3).contains(&u.pos.x) && u.pos.z == bz => {
+                if !asked_undo {
+                    placed += 1;
+                    if placed == 3 {
+                        println!("редактор: 3 блока стекла поставлены");
+                        asked_undo = true;
+                        conn.write(Default::default(), ed(vec![2, 1])).await?;
+                    }
+                } else {
+                    undone += 1;
+                    if undone == 3 {
+                        println!("редактор: отмена — блоки вернулись ({:?})", u.block_state);
+                        return Ok(());
+                    }
+                }
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+}
+
 async fn stay(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     vanilla: &azalea_registry::holder::Registries,
@@ -724,6 +811,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:skin".parse().unwrap(), data: d.into() }).await?;
                         println!("скин отправлен");
                         let _ = zone_wait_secs(&mut conn, vanilla, 6).await;
+                    }
+                    // BOT_ED=1 (право edit): редактор — привет, правка 3 блоков у ног, отмена
+                    if std::env::var("BOT_ED").is_ok() {
+                        editor(&mut conn, pos.unwrap(), vanilla).await?;
                     }
                     // BOT_STAY=сек: остаться в игре и печатать, что происходит (раунды режимов): заголовки, чат, переходы
                     // между мирами (с подтверждением телепорта), предметы в руку, скины

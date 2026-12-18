@@ -922,6 +922,7 @@ pub async fn play(
                                 let _ = world.chat.send(world.chat_line(&name, &c.message));
                             }
                         }
+                        ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::editor::CH => crate::editor::packet(&world, eid, wid, &c.data),
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::skins::CHANNEL => {
                             if let Some(b) = crate::skins::own(eid, &c.data) {
                                 world.payload_all(crate::skins::CHANNEL, &b);
