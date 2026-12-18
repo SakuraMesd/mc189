@@ -8,8 +8,65 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.Vec3;
 
 final class ChannelCheck {
+    static void wire(String channel,com.google.gson.JsonObject packet,String expected){
+        if(!Channels.OUT.contains(channel) || !Arrays.equals(Channels.utf(packet.toString()),Channels.utf(expected)))
+            throw new AssertionError(channel+" "+packet);
+    }
+    static void admin(){
+        if(!Arrays.equals(Admin.hello(),new byte[]{1}) || !Channels.OUT.contains("hohello") ||
+           Channels.outgoing("horeset"))throw new AssertionError("HoHello");
+        Channels.handle("hobuild",new byte[]{1});
+        Channels.handle("hobuild",new byte[]{2});
+        if(!Admin.building)throw new AssertionError("HoBuild");
+        Channels.handle("horeset",new byte[0]);
+        if(Admin.building || Admin.delay(4)!=4 || Admin.reach(5,null)!=5 || Admin.flight(false,null))
+            throw new AssertionError("HoReset");
+        for(String tag:new String[]{"regions","roles"}){
+            String expected="{\"op\":\"open\",\"id\":\"тест\"}";
+            byte[] data=Channels.utf(expected);
+            int split=data.length-7;
+            byte[] first=new byte[split+2],last=new byte[data.length-split+2];
+            first[1]=last[1]=2;last[0]=1;
+            System.arraycopy(data,0,first,2,split);
+            System.arraycopy(data,split,last,2,data.length-split);
+            if(Admin.decode(tag,last)!=null || Admin.decode(tag,first)!=null ||
+                !expected.equals(Admin.decode(tag,last).toString()) || Admin.parts.containsKey(tag))
+                throw new AssertionError(tag);
+        }
+        wire("regions",Admin.obj("op","do","cmd","pos1"),"{\"op\":\"do\",\"cmd\":\"pos1\"}");
+        wire("roles",Admin.obj("op","sel","kind","group","id","vip"),
+             "{\"op\":\"sel\",\"kind\":\"group\",\"id\":\"vip\"}");
+        RegionMap.update(Channels.json("""
+            {"on":true,"list":[["a","A",[-1,0,1],[9,9,9],[],1]],"points":[[2,3,4]]}
+            """));
+        if(RegionMap.regions.getFirst().lo().getX()!=-1 || RegionMap.points.getFirst().getY()!=3)
+            throw new AssertionError("map");
+        wire("npced",Admin.change("npced","n","hit",Admin.obj("mode","off")),
+            "{\"op\":\"hit\",\"id\":\"n\",\"hit\":{\"mode\":\"off\"}}");
+        wire("npced",Admin.change("npced","n","look",new com.google.gson.JsonPrimitive(true)),
+            "{\"op\":\"save\",\"id\":\"n\",\"npc\":{\"look\":true}}");
+        wire("standed",Admin.change("standed","42","name",new com.google.gson.JsonPrimitive("Ёж")),
+            "{\"op\":\"set\",\"id\":42,\"g\":0,\"stand\":{\"name\":\"Ёж\"}}");
+        wire("holoed",Admin.change("holoed","h","board",Admin.obj("board",Admin.obj("x",1))),
+            "{\"op\":\"save\",\"id\":\"h\",\"style\":{\"board\":{\"x\":1}}}");
+        wire("headq",Admin.heads("key"," кот ",2),"{\"r\":\"key\",\"q\":\"кот\",\"page\":2,\"n\":45}");
+        var list=Admin.decode("headl",Channels.utf("{\"r\":\"key\",\"heads\":[[\"abc\",\"Кот\"]]}"));
+        if(!list.getAsJsonArray("heads").get(0).getAsJsonArray().get(1).getAsString().equals("Кот"))
+            throw new AssertionError("HeadL");
+        var board=Channels.json("""
+            {"pages":[[{"text":"old","size":20}]],"w":300}
+            """);
+        var edited=AdminScreen.replace(board,java.util.List.of("pages","0","0","text"),new com.google.gson.JsonPrimitive("new"));
+        if(!edited.equals(Channels.json("""
+            {"pages":[[{"text":"new","size":20}]],"w":300}
+            """)) || !board.toString().contains("old"))throw new AssertionError("layer patch");
+        Admin.reset();
+        if(!RegionMap.regions.isEmpty())throw new AssertionError("map reset");
+        System.out.println("HoHello, HoBuild, HoReset, Regions, Roles, NpcEd, StandEd, HoloEd, HeadQ, HeadL OK");
+    }
     static void run(){
         Channels.clear();
+        admin();
         byte[] request=CanvasImages.request("a".repeat(64),42);
         if(request.length!=70 || request[0]!=1 || request[1]!=64 || request[69]!=42)throw new AssertionError("GET");
         Channels.handle("npcbox",Channels.utf("""

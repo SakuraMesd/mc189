@@ -7,7 +7,7 @@ import org.objectweb.asm.tree.*;
 import static org.objectweb.asm.Opcodes.*;
 
 public final class Agent implements ClassFileTransformer {
-    enum Point { ENTRY, RETURN, QUERY, ANSWER }
+    enum Point { ENTRY, RETURN, FIELD, QUERY, ANSWER }
     record Patch(String id, String owner, String method, String desc, Point point,
                  String hook, String signature) {}
     static final String BUILDER = "Lnet/minecraft/server/packs/VanillaPackResourcesBuilder;";
@@ -51,6 +51,11 @@ public final class Agent implements ClassFileTransformer {
         new Patch("moduleScale","net/minecraft/world/entity/LivingEntity","getScale","()F",Point.RETURN,"scale","(FLnet/minecraft/world/entity/LivingEntity;)F"),
         new Patch("modulePose","net/minecraft/client/model/player/PlayerModel","setupAnim","("+AVATAR+")V",Point.RETURN,
             "pose","(Lnet/minecraft/client/model/player/PlayerModel;"+AVATAR+")V"),
+        new Patch("hoReach","net/minecraft/world/entity/player/Player","blockInteractionRange","()D",Point.RETURN,
+            "reach","(DLnet/minecraft/world/entity/player/Player;)D"),
+        new Patch("hoDelay","net/minecraft/client/Minecraft","startUseItem","()V",Point.FIELD,"delay","(I)I"),
+        new Patch("hoFly","net/minecraft/world/entity/player/Player","tick","()V",Point.FIELD,
+            "flight","(ZLnet/minecraft/world/entity/player/Player;)Z"),
         new Patch("title", "net/minecraft/client/Minecraft", "createTitle", "()Ljava/lang/String;",
                   Point.RETURN, "title", "(Ljava/lang/String;)Ljava/lang/String;")
     );
@@ -78,7 +83,15 @@ public final class Agent implements ClassFileTransformer {
                 int inserted = 0;
                 for (AbstractInsnNode insn : target.instructions.toArray()) {
                     int op = insn.getOpcode();
-                    if (p.point == Point.QUERY || p.point == Point.ANSWER) {
+                    if (p.point == Point.FIELD) {
+                        boolean fly=p.id.equals("hoFly");
+                        if(op!=PUTFIELD || !(insn instanceof FieldInsnNode f) ||
+                            !f.name.equals(fly?"noPhysics":"rightClickDelay"))continue;
+                        if(fly)target.instructions.insertBefore(insn,new VarInsnNode(ALOAD,0));
+                        target.instructions.insertBefore(insn,new MethodInsnNode(INVOKESTATIC,
+                            "honoka/loader26/Admin",p.hook,p.signature,false));
+                        inserted++;
+                    } else if (p.point == Point.QUERY || p.point == Point.ANSWER) {
                         if (p.point == Point.QUERY) {
                             if (!(insn instanceof MethodInsnNode m) || !m.name.equals("readUnknownPayload") ||
                                 !m.owner.equals(p.owner) || op != INVOKESTATIC) continue;
@@ -98,7 +111,7 @@ public final class Agent implements ClassFileTransformer {
                             case "poseYaw" -> new int[]{2};
                             case "modulePose" -> new int[]{0,1};
                             case "moduleKey" -> new int[]{4};
-                            case "moduleCodec","moduleScale","npcSkin" -> new int[]{0};
+                            case "hoReach","moduleCodec","moduleScale","npcSkin" -> new int[]{0};
                             case "panels" -> new int[]{1};
                             default -> new int[]{};
                         };
@@ -107,6 +120,7 @@ public final class Agent implements ClassFileTransformer {
                         for(int arg:args)target.instructions.insertBefore(insn,new VarInsnNode(ALOAD,arg));
                         String owner=switch(p.id){
                             case "poseYaw","moduleShadow","canvasHello","moduleCodec","npcBox","moduleKey","moduleScale","modulePose" -> "honoka/loader26/Channels";
+                            case "hoReach" -> "honoka/loader26/Admin";
                             case "title" -> Type.getInternalName(Agent.class);
                             case "ownblocks","resources" -> "honoka/loader26/Own";
                             default -> "honoka/loader26/Panels";

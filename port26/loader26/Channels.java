@@ -21,8 +21,8 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.*;
 
 public final class Channels {
-    static final Set<String> IN=Set.of("ed","editsel","asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint");
-    static final Set<String> OUT=Set.of("ed","modesc","uic","canvasc","posec","paintc");
+    static final Set<String> IN=Set.of("hobuild","horeset","regions","roles","npced","standed","holoed","headl","ed","editsel","asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint");
+    static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","modesc","uic","canvasc","posec","paintc");
     static final Map<String,AABB> boxes=new HashMap<>();
     static final Map<String,Float> scales=new ConcurrentHashMap<>();
     static final Map<String,Integer> poses=new ConcurrentHashMap<>();
@@ -95,7 +95,7 @@ public final class Channels {
         String tag=channel.getPath();
         if(!channel.getNamespace().equals("honoka") || !IN.contains(tag))return false;
         int n=buf.readableBytes();
-        if(n>262144 || pending.get()>=64)return true;
+        if(n>262144 || pending.get()>=(Admin.multipart(tag)?256:64))return true;
         byte[] b=new byte[n];
         buf.getBytes(buf.readerIndex(),b);
         pending.incrementAndGet();
@@ -114,12 +114,13 @@ public final class Channels {
     }
     static JsonObject json(String s){return JsonParser.parseString(s).getAsJsonObject();}
     static void clear(){
-        Editor.reset();
+        Admin.reset();Editor.reset();
         CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=roundEnd=paintEnd=0;
         arena=false;modes=canvasHud=null;resetPaint();
     }
     static void handle(String tag,byte[] b){
         long now=System.currentTimeMillis();
+        if(Admin.handle(tag,b))return;
         if(tag.equals("ed") || tag.equals("editsel")){Editor.update(tag,b);return;}
         if(tag.equals("asset")){CanvasImages.part(b);return;}
         if(tag.equals("arena")){arena=b.length>0 && b[0]==1;return;}
@@ -212,7 +213,7 @@ public final class Channels {
             mc.crosshairPickEntity=npc;
         }
     }
-    public static void hello(){send("ed",new byte[]{0});send("canvasc",new byte[]{0,1});}
+    public static void hello(){Admin.reset();send("hohello",Admin.hello());send("ed",new byte[]{0});send("canvasc",new byte[]{0,1});}
     public static void key(int action,KeyEvent e){
         if(action!=1)return;
         var mc=Minecraft.getInstance();
@@ -255,6 +256,7 @@ public final class Channels {
         long now=System.currentTimeMillis();
         var f=Minecraft.getInstance().font;
         int w=gui.guiWidth();
+        if(Minecraft.getInstance().gui.screen()==null)RegionMap.draw(gui);
         if(Editor.allowed && (Editor.a!=null || Editor.b!=null) && Minecraft.getInstance().gui.screen()==null)new EditView(gui).selection();
         if(canvasHud!=null)ModuleScreen.canvas(gui,canvasHud,"",null);
         if(now<toastEnd){
