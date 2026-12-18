@@ -80,6 +80,8 @@ pub struct World {
     /// кто в мире: номер сущности → ник, uuid, где стоит (видят друг друга)
     players: Mutex<HashMap<i32, Seen>>,
     events: broadcast::Sender<Event>,
+    /// посчитанный свет колонок (сбрасывается правкой блоков рядом — этап «ломать/ставить»)
+    lights: Mutex<HashMap<(i32, i32), Arc<crate::light::Light>>>,
 }
 
 /// Что другие знают об игроке.
@@ -123,6 +125,7 @@ impl World {
             unknown: Mutex::new(HashMap::new()),
             players: Mutex::new(HashMap::new()),
             events: broadcast::channel(1024).0,
+            lights: Mutex::new(HashMap::new()),
         }
     }
 
@@ -173,18 +176,48 @@ impl World {
     }
 }
 
+impl World {
+    /// Заранее посчитать колонки и свет вокруг точки появления (в фоне при запуске) — первый вход без ожидания.
+    pub fn warm(&self) {
+        let (sx, sz) = (self.spawn.0.floor() as i32 >> 4, self.spawn.2.floor() as i32 >> 4);
+        let t = std::time::Instant::now();
+        for dz in -VIEW..=VIEW {
+            for dx in -VIEW..=VIEW {
+                let _ = chunk_packet(self, sx + dx, sz + dz, 0);
+            }
+        }
+        println!("прогрев: {} чанков вокруг точки появления за {} мс", (2 * VIEW + 1).pow(2), t.elapsed().as_millis());
+    }
+}
+
 fn chunk_packet(world: &World, cx: i32, cz: i32, biome: u32) -> ClientboundLevelChunkWithLight {
     let col = world.column(cx, cz);
     let heights = chunk::pack_heights(&col.heights());
-    // свет: небо — 15 во всех 26 секциях света (−1…24), свет блоков — пусто. Достаточно для плоского мира днём;
-    // настоящий расчёт света — этап 1.
+    // свет — по-настоящему, по колонкам 3×3 вокруг (light.rs, данные света у самой игры)
+    let cached = world.lights.lock().unwrap().get(&(cx, cz)).cloned();
+    let light = cached.unwrap_or_else(|| {
+        let near: Vec<Arc<Column>> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| world.column(cx + dx, cz + dz)).collect();
+        let cols: [&Column; 9] = std::array::from_fn(|i| near[i].as_ref());
+        let l = Arc::new(crate::light::compute(&cols, crate::light::props()));
+        world.lights.lock().unwrap().insert((cx, cz), l.clone());
+        l
+    });
     let n = chunk::SECTIONS + 2;
-    let mut sky = azalea_core::bitset::JavaBitSet::new(n);
-    let mut empty_block = azalea_core::bitset::JavaBitSet::new(n);
-    for i in 0..n {
-        sky.set(i);
-        empty_block.set(i);
-    }
+    let pack = |v: &[u8]| {
+        let (mut mask, mut empty, mut arrays) = (azalea_core::bitset::JavaBitSet::new(n), azalea_core::bitset::JavaBitSet::new(n), Vec::new());
+        for i in 0..n {
+            let sec = &v[i * 4096..(i + 1) * 4096];
+            if sec.iter().all(|&x| x == 0) {
+                empty.set(i);
+            } else {
+                mask.set(i);
+                arrays.push(crate::light::nibbles(sec));
+            }
+        }
+        (mask, empty, arrays)
+    };
+    let (sky_mask, sky_empty, sky_arr) = pack(&light.sky);
+    let (blk_mask, blk_empty, blk_arr) = pack(&light.block);
     ClientboundLevelChunkWithLight {
         x: cx,
         z: cz,
@@ -197,12 +230,12 @@ fn chunk_packet(world: &World, cx: i32, cz: i32, biome: u32) -> ClientboundLevel
             block_entities: Vec::new(),
         },
         light_data: ClientboundLightUpdatePacketData {
-            sky_y_mask: sky.into(),
-            block_y_mask: azalea_core::bitset::JavaBitSet::new(n).into(),
-            empty_sky_y_mask: azalea_core::bitset::JavaBitSet::new(n).into(),
-            empty_block_y_mask: empty_block.into(),
-            sky_updates: Arc::new((0..n).map(|_| vec![0xffu8; 2048].into_boxed_slice()).collect::<Vec<_>>().into_boxed_slice()),
-            block_updates: Arc::new(Vec::new().into_boxed_slice()),
+            sky_y_mask: sky_mask.into(),
+            block_y_mask: blk_mask.into(),
+            empty_sky_y_mask: sky_empty.into(),
+            empty_block_y_mask: blk_empty.into(),
+            sky_updates: Arc::new(sky_arr.into_boxed_slice()),
+            block_updates: Arc::new(blk_arr.into_boxed_slice()),
         },
     }
 }

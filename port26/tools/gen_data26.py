@@ -5,7 +5,8 @@
     python port26/tools/gen_data26.py [версия]      (по умолчанию 26.4.1; нужна Java 25 в PATH)
 
 В data26/: blocks.json (все блоки и состояния с номерами), registries.json (номера встроенных реестров: предметы,
-сущности, звуки…), packets.json, version.txt.
+сущности, звуки…), packets.json, light.txt (свет каждого состояния у самой игры: свечение, гашение, небо вниз),
+version.txt. Нужны java и javac 25.
 """
 import hashlib
 import json
@@ -44,6 +45,15 @@ def main():
         os.makedirs(OUT, exist_ok=True)
         for f in ("blocks.json", "registries.json", "packets.json"):
             shutil.copyfile(os.path.join(tmp, "out", "reports", f), os.path.join(OUT, f))
+        # свет блоков — спросить у самой игры (tools/export/LightExport.java): сервер из bundler-jar + его библиотеки
+        import zipfile
+        lib = os.path.join(tmp, "lib")
+        with zipfile.ZipFile(jar) as z:
+            z.extractall(lib, [n for n in z.namelist() if n.endswith(".jar") and n.startswith(("META-INF/versions/", "META-INF/libraries/"))])
+        cp = os.pathsep.join(os.path.join(r, f) for r, _, fs in os.walk(lib) for f in fs if f.endswith(".jar"))
+        src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "export", "LightExport.java")
+        subprocess.run(["javac", "-cp", cp, "-d", tmp, src], check=True)
+        subprocess.run(["java", "-cp", cp + os.pathsep + tmp, "LightExport", os.path.join(OUT, "light.txt")], cwd=tmp, check=True)
     open(os.path.join(OUT, "version.txt"), "w").write(VERSION)
     blocks = json.load(open(os.path.join(OUT, "blocks.json")))
     print(f"data26: Minecraft {VERSION}, блоков {len(blocks)}, состояний {sum(len(x['states']) for x in blocks.values())} → {OUT}")

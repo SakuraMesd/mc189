@@ -6,6 +6,7 @@
 mod blocks;
 mod chunk;
 mod game;
+mod light;
 mod login;
 mod neighbors;
 mod registries;
@@ -34,6 +35,10 @@ async fn main() -> std::io::Result<()> {
     let bind = std::env::var("MC26_BIND").unwrap_or_else(|_| "127.0.0.1:25699".into());
     let listener = TcpListener::bind(&bind).await?;
     let world = Arc::new(World::new());
+    {
+        let w = world.clone();
+        std::thread::spawn(move || w.warm());
+    }
     println!("server26: слушаю {bind} (Minecraft {})", azalea_protocol::packets::VERSION_NAME);
     loop {
         let (stream, addr) = listener.accept().await?;
