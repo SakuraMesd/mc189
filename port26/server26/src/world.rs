@@ -121,6 +121,12 @@ pub struct PortReport {
 /// Кубы вне высоты 26.x не теряются молча — они в отчёте. Неизвестный id:meta → воздух + в отчёт.
 pub fn port_world(old: &Path, table: &HashMap<String, String>, out: &Path) -> Result<PortReport, String> {
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    // данные мира рядом с кубами — того же формата, переносятся как есть (сундуки, головы, таблички, печи, точка появления)
+    for f in ["chests.json", "skulls.json", "signs.json", "furnaces.json", "spawn.json"] {
+        if old.join(f).exists() && !out.join(f).exists() {
+            std::fs::copy(old.join(f), out.join(f)).map_err(|e| format!("{f}: {e}"))?;
+        }
+    }
     let mut rep = PortReport::default();
     let mut files: Vec<_> = std::fs::read_dir(old).map_err(|e| e.to_string())?.flatten().collect();
     files.sort_by_key(|e| e.file_name());

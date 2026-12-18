@@ -2560,6 +2560,7 @@ dependencies = [
  "mc189-module-api",
  "md-5 0.10.6",
  "serde_json",
+ "simdnbt",
  "tokio",
  "uuid",
 ]

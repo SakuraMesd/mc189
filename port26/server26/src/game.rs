@@ -553,7 +553,12 @@ fn chunk_packet(world: &World, wid: u32, cx: i32, cz: i32, biome: u32) -> Client
                 (HeightmapKind::MotionBlocking, heights.into_boxed_slice()),
             ],
             buffer: Arc::new(col.sections(biome).into_boxed_slice()),
-            block_entities: Vec::new(),
+            block_entities: {
+                if let Some(d) = world.level_dir(wid) {
+                    crate::skulls::load(wid, d);
+                }
+                crate::skulls::in_chunk(wid, cx, cz)
+            },
         },
         light_data: ClientboundLightUpdatePacketData {
             sky_y_mask: sky_mask.into(),
@@ -1008,6 +1013,7 @@ pub async fn play(
                                     send!(wr, block_update((a.pos.x, a.pos.y, a.pos.z), id)).await?;
                                 } else {
                                     world.set_block(wid, (a.pos.x, a.pos.y, a.pos.z), "minecraft:air");
+                                    crate::skulls::forget(wid, (a.pos.x, a.pos.y, a.pos.z));
                                     if crate::chests::title(&old).is_some() {
                                         if let Some(d) = world.level_dir(wid) {
                                             crate::chests::load(wid, d);

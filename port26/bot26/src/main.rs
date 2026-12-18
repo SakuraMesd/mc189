@@ -445,6 +445,7 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     }
     let mut conn = conn.game();
     let (mut chunks, mut checked, mut pos, mut said) = (0, false, None::<Vec3>, false);
+    let mut heads = 0usize;
     let (mut bedrock, mut kinds) = (0, std::collections::HashSet::new());
     let mut ents: std::collections::BTreeMap<String, u32> = Default::default();
     loop {
@@ -452,6 +453,11 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
             ClientboundGamePacket::Login(p) => println!("игра: сущность {}, мир {}", p.entity_id.0, p.common.dimension),
             ClientboundGamePacket::LevelChunkWithLight(p) => {
                 chunks += 1;
+                for be in &p.chunk_data.block_entities {
+                    if format!("{:?}", be.kind) == "Skull" && be.tag.0.as_ref().is_some_and(|t| t.compound("profile").is_some()) {
+                        heads += 1;
+                    }
+                }
                 let mut cur = Cursor::new(&p.chunk_data.buffer[..]);
                 let ch = azalea_world::chunk::Chunk::read_with_dimension_height(Default::default(), &mut cur, 384, -64, &p.chunk_data.heightmaps)
                     .map_err(|e| format!("чанк {} {} не разобрался: {e}", p.x, p.z))?;
@@ -516,6 +522,9 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     }
                     if bedrock * 10 < chunks * 9 {
                         return Err(format!("коренная порода на y=0 только в {bedrock} чанках из {chunks}").into());
+                    }
+                    if heads > 0 {
+                        println!("головы с картинкой в чанках: {heads}");
                     }
                     println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
                     if !ents.is_empty() {

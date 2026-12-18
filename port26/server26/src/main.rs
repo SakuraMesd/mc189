@@ -22,6 +22,7 @@ mod place;
 mod profile;
 mod ray;
 mod registries;
+mod skulls;
 mod survival;
 mod world;
 
