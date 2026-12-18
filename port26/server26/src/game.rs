@@ -93,6 +93,8 @@ pub struct World {
     pub perms: Mutex<crate::perms::Perms>,
     /// инвентари игроков для модулей (inv.rs)
     pub invs: crate::inv::Invs,
+    /// ники, скрытые модулем (set_nametag — маскировка «Хамелеона»)
+    tag_hidden: Mutex<std::collections::HashSet<String>>,
     /// запреты зоны, где стоит игрок (модуль регионов, zone_set): игрок → zone::* биты
     pub zones: Mutex<HashMap<i32, u64>>,
 }
@@ -184,6 +186,7 @@ impl World {
             outbox: Mutex::new(HashMap::new()),
             invs: Default::default(),
             zones: Mutex::new(HashMap::new()),
+            tag_hidden: Mutex::new(Default::default()),
             perms: Mutex::new(crate::perms::Perms::load()),
         }
     }
@@ -330,7 +333,7 @@ impl World {
             display_name: team.clone().into(),
             player_prefix: st.pre.clone().into(),
             player_suffix: st.suf.clone().into(),
-            nametag_visibility: NameTagVisibility::Always,
+            nametag_visibility: if self.tag_hidden.lock().unwrap().contains(name) { NameTagVisibility::Never } else { NameTagVisibility::Always },
             collision_rule: CollisionRule::Always,
             color: None,
             options: 1,
@@ -360,6 +363,17 @@ impl World {
             }
             .into_variant(),
         ]
+    }
+    pub fn set_tag_hidden(&self, name: &str, hidden: bool) {
+        let changed = {
+            let mut h = self.tag_hidden.lock().unwrap();
+            if hidden { h.insert(name.to_string()) } else { h.remove(name) }
+        };
+        if changed {
+            if let Some(u) = self.players.lock().unwrap().values().find(|s| s.name == name).map(|s| s.uuid) {
+                self.to_all(self.style_packets(name, u));
+            }
+        }
     }
     /// Всем — вид всех игроков (роли поменялись).
     pub fn restyle(&self) {

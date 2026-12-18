@@ -284,16 +284,73 @@ extern "C" fn n_damage(_c: *mut c_void, _p: i32, _a: f32, _r: Str) -> bool {
     not_yet("damage_player");
     false
 }
-extern "C" fn n_sound(_c: *mut c_void, _w: u32, _x: f64, _y: f64, _z: f64, _n: Str, _v: f32, _p: f32, _r: f64) {
-    not_yet("play_sound");
+/// Звук: имя 1.8.9 (random.click…) → имя 26.x; кто в мире и ближе range — слышит.
+extern "C" fn n_sound(_c: *mut c_void, wid: u32, x: f64, y: f64, z: f64, n: Str, v: f32, p: f32, range: f64) {
+    if ![x, y, z, range].iter().all(|q| q.is_finite()) {
+        return;
+    }
+    let pk = sound_packet(s(n), x, y, z, v, p);
+    for id in w().player_ids() {
+        if let Some(st) = w().seen(id).filter(|st| st.wid == wid) {
+            let (dx, dy, dz) = (st.pos.x - x, st.pos.y - y, st.pos.z - z);
+            if dx * dx + dy * dy + dz * dz <= range * range {
+                w().send_to(id, Out::Packets(vec![pk.clone()]));
+            }
+        }
+    }
 }
-extern "C" fn n_raycast(_c: *mut c_void, _w: u32, _a: f64, _b: f64, _d: f64, _e: f64, _f: f64, _g: f64, _h: f64, _i: i32, _o: *mut Hit) -> u32 {
-    not_yet("raycast");
-    Hit::NONE
+extern "C" fn n_raycast(_c: *mut c_void, wid: u32, x: f64, y: f64, z: f64, dx: f64, dy: f64, dz: f64, max: f64, except: i32, out: *mut Hit) -> u32 {
+    let h = crate::ray::cast(w(), wid, [x, y, z], [dx, dy, dz], max, except);
+    if !out.is_null() {
+        unsafe { *out = h };
+    }
+    h.kind
 }
-extern "C" fn n_sound_to(_c: *mut c_void, _p: i32, _x: f64, _y: f64, _z: f64, _n: Str, _v: f32, _q: f32) -> bool {
-    not_yet("play_sound_to");
-    false
+extern "C" fn n_sound_to(_c: *mut c_void, p: i32, x: f64, y: f64, z: f64, n: Str, v: f32, q: f32) -> bool {
+    w().send_to(p, Out::Packets(vec![sound_packet(s(n), x, y, z, v, q)]))
+}
+
+/// Имена звуков 1.8.9 → 26.x (что зовут модули; прочие — как есть, «minecraft:<имя>»).
+fn sound_name(n: &str) -> String {
+    let m = match n {
+        "random.click" => "ui.button.click",
+        "random.levelup" => "entity.player.levelup",
+        "random.orb" => "entity.experience_orb.pickup",
+        "random.pop" => "entity.item.pickup",
+        "random.anvil_land" => "block.anvil.land",
+        "random.chestopen" => "block.chest.open",
+        "random.chestclosed" => "block.chest.close",
+        "random.door_open" => "block.wooden_door.open",
+        "random.door_close" => "block.wooden_door.close",
+        "random.explode" => "entity.generic.explode",
+        "random.successful_hit" => "entity.arrow.hit_player",
+        "random.bow" => "entity.arrow.shoot",
+        "random.break" => "entity.item.break",
+        "mob.endermen.portal" => "entity.enderman.teleport",
+        "mob.villager.yes" => "entity.villager.yes",
+        "mob.villager.no" => "entity.villager.no",
+        "fireworks.launch" => "entity.firework_rocket.launch",
+        "fireworks.blast" => "entity.firework_rocket.blast",
+        n if n.starts_with("note.") => return format!("minecraft:block.note_block.{}", &n[5..]),
+        n => n,
+    };
+    if m.contains(':') { m.to_string() } else { format!("minecraft:{m}") }
+}
+
+fn sound_packet(n: &str, x: f64, y: f64, z: f64, v: f32, p: f32) -> azalea_protocol::packets::game::ClientboundGamePacket {
+    use azalea_protocol::packets::{Packet, game::c_sound::{ClientboundSound, SoundSource}};
+    let id = sound_name(n).parse().unwrap_or_else(|_| "minecraft:ui.button.click".parse().unwrap());
+    ClientboundSound {
+        sound: azalea_registry::Holder::Direct(azalea_registry::holder::sound::CustomSound { sound_id: id, range: None }),
+        source: SoundSource::Master,
+        x: (x * 8.0) as i32,
+        y: (y * 8.0) as i32,
+        z: (z * 8.0) as i32,
+        volume: v,
+        pitch: p.clamp(0.5, 2.0),
+        seed: 0,
+    }
+    .into_variant()
 }
 extern "C" fn n_entity_set(c: *mut c_void, h: u32, spec: Str) -> u32 {
     crate::lobby::set(w(), &ctx_id(c), h, s(spec))
@@ -327,9 +384,10 @@ extern "C" fn n_set_skin(_c: *mut c_void, _p: i32, _d: *const u8, _n: usize) -> 
     not_yet("set_skin");
     false
 }
-extern "C" fn n_set_nametag(_c: *mut c_void, _p: i32, _v: bool) -> bool {
-    not_yet("set_nametag");
-    false
+extern "C" fn n_set_nametag(_c: *mut c_void, p: i32, visible: bool) -> bool {
+    let Some(st) = w().seen(p) else { return false };
+    w().set_tag_hidden(&st.name, !visible);
+    true
 }
 extern "C" fn n_claim_hits(_c: *mut c_void, _on: bool) {
     not_yet("claim_hits");
@@ -360,9 +418,12 @@ extern "C" fn n_player_op(_c: *mut c_void, p: i32, op: u32, a: f64, b: f64, d: f
         _ => false,
     }
 }
-extern "C" fn n_give_head(_c: *mut c_void, _p: i32, _h: Str, _n: Str, _k: u8) -> bool {
-    not_yet("give_head");
-    false
+extern "C" fn n_give_head(_c: *mut c_void, p: i32, hash: Str, name: Str, count: u8) -> bool {
+    let spec = serde_json::json!({"slot": 0, "head": s(hash), "name": s(name), "count": count.max(1)});
+    match w().invs.give_head(p, &spec, s(hash)) {
+        Some(pk) => w().send_to(p, Out::Packets(vec![pk])),
+        None => false,
+    }
 }
 extern "C" fn n_http_reply(_c: *mut c_void, _id: u64, _st: u16, _ct: Str, _b: *const u8, _n: usize) -> bool {
     false
@@ -381,8 +442,11 @@ extern "C" fn n_locked_at(_c: *mut c_void, p: i32, slot: i32) -> i32 {
     let s = crate::inv::HOTBAR as i32 + slot;
     if slot >= 0 && w().invs.is_locked(p, s as usize) { slot } else { -1 }
 }
-extern "C" fn n_head_at(_c: *mut c_void, _p: i32, _s: i32, _b: *mut u8, _n: usize) -> usize {
-    0
+extern "C" fn n_head_at(_c: *mut c_void, p: i32, slot: i32, buf: *mut u8, cap: usize) -> usize {
+    if slot < 0 {
+        return 0;
+    }
+    w().invs.head_at(p, slot as usize).map(|h| put(buf, cap, &h)).unwrap_or(0)
 }
 extern "C" fn h_roles_set(c: *mut c_void, json: Str) -> bool {
     w().roles_set(&ctx_id(c), s(json))

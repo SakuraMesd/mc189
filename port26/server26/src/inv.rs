@@ -20,11 +20,13 @@ pub struct Inv {
     pub old: Vec<Option<(i16, u8, i16)>>,
     /// закреплённые ячейки лобби (lock_items)
     pub locked: Vec<usize>,
+    /// головы с картинкой: ячейка → хэш текстуры (head_at)
+    pub heads: HashMap<usize, String>,
 }
 
 impl Default for Inv {
     fn default() -> Self {
-        Inv { stacks: vec![ItemStack::Empty; SLOTS], old: vec![None; SLOTS], locked: Vec::new() }
+        Inv { stacks: vec![ItemStack::Empty; SLOTS], old: vec![None; SLOTS], locked: Vec::new(), heads: HashMap::new() }
     }
 }
 
@@ -100,6 +102,21 @@ impl Invs {
             out.push(set_packet(s, &st));
         }
         Ok(out)
+    }
+    /// Голову с картинкой — в первую свободную ячейку хотбара, потом рюкзака.
+    pub fn give_head(&self, p: i32, spec: &serde_json::Value, hash: &str) -> Option<ClientboundGamePacket> {
+        let (_, st) = crate::menus::slot_item(spec)?;
+        let mut m = self.0.lock().unwrap();
+        let inv = m.get_mut(&p)?;
+        let slot = (HOTBAR..HOTBAR + 9).chain(9..HOTBAR).find(|&s| inv.old[s].is_none())?;
+        let count = spec.get("count").and_then(|c| c.as_u64()).unwrap_or(1) as u8;
+        inv.old[slot] = Some((397, count, 3));
+        inv.stacks[slot] = st.clone();
+        inv.heads.insert(slot, hash.to_ascii_lowercase());
+        Some(set_packet(slot, &st))
+    }
+    pub fn head_at(&self, p: i32, slot: usize) -> Option<String> {
+        self.0.lock().unwrap().get(&p).and_then(|i| i.heads.get(&slot).cloned())
     }
     pub fn is_locked(&self, p: i32, slot: usize) -> bool {
         self.0.lock().unwrap().get(&p).is_some_and(|i| i.locked.contains(&slot))
