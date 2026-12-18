@@ -9,13 +9,21 @@ try {
             Invoke-WebRequest "https://repo.maven.apache.org/maven2/org/ow2/asm/$a/9.8/$file" -OutFile "dist/lib/$file" -UseBasicParsing
         }
     }
-    javac --release 25 -encoding UTF-8 -cp "dist/lib/*" -d dist/classes Agent.java Check.java
+    python resources.py
+    if ($LASTEXITCODE) {throw "resource generation failed"}
+    $libs=(Get-ChildItem (Join-Path (Split-Path $Client) "gen/libraries") -Filter *.jar -Recurse).FullName -join ";"
+    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes Agent.java Check.java Own.java BootstrapCheck.java
     if ($LASTEXITCODE) {throw "javac failed"}
     @("Premain-Class: honoka.loader26.Agent","Class-Path: lib/asm-9.8.jar lib/asm-tree-9.8.jar","") | Set-Content dist/manifest.txt -Encoding ascii
-    jar cfm dist/loader26.jar dist/manifest.txt -C dist/classes .
+    jar cfm dist/loader26.jar dist/manifest.txt -C dist/classes . -C dist/resources .
     if ($LASTEXITCODE) {throw "jar failed"}
     java -cp "dist/loader26.jar;dist/lib/*" honoka.loader26.Check $Client
     if ($LASTEXITCODE) {throw "Check failed"}
     java "-Dhoka26.off=title" -cp "dist/loader26.jar;dist/lib/*" honoka.loader26.Check $Client
     if ($LASTEXITCODE) {throw "disabled check failed"}
+    Push-Location dist
+    try {
+        java "-javaagent:loader26.jar" -cp "loader26.jar;$Client;$libs" honoka.loader26.BootstrapCheck
+        if ($LASTEXITCODE) {throw "bootstrap failed"}
+    } finally { Pop-Location }
 } finally { Pop-Location }
