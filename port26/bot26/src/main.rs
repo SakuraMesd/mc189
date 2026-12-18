@@ -861,6 +861,13 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     }
                     // BOT_STAY=сек: остаться в игре и печатать, что происходит (раунды режимов): заголовки, чат, переходы
                     // между мирами (с подтверждением телепорта), предметы в руку, скины
+                    // BOT_SEND="honoka:hohello=01": послать свой канал (тело — hex), как загрузчик
+                    if let Ok(v) = std::env::var("BOT_SEND") {
+                        let (ch, hex) = v.split_once('=').unwrap_or((v.as_str(), ""));
+                        let body: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect();
+                        conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: ch.parse().unwrap(), data: body.into() }).await?;
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                    }
                     // BOT_MODE="cham:4": выбрать режим, как кнопка меню режимов (канал honoka:modesc)
                     if let Ok(m) = std::env::var("BOT_MODE") {
                         conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:modesc".parse().unwrap(), data: m.into_bytes().into() }).await?;
