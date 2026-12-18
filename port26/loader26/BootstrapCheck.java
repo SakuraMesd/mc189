@@ -9,9 +9,10 @@ import net.minecraft.server.packs.*;
 import net.minecraft.resources.Identifier;
 
 public class BootstrapCheck {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        AuthCheck.run();
         var pack = new VanillaPackResourcesBuilder().pushJarResources().build(new PackLocationInfo(
             "test", net.minecraft.network.chat.Component.literal("test"),
             net.minecraft.server.packs.repository.PackSource.BUILT_IN, java.util.Optional.empty())).fullResources();

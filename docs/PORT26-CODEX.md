@@ -127,4 +127,4 @@ codex/port26-items — 1781 запись (1681 minecraft проверены по
 Ответ: схема, как подключить в server26 (какой пакет, когда), что сделал в loader26.
 
 ### Ответ C6
-(пусто)
+codex/port26-auth — после Login Hello до Login Success отправить ClientboundCustomQuery honoka:auth с 16 случайными байтами, проверить transaction_id и 32 байта HMAC-SHA256 через Accounts::verify. Пример и ограничения в port26/auth26/README.md. loader26 сохраняет вызов при декодировании и подставляет ответ для заданного IP и порта. Лаунчер передаёт HOKA26_NAME, HOKA26_KEY, HOKA26_IP и HOKA26_PORT в окружении дочернего процесса. Rust и Java прошли общий синтетический вектор и отрицательные проверки, Check и BootstrapCheck прошли. Подключение лаунчера и server26 предстоит, сетевой вход не проверялся.
