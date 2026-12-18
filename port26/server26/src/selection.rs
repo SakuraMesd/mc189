@@ -48,6 +48,28 @@ pub fn set(w: &World, p: i32, a: Option<[i32; 3]>, b: Option<[i32; 3]>) {
     w.send_to(p, Out::Payload("honoka:editsel".into(), body(&sel)));
 }
 
+/// Точки от клиента (окно редактора loader26 ставит A/B): то же тело honoka:editsel. Только с правом edit.
+pub fn from_client(w: &World, p: i32, d: &[u8]) {
+    if !w.has_perm(p, "edit") {
+        return;
+    }
+    let mut i = 0;
+    let mut pts = [None, None];
+    for pt in pts.iter_mut() {
+        let Some(&has) = d.get(i) else { return };
+        i += 1;
+        if has == 1 {
+            let Some(b) = d.get(i..i + 12) else { return };
+            let v = |k: usize| i32::from_be_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            *pt = Some([v(0), v(4), v(8)]);
+            i += 12;
+        }
+    }
+    let mut m = all();
+    let s = m.entry(p).or_default();
+    *s = [pts[0].or(s[0]), pts[1].or(s[1])];
+}
+
 pub fn forget(p: i32) {
     all().remove(&p);
 }

@@ -1003,6 +1003,7 @@ pub async fn play(
                             }
                         }
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::editor::CH => crate::editor::packet(&world, eid, wid, &c.data),
+                        ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:editsel" => crate::selection::from_client(&world, eid, &c.data),
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::skins::CHANNEL => {
                             if let Some(b) = crate::skins::own(eid, &c.data) {
                                 world.payload_all(crate::skins::CHANNEL, &b);
