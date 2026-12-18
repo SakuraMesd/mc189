@@ -12,14 +12,14 @@ try {
     python resources.py
     if ($LASTEXITCODE) {throw "resource generation failed"}
     $libs=(Get-ChildItem (Join-Path (Split-Path $Client) "gen/libraries") -Filter *.jar -Recurse).FullName -join ";"
-    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes Agent.java Check.java Own.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java AdminScreen.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java
+    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java AdminScreen.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java
     if ($LASTEXITCODE) {throw "javac failed"}
     @("Premain-Class: honoka.loader26.Agent","Class-Path: lib/asm-9.8.jar lib/asm-tree-9.8.jar","") | Set-Content dist/manifest.txt -Encoding ascii
     jar cfm dist/loader26.jar dist/manifest.txt -C dist/classes . -C dist/resources .
     if ($LASTEXITCODE) {throw "jar failed"}
     java -cp "dist/loader26.jar;dist/lib/*" honoka.loader26.Check $Client
     if ($LASTEXITCODE) {throw "Check failed"}
-    java "-Dhoka26.off=title" -cp "dist/loader26.jar;dist/lib/*" honoka.loader26.Check $Client
+    java "-Dhoka26.off=title,benchMesh,benchGpu" -cp "dist/loader26.jar;dist/lib/*" honoka.loader26.Check $Client
     if ($LASTEXITCODE) {throw "disabled check failed"}
     java "-Djava.awt.headless=true" -cp "dist/loader26.jar;$libs" honoka.loader26.PanelCheck
     if ($LASTEXITCODE) {throw "panel checks failed"}

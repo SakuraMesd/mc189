@@ -12,6 +12,7 @@ public class BootstrapCheck {
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        BenchCheck.run();
         AuthCheck.run();
         ChannelCheck.run(); EditorCheck.run();
         var pack = new VanillaPackResourcesBuilder().pushJarResources().build(new PackLocationInfo(
