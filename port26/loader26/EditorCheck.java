@@ -22,6 +22,17 @@ final class EditorCheck {
             if(c.get(0,0,0)!=state || !Clip.name(c.transform(true).get(0,0,0)).contains("facing=south"))
                 throw new AssertionError("import "+example);
         }
+        for(String invalid:new String[]{
+            "{Width:1,Height:1,Length:1,Palette:{stone:0,dirt:0},BlockData:[B;0b]}",
+            "{Width:1,Height:1,Length:1,Palette:{stone:1},BlockData:[B;0b]}",
+            "{Width:1,Height:1,Length:1,Palette:{stone:0},BlockData:[B;-128b,-128b,-128b,-128b,16b]}",
+            "{Regions:{part:{Position:{x:-2147483648},Size:{x:-2,y:1,z:1},BlockStatePalette:"+palette+",BlockStates:[L;0L]}}}"
+        }){
+            var bytes=new ByteArrayOutputStream();
+            NbtIo.writeCompressed(TagParser.parseCompoundFully(invalid),bytes);
+            try{Schem.read(bytes.toByteArray());throw new AssertionError(invalid);}
+            catch(IOException expected){}
+        }
         try{Clip.parse("minecraft:missing_block_999");throw new AssertionError();}catch(IllegalArgumentException expected){}
         var c=Editor.shape(3,3,3,state,1);
         if(c.get(1,1,1)!=-1 || c.get(0,0,0)!=state)throw new AssertionError("shell");

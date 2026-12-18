@@ -20,7 +20,7 @@ final class EditorScreen extends Screen {
     BlockPos anchor;
     Clip preview;
     String label;
-    boolean skipAir=true,brush;
+    boolean skipAir=true,brush,loading;
     int radius=2,side;
     EditorScreen(boolean builder){
         super(Component.literal("Honoka · Редактор"));
@@ -52,7 +52,7 @@ final class EditorScreen extends Screen {
         prepare(clipboard,a,"Вставка");
     }
     void run(Runnable task){
-        if(!allowed || busy())return;
+        if(!allowed || busy() || loading)return;
         try{task.run();}catch(RuntimeException e){message=String.valueOf(e.getMessage());}
     }
     void apply(){
@@ -66,7 +66,7 @@ final class EditorScreen extends Screen {
     }
     @Override public boolean mouseClicked(MouseButtonEvent e,boolean twice){
         if(super.mouseClicked(e,twice))return true;
-        if(!allowed || busy())return false;
+        if(!allowed || busy() || loading)return false;
         setFocused(null);
         for(Action t:actions)if(e.button()==0 && e.x()>=t.x && e.x()<t.x+t.width && e.y()>=t.y && e.y()<t.y+15){
             run(t.task);return true;
@@ -110,19 +110,24 @@ final class EditorScreen extends Screen {
     }
     void copy(){clipboard=selection(true);preview=null;message="Скопировано: "+clipboard.d.length;}
     @Override public void onFilesDrop(List<Path> files){
-        if(!allowed || files.size()!=1 || busy())return;
+        if(!allowed || files.size()!=1 || busy() || loading)return;
         Path file=files.getFirst();
         if(!file.getFileName().toString().toLowerCase(Locale.ROOT).matches(".+\\.(schem|litematic|nbt)")){
             message="Поддерживаются .schem, .litematic и .nbt";return;
         }
-        preview=null;message="Чтение файла…";
+        loading=true;preview=null;message="Чтение файла…";
         var connection=Minecraft.getInstance().getConnection();
         java.util.concurrent.CompletableFuture.supplyAsync(()->{
             try{
                 if(!Files.isRegularFile(file) || Files.size(file)>32L<<20)throw new java.io.IOException("Максимум 32 МиБ");
-                return Schem.read(Files.readAllBytes(file));
+                try(var in=Files.newInputStream(file)){
+                    byte[] data=in.readNBytes((32<<20)+1);
+                    if(data.length>(32<<20))throw new java.io.IOException("Максимум 32 МиБ");
+                    return Schem.read(data);
+                }
             }catch(java.io.IOException e){throw new java.util.concurrent.CompletionException(e);}
         }).whenComplete((c,error)->Minecraft.getInstance().execute(()->{
+            loading=false;
             if(!allowed || Minecraft.getInstance().gui.screen()!=this || connection!=Minecraft.getInstance().getConnection())return;
             if(error!=null){message="Ошибка импорта: "+error.getCause().getMessage();return;}
             clipboard=c;brush=false;

@@ -44,7 +44,8 @@ final class Schem {
         String[] names = new String[most + 1];
         for (Map.Entry<String, Object> e : pal.entrySet()) {
             int i = Nbt.num(e.getValue(), -1);
-            if (i >= 0) names[i] = e.getKey();
+            if (i<0 || names[i]!=null) throw new IOException("Недопустимый индекс палитры");
+            names[i] = e.getKey();
         }
         for (int i = 0; i < to.length; i++) to[i] = n.of(names[i]);
         byte[] b = (byte[]) data;
@@ -55,11 +56,12 @@ final class Schem {
             while (true) {
                 if (p >= b.length || s > 28) throw new IOException("файл оборван");
                 int q = b[p++];
+                if(s==28 && (q & 0xf8)!=0)throw new IOException("Переполнение VarInt");
                 v |= (q & 127) << s;
                 if (q >= 0) break;
                 s += 7;
             }
-            if (v < 0 || v >= to.length) throw new IOException("файл испорчен: блок " + v);
+            if (v < 0 || v >= to.length || names[v]==null) throw new IOException("файл испорчен: блок " + v);
             c.d[i] = cell(to[v]);
         }
         return c;
@@ -83,6 +85,7 @@ final class Schem {
         }
         if (regions.isEmpty()) throw new IOException("постройка пустая");
         Clip c = clip(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+        long processed=0;
         for (Object o : regions.values()) {
             Map<String, Object> r = Nbt.map(o);
             int[][] b = region(r);
@@ -95,6 +98,7 @@ final class Schem {
             long[] d = (long[]) r.get("BlockStates");
             int bits = Math.max(2, 32 - Integer.numberOfLeadingZeros(pal.size() - 1));
             long mask = (1L << bits) - 1, size = (long) w * h * l;
+            if((processed+=size)>16_000_000L)throw new IOException("Слишком много перекрывающихся областей");
             if ((size * bits + 63) / 64 > d.length) throw new IOException("файл оборван");
             int dx = (int) (b[0][0] - lo[0]), dy = (int) (b[0][1] - lo[1]), dz = (int) (b[0][2] - lo[2]);
             for (long i = 0; i < size; i++) {
@@ -120,7 +124,10 @@ final class Schem {
         for (int i = 0; i < 3; i++) {
             int z = Nbt.num(s.get(k[i]), 0), at = Nbt.num(p.get(k[i]), 0);
             if (z == 0 || Math.abs((long) z) > 65535) throw new IOException("файл испорчен: размер области");
-            b[0][i] = z < 0 ? at + z + 1 : at;
+            long corner=z<0?(long)at+z+1:at;
+            if(corner<Integer.MIN_VALUE || corner+Math.abs(z)-1>Integer.MAX_VALUE)
+                throw new IOException("Координата области вне диапазона");
+            b[0][i]=(int)corner;
             b[1][i] = Math.abs(z);
         }
         return b;

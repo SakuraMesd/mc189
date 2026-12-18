@@ -27,7 +27,11 @@ final class Nbt {
 
     static Map<String, Object> read(byte[] f) throws IOException {
         java.io.InputStream i = new ByteArrayInputStream(f);
-        return read(new DataInputStream(gzip(f) ? new java.io.BufferedInputStream(new GZIPInputStream(i, 65536), 65536) : i));
+        try(var stream=new DataInputStream(gzip(f) ? new java.io.BufferedInputStream(new GZIPInputStream(i,65536),65536) : i)){
+            var root=read(stream);
+            if(stream.read()!=-1)throw new IOException("Лишние данные после NBT");
+            return root;
+        }
     }
 
     static Map<String, Object> read(DataInputStream in) throws IOException {
@@ -41,6 +45,7 @@ final class Nbt {
         for (int t; (t = in.readByte()) != 0; ) {
             String key=in.readUTF();
             if ((left-=96+2L*key.length())<0) throw new IOException("NBT too large");
+            if(m.containsKey(key))throw new IOException("Повторное поле NBT");
             m.put(key,value(t,deep+1));
         }
         return m;
