@@ -1,0 +1,15 @@
+[package]
+name = "bot26"
+version = "0.1.0"
+edition = "2024"
+description = "Бот проверок server26 (как mc189-bot для 1.8.9): вход, настройка, чанки, ходьба, чат"
+
+[dependencies]
+azalea-protocol.workspace = true
+azalea-core.workspace = true
+azalea-buf.workspace = true
+azalea-world.workspace = true
+azalea-registry.workspace = true
+azalea-chat.workspace = true
+tokio.workspace = true
+uuid.workspace = true

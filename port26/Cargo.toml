@@ -1,0 +1,21 @@
+# Перенос на 26.4.1 (docs/PORT-26.md): своё рабочее пространство — ночной Rust нужен только azalea.
+[workspace]
+resolver = "2"
+members = ["server26", "bot26"]
+
+[workspace.dependencies]
+# протокол 26.4.1 — azalea (MIT), закреплён коммитом: смена версии Minecraft = смена rev + проверка ботом
+azalea-protocol = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
+azalea-registry = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
+azalea-core = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
+azalea-chat = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
+azalea-auth = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
+azalea-buf = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
+azalea-world = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
+tokio = { version = "1", features = ["full"] }
+uuid = "1"
+serde_json = "1"
+md-5 = "0.10"
+
+[profile.release]
+opt-level = 3

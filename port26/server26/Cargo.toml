@@ -1,0 +1,17 @@
+[package]
+name = "server26"
+version = "0.1.0"
+edition = "2024"
+description = "Сервер Honoka на 26.4.1 (docs/PORT-26.md): игровая логика из server/, сеть и мир — новые"
+
+[dependencies]
+azalea-protocol.workspace = true
+azalea-registry.workspace = true
+azalea-core.workspace = true
+azalea-chat.workspace = true
+azalea-auth.workspace = true
+azalea-buf.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+serde_json.workspace = true
+md-5.workspace = true
