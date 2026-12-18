@@ -25,6 +25,7 @@ public final class Panels {
     static final Queue<Object> ready = new ArrayBlockingQueue<>(32);
 
     public static void receive(Identifier channel,FriendlyByteBuf buf){
+        if(Channels.receive(channel,buf))return;
         boolean skin=channel.toString().equals("honoka:skin");
         if(!skin && !channel.toString().equals("honoka:panel"))return;
         int n=buf.readableBytes();
@@ -51,6 +52,7 @@ public final class Panels {
     public static void clear(){
         synchronized(ready){generation++;ready.clear();decoder.getQueue().clear();}
         Minecraft.getInstance().execute(()->{
+            Channels.clear();
             panels.clear();
             skins.clear();
             for(var id:List.copyOf(textures.keySet()))release(id);
@@ -93,6 +95,7 @@ public final class Panels {
             if(event==null)break;
             try{accept(event);}catch(IOException|RuntimeException e){System.err.println("Honoka texture: "+e.getClass().getSimpleName());}
         }
+        Channels.hud(gui);
         if(panels.isEmpty())return;
         var renderer=Minecraft.getInstance().gameRenderer;
         var camera=renderer.mainCamera();
