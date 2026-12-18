@@ -30,6 +30,12 @@ use azalea_protocol::{
         c_set_chunk_cache_center::ClientboundSetChunkCacheCenter,
         c_set_default_spawn_position::ClientboundSetDefaultSpawnPosition,
         c_system_chat::ClientboundSystemChat,
+        c_add_entity::ClientboundAddEntity,
+        c_player_info_remove::ClientboundPlayerInfoRemove,
+        c_player_info_update::ClientboundPlayerInfoUpdate,
+        c_remove_entities::ClientboundRemoveEntities,
+        c_rotate_head::ClientboundRotateHead,
+        c_teleport_entity::ClientboundTeleportEntity,
     },
     common::player_spawn_info::CommonPlayerSpawnInfo,
 };
@@ -71,6 +77,31 @@ pub struct World {
     /// имя состояния → номер (кэш справочника; неизвестные — в `unknown`)
     ids: Mutex<HashMap<String, chunk::State>>,
     unknown: Mutex<HashMap<String, u64>>,
+    /// кто в мире: номер сущности → ник, uuid, где стоит (видят друг друга)
+    players: Mutex<HashMap<i32, Seen>>,
+    events: broadcast::Sender<Event>,
+}
+
+/// Что другие знают об игроке.
+#[derive(Clone, Debug)]
+pub struct Seen {
+    pub name: String,
+    pub uuid: Uuid,
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+/// События между соединениями игроков.
+#[derive(Clone, Debug)]
+pub enum Event {
+    Join(i32, Seen),
+    Move(i32, Vec3, f32, f32, bool),
+    Leave(i32, Uuid),
+}
+
+fn angle(deg: f32) -> i8 {
+    ((deg / 360.0 * 256.0).round() as i32 & 0xff) as u8 as i8
 }
 
 impl World {
@@ -90,6 +121,8 @@ impl World {
             spawn,
             ids: Mutex::new(HashMap::new()),
             unknown: Mutex::new(HashMap::new()),
+            players: Mutex::new(HashMap::new()),
+            events: broadcast::channel(1024).0,
         }
     }
 
@@ -174,6 +207,46 @@ fn chunk_packet(world: &World, cx: i32, cz: i32, biome: u32) -> ClientboundLevel
     }
 }
 
+/// Строка списка игроков: добавить, режим, показывать в Tab.
+fn info_add<'a>(ps: impl Iterator<Item = &'a Seen>) -> ClientboundPlayerInfoUpdate {
+    use azalea_protocol::packets::game::c_player_info_update::{ActionEnumSet, PlayerInfoEntry};
+    ClientboundPlayerInfoUpdate {
+        actions: ActionEnumSet {
+            add_player: true,
+            initialize_chat: false,
+            update_game_mode: true,
+            update_listed: true,
+            update_latency: false,
+            update_display_name: false,
+            update_list_order: false,
+            update_hat: false,
+        },
+        entries: ps
+            .map(|s| PlayerInfoEntry {
+                profile: azalea_auth::game_profile::GameProfile::new(s.uuid, s.name.clone()),
+                game_mode: GameMode::Creative,
+                listed: true,
+                ..Default::default()
+            })
+            .collect(),
+    }
+}
+
+/// Фигура другого игрока.
+fn add_player(eid: i32, s: &Seen) -> ClientboundAddEntity {
+    ClientboundAddEntity {
+        id: azalea_core::entity_id::MinecraftEntityId(eid),
+        uuid: s.uuid,
+        entity_type: azalea_registry::builtin::EntityKind::Player,
+        position: s.pos,
+        movement: Vec3::ZERO.into(),
+        x_rot: angle(s.pitch),
+        y_rot: angle(s.yaw),
+        y_head_rot: angle(s.yaw),
+        data: 0,
+    }
+}
+
 /// Какие чанки у клиента: центр и присланные. Переход в другой чанк — новые пачкой (ChunkBatch), дальние — забыть.
 #[derive(Default)]
 struct View {
@@ -223,7 +296,7 @@ pub async fn play(
     conn: Connection<ServerboundGamePacket, ClientboundGamePacket>,
     world: Arc<World>,
     name: String,
-    _uuid: Uuid,
+    uuid: Uuid,
 ) -> Result<(), Err> {
     let (mut rd, mut wr) = conn.into_split();
     let eid = world.next_entity.fetch_add(1, Ordering::Relaxed);
@@ -291,26 +364,69 @@ pub async fn play(
     .await?;
 
     world.online.fetch_add(1, Ordering::Relaxed);
+    let me = Seen { name: name.clone(), uuid, pos: Vec3::new(world.spawn.0, world.spawn.1, world.spawn.2), yaw: world.spawn.3, pitch: 0.0 };
+    // подписка до объявления о себе — ни одно событие о других не потеряется
+    let mut ev_rx = world.events.subscribe();
+    let mut chat_rx = world.chat.subscribe();
+    let others: Vec<(i32, Seen)> = {
+        let mut ps = world.players.lock().unwrap();
+        ps.insert(eid, me.clone());
+        ps.iter().map(|(&k, v)| (k, v.clone())).collect()
+    };
+    // список игроков (Tab): все, включая себя; фигуры — все, кроме себя
+    send!(wr, info_add(others.iter().map(|(_, s)| s))).await?;
+    for (oid, o) in others.iter().filter(|(k, _)| *k != eid) {
+        send!(wr, add_player(*oid, o)).await?;
+    }
+    let _ = world.events.send(Event::Join(eid, me.clone()));
     let _ = world.chat.send(format!("{name} зашёл"));
     println!("{name} вошёл (entity {eid}), онлайн {}", world.online());
-    let mut chat_rx = world.chat.subscribe();
     let mut keep = tokio::time::interval(Duration::from_secs(10));
+    let (mut pos, mut yaw, mut pitch) = (me.pos, me.yaw, me.pitch);
     let result: Result<(), Err> = async {
         loop {
             tokio::select! {
                 p = rd.read(crate::registries::ctx()) => {
+                    let mut moved = None;
                     match p? {
                         ServerboundGamePacket::Chat(c) => {
                             let _ = world.chat.send(format!("<{name}> {}", c.message));
                         }
-                        ServerboundGamePacket::MovePlayerPos(m) => {
-                            view.move_to(&mut wr, &world, (m.pos.x.floor() as i32 >> 4, m.pos.z.floor() as i32 >> 4), plains).await?;
-                        }
-                        ServerboundGamePacket::MovePlayerPosRot(m) => {
-                            view.move_to(&mut wr, &world, (m.pos.x.floor() as i32 >> 4, m.pos.z.floor() as i32 >> 4), plains).await?;
-                        }
+                        ServerboundGamePacket::MovePlayerPos(m) => moved = Some((m.pos, yaw, pitch, m.flags.on_ground)),
+                        ServerboundGamePacket::MovePlayerPosRot(m) => moved = Some((m.pos, m.look_direction.y_rot(), m.look_direction.x_rot(), m.flags.on_ground)),
+                        ServerboundGamePacket::MovePlayerRot(m) => moved = Some((pos, m.look_direction.y_rot(), m.look_direction.x_rot(), m.flags.on_ground)),
                         ServerboundGamePacket::ChatCommand(c) => {
                             send!(wr, ClientboundSystemChat { content: format!("Команда /{} пока не знаю", c.command).into(), overlay: false }).await?;
+                        }
+                        _ => {}
+                    }
+                    if let Some((p2, y2, x2, ground)) = moved {
+                        (pos, yaw, pitch) = (p2, y2, x2);
+                        view.move_to(&mut wr, &world, (pos.x.floor() as i32 >> 4, pos.z.floor() as i32 >> 4), plains).await?;
+                        if let Some(s) = world.players.lock().unwrap().get_mut(&eid) {
+                            (s.pos, s.yaw, s.pitch) = (pos, yaw, pitch);
+                        }
+                        let _ = world.events.send(Event::Move(eid, pos, yaw, pitch, ground));
+                    }
+                }
+                e = ev_rx.recv() => {
+                    match e {
+                        Ok(Event::Join(oid, o)) if oid != eid => {
+                            send!(wr, info_add(std::iter::once(&o))).await?;
+                            send!(wr, add_player(oid, &o)).await?;
+                        }
+                        Ok(Event::Move(oid, p, y, x, ground)) if oid != eid => {
+                            send!(wr, ClientboundTeleportEntity {
+                                id: azalea_core::entity_id::MinecraftEntityId(oid),
+                                change: PositionMoveRotation { pos: p, delta: Vec3::ZERO, look_direction: azalea_entity::LookDirection::new(y, x) },
+                                relative: RelativeMovements::default(),
+                                on_ground: ground,
+                            }).await?;
+                            send!(wr, ClientboundRotateHead { entity_id: azalea_core::entity_id::MinecraftEntityId(oid), y_head_rot: angle(y) }).await?;
+                        }
+                        Ok(Event::Leave(oid, ou)) if oid != eid => {
+                            send!(wr, ClientboundRemoveEntities { entity_ids: vec![azalea_core::entity_id::MinecraftEntityId(oid)] }).await?;
+                            send!(wr, ClientboundPlayerInfoRemove { profile_ids: vec![ou] }).await?;
                         }
                         _ => {}
                     }
@@ -327,6 +443,8 @@ pub async fn play(
         }
     }
     .await;
+    world.players.lock().unwrap().remove(&eid);
+    let _ = world.events.send(Event::Leave(eid, uuid));
     world.online.fetch_sub(1, Ordering::Relaxed);
     let _ = world.chat.send(format!("{name} вышел"));
     println!("{name} вышел: {result:?}");

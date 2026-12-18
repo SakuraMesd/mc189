@@ -41,6 +41,40 @@ async fn main() {
     }
 }
 
+/// Ждать другого игрока: строка в списке, фигура, движение, уход — как видит его клиент.
+async fn see(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    other: &str,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    let (mut listed, mut figure, mut moves) = (None, None, 0);
+    let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => break,
+        };
+        match p {
+            ClientboundGamePacket::PlayerInfoUpdate(u) => {
+                for e in u.entries {
+                    if e.profile.name == other {
+                        listed = Some(e.profile.uuid);
+                    }
+                }
+            }
+            ClientboundGamePacket::AddEntity(a) if Some(a.uuid) == listed => figure = Some(a.id),
+            ClientboundGamePacket::TeleportEntity(t) if Some(t.id) == figure => moves += 1,
+            ClientboundGamePacket::RemoveEntities(r) if figure.is_some_and(|f| r.entity_ids.contains(&f)) => {
+                println!("видит {other}: в списке, фигура, движений {moves}, ушёл");
+                return if moves > 0 { Ok(()) } else { Err(format!("{other} не двигался").into()) };
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+    Err(format!("{other}: в списке {}, фигура {}, движений {moves} — не дождался ухода", listed.is_some(), figure.is_some()).into())
+}
+
 async fn run(addr: &str, name: &str) -> Result<(), Err> {
     let sock = addr.to_socket_addrs()?.next().ok_or("адрес")?;
     let mut conn = Connection::new(&sock).await?;
@@ -143,7 +177,9 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         return Err(format!("коренная порода на y=0 только в {bedrock} чанках из {chunks}").into());
                     }
                     println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
-                    return Ok(());
+                    // BOT_SEE=<ник>: подождать (до 8 с), пока появится и подвигается другой игрок
+                    let Ok(other) = std::env::var("BOT_SEE") else { return Ok(()) };
+                    return see(&mut conn, &other, vanilla).await;
                 }
             }
             _ => {}
