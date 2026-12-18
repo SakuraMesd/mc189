@@ -53,21 +53,27 @@ pub fn from_client(w: &World, p: i32, d: &[u8]) {
     if !w.has_perm(p, "edit") {
         return;
     }
+    if let Some(pts) = parse(d) {
+        // клиент шлёт ОБЕ точки всегда: флаг 0 — точка снята (C13), а не «оставить прежнюю»
+        all().insert(p, pts);
+    }
+}
+
+/// Тело honoka:editsel → две точки (None — тело битое).
+pub fn parse(d: &[u8]) -> Option<Sel> {
     let mut i = 0;
     let mut pts = [None, None];
     for pt in pts.iter_mut() {
-        let Some(&has) = d.get(i) else { return };
+        let has = *d.get(i)?;
         i += 1;
         if has == 1 {
-            let Some(b) = d.get(i..i + 12) else { return };
+            let b = d.get(i..i + 12)?;
             let v = |k: usize| i32::from_be_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
             *pt = Some([v(0), v(4), v(8)]);
             i += 12;
         }
     }
-    let mut m = all();
-    let s = m.entry(p).or_default();
-    *s = [pts[0].or(s[0]), pts[1].or(s[1])];
+    Some(pts)
 }
 
 pub fn forget(p: i32) {
@@ -80,5 +86,8 @@ mod tests {
     fn body_format() {
         let b = super::body(&[Some([1, -2, 3]), None]);
         assert_eq!(b, vec![1, 0, 0, 0, 1, 255, 255, 255, 254, 0, 0, 0, 3, 0]);
+        // туда и обратно; снятая точка остаётся снятой
+        assert_eq!(super::parse(&b), Some([Some([1, -2, 3]), None]));
+        assert_eq!(super::parse(&[1, 0]), None);
     }
 }
