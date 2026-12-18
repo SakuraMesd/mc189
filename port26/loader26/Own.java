@@ -5,6 +5,10 @@ import java.nio.file.*;
 import java.util.*;
 import com.google.gson.Gson;
 import net.minecraft.core.Registry;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.phys.shapes.*;
 import net.minecraft.core.registries.*;
 import net.minecraft.resources.*;
 import net.minecraft.server.packs.*;
@@ -16,7 +20,17 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 public final class Own {
     record Entry(String name, String kind, int first_state, Map<String,List<String>> properties) {}
     static final class Facing extends Block {
-        Facing(Properties p) { super(p); }
+        final Map<Direction,VoxelShape> shapes;
+        Facing(Properties p,double[] box) {
+            super(p);
+            shapes=Shapes.rotateHorizontal(Shapes.box(box[0],box[1],box[2],box[3],box[4],box[5]));
+        }
+        @Override protected VoxelShape getShape(BlockState state,BlockGetter world,BlockPos pos,CollisionContext ctx) {
+            return shapes.get(state.getValue(BlockStateProperties.HORIZONTAL_FACING));
+        }
+        @Override protected VoxelShape getCollisionShape(BlockState state,BlockGetter world,BlockPos pos,CollisionContext ctx) {
+            return getShape(state,world,pos,ctx);
+        }
         @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block,BlockState> b) {
             b.add(BlockStateProperties.HORIZONTAL_FACING);
         }
@@ -29,12 +43,18 @@ public final class Own {
     }
 
     public static void register() {
+        com.google.gson.JsonObject boxes;
+        Gson gson=new Gson();
+        try(var in=Own.class.getResourceAsStream("/model_boxes.json")) {
+            boxes=gson.fromJson(new InputStreamReader(in,java.nio.charset.StandardCharsets.UTF_8),com.google.gson.JsonObject.class);
+        } catch(IOException e){throw new UncheckedIOException(e);}
         for (var entry : entries()) {
             var id = Identifier.parse(entry.name());
             var key = ResourceKey.create(Registries.BLOCK, id);
             var props = BlockBehaviour.Properties.of().setId(key);
             if (entry.kind().equals("plant")) props.noCollision().noOcclusion();
-            Block b = entry.kind().equals("model") ? new Facing(props.noOcclusion()) : new Block(props);
+            Block b = entry.kind().equals("model") ? new Facing(props.noOcclusion(),
+                gson.fromJson(boxes.get(id.getPath()),double[].class)) : new Block(props);
             Registry.register(BuiltInRegistries.BLOCK, key, b);
             for (var state : b.getStateDefinition().getPossibleStates()) {
                 Block.BLOCK_STATE_REGISTRY.add(state);

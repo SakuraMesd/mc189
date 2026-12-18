@@ -18,7 +18,7 @@ def write(path, data):
 
 
 def generate():
-    blocks, lang = [], {}
+    blocks, lang, boxes = [], {}, {}
     for line in (RES/"mc189_blocks.txt").read_text(encoding="utf-8-sig").splitlines():
         fields = line.split(";")
         legacy, name, label = fields[:3]
@@ -31,7 +31,7 @@ def generate():
         lang["block.honoka."+name] = label
         model = "honoka:block/"+name
         if kind=="model":
-            data = bb26.convert(name,MC,PACK)
+            data, boxes[name] = bb26.convert(name,MC,PACK)
             variants = {"facing="+face:{"model":model,"y":i*90}
                         for i,face in enumerate(("north","east","south","west"))}
         else:
@@ -55,7 +55,9 @@ def generate():
         state += len(b["properties"].get("facing",[None]))
     if CONTRACT.exists() and json.loads(CONTRACT.read_bytes()) != blocks:
         raise ValueError("state contract changed; review before regenerating")
-    write(CONTRACT,blocks)
+    if not CONTRACT.exists():
+        write(CONTRACT,blocks)
+    write(OUT/"model_boxes.json",boxes)
     write(OUT/"own26.json",blocks)
     write(PACK/"lang/ru_ru.json",lang)
 

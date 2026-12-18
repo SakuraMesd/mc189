@@ -19,6 +19,7 @@ public class BootstrapCheck {
             "test", net.minecraft.network.chat.Component.literal("test"),
             net.minecraft.server.packs.repository.PackSource.BUILT_IN, java.util.Optional.empty())).fullResources();
         if (!pack.getNamespaces(PackType.CLIENT_RESOURCES).contains("honoka")) throw new AssertionError("namespace");
+        ModelCheck.run(pack);
         int n = 37840;
         for (var e : Own.entries()) {
             if (e.first_state() != n) throw new AssertionError(e);

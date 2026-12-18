@@ -12,7 +12,7 @@ try {
     python resources.py
     if ($LASTEXITCODE) {throw "resource generation failed"}
     $libs=(Get-ChildItem (Join-Path (Split-Path $Client) "gen/libraries") -Filter *.jar -Recurse).FullName -join ";"
-    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java AdminScreen.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java
+    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java AdminScreen.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java
     if ($LASTEXITCODE) {throw "javac failed"}
     @("Premain-Class: honoka.loader26.Agent","Class-Path: lib/asm-9.8.jar lib/asm-tree-9.8.jar","") | Set-Content dist/manifest.txt -Encoding ascii
     jar cfm dist/loader26.jar dist/manifest.txt -C dist/classes . -C dist/resources .

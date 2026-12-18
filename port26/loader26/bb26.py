@@ -1,5 +1,7 @@
 """Blockbench cubes. Use the original converter's Euler and outliner conventions (Pillow)."""
 import json
+import math
+from itertools import product
 import sys
 from pathlib import Path
 from shutil import copyfile
@@ -12,8 +14,30 @@ SRC = ROOT/"models/bbmodel"
 FILES = {line.split(";")[1]:SRC/line.split(";")[0] for line in
          (SRC/"blocks.txt").read_text(encoding="utf8").splitlines() if line and not line.startswith("#")}
 ZERO = [0,0,0]
-OPTIONS = [(ax,deg,rot_matrix([deg if i==ax else 0 for i in range(3)]))
-           for ax in range(3) for deg in (0,-45,-22.5,22.5,45)]
+
+def euler(basis):
+    # Columns of the composed Blockbench rotation Rz * Ry * Rx.
+    a,b,c = basis
+    horizontal = math.hypot(a[0], a[1])
+    y = math.atan2(-a[2], horizontal)
+    if horizontal > 1e-10:
+        x,z = math.atan2(b[2], c[2]), math.atan2(a[1], a[0])
+    else:
+        x,z = 0, math.atan2(-b[0], b[1])
+    angles = [round(math.degrees(v), 8) for v in (x,y,z)]
+    check = rot_matrix(angles)
+    assert max(abs(check[i][j]-basis[j][i]) for i in range(3) for j in range(3)) < 1e-8
+    return angles
+
+
+def bounds(elements):
+    points = []
+    for e in elements:
+        r = e.get("rotation", {})
+        matrix = rot_matrix([r.get(k, 0) for k in "xyz"])
+        for vertex in product(*zip(e["from"], e["to"])):
+            points.append(apply(matrix,r.get("origin",ZERO),vertex))
+    return [[f(v)/16 for v in zip(*points)] for f in (min,max)]
 
 
 def convert(name, mc, pack):
@@ -31,7 +55,7 @@ def convert(name, mc, pack):
         copyfile(mc/f"textures/blocks/{stem}.png",dest)
         textures[str(i)] = "honoka:block/"+stem
     elements = []
-    rounded = 0
+    rotations = 0
     for cube in m["elements"]:
         nodes = [cube]+[groups.get(g,{}) for g in chain.get(cube["uuid"],[])]
         if any(n.get("visibility") is False or n.get("export") is False for n in nodes):
@@ -47,13 +71,7 @@ def convert(name, mc, pack):
         center[0] += shift
         center[2] += shift
 
-        def error(option):
-            matrix = option[2]
-            return sum((basis[i][j]-matrix[j][i])**2 for i in range(3) for j in range(3))
-
-        choice = min(OPTIONS,key=error)
-        rounded += error(choice)>1e-10
-        axis, angle, _ = choice
+        angles = euler(basis)
         faces = {}
         for side,face in cube["faces"].items():
             if face.get("texture") is None or "uv" not in face:
@@ -65,9 +83,13 @@ def convert(name, mc, pack):
         if not faces:
             continue
         out = {"from":[a-b for a,b in zip(center,half)],"to":[a+b for a,b in zip(center,half)],"faces":faces}
-        if angle:
-            out["rotation"] = dict(axis="xyz"[axis],angle=angle,origin=center)
+        if any(angles):
+            rotations += 1
+            out["rotation"] = dict(zip("xyz",angles),origin=center)
         elements.append(out)
+    legacy = json.loads((mc.parents[1]/f"mc189_bb/{key}.json").read_bytes())["bounds"]
+    delta = max(abs(a-b) for u,v in zip(bounds(elements),legacy) for a,b in zip(u,v))
+    assert delta < 1e-5, (key,delta)
     # Uniformly fit large models around the attachment point, preserving proportions.
     anchor = [8,16 if min(e["from"][1] for e in elements)<-16 else 0,8]
     scale = min([1]+[(32-a)/(x-a) if x>32 else (-16-a)/(x-a)
@@ -79,5 +101,7 @@ def convert(name, mc, pack):
             e[k]=fit(e[k])
         if "rotation" in e:
             e["rotation"]["origin"]=fit(e["rotation"]["origin"])
-    print(f"{key}: {len(elements)} elements, {len(textures)} textures, rounded={rounded}, scale={scale:.5f}")
-    return {"textures":dict(textures,particle=textures["0"]), "elements":elements}
+    box = [max(0,min(1,round(v,7))) for corner in bounds(elements) for v in corner]
+    assert all(lo<hi for lo,hi in zip(box,box[3:])), key
+    print(f"{key}: {len(elements)} elements, rotations={rotations}, scale={scale:.5f}, box={box}")
+    return {"textures":dict(textures,particle=textures["0"]), "elements":elements}, box
