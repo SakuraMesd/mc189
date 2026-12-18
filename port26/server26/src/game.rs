@@ -93,6 +93,8 @@ pub struct World {
     pub perms: Mutex<crate::perms::Perms>,
     /// инвентари игроков для модулей (inv.rs)
     pub invs: crate::inv::Invs,
+    /// вещи на земле (ground.rs)
+    pub ground: crate::ground::Grounds,
     /// ники, скрытые модулем (set_nametag — маскировка «Хамелеона»)
     tag_hidden: Mutex<std::collections::HashSet<String>>,
     /// запреты зоны, где стоит игрок (модуль регионов, zone_set): игрок → zone::* биты
@@ -191,6 +193,7 @@ impl World {
             events: broadcast::channel(1024).0,
             outbox: Mutex::new(HashMap::new()),
             invs: Default::default(),
+            ground: Default::default(),
             zones: Mutex::new(HashMap::new()),
             tag_hidden: Mutex::new(Default::default()),
             perms: Mutex::new(crate::perms::Perms::load()),
@@ -280,6 +283,15 @@ impl World {
 impl World {
     pub fn send_to(&self, p: i32, o: Out) -> bool {
         self.outbox.lock().unwrap().get(&p).is_some_and(|tx| tx.send(o).is_ok())
+    }
+    /// Предметы (номера 1.8.9) на землю в мире wid — всем игрокам мира.
+    pub fn drop_items(&self, wid: u32, pos: Vec3, items: Vec<(i16, u8, i16)>) {
+        for it in items {
+            let e = self.new_entity_id();
+            if let Some(pk) = self.ground.spawn(e, wid, pos, it) {
+                self.to_world(wid, pk);
+            }
+        }
     }
     pub fn new_entity_id(&self) -> i32 {
         self.next_entity.fetch_add(1, Ordering::Relaxed)
@@ -808,6 +820,11 @@ pub async fn play(
                     )]);
                 }
                 crate::survival::Effect::Died(why) => {
+                    let (loot, pk) = world.invs.death_loot(eid);
+                    for x in pk {
+                        wr.write(crate::registries::ctx(), x).await?;
+                    }
+                    world.drop_items(wid, Vec3::new(pos.x, pos.y + 0.5, pos.z), loot);
                     send!(wr, health_packet(0.0)).await?;
                     send!(wr, azalea_protocol::packets::game::c_player_combat_kill::ClientboundPlayerCombatKill {
                         player_id: azalea_core::entity_id::MinecraftEntityId(eid),
@@ -840,7 +857,7 @@ pub async fn play(
                 crate::lobby::npc_names(),
             )),
         }).await?;
-        for p in crate::lobby::spawn_all(wid) {
+        for p in crate::lobby::spawn_all(wid).into_iter().chain(world.ground.spawn_all(wid)) {
             wr.write(crate::registries::ctx(), p).await?;
         }
         for (ch, data) in crate::lobby::payloads_all(wid) {
@@ -959,6 +976,10 @@ pub async fn play(
                                     send!(wr, block_update((a.pos.x, a.pos.y, a.pos.z), id)).await?;
                                 } else {
                                     world.set_block(wid, (a.pos.x, a.pos.y, a.pos.z), "minecraft:air");
+                                    if gm == 0 {
+                                        let items = crate::ground::drops(crate::legacy::get().old_id(&old));
+                                        world.drop_items(wid, Vec3::new(a.pos.x as f64 + 0.5, a.pos.y as f64 + 0.25, a.pos.z as f64 + 0.5), items);
+                                    }
                                 }
                             }
                             send!(wr, ClientboundBlockChangedAck { seq: a.seq }).await?;
@@ -1014,6 +1035,24 @@ pub async fn play(
                         let feet = world.name_at(wid, (pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32));
                         let e = life.fall(pos.y, ground, &feet, bits & mc189_module_api::zone::NO_FALL != 0, can);
                         apply!(e);
+                        // подбор вещей рядом (выживание и приключение; не мёртвым)
+                        if (gm == 0 || gm == 2) && !life.dead {
+                            for (ie, it) in world.ground.near(wid, pos) {
+                                let (left, pk) = world.invs.add(eid, it);
+                                if left == it.1 {
+                                    continue; // не влезло ничего
+                                }
+                                if world.ground.take(ie).is_some() {
+                                    for x in pk {
+                                        wr.write(crate::registries::ctx(), x).await?;
+                                    }
+                                    world.to_world(wid, crate::ground::take_packets(ie, eid, it.1 - left));
+                                    if left > 0 {
+                                        world.drop_items(wid, pos, vec![(it.0, left, it.2)]);
+                                    }
+                                }
+                            }
+                        }
                         view.move_to(&mut wr, &world, wid, (pos.x.floor() as i32 >> 4, pos.z.floor() as i32 >> 4), plains).await?;
                         if let Some(s) = world.players.lock().unwrap().get_mut(&eid) {
                             (s.pos, s.yaw, s.pitch) = (pos, yaw, pitch);
@@ -1139,7 +1178,7 @@ pub async fn play(
                                 send!(wr, add_player(oid, &o)).await?;
                                 visible.insert(oid);
                             }
-                            for p in crate::lobby::spawn_all(wid) {
+                            for p in crate::lobby::spawn_all(wid).into_iter().chain(world.ground.spawn_all(wid)) {
                                 wr.write(crate::registries::ctx(), p).await?;
                             }
                             for (ch, data) in crate::lobby::payloads_all(wid) {

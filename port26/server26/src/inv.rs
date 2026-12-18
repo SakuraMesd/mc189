@@ -118,7 +118,79 @@ impl Invs {
     pub fn head_at(&self, p: i32, slot: usize) -> Option<String> {
         self.0.lock().unwrap().get(&p).and_then(|i| i.heads.get(&slot).cloned())
     }
+    /// Подобрать (номера 1.8.9): сначала доложить в такие же стопки, потом в пустые; хотбар, затем рюкзак (как 1.8.9).
+    /// Возвращает, сколько не влезло, и пакеты ячеек.
+    pub fn add(&self, p: i32, it: (i16, u8, i16)) -> (u8, Vec<ClientboundGamePacket>) {
+        let mut m = self.0.lock().unwrap();
+        let Some(inv) = m.get_mut(&p) else { return (it.1, Vec::new()) };
+        let max = max_stack(it.0);
+        let order: Vec<usize> = (HOTBAR..HOTBAR + 9).chain(9..HOTBAR).collect();
+        let mut left = it.1;
+        let mut touched = Vec::new();
+        for &i in &order {
+            if left == 0 {
+                break;
+            }
+            if let Some(s) = inv.old[i].filter(|s| s.0 == it.0 && s.2 == it.2 && s.1 < max) {
+                let k = left.min(max - s.1);
+                inv.old[i] = Some((s.0, s.1 + k, s.2));
+                left -= k;
+                touched.push(i);
+            }
+        }
+        for &i in &order {
+            if left == 0 {
+                break;
+            }
+            if inv.old[i].is_none() && !inv.locked.contains(&i) {
+                let k = left.min(max);
+                inv.old[i] = Some((it.0, k, it.2));
+                left -= k;
+                touched.push(i);
+            }
+        }
+        let mut out = Vec::new();
+        for i in touched {
+            let st = inv.old[i].and_then(|(id, c, d)| crate::legacy::item(id as i32, d as i32, c as i32)).unwrap_or(ItemStack::Empty);
+            inv.stacks[i] = st.clone();
+            out.push(set_packet(i, &st));
+        }
+        (left, out)
+    }
+    /// Смерть: что выпадает (броня 5–8, снаряжение и закреплённое остаются — как death_loot 1.8.9) + пакеты ячеек.
+    pub fn death_loot(&self, p: i32) -> (Vec<(i16, u8, i16)>, Vec<ClientboundGamePacket>) {
+        let mut m = self.0.lock().unwrap();
+        let Some(inv) = m.get_mut(&p) else { return (Vec::new(), Vec::new()) };
+        let (mut loot, mut out) = (Vec::new(), Vec::new());
+        for i in 1..SLOTS {
+            if (5..=8).contains(&i) || inv.locked.contains(&i) {
+                continue;
+            }
+            if let Some(it) = inv.old[i].filter(|it| !is_equipment(it.0)) {
+                loot.push(it);
+                inv.old[i] = None;
+                inv.stacks[i] = ItemStack::Empty;
+                out.push(set_packet(i, &ItemStack::Empty));
+            }
+        }
+        (loot, out)
+    }
     pub fn is_locked(&self, p: i32, slot: usize) -> bool {
         self.0.lock().unwrap().get(&p).is_some_and(|i| i.locked.contains(&slot))
+    }
+}
+
+/// Снаряжение 1.8.9 (инструменты, оружие, броня): не выпадает при смерти, в стопку по одному (inventory.rs 1.8.9).
+pub fn is_equipment(id: i16) -> bool {
+    matches!(id, 256..=259 | 261 | 267..=279 | 283..=286 | 290..=294 | 298..=317 | 346 | 359 | 398 | 5100..=5199)
+}
+
+pub fn max_stack(id: i16) -> u8 {
+    match id {
+        323 | 332 | 344 | 368 | 325 => 16,
+        _ if is_equipment(id) => 1,
+        326 | 327 | 335 | 282 | 355 | 358 | 373 | 386 | 387 | 403 | 329 | 342 | 343 | 333 | 407 | 408 | 417..=419 => 1,
+        2256..=2267 | 5100..=5199 => 1,
+        _ => 64,
     }
 }

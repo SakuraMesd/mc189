@@ -7,6 +7,7 @@ mod blocks;
 mod commands;
 mod chunk;
 mod game;
+mod ground;
 mod inv;
 mod legacy;
 mod light;
@@ -52,6 +53,18 @@ async fn main() -> std::io::Result<()> {
     }
     modules::init(world.clone());
     // тик модулей — 20 раз в секунду, как у сервера 1.8.9
+    {
+        // вещи на земле живут 5 минут
+        let w = world.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            for (wid, e) in w.ground.expired() {
+                w.to_world(wid, vec![azalea_protocol::packets::Packet::<azalea_protocol::packets::game::ClientboundGamePacket>::into_variant(
+                    azalea_protocol::packets::game::c_remove_entities::ClientboundRemoveEntities { entity_ids: vec![azalea_core::entity_id::MinecraftEntityId(e)] },
+                )]);
+            }
+        });
+    }
     std::thread::spawn(|| loop {
         modules::tick();
         std::thread::sleep(std::time::Duration::from_millis(50));

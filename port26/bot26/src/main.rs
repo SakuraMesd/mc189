@@ -167,6 +167,47 @@ async fn fall(
     }
 }
 
+async fn drop_pick(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    at: Vec3,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    use azalea_core::{direction::Direction, position::BlockPos};
+    use azalea_protocol::packets::game::s_player_action::{Action, ServerboundPlayerAction};
+    let b = BlockPos::new(at.x.floor() as i32 + 2, at.y.floor() as i32 - 1, at.z.floor() as i32);
+    for (a, seq) in [(Action::StartDestroyBlock, 20), (Action::StopDestroyBlock, 21)] {
+        conn.write(Default::default(), ServerboundPlayerAction { action: a, pos: b, direction: Direction::Up, seq }).await?;
+    }
+    let (mut item, mut took) = (None, false);
+    let mut slot: Option<String> = None;
+    let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("выпадение: предмет {item:?}, подобран {took}, ячейка {slot:?}").into()),
+        };
+        if took && slot.is_some() {
+            println!("подобрано: {}", slot.unwrap());
+            return Ok(());
+        }
+        match p {
+            ClientboundGamePacket::AddEntity(a) if format!("{:?}", a.entity_type) == "Item" => {
+                item = Some(a.id);
+                println!("выпало у {:?}", a.position);
+                // подойти через полсекунды
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                conn.write(Default::default(), ServerboundMovePlayerPos { pos: Vec3::new(b.x as f64 + 0.5, at.y, b.z as f64 + 0.5), flags: MoveFlags { on_ground: true, horizontal_collision: false } }).await?;
+            }
+            ClientboundGamePacket::TakeItemEntity(t) if Some(t.item_id as i32) == item.map(|i| i.0) => took = true,
+            ClientboundGamePacket::ContainerSetSlot(c) if item.is_some() && c.container_id == 0 && !c.item_stack.is_empty() => {
+                slot = Some(format!("ячейка {} — {} ×{}", c.slot, c.item_stack.kind(), c.item_stack.count()));
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+}
+
 async fn edit(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     at: Vec3,
@@ -409,6 +450,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     // BOT_FALL=1: упасть с 10 блоков (урон), потом с 100 (смерть), «Возродиться» — снова в хабе с полным здоровьем
                     if std::env::var("BOT_FALL").is_ok() {
                         fall(&mut conn, pos.unwrap(), vanilla).await?;
+                    }
+                    // BOT_DROP=1 (выживание): доломать траву рядом — выпала земля — подойти — подобрал в хотбар
+                    if std::env::var("BOT_DROP").is_ok() {
+                        drop_pick(&mut conn, pos.unwrap(), vanilla).await?;
                     }
                     // BOT_EDIT=1: поставить камень на траву под точкой появления и сломать его — ждать подтверждения сервера
                     if std::env::var("BOT_EDIT").is_ok() {
