@@ -108,7 +108,7 @@ codex/port26-items — 1781 запись (1681 minecraft проверены по
 точно, какие приближённо и почему.
 
 ### Ответ C5
-(пусто)
+codex/port26-models — все 17 моделей, по одной текстуре. Точно (число элементов): hydrant 17, trash_bin 10, traffic_cone 5, terminal_desk 10, control_desk 12, space_workbench 21. Округлены повороты до одной оси с шагом 22,5°: cone_stack 9, leaning_ladder 12, stepladder 18, road_barrier 12, caution_sign 5. Округление и уменьшение до диапазона [-16,32]: funny_tv 20, bracket_monitor 24, monitor_cluster 28, hanging_tv 14. Только уменьшение: snack_machine 58, drink_machine 27. Четыре facing. Нужен Pillow для импорта исходного конвертера. Check и BootstrapCheck прошли, без визуального запуска.
 
 ---
 

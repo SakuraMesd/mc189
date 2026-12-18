@@ -1,5 +1,6 @@
 """Build the shared state list and immutable client assets from project sources."""
 import json
+import bb26
 from pathlib import Path
 from shutil import copyfile
 
@@ -30,8 +31,11 @@ def generate():
         lang["block.honoka."+name] = label
         model = "honoka:block/"+name
         if kind=="model":
-            data = {"parent":"minecraft:block/cube_all","textures":{"all":"minecraft:block/iron_block"}}
+            data = bb26.convert(name,MC,PACK)
+            variants = {"facing="+face:{"model":model,"y":i*90}
+                        for i,face in enumerate(("north","east","south","west"))}
         else:
+            variants = {"":{"model":model}}
             data = json.loads((MC/f"models/block/{name}.json").read_bytes())
             data["parent"] = "minecraft:"+data["parent"].replace("block/m/","block/")
             for k, old in data["textures"].items():
@@ -41,7 +45,7 @@ def generate():
                 copyfile(MC/f"textures/{old}.png", target)
                 data["textures"][k] = "honoka:block/"+stem
         write(PACK/f"models/block/{name}.json",data)
-        write(PACK/f"blockstates/{name}.json",{"variants":{"":{"model":model}}})
+        write(PACK/f"blockstates/{name}.json",{"variants":variants})
         write(PACK/f"items/{name}.json",{"model":{"type":"minecraft:model","model":model}})
     blocks.sort(key=lambda b:b["legacy"])
     assert len({b["name"] for b in blocks}) == len(blocks) == 54
