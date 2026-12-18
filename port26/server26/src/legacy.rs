@@ -1,0 +1,98 @@
+//! Номера блоков 1.8.9 (`id << 4 | meta`) ↔ имена 26.x — для модулей, собранных под старый сервер (module-api ABI 13):
+//! модуль говорит номерами 1.8.9, сервер переводит по таблице `blocks26.json` (port26/tools/blocks26, делает make_table.py).
+//! Обратный перевод: у имени 26.x берётся самый первый номер 1.8.9 из таблицы (meta 0, если он есть).
+
+use std::{collections::HashMap, path::PathBuf, sync::OnceLock};
+
+pub struct Legacy {
+    to_new: HashMap<u32, String>,
+    to_old: HashMap<String, u32>,
+}
+
+static T: OnceLock<Legacy> = OnceLock::new();
+
+/// Файл таблицы: $MC26_TABLE, иначе `tools/blocks26/blocks26.json` выше текущей папки или папки программы.
+fn table_path() -> PathBuf {
+    if let Ok(p) = std::env::var("MC26_TABLE") {
+        return p.into();
+    }
+    let starts = [std::env::current_dir().ok(), std::env::current_exe().ok().and_then(|p| p.parent().map(Into::into))];
+    for mut here in starts.into_iter().flatten() {
+        loop {
+            for c in [here.join("tools/blocks26/blocks26.json"), here.join("port26/tools/blocks26/blocks26.json")] {
+                if c.is_file() {
+                    return c;
+                }
+            }
+            if !here.pop() {
+                break;
+            }
+        }
+    }
+    "blocks26.json".into()
+}
+
+pub fn get() -> &'static Legacy {
+    T.get_or_init(|| {
+        let p = table_path();
+        let text = std::fs::read_to_string(&p).unwrap_or_else(|_| {
+            eprintln!("{}: нет таблицы блоков — модули увидят только воздух (python port26/tools/blocks26/make_table.py)", p.display());
+            "{}".into()
+        });
+        Legacy::parse(&text)
+    })
+}
+
+impl Legacy {
+    pub fn parse(text: &str) -> Self {
+        let m: HashMap<String, String> = serde_json::from_str(text).unwrap_or_default();
+        let mut to_new = HashMap::new();
+        let mut pairs: Vec<(u32, String)> = Vec::new();
+        for (k, v) in m {
+            let Some((i, meta)) = k.split_once(':') else { continue };
+            let (Ok(i), Ok(meta)) = (i.parse::<u32>(), meta.parse::<u32>()) else { continue };
+            let old = i << 4 | meta;
+            to_new.insert(old, v.clone());
+            pairs.push((old, v));
+        }
+        pairs.sort();
+        let mut to_old = HashMap::new();
+        for (old, v) in pairs {
+            to_old.entry(v).or_insert(old);
+        }
+        Legacy { to_new, to_old }
+    }
+    /// Номер 1.8.9 → имя 26.x (0 — воздух; неизвестный — воздух).
+    pub fn new_name(&self, old: u32) -> String {
+        if old == 0 {
+            return "minecraft:air".into();
+        }
+        self.to_new.get(&old).cloned().unwrap_or_else(|| "minecraft:air".into())
+    }
+    /// Имя 26.x → номер 1.8.9; нет точного — по имени блока без свойств; совсем нет — 1 (камень), воздух — 0.
+    pub fn old_id(&self, name: &str) -> u32 {
+        if name.starts_with("minecraft:air") || name.starts_with("minecraft:cave_air") {
+            return 0;
+        }
+        if let Some(&o) = self.to_old.get(name) {
+            return o;
+        }
+        let base = name.split('[').next().unwrap_or(name);
+        self.to_old.iter().filter(|(k, _)| k.split('[').next() == Some(base)).map(|(_, &v)| v).min().unwrap_or(1 << 4)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_ways() {
+        let l = Legacy::parse(r#"{"1:0":"minecraft:stone","1:1":"minecraft:granite","53:0":"minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"}"#);
+        assert_eq!(l.new_name(1 << 4 | 1), "minecraft:granite");
+        assert_eq!(l.old_id("minecraft:stone"), 16);
+        assert_eq!(l.old_id("minecraft:oak_stairs[facing=west,half=top,shape=straight,waterlogged=false]"), 53 << 4);
+        assert_eq!(l.old_id("minecraft:air"), 0);
+        assert_eq!(l.new_name(4000 << 4), "minecraft:air");
+    }
+}

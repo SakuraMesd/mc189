@@ -4,10 +4,14 @@
 //! Запуск: `cargo run --release -p server26` (из `port26/`), адрес `MC26_BIND` (по умолчанию 127.0.0.1:25699).
 
 mod blocks;
+mod commands;
 mod chunk;
 mod game;
+mod legacy;
 mod light;
 mod login;
+mod modules;
+mod perms;
 mod neighbors;
 mod place;
 mod registries;
@@ -40,6 +44,12 @@ async fn main() -> std::io::Result<()> {
         let w = world.clone();
         std::thread::spawn(move || w.warm());
     }
+    modules::init(world.clone());
+    // тик модулей — 20 раз в секунду, как у сервера 1.8.9
+    std::thread::spawn(|| loop {
+        modules::tick();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    });
     println!("server26: слушаю {bind} (Minecraft {})", azalea_protocol::packets::VERSION_NAME);
     loop {
         let (stream, addr) = listener.accept().await?;

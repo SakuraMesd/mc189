@@ -41,6 +41,29 @@ async fn main() {
     }
 }
 
+async fn command(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    cmd: &str,
+    want: &str,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    conn.write(Default::default(), azalea_protocol::packets::game::s_chat_command::ServerboundChatCommand { command: cmd.into() }).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("/{cmd}: не пришло «{want}»").into()),
+        };
+        if let ClientboundGamePacket::SystemChat(c) = p {
+            let t = c.content.to_string();
+            if t.contains(want) {
+                println!("/{cmd} → {t}");
+                return Ok(());
+            }
+        }
+    }
+}
+
 async fn edit(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     at: Vec3,
@@ -233,6 +256,11 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         return Err(format!("коренная порода на y=0 только в {bedrock} чанках из {chunks}").into());
                     }
                     println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
+                    // BOT_CMD="hello|Привет": команда и кусок ответа, который должен прийти
+                    if let Ok(spec) = std::env::var("BOT_CMD") {
+                        let (cmd, want) = spec.split_once('|').unwrap_or((spec.as_str(), ""));
+                        command(&mut conn, cmd, want, vanilla).await?;
+                    }
                     // BOT_EDIT=1: поставить камень на траву под точкой появления и сломать его — ждать подтверждения сервера
                     if std::env::var("BOT_EDIT").is_ok() {
                         edit(&mut conn, pos.unwrap(), vanilla).await?;

@@ -1,0 +1,398 @@
+//! Модули сервера в server26 (docs/PORT-26.md §3): ТЕ ЖЕ библиотеки, что у сервера 1.8.9 (module-api ABI 3–13), без
+//! пересборки — сервер даёт им ту же таблицу функций (`Host`) и переводит номера блоков 1.8.9 ↔ 26.x (`legacy.rs`).
+//! Загрузка как у `server/src/modules.rs`: файл копируется в `module/.loaded/<имя>-N.<расш>`, экспорт `mc189_module`.
+//!
+//! Что пока не сделано на 26 (функция отвечает «нет»/0 и один раз пишет в журнал): инвентарь (get/set_slot), урон, звуки,
+//! луч (raycast), виртуальные сущности и меню (entity_set, menu_open), скины, попадания, головы, HTTP, закреплённые
+//! предметы, роли/зоны/выделение. Каждый — отдельный шаг переноса (docs/PORT26-NIGHT.md).
+
+use std::{
+    collections::HashSet,
+    ffi::c_void,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, RwLock},
+};
+
+use mc189_module_api::{ABI, ABI_MIN, ENTRY, Guard, Hit, Host, Item, ModuleVTable, PlayerInfo, Pos, Str};
+
+use crate::{
+    World,
+    game::Out,
+};
+
+static W: OnceLock<Arc<World>> = OnceLock::new();
+static MODS: RwLock<Vec<Loaded>> = RwLock::new(Vec::new());
+static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// уже сказали в журнал «это на 26 пока не умею» (по имени функции)
+static TOLD: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+
+struct Ctx {
+    id: Mutex<String>,
+    commands: Mutex<Vec<(String, String)>>,
+}
+
+struct Loaded {
+    id: String,
+    abi: u32,
+    version: String,
+    vt: ModuleVTable,
+    ctx: Box<Ctx>,
+    host: Box<Host>,
+    _lib: libloading::Library,
+}
+unsafe impl Send for Loaded {}
+unsafe impl Sync for Loaded {}
+
+pub fn dir() -> PathBuf {
+    std::env::var("MC26_MODULES").unwrap_or_else(|_| "module".into()).into()
+}
+
+fn w() -> &'static Arc<World> {
+    W.get().expect("modules::init")
+}
+
+pub fn init(world: Arc<World>) {
+    let _ = W.set(world);
+    let d = dir();
+    std::fs::create_dir_all(&d).ok();
+    let _ = std::fs::remove_dir_all(d.join(".loaded"));
+    for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if matches!(p.extension().and_then(|e| e.to_str()), Some("so" | "dll" | "dylib")) {
+            match load(&p) {
+                Ok(id) => println!("модуль {id}: загружен ({})", p.display()),
+                Err(e) => println!("модуль {}: {e}", p.display()),
+            }
+        }
+    }
+}
+
+fn load(file: &Path) -> Result<String, String> {
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("m");
+    let ext = file.extension().and_then(|s| s.to_str()).unwrap_or("so");
+    let loaded = dir().join(".loaded");
+    std::fs::create_dir_all(&loaded).map_err(|e| e.to_string())?;
+    let copy = loaded.join(format!("{stem}-{n}.{ext}"));
+    std::fs::copy(file, &copy).map_err(|e| format!("копия: {e}"))?;
+    let lib = unsafe { libloading::Library::new(&copy) }.map_err(|e| format!("загрузка: {e}"))?;
+    let vt = unsafe {
+        let f: libloading::Symbol<extern "C" fn() -> ModuleVTable> = lib.get(ENTRY).map_err(|_| "нет экспорта mc189_module".to_string())?;
+        f()
+    };
+    if vt.abi < ABI_MIN || vt.abi > ABI {
+        return Err(format!("версия API модуля {} — сервер понимает {ABI_MIN}…{ABI}", vt.abi));
+    }
+    let id = unsafe { vt.id.as_str() }.to_string();
+    let version = unsafe { vt.version.as_str() }.to_string();
+    if MODS.read().unwrap().iter().any(|m| m.id == id) {
+        return Err(format!("модуль {id} уже загружен"));
+    }
+    let ctx = Box::new(Ctx { id: Mutex::new(id.clone()), commands: Mutex::new(Vec::new()) });
+    let host = Box::new(host(&*ctx as *const Ctx as *mut c_void));
+    (vt.enable)(vt.state, &*host);
+    let abi = vt.abi;
+    MODS.write().unwrap().push(Loaded { id: id.clone(), abi, version, vt, ctx, host, _lib: lib });
+    Ok(id)
+}
+
+/// Список модулей: (id, версия, ABI).
+pub fn list() -> Vec<(String, String, u32)> {
+    MODS.read().unwrap().iter().map(|m| (m.id.clone(), m.version.clone(), m.abi)).collect()
+}
+
+// ---------- события сервера → модулям ----------
+
+pub fn join(p: i32) {
+    for m in MODS.read().unwrap().iter() {
+        (m.vt.join)(m.vt.state, p);
+    }
+}
+pub fn quit(p: i32) {
+    for m in MODS.read().unwrap().iter() {
+        (m.vt.quit)(m.vt.state, p);
+    }
+}
+/// true — модуль забрал сообщение (не показывать в чате).
+pub fn chat(p: i32, msg: &str) -> bool {
+    MODS.read().unwrap().iter().any(|m| (m.vt.chat)(m.vt.state, p, Str::new(msg)))
+}
+/// true — команду выполнил модуль.
+pub fn command(p: i32, name: &str, args: &str) -> bool {
+    MODS.read().unwrap().iter().any(|m| (m.vt.command)(m.vt.state, p, Str::new(name), Str::new(args)))
+}
+/// true — модуль запретил ломать (блок — в номерах 1.8.9).
+pub fn block_break(p: i32, x: i32, y: i32, z: i32, old_name: &str) -> bool {
+    let b = crate::legacy::get().old_id(old_name);
+    MODS.read().unwrap().iter().any(|m| (m.vt.block_break)(m.vt.state, p, 0, x, y, z, b))
+}
+pub fn block_place(p: i32, x: i32, y: i32, z: i32, name: &str) -> bool {
+    let b = crate::legacy::get().old_id(name);
+    MODS.read().unwrap().iter().any(|m| (m.vt.block_place)(m.vt.state, p, 0, x, y, z, b))
+}
+pub fn plugin_message(p: i32, ch: &str, data: &[u8]) -> bool {
+    MODS.read().unwrap().iter().filter(|m| m.abi >= 2).any(|m| (m.vt.plugin_message)(m.vt.state, p, Str::new(ch), data.as_ptr(), data.len()))
+}
+pub fn tick() {
+    for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4) {
+        (m.vt.tick)(m.vt.state);
+    }
+}
+/// Команды модулей (для подсказок и /help).
+pub fn help() -> Vec<(String, String)> {
+    MODS.read().unwrap().iter().flat_map(|m| m.ctx.commands.lock().unwrap().clone()).collect()
+}
+
+// ---------- функции сервера для модулей ----------
+
+fn not_yet(what: &'static str) {
+    let mut t = TOLD.lock().unwrap();
+    if t.get_or_insert_with(HashSet::new).insert(what) {
+        println!("модули: {what} на 26.4.1 пока не сделано — ответ «нет»");
+    }
+}
+fn s(x: Str) -> &'static str {
+    unsafe { std::mem::transmute::<&str, &'static str>(x.as_str()) }
+}
+fn ctx_id(c: *mut c_void) -> String {
+    unsafe { (*(c as *const Ctx)).id.lock().unwrap().clone() }
+}
+fn put(buf: *mut u8, cap: usize, text: &str) -> usize {
+    let b = text.as_bytes();
+    if !buf.is_null() && cap > 0 {
+        let n = b.len().min(cap);
+        unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), buf, n) };
+    }
+    b.len()
+}
+
+extern "C" fn h_log(c: *mut c_void, m: Str) {
+    println!("[{}] {}", ctx_id(c), s(m));
+}
+extern "C" fn h_broadcast(_c: *mut c_void, m: Str) {
+    w().broadcast(s(m));
+}
+extern "C" fn h_send_message(_c: *mut c_void, p: i32, m: Str) -> bool {
+    w().send_to(p, Out::System(s(m).to_string()))
+}
+extern "C" fn h_player_name(_c: *mut c_void, p: i32, buf: *mut u8, cap: usize) -> usize {
+    w().seen(p).map(|x| put(buf, cap, &x.name)).unwrap_or(0)
+}
+extern "C" fn h_player_pos(_c: *mut c_void, p: i32, out: *mut Pos) -> bool {
+    let Some(x) = w().seen(p) else { return false };
+    if !out.is_null() {
+        unsafe { *out = Pos { world: 0, x: x.pos.x, y: x.pos.y, z: x.pos.z, yaw: x.yaw, pitch: x.pitch } };
+    }
+    true
+}
+extern "C" fn h_players(_c: *mut c_void, out: *mut i32, cap: usize) -> usize {
+    let ids = w().player_ids();
+    if !out.is_null() {
+        for (i, id) in ids.iter().take(cap).enumerate() {
+            unsafe { *out.add(i) = *id };
+        }
+    }
+    ids.len()
+}
+extern "C" fn h_find_player(_c: *mut c_void, name: Str) -> i32 {
+    w().find(s(name)).unwrap_or(-1)
+}
+extern "C" fn h_get_block(_c: *mut c_void, world: u32, x: i32, y: i32, z: i32) -> u32 {
+    if world != 0 {
+        return 0;
+    }
+    crate::legacy::get().old_id(&w().name_at((x, y, z)))
+}
+extern "C" fn h_set_block(_c: *mut c_void, world: u32, x: i32, y: i32, z: i32, b: u32) -> bool {
+    world == 0 && w().set_block((x, y, z), &crate::legacy::get().new_name(b)).is_some()
+}
+extern "C" fn h_register_command(c: *mut c_void, name: Str, help: Str) {
+    let ctx = unsafe { &*(c as *const Ctx) };
+    ctx.commands.lock().unwrap().push((s(name).to_string(), s(help).to_string()));
+}
+extern "C" fn h_player_info(_c: *mut c_void, p: i32, out: *mut PlayerInfo) -> bool {
+    if w().seen(p).is_none() {
+        return false;
+    }
+    if !out.is_null() {
+        // здоровье/голод/режим — когда перенесём выживание; сейчас все в творческом с полным здоровьем
+        unsafe { *out = PlayerInfo { gamemode: 1, sneaking: false, held: 0, health: 20.0, max_health: 20.0 } };
+    }
+    true
+}
+extern "C" fn h_has_perm(_c: *mut c_void, p: i32, perm: Str) -> bool {
+    w().has_perm(p, s(perm))
+}
+extern "C" fn h_action_bar(_c: *mut c_void, p: i32, m: Str) -> bool {
+    w().send_to(p, Out::ActionBar(s(m).to_string()))
+}
+extern "C" fn h_title(_c: *mut c_void, p: i32, t: Str, sub: Str, stay: i32) -> bool {
+    w().send_to(p, Out::Title(s(t).to_string(), s(sub).to_string(), stay))
+}
+extern "C" fn h_send_plugin(_c: *mut c_void, p: i32, ch: Str, d: *const u8, n: usize) -> bool {
+    let data = if d.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(d, n) }.to_vec() };
+    w().send_to(p, Out::Payload(s(ch).to_string(), data))
+}
+extern "C" fn h_run_command(_c: *mut c_void, p: i32, line: Str) -> bool {
+    let line = s(line).trim_start_matches('/');
+    let (name, args) = line.split_once(' ').unwrap_or((line, ""));
+    command(p, name, args)
+}
+extern "C" fn h_client_y_base(_c: *mut c_void, _p: i32, out: *mut i32) -> bool {
+    // высоких чанков нет — сдвига нет
+    if !out.is_null() {
+        unsafe { *out = 0 };
+    }
+    true
+}
+
+// ---------- ещё не перенесено: ответ «нет» + одна строка в журнал ----------
+extern "C" fn n_get_slot(_c: *mut c_void, _p: i32, _s: i32, _o: *mut Item) -> bool {
+    not_yet("get_slot");
+    false
+}
+extern "C" fn n_set_slot(_c: *mut c_void, _p: i32, _s: i32, _w: i32, _i: Item) -> bool {
+    not_yet("set_slot");
+    false
+}
+extern "C" fn n_damage(_c: *mut c_void, _p: i32, _a: f32, _r: Str) -> bool {
+    not_yet("damage_player");
+    false
+}
+extern "C" fn n_sound(_c: *mut c_void, _w: u32, _x: f64, _y: f64, _z: f64, _n: Str, _v: f32, _p: f32, _r: f64) {
+    not_yet("play_sound");
+}
+extern "C" fn n_raycast(_c: *mut c_void, _w: u32, _a: f64, _b: f64, _d: f64, _e: f64, _f: f64, _g: f64, _h: f64, _i: i32, _o: *mut Hit) -> u32 {
+    not_yet("raycast");
+    Hit::NONE
+}
+extern "C" fn n_sound_to(_c: *mut c_void, _p: i32, _x: f64, _y: f64, _z: f64, _n: Str, _v: f32, _q: f32) -> bool {
+    not_yet("play_sound_to");
+    false
+}
+extern "C" fn n_entity_set(_c: *mut c_void, _h: u32, _s: Str) -> u32 {
+    not_yet("entity_set");
+    0
+}
+extern "C" fn n_entity_remove(_c: *mut c_void, _h: u32) -> bool {
+    false
+}
+extern "C" fn n_menu_open(_c: *mut c_void, _p: i32, _s: Str) -> bool {
+    not_yet("menu_open");
+    false
+}
+extern "C" fn n_menu_close(_c: *mut c_void, _p: i32) -> bool {
+    false
+}
+extern "C" fn n_set_skin(_c: *mut c_void, _p: i32, _d: *const u8, _n: usize) -> bool {
+    not_yet("set_skin");
+    false
+}
+extern "C" fn n_set_nametag(_c: *mut c_void, _p: i32, _v: bool) -> bool {
+    not_yet("set_nametag");
+    false
+}
+extern "C" fn n_claim_hits(_c: *mut c_void, _on: bool) {
+    not_yet("claim_hits");
+}
+extern "C" fn n_report_hit(_c: *mut c_void, _p: i32, _h: *const Hit) -> bool {
+    false
+}
+extern "C" fn n_set_hitbox(_c: *mut c_void, _p: i32, _d: *const f64, _n: usize) -> bool {
+    not_yet("set_hitbox");
+    false
+}
+extern "C" fn n_player_op(_c: *mut c_void, _p: i32, _op: u32, _a: f64, _b: f64, _d: f64) -> bool {
+    not_yet("player_op");
+    false
+}
+extern "C" fn n_give_head(_c: *mut c_void, _p: i32, _h: Str, _n: Str, _k: u8) -> bool {
+    not_yet("give_head");
+    false
+}
+extern "C" fn n_http_reply(_c: *mut c_void, _id: u64, _st: u16, _ct: Str, _b: *const u8, _n: usize) -> bool {
+    false
+}
+extern "C" fn n_lock_items(_c: *mut c_void, _p: i32, _s: Str) -> bool {
+    not_yet("lock_items");
+    false
+}
+extern "C" fn n_locked_at(_c: *mut c_void, _p: i32, _s: i32) -> i32 {
+    -1
+}
+extern "C" fn n_head_at(_c: *mut c_void, _p: i32, _s: i32, _b: *mut u8, _n: usize) -> usize {
+    0
+}
+extern "C" fn h_roles_set(c: *mut c_void, json: Str) -> bool {
+    w().roles_set(&ctx_id(c), s(json))
+}
+extern "C" fn n_roles_info(_c: *mut c_void, buf: *mut u8, cap: usize) -> usize {
+    put(buf, cap, &w().roles_info())
+}
+extern "C" fn n_zone_set(_c: *mut c_void, _p: i32, _j: Str) -> bool {
+    not_yet("zone_set");
+    false
+}
+extern "C" fn n_zone_bits(_c: *mut c_void, _p: i32) -> u64 {
+    0
+}
+extern "C" fn n_selection(_c: *mut c_void, _p: i32, _o: *mut i32) -> bool {
+    false
+}
+extern "C" fn n_selection_set(_c: *mut c_void, _p: i32, _a: *const i32, _b: *const i32) -> bool {
+    false
+}
+
+fn host(ctx: *mut c_void) -> Host {
+    Host {
+        abi: ABI,
+        ctx,
+        log: h_log,
+        broadcast: h_broadcast,
+        send_message: h_send_message,
+        player_name: h_player_name,
+        player_pos: h_player_pos,
+        players: h_players,
+        find_player: h_find_player,
+        get_block: h_get_block,
+        set_block: h_set_block,
+        register_command: h_register_command,
+        player_info: h_player_info,
+        has_perm: h_has_perm,
+        action_bar: h_action_bar,
+        get_slot: n_get_slot,
+        set_slot: n_set_slot,
+        damage_player: n_damage,
+        play_sound: n_sound,
+        raycast: n_raycast,
+        send_plugin: h_send_plugin,
+        play_sound_to: n_sound_to,
+        client_y_base: h_client_y_base,
+        entity_set: n_entity_set,
+        entity_remove: n_entity_remove,
+        menu_open: n_menu_open,
+        menu_close: n_menu_close,
+        run_command: h_run_command,
+        set_skin: n_set_skin,
+        set_nametag: n_set_nametag,
+        claim_hits: n_claim_hits,
+        report_hit: n_report_hit,
+        set_hitbox: n_set_hitbox,
+        player_op: n_player_op,
+        give_head: n_give_head,
+        http_reply: n_http_reply,
+        lock_items: n_lock_items,
+        locked_at: n_locked_at,
+        head_at: n_head_at,
+        roles_set: h_roles_set,
+        roles_info: n_roles_info,
+        zone_set: n_zone_set,
+        zone_bits: n_zone_bits,
+        selection: n_selection,
+        selection_set: n_selection_set,
+        title: h_title,
+    }
+}
+
+#[allow(dead_code)]
+fn _guard_type_used(_: Guard) {}

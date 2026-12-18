@@ -30,6 +30,10 @@ use azalea_protocol::{
         c_set_chunk_cache_center::ClientboundSetChunkCacheCenter,
         c_set_default_spawn_position::ClientboundSetDefaultSpawnPosition,
         c_system_chat::ClientboundSystemChat,
+        c_set_action_bar_text::ClientboundSetActionBarText,
+        c_set_subtitle_text::ClientboundSetSubtitleText,
+        c_set_title_text::ClientboundSetTitleText,
+        c_set_titles_animation::ClientboundSetTitlesAnimation,
         c_add_entity::ClientboundAddEntity,
         c_block_changed_ack::ClientboundBlockChangedAck,
         c_block_update::ClientboundBlockUpdate,
@@ -82,6 +86,10 @@ pub struct World {
     /// кто в мире: номер сущности → ник, uuid, где стоит (видят друг друга)
     players: Mutex<HashMap<i32, Seen>>,
     events: broadcast::Sender<Event>,
+    /// очередь пакетов каждому игроку (модули, сервер — не из его соединения)
+    outbox: Mutex<HashMap<i32, tokio::sync::mpsc::UnboundedSender<Out>>>,
+    /// права и группы (server/src/perms.rs без изменений: perms.json, операторы, роли от модуля ролей)
+    pub perms: Mutex<crate::perms::Perms>,
     /// посчитанный свет колонок (сбрасывается правкой блоков рядом — этап «ломать/ставить»)
     lights: Mutex<HashMap<(i32, i32), Arc<crate::light::Light>>>,
 }
@@ -94,6 +102,17 @@ pub struct Seen {
     pub pos: Vec3,
     pub yaw: f32,
     pub pitch: f32,
+}
+
+/// Что отправить игроку из-вне его соединения.
+#[derive(Clone, Debug)]
+pub enum Out {
+    System(String),
+    ActionBar(String),
+    /// заголовок, подзаголовок, сколько тиков висит
+    Title(String, String, i32),
+    /// свой канал (MC189|X у модулей 1.8.9 → honoka:x) и данные
+    Payload(String, Vec<u8>),
 }
 
 /// События между соединениями игроков.
@@ -130,6 +149,8 @@ impl World {
             players: Mutex::new(HashMap::new()),
             events: broadcast::channel(1024).0,
             lights: Mutex::new(HashMap::new()),
+            outbox: Mutex::new(HashMap::new()),
+            perms: Mutex::new(crate::perms::Perms::load()),
         }
     }
 
@@ -182,6 +203,46 @@ impl World {
 }
 
 impl World {
+    pub fn send_to(&self, p: i32, o: Out) -> bool {
+        self.outbox.lock().unwrap().get(&p).is_some_and(|tx| tx.send(o).is_ok())
+    }
+    pub fn broadcast(&self, m: &str) {
+        let _ = self.chat.send(m.to_string());
+    }
+    pub fn seen(&self, p: i32) -> Option<Seen> {
+        self.players.lock().unwrap().get(&p).cloned()
+    }
+    pub fn player_ids(&self) -> Vec<i32> {
+        let mut v: Vec<i32> = self.players.lock().unwrap().keys().copied().collect();
+        v.sort();
+        v
+    }
+    pub fn find(&self, name: &str) -> Option<i32> {
+        self.players.lock().unwrap().iter().find(|(_, s)| s.name.eq_ignore_ascii_case(name)).map(|(&k, _)| k)
+    }
+    pub fn has_perm(&self, p: i32, perm: &str) -> bool {
+        let Some(name) = self.seen(p).map(|s| s.name) else { return false };
+        self.perms.lock().unwrap().has(&name, perm)
+    }
+    pub fn roles_set(&self, who: &str, json: &str) -> bool {
+        let v = if json.is_empty() {
+            None
+        } else {
+            match serde_json::from_str::<serde_json::Value>(json) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    println!("[{who}] roles_set: {e}");
+                    return false;
+                }
+            }
+        };
+        self.perms.lock().unwrap().set_roles(v.as_ref());
+        true
+    }
+    pub fn roles_info(&self) -> String {
+        self.perms.lock().unwrap().info().to_string()
+    }
+
     /// Имя блока в точке (кубы мира, вне них — плоский мир SAO).
     pub fn name_at(&self, p: (i32, i32, i32)) -> String {
         let s = self.store.lock().unwrap();
@@ -299,6 +360,24 @@ fn chunk_packet(world: &World, cx: i32, cz: i32, biome: u32) -> ClientboundLevel
             sky_updates: Arc::new(sky_arr.into_boxed_slice()),
             block_updates: Arc::new(blk_arr.into_boxed_slice()),
         },
+    }
+}
+
+/// Канал модуля 1.8.9 `MC189|Transfer` ↔ канал 26.x `honoka:transfer` (имена каналов в 26 — только `пространство:путь`).
+pub fn modern_channel(ch: &str) -> String {
+    match ch.split_once('|') {
+        Some((ns, path)) => format!("{}:{}", ns.to_ascii_lowercase().replace("mc189", "honoka"), path.to_ascii_lowercase()),
+        None if ch.contains(':') => ch.to_string(),
+        None => format!("honoka:{}", ch.to_ascii_lowercase()),
+    }
+}
+pub fn legacy_channel(id: &str) -> String {
+    match id.strip_prefix("honoka:") {
+        Some(p) => {
+            let mut c = p.chars();
+            format!("MC189|{}", c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default())
+        }
+        None => id.to_string(),
     }
 }
 
@@ -482,6 +561,9 @@ pub async fn play(
     println!("{name} вошёл (entity {eid}), онлайн {}", world.online());
     let mut keep = tokio::time::interval(Duration::from_secs(10));
     let (mut pos, mut yaw, mut pitch) = (me.pos, me.yaw, me.pitch);
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
+    world.outbox.lock().unwrap().insert(eid, out_tx);
+    crate::modules::join(eid);
     // хотбар (творческий режим присылает предметы сам) и выбранная ячейка
     let mut hotbar: [Option<String>; 9] = Default::default();
     let mut held = 0usize;
@@ -492,13 +574,21 @@ pub async fn play(
                     let mut moved = None;
                     match p? {
                         ServerboundGamePacket::Chat(c) => {
-                            let _ = world.chat.send(format!("<{name}> {}", c.message));
+                            if !crate::modules::chat(eid, &c.message) {
+                                let _ = world.chat.send(format!("<{name}> {}", c.message));
+                            }
+                        }
+                        ServerboundGamePacket::CustomPayload(c) => {
+                            crate::modules::plugin_message(eid, &legacy_channel(&c.identifier.to_string()), &c.data);
                         }
                         ServerboundGamePacket::MovePlayerPos(m) => moved = Some((m.pos, yaw, pitch, m.flags.on_ground)),
                         ServerboundGamePacket::MovePlayerPosRot(m) => moved = Some((m.pos, m.look_direction.y_rot(), m.look_direction.x_rot(), m.flags.on_ground)),
                         ServerboundGamePacket::MovePlayerRot(m) => moved = Some((pos, m.look_direction.y_rot(), m.look_direction.x_rot(), m.flags.on_ground)),
                         ServerboundGamePacket::ChatCommand(c) => {
-                            send!(wr, ClientboundSystemChat { content: format!("Команда /{} пока не знаю", c.command).into(), overlay: false }).await?;
+                            let (cmd, args) = c.command.split_once(' ').unwrap_or((c.command.as_str(), ""));
+                            if !crate::commands::run(&world, eid, cmd, args) && !crate::modules::command(eid, cmd, args) {
+                                send!(wr, ClientboundSystemChat { content: format!("§cНеизвестная команда /{cmd}").into(), overlay: false }).await?;
+                            }
                         }
                         ServerboundGamePacket::SetCarriedItem(c) => held = (c.slot as usize).min(8),
                         ServerboundGamePacket::SetCreativeModeSlot(c) => {
@@ -512,7 +602,14 @@ pub async fn play(
                         ServerboundGamePacket::PlayerAction(a) => {
                             // творческий режим: удар — сразу ломает (как в ванили), коренную породу на y=0 — нет (как SAO)
                             if a.action == azalea_protocol::packets::game::s_player_action::Action::StartDestroyBlock && a.pos.y > 0 {
-                                world.set_block((a.pos.x, a.pos.y, a.pos.z), "minecraft:air");
+                                let old = world.name_at((a.pos.x, a.pos.y, a.pos.z));
+                                if crate::modules::block_break(eid, a.pos.x, a.pos.y, a.pos.z, &old) {
+                                    // модуль (регионы и т.п.) запретил — вернуть блок клиенту
+                                    let id = crate::blocks::get().id(&old).unwrap_or(0);
+                                    send!(wr, block_update((a.pos.x, a.pos.y, a.pos.z), id)).await?;
+                                } else {
+                                    world.set_block((a.pos.x, a.pos.y, a.pos.z), "minecraft:air");
+                                }
                             }
                             send!(wr, ClientboundBlockChangedAck { seq: a.seq }).await?;
                         }
@@ -525,8 +622,11 @@ pub async fn play(
                                 match crate::place::place(&item, h.block_pos, &clicked, h.direction, hit_y, yaw, pitch, &get) {
                                     Some(list) => {
                                         for (b, n) in list {
-                                            if b.y > 0 {
+                                            if b.y > 0 && !crate::modules::block_place(eid, b.x, b.y, b.z, &n) {
                                                 world.set_block((b.x, b.y, b.z), &n);
+                                            } else {
+                                                let id = crate::blocks::get().id(&world.name_at((b.x, b.y, b.z))).unwrap_or(0);
+                                                send!(wr, block_update((b.x, b.y, b.z), id)).await?;
                                             }
                                         }
                                     }
@@ -576,6 +676,23 @@ pub async fn play(
                         _ => {}
                     }
                 }
+                o = out_rx.recv() => {
+                    match o {
+                        Some(Out::System(m)) => send!(wr, ClientboundSystemChat { content: m.into(), overlay: false }).await?,
+                        Some(Out::ActionBar(m)) => send!(wr, ClientboundSetActionBarText { text: m.into() }).await?,
+                        Some(Out::Title(t, sub, stay)) => {
+                            send!(wr, ClientboundSetTitlesAnimation { fade_in: 10, stay: stay.max(1) as u32, fade_out: 20 }).await?;
+                            send!(wr, ClientboundSetSubtitleText { text: sub.into() }).await?;
+                            send!(wr, ClientboundSetTitleText { text: t.into() }).await?;
+                        }
+                        Some(Out::Payload(ch, data)) => {
+                            if let Ok(id) = modern_channel(&ch).parse() {
+                                send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: id, data: data.into() }).await?;
+                            }
+                        }
+                        None => {}
+                    }
+                }
                 m = chat_rx.recv() => {
                     if let Ok(m) = m {
                         send!(wr, ClientboundSystemChat { content: m.into(), overlay: false }).await?;
@@ -588,6 +705,8 @@ pub async fn play(
         }
     }
     .await;
+    world.outbox.lock().unwrap().remove(&eid);
+    crate::modules::quit(eid);
     world.players.lock().unwrap().remove(&eid);
     let _ = world.events.send(Event::Leave(eid, uuid));
     world.online.fetch_sub(1, Ordering::Relaxed);
