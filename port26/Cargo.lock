@@ -654,6 +654,7 @@ dependencies = [
  "azalea-registry",
  "azalea-world",
  "hmac 0.12.1",
+ "indexmap",
  "serde_json",
  "sha2 0.10.9",
  "tokio",

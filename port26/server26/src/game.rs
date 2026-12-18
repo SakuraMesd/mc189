@@ -213,8 +213,9 @@ impl World {
         id
     }
     /// Уровень по номеру (создаётся при первом обращении); None — такого мира нет.
-    pub fn level(&self, wid: u32) -> Option<Arc<Level>> {
-        let dir = match wid {
+    /// Папка мира wid (главный — MC26_WORLD, карты — `<MC26_WORLD>_map<N>`).
+    pub fn level_dir(&self, wid: u32) -> Option<std::path::PathBuf> {
+        Some(match wid {
             0 => self.base_dir.clone(),
             w if (MAP_FIRST..MAP_FIRST + MAPS).contains(&w) => {
                 let mut d = self.base_dir.clone().into_os_string();
@@ -222,7 +223,10 @@ impl World {
                 d.into()
             }
             _ => return None,
-        };
+        })
+    }
+    pub fn level(&self, wid: u32) -> Option<Arc<Level>> {
+        let dir = self.level_dir(wid)?;
         Some(
             self.levels
                 .lock()
@@ -893,6 +897,7 @@ pub async fn play(
     // хотбар (творческий режим присылает предметы сам) и выбранная ячейка
     let mut hotbar: [Option<String>; 9] = Default::default();
     let mut held = 0usize;
+    let mut sneaking = false;
     let result: Result<(), Err> = async {
         loop {
             tokio::select! {
@@ -1003,6 +1008,16 @@ pub async fn play(
                                     send!(wr, block_update((a.pos.x, a.pos.y, a.pos.z), id)).await?;
                                 } else {
                                     world.set_block(wid, (a.pos.x, a.pos.y, a.pos.z), "minecraft:air");
+                                    if crate::chests::title(&old).is_some() {
+                                        if let Some(d) = world.level_dir(wid) {
+                                            crate::chests::load(wid, d);
+                                        }
+                                        let (items, who) = crate::chests::broken((wid, a.pos.x, a.pos.y, a.pos.z));
+                                        for p in who {
+                                            world.send_to(p, Out::Packets(vec![azalea_protocol::packets::Packet::<ClientboundGamePacket>::into_variant(azalea_protocol::packets::game::c_container_close::ClientboundContainerClose { container_id: crate::chests::WIN })]));
+                                        }
+                                        world.drop_items(wid, Vec3::new(a.pos.x as f64 + 0.5, a.pos.y as f64 + 0.5, a.pos.z as f64 + 0.5), items);
+                                    }
                                     if gm == 0 {
                                         let items = crate::ground::drops(crate::legacy::get().old_id(&old));
                                         world.drop_items(wid, Vec3::new(a.pos.x as f64 + 0.5, a.pos.y as f64 + 0.25, a.pos.z as f64 + 0.5), items);
@@ -1018,6 +1033,43 @@ pub async fn play(
                                 crate::modules::use_item(eid, slot, it);
                             }
                             send!(wr, ClientboundBlockChangedAck { seq: u.seq }).await?;
+                        }
+                        ServerboundGamePacket::PlayerInput(i) => sneaking = i.shift,
+                        ServerboundGamePacket::UseItemOn(u) if !sneaking && gm != 3 && {
+                            let h = &u.block_hit.block_pos;
+                            crate::chests::title(&world.name_at(wid, (h.x, h.y, h.z))).is_some()
+                        } => {
+                            let h = u.block_hit.block_pos;
+                            let t = crate::chests::title(&world.name_at(wid, (h.x, h.y, h.z))).unwrap_or("Сундук");
+                            if let Some(d) = world.level_dir(wid) {
+                                crate::chests::load(wid, d);
+                            }
+                            for pk in crate::chests::open(eid, (wid, h.x, h.y, h.z), t, &world.invs.all_stacks(eid)) {
+                                wr.write(crate::registries::ctx(), pk).await?;
+                            }
+                            send!(wr, ClientboundBlockChangedAck { seq: u.seq }).await?;
+                        }
+                        ServerboundGamePacket::ContainerClick(c) if c.container_id == crate::chests::WIN => {
+                            for (slot, h) in &c.changed_slots {
+                                let k = h.0.as_ref().map(|a| (a.kind.to_string(), a.count));
+                                let slot = *slot as usize;
+                                if slot < crate::chests::SIZE {
+                                    for (p, pk) in crate::chests::set_slot(eid, slot, k) {
+                                        world.send_to(p, Out::Packets(vec![pk]));
+                                    }
+                                } else if slot < crate::chests::SIZE + 36 {
+                                    // 27..53 → рюкзак 9..35, 54..62 → хотбар 36..44
+                                    world.invs.set_from_click(eid, slot - crate::chests::SIZE + 9, k);
+                                }
+                            }
+                        }
+                        ServerboundGamePacket::ContainerClose(c) if c.container_id == crate::chests::WIN => {
+                            crate::chests::close(eid);
+                            crate::chests::save();
+                            // окно закрыто — ячейки игрока заново (рюкзак мог поменяться в окне сундука)
+                            if let Some(pk) = world.invs.content(eid) {
+                                wr.write(crate::registries::ctx(), pk).await?;
+                            }
                         }
                         ServerboundGamePacket::UseItemOn(u) => {
                             let slot = crate::inv::HOTBAR + held;
@@ -1281,6 +1333,7 @@ pub async fn play(
     }
     crate::modules::quit(eid);
     world.players.lock().unwrap().remove(&eid);
+    crate::chests::close(eid);
     let _ = world.events.send(Event::Leave(eid, uuid));
     world.online.fetch_sub(1, Ordering::Relaxed);
     if let Some(l) = world.join_line(&name, false) {

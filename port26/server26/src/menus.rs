@@ -33,7 +33,7 @@ fn menus() -> std::sync::MutexGuard<'static, HashMap<i32, Menu>> {
     M.get_or_init(Default::default).lock().unwrap()
 }
 
-fn text(s: &str) -> FormattedText {
+pub fn text(s: &str) -> FormattedText {
     FormattedText::from(s.to_string())
 }
 

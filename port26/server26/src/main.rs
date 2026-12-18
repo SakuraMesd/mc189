@@ -5,6 +5,7 @@
 
 mod blocks;
 mod commands;
+mod chests;
 mod chunk;
 mod game;
 mod ground;
@@ -58,6 +59,7 @@ async fn main() -> std::io::Result<()> {
         let w = world.clone();
         std::thread::spawn(move || loop {
             std::thread::sleep(std::time::Duration::from_secs(10));
+            chests::save();
             for (wid, e) in w.ground.expired() {
                 w.to_world(wid, vec![azalea_protocol::packets::Packet::<azalea_protocol::packets::game::ClientboundGamePacket>::into_variant(
                     azalea_protocol::packets::game::c_remove_entities::ClientboundRemoveEntities { entity_ids: vec![azalea_core::entity_id::MinecraftEntityId(e)] },

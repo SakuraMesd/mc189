@@ -208,6 +208,92 @@ async fn drop_pick(
     }
 }
 
+async fn chest(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    at: Vec3,
+    vanilla: &azalea_registry::holder::Registries,
+    mode: &str,
+) -> Result<(), Err> {
+    use azalea_core::{direction::Direction, position::BlockPos};
+    use azalea_protocol::packets::game::{
+        s_container_click::{HashedActualItem, HashedStack, ServerboundContainerClick},
+        s_container_close::ServerboundContainerClose,
+        s_interact::InteractionHand,
+        s_player_action::{Action, ServerboundPlayerAction},
+        s_set_carried_item::ServerboundSetCarriedItem,
+        s_set_creative_mode_slot::{ServerboundSetCreativeModeSlot, UntrustedItemStack},
+        s_use_item_on::{BlockHit, ServerboundUseItemOn},
+    };
+    let ground = BlockPos::new(at.x.floor() as i32 + 2, at.y.floor() as i32 - 1, at.z.floor() as i32);
+    // check x y z — сундук на известном месте (после перезапуска бот стоит в другом)
+    let target = match mode.strip_prefix("check ").map(|r| r.split(' ').filter_map(|n| n.parse().ok()).collect::<Vec<i32>>()) {
+        Some(v) if v.len() == 3 => BlockPos::new(v[0], v[1], v[2]),
+        _ => BlockPos::new(ground.x, ground.y + 1, ground.z),
+    };
+    let mode = if mode.starts_with("check") { "check" } else { mode };
+    let click_on = |b: BlockPos, seq: u32| ServerboundUseItemOn {
+        hand: InteractionHand::MainHand,
+        block_hit: BlockHit { block_pos: b, direction: Direction::Up, location: Vec3::new(b.x as f64 + 0.5, b.y as f64 + 1.0, b.z as f64 + 0.5), inside: false, world_border: false },
+        seq,
+    };
+    if mode == "put" {
+        conn.write(Default::default(), ServerboundSetCreativeModeSlot {
+            slot_num: 36,
+            item_stack: UntrustedItemStack::Present(azalea_inventory::ItemStackData { count: 1, kind: azalea_registry::builtin::ItemKind::Chest, component_patch: Default::default() }),
+        }).await?;
+        conn.write(Default::default(), ServerboundSetCarriedItem { slot: 0 }).await?;
+        conn.write(Default::default(), click_on(ground, 30)).await?;
+    }
+    let (mut opened, mut asked, mut done) = (false, false, false);
+    let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    if mode == "check" {
+        conn.write(Default::default(), click_on(target, 31)).await?;
+        asked = true;
+    }
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("сундук {mode}: открыт {opened}").into()),
+        };
+        match p {
+            ClientboundGamePacket::BlockUpdate(u) if u.pos == target && !asked && u32::from(u.block_state) != 0 => {
+                println!("сундук поставлен ({}) на {} {} {}", u32::from(u.block_state), target.x, target.y, target.z);
+                asked = true;
+                conn.write(Default::default(), click_on(target, 32)).await?;
+            }
+            ClientboundGamePacket::OpenScreen(o) => {
+                opened = true;
+                println!("окно: {:?} «{}»", o.menu_type, o.title);
+            }
+            ClientboundGamePacket::ContainerSetContent(c) if opened && c.container_id == 121 => {
+                let first = &c.items[0];
+                println!("в сундуке ячейка 0: {} ×{} (всего ячеек {})", first.kind(), first.count(), c.items.len());
+                if mode == "put" {
+                    let mut changed = indexmap::IndexMap::new();
+                    changed.insert(0u16, HashedStack(Some(HashedActualItem { kind: azalea_registry::builtin::ItemKind::Stone, count: 5, components: azalea_protocol::packets::game::s_container_click::HashedPatchMap { added_components: vec![], removed_components: vec![] } })));
+                    conn.write(Default::default(), ServerboundContainerClick { container_id: 121, state_id: 0, slot_num: 0, button_num: 0, click_type: azalea_inventory::operations::ClickType::Pickup, changed_slots: changed, carried_item: HashedStack(None) }).await?;
+                    conn.write(Default::default(), ServerboundContainerClose { container_id: 121 }).await?;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    println!("положено 5 камней, окно закрыто");
+                    return Ok(());
+                }
+                if first.kind().to_string() != "minecraft:stone" || first.count() != 5 {
+                    return Err("сундук: камней нет после перезапуска".into());
+                }
+                conn.write(Default::default(), ServerboundContainerClose { container_id: 121 }).await?;
+                conn.write(Default::default(), ServerboundPlayerAction { action: Action::StartDestroyBlock, pos: target, direction: Direction::Up, seq: 33 }).await?;
+                done = true;
+            }
+            ClientboundGamePacket::AddEntity(a) if done && format!("{:?}", a.entity_type) == "Item" => {
+                println!("сломан — вещь на земле у {:?}", a.position);
+                return Ok(());
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+}
+
 async fn edit(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     at: Vec3,
@@ -455,6 +541,11 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     // BOT_DROP=1 (выживание): доломать траву рядом — выпала земля — подойти — подобрал в хотбар
                     if std::env::var("BOT_DROP").is_ok() {
                         drop_pick(&mut conn, pos.unwrap(), vanilla).await?;
+                    }
+                    // BOT_CHEST=put|check (творческий): put — поставить сундук и положить 5 камней в ячейку 0;
+                    // check — открыть сундук (после перезапуска сервера), камни на месте → сломать → вещи на земле
+                    if let Ok(m) = std::env::var("BOT_CHEST") {
+                        chest(&mut conn, pos.unwrap(), vanilla, &m).await?;
                     }
                     // BOT_EDIT=1: поставить камень на траву под точкой появления и сломать его — ждать подтверждения сервера
                     if std::env::var("BOT_EDIT").is_ok() {

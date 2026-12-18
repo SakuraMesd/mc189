@@ -5,6 +5,7 @@ edition = "2024"
 description = "Бот проверок server26 (как mc189-bot для 1.8.9): вход, настройка, чанки, ходьба, чат"
 
 [dependencies]
+indexmap = "2"
 azalea-protocol.workspace = true
 azalea-core.workspace = true
 azalea-buf.workspace = true

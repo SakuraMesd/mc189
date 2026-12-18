@@ -241,6 +241,10 @@ impl Invs {
         }
         Some(((it.0, k, it.2), set_packet(slot, &inv.stacks[slot])))
     }
+    /// Все 46 ячеек игрока (для окна сундука).
+    pub fn all_stacks(&self, p: i32) -> Vec<ItemStack> {
+        self.0.lock().unwrap().get(&p).map(|i| i.stacks.clone()).unwrap_or_else(|| vec![ItemStack::Empty; SLOTS])
+    }
     pub fn is_locked(&self, p: i32, slot: usize) -> bool {
         self.0.lock().unwrap().get(&p).is_some_and(|i| i.locked.contains(&slot))
     }
