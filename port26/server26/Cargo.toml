@@ -18,6 +18,7 @@ serde_json.workspace = true
 md-5.workspace = true
 flate2 = "1"
 libloading = "0.8"
+indexmap = "2"
 auth26 = { path = "../auth26" }
 azalea-inventory = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
 # модули сервера — та же C-таблица, что у сервера 1.8.9 (module-api ABI 13): грузим их без пересборки

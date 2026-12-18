@@ -64,6 +64,32 @@ async fn command(
     }
 }
 
+async fn menu(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    cmd: &str,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    conn.write(Default::default(), azalea_protocol::packets::game::s_chat_command::ServerboundChatCommand { command: cmd.into() }).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(6);
+    let mut title = None;
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("/{cmd}: меню не открылось (заголовок {title:?})").into()),
+        };
+        match p {
+            ClientboundGamePacket::OpenScreen(o) => title = Some(o.title.to_string()),
+            ClientboundGamePacket::ContainerSetContent(c) if title.is_some() => {
+                let full = c.items.iter().filter(|i| !i.is_empty()).count();
+                println!("/{cmd} → меню «{}», ячеек {}, заполнено {full}", title.unwrap(), c.items.len());
+                return if full > 0 { Ok(()) } else { Err("меню пустое".into()) };
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+}
+
 async fn edit(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     at: Vec3,
@@ -281,6 +307,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     if let Ok(spec) = std::env::var("BOT_CMD") {
                         let (cmd, want) = spec.split_once('|').unwrap_or((spec.as_str(), ""));
                         command(&mut conn, cmd, want, vanilla).await?;
+                    }
+                    // BOT_MENU="heads": команда должна открыть меню-сундук — заголовок и заполненные ячейки
+                    if let Ok(cmd) = std::env::var("BOT_MENU") {
+                        menu(&mut conn, &cmd, vanilla).await?;
                     }
                     // BOT_EDIT=1: поставить камень на траву под точкой появления и сломать его — ждать подтверждения сервера
                     if std::env::var("BOT_EDIT").is_ok() {

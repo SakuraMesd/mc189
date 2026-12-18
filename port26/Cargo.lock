@@ -2553,6 +2553,7 @@ dependencies = [
  "azalea-protocol",
  "azalea-registry",
  "flate2",
+ "indexmap",
  "libloading",
  "mc189-module-api",
  "md-5 0.10.6",

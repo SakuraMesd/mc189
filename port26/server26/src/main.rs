@@ -11,6 +11,7 @@ mod legacy;
 mod light;
 mod lobby;
 mod login;
+mod menus;
 mod modules;
 mod perms;
 mod neighbors;

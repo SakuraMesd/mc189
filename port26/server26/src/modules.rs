@@ -137,6 +137,16 @@ pub fn plugin_message(p: i32, ch: &str, data: &[u8]) -> bool {
 pub fn entity_click(owner: &str, p: i32, handle: u32, action: u32) -> bool {
     MODS.read().unwrap().iter().filter(|m| m.abi >= 4 && m.id == owner).any(|m| (m.vt.entity_click)(m.vt.state, p, handle, action))
 }
+pub fn menu_click(owner: &str, p: i32, menu: &str, slot: i32, button: u32, mode: u32) {
+    for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4 && m.id == owner) {
+        (m.vt.menu_click)(m.vt.state, p, Str::new(menu), slot, button, mode);
+    }
+}
+pub fn menu_closed(owner: &str, p: i32, menu: &str) {
+    for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4 && m.id == owner) {
+        (m.vt.menu_closed)(m.vt.state, p, Str::new(menu));
+    }
+}
 pub fn tick() {
     for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4) {
         (m.vt.tick)(m.vt.state);
@@ -280,12 +290,27 @@ extern "C" fn n_entity_set(c: *mut c_void, h: u32, spec: Str) -> u32 {
 extern "C" fn n_entity_remove(c: *mut c_void, h: u32) -> bool {
     crate::lobby::remove(w(), &ctx_id(c), h)
 }
-extern "C" fn n_menu_open(_c: *mut c_void, _p: i32, _s: Str) -> bool {
-    not_yet("menu_open");
-    false
+extern "C" fn n_menu_open(c: *mut c_void, p: i32, spec: Str) -> bool {
+    let owner = ctx_id(c);
+    match crate::menus::open(&owner, p, s(spec)) {
+        Ok((packets, replaced)) => {
+            // чужое меню заменено — его модулю событие (своё модуль сменил сам)
+            if let Some((o, id)) = replaced {
+                menu_closed(&o, p, &id);
+            }
+            w().send_to(p, Out::Packets(packets))
+        }
+        Err(e) => {
+            println!("[{owner}] {e}");
+            false
+        }
+    }
 }
-extern "C" fn n_menu_close(_c: *mut c_void, _p: i32) -> bool {
-    false
+extern "C" fn n_menu_close(c: *mut c_void, p: i32) -> bool {
+    match crate::menus::close(&ctx_id(c), p) {
+        Some(pk) => w().send_to(p, Out::Packets(vec![pk])),
+        None => false,
+    }
 }
 extern "C" fn n_set_skin(_c: *mut c_void, _p: i32, _d: *const u8, _n: usize) -> bool {
     not_yet("set_skin");

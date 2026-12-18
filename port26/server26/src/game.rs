@@ -633,6 +633,19 @@ pub async fn play(
                             }
                         }
                         ServerboundGamePacket::SetCarriedItem(c) => held = (c.slot as usize).min(8),
+                        ServerboundGamePacket::ContainerClick(c) if c.container_id == crate::menus::WIN => {
+                            if let Some((owner, id, back)) = crate::menus::clicked(eid) {
+                                // клик отменён: ячейки как были, в руке пусто; модулю — что нажали (режим 1.8.9: 0 обычный, 1 с Shift…)
+                                wr.write(crate::registries::ctx(), back).await?;
+                                let mode = c.click_type as u32;
+                                crate::modules::menu_click(&owner, eid, &id, c.slot_num as i32, c.button_num as u32, mode);
+                            }
+                        }
+                        ServerboundGamePacket::ContainerClose(c) if c.container_id == crate::menus::WIN => {
+                            if let Some((owner, id)) = crate::menus::closed_by(eid) {
+                                crate::modules::menu_closed(&owner, eid, &id);
+                            }
+                        }
                         // ПКМ по сущности — 0, удар — 1 (module-api click::RIGHT / LEFT)
                         ServerboundGamePacket::Interact(i) if i.hand == azalea_protocol::packets::game::s_interact::InteractionHand::MainHand => {
                             if let Some((owner, h)) = crate::lobby::owner_of(i.entity_id.0) {
@@ -764,6 +777,9 @@ pub async fn play(
     }
     .await;
     world.outbox.lock().unwrap().remove(&eid);
+    if let Some((owner, id)) = crate::menus::closed_by(eid) {
+        crate::modules::menu_closed(&owner, eid, &id);
+    }
     crate::modules::quit(eid);
     world.players.lock().unwrap().remove(&eid);
     let _ = world.events.send(Event::Leave(eid, uuid));
