@@ -208,6 +208,33 @@ async fn drop_pick(
     }
 }
 
+async fn zone_wait(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    let end = tokio::time::Instant::now() + Duration::from_secs(4);
+    let mut n = 0;
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => break,
+        };
+        match p {
+            ClientboundGamePacket::SetTime(t) if !t.clock_updates.is_empty() => { n += 1; println!("зона: время {:?}", t.clock_updates.values().next()) }
+            ClientboundGamePacket::GameEvent(g) if format!("{:?}", g.event).contains("Rain") => { n += 1; println!("зона: {:?} {}", g.event, g.param) }
+            ClientboundGamePacket::PlayerAbilities(a) => { n += 1; println!("зона: полёт={} скорость полёта {} ходьбы {}", a.flags.can_fly, a.flying_speed, a.walking_speed) }
+            ClientboundGamePacket::UpdateAttributes(a) => { n += 1; println!("зона: атрибуты {:?}", a.values.iter().map(|v| (format!("{:?}", v.attribute), v.base)).collect::<Vec<_>>()) }
+            ClientboundGamePacket::UpdateMobEffect(e) => { n += 1; println!("зона: эффект {:?} ур.{}", e.mob_effect, e.data.amplifier) }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+    if n == 0 {
+        return Err("зона: ничего не пришло".into());
+    }
+    Ok(())
+}
+
 async fn use_block(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     vanilla: &azalea_registry::holder::Registries,
@@ -516,6 +543,11 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                 println!("чанков {chunks} (пачка {})", p.batch_size);
                 conn.write(Default::default(), ServerboundChunkBatchReceived { desired_chunks_per_tick: 20.0 }).await?;
             }
+            ClientboundGamePacket::SetTime(t) if !t.clock_updates.is_empty() => println!("зона: время {:?}", t.clock_updates.values().next()),
+            ClientboundGamePacket::GameEvent(g) if format!("{:?}", g.event).contains("Rain") => println!("зона: {:?} {}", g.event, g.param),
+            ClientboundGamePacket::PlayerAbilities(a) => println!("зона: способности полёт={} скорость полёта {} ходьбы {}", a.flags.can_fly, a.flying_speed, a.walking_speed),
+            ClientboundGamePacket::UpdateAttributes(a) => println!("зона: атрибуты {:?}", a.values.iter().map(|v| (format!("{:?}", v.attribute), v.base)).collect::<Vec<_>>()),
+            ClientboundGamePacket::UpdateMobEffect(e) => println!("зона: эффект {:?} ур.{}", e.mob_effect, e.data.amplifier),
             ClientboundGamePacket::PlayerPosition(p) => {
                 println!("позиция {:?}", p.change.pos);
                 conn.write(Default::default(), ServerboundAcceptTeleportation { id: p.id, position: p.change.pos, direction: p.change.look_direction }).await?;
@@ -563,6 +595,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
                     if !ents.is_empty() {
                         println!("сущности: {ents:?}");
+                    }
+                    // BOT_ZONE=1: постоять 4 с и показать, что прислала зона (время, дождь, способности, скорость, эффекты)
+                    if std::env::var("BOT_ZONE").is_ok() {
+                        zone_wait(&mut conn, vanilla).await?;
                     }
                     // BOT_CMD="hello|Привет": команда и кусок ответа, который должен прийти
                     if let Ok(spec) = std::env::var("BOT_CMD") {

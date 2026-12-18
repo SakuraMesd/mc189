@@ -155,6 +155,8 @@ pub enum Out {
     Damage(f32, String),
     Heal(f32),
     Immortal(bool),
+    /// эффекты зоны (полёт, скорость, время, дождь, эффекты, возрождение)
+    Zone(crate::zone::Fx),
 }
 
 /// События между соединениями игроков.
@@ -904,6 +906,7 @@ pub async fn play(
     let mut hotbar: [Option<String>; 9] = Default::default();
     let mut held = 0usize;
     let mut sneaking = false;
+    let mut fx = crate::zone::Fx::default();
     let result: Result<(), Err> = async {
         loop {
             tokio::select! {
@@ -933,9 +936,13 @@ pub async fn play(
                             if life.respawn() {
                                 // «Возродиться»: в хаб полным переходом (пакет возрождения нужен клиенту и в том же мире)
                                 send!(wr, health_packet(life.health)).await?;
-                                let s = world.spawn;
+                                // точка возрождения зоны (в том же мире) или хаб
+                                let (w0, s) = match fx.respawn {
+                                    Some(r) => (wid, (r[0], r[1], r[2])),
+                                    None => (0, (world.spawn.0, world.spawn.1, world.spawn.2)),
+                                };
                                 wid = u32::MAX;
-                                world.send_to(eid, Out::MoveWorld(0, s.0, s.1, s.2));
+                                world.send_to(eid, Out::MoveWorld(w0, s.0, s.1, s.2));
                             }
                         }
                         ServerboundGamePacket::SetCarriedItem(c) => held = (c.slot as usize).min(8),
@@ -1361,6 +1368,12 @@ pub async fn play(
                             apply!(e);
                         }
                         Some(Out::Immortal(on)) => life.immortal = on,
+                        Some(Out::Zone(nf)) => {
+                            for pk in crate::zone::changed(eid, gm, &fx, &nf) {
+                                wr.write(crate::registries::ctx(), pk).await?;
+                            }
+                            fx = nf;
+                        }
                         Some(Out::Kick(why)) => {
                             send!(wr, azalea_protocol::packets::game::c_disconnect::ClientboundDisconnect { reason: why.into() }).await?;
                             return Err("выкинут".into());
@@ -1368,6 +1381,7 @@ pub async fn play(
                         Some(Out::GameMode(g)) => {
                             gm = g;
                             send!(wr, ClientboundGameEvent { event: EventType::ChangeGameMode, param: g as f32 }).await?;
+                            wr.write(crate::registries::ctx(), crate::zone::abilities(gm, &fx)).await?;
                         }
                         Some(Out::Payload(ch, data)) => {
                             if let Ok(id) = modern_channel(&ch).parse() {

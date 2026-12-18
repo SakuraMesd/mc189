@@ -471,18 +471,16 @@ extern "C" fn h_roles_set(c: *mut c_void, json: Str) -> bool {
 extern "C" fn n_roles_info(_c: *mut c_void, buf: *mut u8, cap: usize) -> usize {
     put(buf, cap, &w().roles_info())
 }
-/// Что действует на игрока в зоне (модуль регионов). Сейчас — запреты (bits) для zone_bits; эффекты зоны (полёт, скорость,
-/// своё время и дождь, эффекты, точка возрождения) на 26.4.1 пока не применяются (одна строка в журнал).
+/// Что действует на игрока в зоне (модуль регионов): запреты (bits) для zone_bits и эффекты зоны (zone.rs) — игроку.
 extern "C" fn n_zone_set(c: *mut c_void, p: i32, json: Str) -> bool {
     let t = s(json);
     let bits = if t.is_empty() {
+        w().send_to(p, crate::game::Out::Zone(Default::default()));
         0
     } else {
         match serde_json::from_str::<serde_json::Value>(t) {
             Ok(v) => {
-                if v.as_object().is_some_and(|o| o.keys().any(|k| k != "bits")) {
-                    not_yet("эффекты зон (полёт, скорость, время, дождь, эффекты, возрождение)");
-                }
+                w().send_to(p, crate::game::Out::Zone(crate::zone::Fx::parse(&v)));
                 v["bits"].as_u64().unwrap_or(0)
             }
             Err(e) => {
