@@ -200,7 +200,7 @@ extern "C" fn h_player_name(_c: *mut c_void, p: i32, buf: *mut u8, cap: usize) -
 extern "C" fn h_player_pos(_c: *mut c_void, p: i32, out: *mut Pos) -> bool {
     let Some(x) = w().seen(p) else { return false };
     if !out.is_null() {
-        unsafe { *out = Pos { world: 0, x: x.pos.x, y: x.pos.y, z: x.pos.z, yaw: x.yaw, pitch: x.pitch } };
+        unsafe { *out = Pos { world: x.wid, x: x.pos.x, y: x.pos.y, z: x.pos.z, yaw: x.yaw, pitch: x.pitch } };
     }
     true
 }
@@ -217,13 +217,10 @@ extern "C" fn h_find_player(_c: *mut c_void, name: Str) -> i32 {
     w().find(s(name)).unwrap_or(-1)
 }
 extern "C" fn h_get_block(_c: *mut c_void, world: u32, x: i32, y: i32, z: i32) -> u32 {
-    if world != 0 {
-        return 0;
-    }
-    crate::legacy::get().old_id(&w().name_at((x, y, z)))
+    crate::legacy::get().old_id(&w().name_at(world, (x, y, z)))
 }
 extern "C" fn h_set_block(_c: *mut c_void, world: u32, x: i32, y: i32, z: i32, b: u32) -> bool {
-    world == 0 && w().set_block((x, y, z), &crate::legacy::get().new_name(b)).is_some()
+    w().set_block(world, (x, y, z), &crate::legacy::get().new_name(b)).is_some()
 }
 extern "C" fn h_register_command(c: *mut c_void, name: Str, help: Str) {
     let ctx = unsafe { &*(c as *const Ctx) };
@@ -358,6 +355,8 @@ extern "C" fn n_player_op(_c: *mut c_void, p: i32, op: u32, a: f64, b: f64, d: f
         }
         2 if (0.0..=3.0).contains(&a) => w().send_to(p, Out::GameMode(a as u8)),
         3 => w().send_to(p, Out::Teleport(a, b, d)),
+        // 3 и номер мира + 1 старшими битами — в точку другого мира (как Server::move_to_world 1.8.9)
+        _ if op & 0xFF == 3 && op >> 8 >= 1 => w().send_to(p, Out::MoveWorld((op >> 8) - 1, a, b, d)),
         _ => false,
     }
 }

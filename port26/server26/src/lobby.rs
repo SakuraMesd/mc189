@@ -33,6 +33,8 @@ use uuid::Uuid;
 const LINE: f64 = 0.27;
 
 pub struct Ent {
+    /// в каком мире видна (поле "world" описания, как у 1.8.9)
+    pub wid: u32,
     /// имя игрока-НПС (для команды, прячущей ник) и свои каналы (скин) — новым зрителям
     pub npc: Option<String>,
     pub payloads: Vec<(String, Vec<u8>)>,
@@ -269,7 +271,8 @@ pub fn set(world: &crate::World, owner: &str, handle: u32, spec: &str) -> u32 {
     let extra = extra;
     world.to_all(spawn.clone());
     let npc = (v.get("type").and_then(Value::as_str) == Some("npc")).then(|| format!("npc{h}"));
-    st().ents.insert(h, Ent { npc, payloads: extra, owner: owner.into(), spec: spec.into(), eids, spawn });
+    let wid = v.get("world").and_then(Value::as_u64).unwrap_or(0) as u32;
+    st().ents.insert(h, Ent { wid, npc, payloads: extra, owner: owner.into(), spec: spec.into(), eids, spawn });
     h
 }
 
@@ -290,9 +293,9 @@ pub fn remove(world: &crate::World, owner: &str, handle: u32) -> bool {
     }
 }
 
-/// Всё, что новый игрок должен увидеть при входе.
-pub fn spawn_all() -> Vec<ClientboundGamePacket> {
-    st().ents.values().flat_map(|e| e.spawn.clone()).collect()
+/// Всё, что игрок должен увидеть в мире wid (при входе и переходе).
+pub fn spawn_all(wid: u32) -> Vec<ClientboundGamePacket> {
+    st().ents.values().filter(|e| e.wid == wid).flat_map(|e| e.spawn.clone()).collect()
 }
 
 pub fn npc_names() -> Vec<String> {

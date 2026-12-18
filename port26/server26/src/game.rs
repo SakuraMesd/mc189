@@ -75,9 +75,10 @@ pub struct World {
     online: AtomicI32,
     next_entity: AtomicI32,
     chat: broadcast::Sender<String>,
-    columns: Mutex<HashMap<(i32, i32), Arc<Column>>>,
-    /// изменённые кубы с диска (`MC26_WORLD`, по умолчанию папка `world26`); нет папки — чистый плоский мир
-    store: Mutex<crate::world::Store>,
+    /// уровни (миры): 0 — главный (`MC26_WORLD`, плоский мир SAO под кубами), 12…47 — карты «Хамелеона»
+    /// (`<MC26_WORLD>_map<N>`, пустота под кубами), как WorldKind::Map у сервера 1.8.9
+    levels: Mutex<HashMap<u32, Arc<Level>>>,
+    base_dir: std::path::PathBuf,
     /// точка появления: `spawn.json` в папке мира (как у SAO) или (0.5, 4, 0.5)
     pub spawn: (f64, f64, f64, f32),
     /// имя состояния → номер (кэш справочника; неизвестные — в `unknown`)
@@ -94,13 +95,32 @@ pub struct World {
     pub invs: crate::inv::Invs,
     /// запреты зоны, где стоит игрок (модуль регионов, zone_set): игрок → zone::* биты
     pub zones: Mutex<HashMap<i32, u64>>,
-    /// посчитанный свет колонок (сбрасывается правкой блоков рядом — этап «ломать/ставить»)
+}
+
+/// Один мир: кубы с диска, готовые колонки и свет.
+pub struct Level {
+    store: Mutex<crate::world::Store>,
+    columns: Mutex<HashMap<(i32, i32), Arc<Column>>>,
+    /// посчитанный свет колонок (сбрасывается правкой блоков рядом)
     lights: Mutex<HashMap<(i32, i32), Arc<crate::light::Light>>>,
+    /// под кубами — плоский мир SAO (иначе пустота)
+    flat: bool,
+}
+
+/// Первый мир карт и сколько их (server/src/world.rs: WorldKind::Map 12…47).
+pub const MAP_FIRST: u32 = 12;
+pub const MAPS: u32 = 36;
+
+/// Имя измерения у клиента: смена имени при переходе — клиент сбрасывает мир.
+pub fn dim_name(wid: u32) -> String {
+    if wid == 0 { "minecraft:overworld".into() } else { format!("honoka:w{wid}") }
 }
 
 /// Что другие знают об игроке.
 #[derive(Clone, Debug)]
 pub struct Seen {
+    /// в каком мире
+    pub wid: u32,
     pub name: String,
     pub uuid: Uuid,
     pub pos: Vec3,
@@ -121,6 +141,8 @@ pub enum Out {
     Packets(Vec<ClientboundGamePacket>),
     /// перенести игрока в точку (x, y, z) его мира
     Teleport(f64, f64, f64),
+    /// в другой мир: номер, точка
+    MoveWorld(u32, f64, f64, f64),
     /// режим игры 0–3
     GameMode(u8),
 }
@@ -129,9 +151,10 @@ pub enum Out {
 #[derive(Clone, Debug)]
 pub enum Event {
     Join(i32, Seen),
-    /// блок изменился: позиция и номер состояния
-    Block((i32, i32, i32), u32),
-    Move(i32, Vec3, f32, f32, bool),
+    /// блок изменился: мир, позиция и номер состояния
+    Block(u32, (i32, i32, i32), u32),
+    /// игрок сдвинулся: номер, мир, где, поворот, на земле
+    Move(i32, u32, Vec3, f32, f32, bool),
     Leave(i32, Uuid),
 }
 
@@ -151,14 +174,13 @@ impl World {
             online: AtomicI32::new(0),
             next_entity: AtomicI32::new(1),
             chat: broadcast::channel(256).0,
-            columns: Mutex::new(HashMap::new()),
-            store: Mutex::new(crate::world::Store::load(&dir)),
+            levels: Mutex::new(HashMap::new()),
+            base_dir: dir.clone(),
             spawn,
             ids: Mutex::new(HashMap::new()),
             unknown: Mutex::new(HashMap::new()),
             players: Mutex::new(HashMap::new()),
             events: broadcast::channel(1024).0,
-            lights: Mutex::new(HashMap::new()),
             outbox: Mutex::new(HashMap::new()),
             invs: Default::default(),
             zones: Mutex::new(HashMap::new()),
@@ -178,13 +200,42 @@ impl World {
         self.ids.lock().unwrap().insert(name.to_string(), id);
         id
     }
+    /// Уровень по номеру (создаётся при первом обращении); None — такого мира нет.
+    pub fn level(&self, wid: u32) -> Option<Arc<Level>> {
+        let dir = match wid {
+            0 => self.base_dir.clone(),
+            w if (MAP_FIRST..MAP_FIRST + MAPS).contains(&w) => {
+                let mut d = self.base_dir.clone().into_os_string();
+                d.push(format!("_map{}", w - MAP_FIRST + 1));
+                d.into()
+            }
+            _ => return None,
+        };
+        Some(
+            self.levels
+                .lock()
+                .unwrap()
+                .entry(wid)
+                .or_insert_with(|| {
+                    Arc::new(Level {
+                        store: Mutex::new(crate::world::Store::load(&dir)),
+                        columns: Mutex::new(HashMap::new()),
+                        lights: Mutex::new(HashMap::new()),
+                        flat: wid == 0,
+                    })
+                })
+                .clone(),
+        )
+    }
     pub fn online(&self) -> i32 {
         self.online.load(Ordering::Relaxed)
     }
     /// Колонка мира: пока — плоский мир SAO точь-в-точь (docs/SAO-MODE.md §2: y=0 коренная порода, 1–2 земля, 3 трава,
     /// ниже 0 — воздух), потом — перенесённые кубы мира поверх него.
-    pub fn column(&self, cx: i32, cz: i32) -> Arc<Column> {
-        self.columns
+    pub fn column(&self, wid: u32, cx: i32, cz: i32) -> Arc<Column> {
+        let Some(lv) = self.level(wid) else { return Arc::new(Column::empty()) };
+        let flat = lv.flat;
+        lv.columns
             .lock()
             .unwrap()
             .entry((cx, cz))
@@ -192,6 +243,9 @@ impl World {
                 let mut c = Column::empty();
                 for z in 0..16 {
                     for x in 0..16 {
+                        if !flat {
+                            continue;
+                        }
                         c.set(x, 0, z, BEDROCK);
                         c.set(x, 1, z, DIRT);
                         c.set(x, 2, z, DIRT);
@@ -199,7 +253,7 @@ impl World {
                     }
                 }
                 // изменённые кубы заменяют сгенерированные целиком (как в server/src/world.rs)
-                let store = self.store.lock().unwrap();
+                let store = lv.store.lock().unwrap();
                 for cy in crate::world::CY_MIN..=crate::world::CY_MAX {
                     let Some(cube) = store.cubes.get(&(cx, cy, cz)) else { continue };
                     let ids: Vec<chunk::State> = cube.palette.iter().map(|n| self.state(n)).collect();
@@ -336,29 +390,33 @@ impl World {
     }
 
     /// Имя блока в точке (кубы мира, вне них — плоский мир SAO).
-    pub fn name_at(&self, p: (i32, i32, i32)) -> String {
-        let s = self.store.lock().unwrap();
+    pub fn name_at(&self, wid: u32, p: (i32, i32, i32)) -> String {
+        let Some(lv) = self.level(wid) else { return "minecraft:air".into() };
+        let s = lv.store.lock().unwrap();
         match s.cubes.get(&(p.0 >> 4, p.1 >> 4, p.2 >> 4)) {
             Some(c) => c.palette[c.idx[((p.1 & 15) << 8 | (p.2 & 15) << 4 | (p.0 & 15)) as usize] as usize].clone(),
-            None => crate::neighbors::sao_flat(p).to_string(),
+            None if lv.flat => crate::neighbors::sao_flat(p).to_string(),
+            None => "minecraft:air".into(),
         }
     }
 
     /// Поставить блок: куб (созданный из генератора, если его не было) → диск → кэши колонок и света → всем игрокам.
-    pub fn set_block(&self, p: (i32, i32, i32), name: &str) -> Option<u32> {
+    pub fn set_block(&self, wid: u32, p: (i32, i32, i32), name: &str) -> Option<u32> {
+        let lv = self.level(wid)?;
         if !(chunk::MIN_Y..chunk::MIN_Y + chunk::HEIGHT).contains(&p.1) {
             return None;
         }
         let id = crate::blocks::get().id(name)?;
         let k = (p.0 >> 4, p.1 >> 4, p.2 >> 4);
         {
-            let mut s = self.store.lock().unwrap();
+            let mut s = lv.store.lock().unwrap();
+            let flat = lv.flat;
             let c = s.cubes.entry(k).or_insert_with(|| {
                 let mut palette: Vec<String> = Vec::new();
                 let mut idx = Vec::with_capacity(4096);
                 for i in 0..4096 {
                     let q = (k.0 * 16 + (i & 15), k.1 * 16 + (i >> 8), k.2 * 16 + ((i >> 4) & 15));
-                    let n = crate::neighbors::sao_flat(q);
+                    let n = if flat { crate::neighbors::sao_flat(q) } else { "minecraft:air" };
                     let pi = palette.iter().position(|x| x == n).unwrap_or_else(|| {
                         palette.push(n.into());
                         palette.len() - 1
@@ -380,15 +438,15 @@ impl World {
                 let _ = std::fs::rename(&tmp, &path);
             }
         }
-        self.columns.lock().unwrap().remove(&(k.0, k.2));
-        let mut l = self.lights.lock().unwrap();
+        lv.columns.lock().unwrap().remove(&(k.0, k.2));
+        let mut l = lv.lights.lock().unwrap();
         for dz in -1..=1 {
             for dx in -1..=1 {
                 l.remove(&(k.0 + dx, k.2 + dz));
             }
         }
         drop(l);
-        let _ = self.events.send(Event::Block(p, id));
+        let _ = self.events.send(Event::Block(wid, p, id));
         Some(id)
     }
 
@@ -398,23 +456,27 @@ impl World {
         let t = std::time::Instant::now();
         for dz in -VIEW..=VIEW {
             for dx in -VIEW..=VIEW {
-                let _ = chunk_packet(self, sx + dx, sz + dz, 0);
+                let _ = chunk_packet(self, 0, sx + dx, sz + dz, 0);
             }
         }
         println!("прогрев: {} чанков вокруг точки появления за {} мс", (2 * VIEW + 1).pow(2), t.elapsed().as_millis());
     }
 }
 
-fn chunk_packet(world: &World, cx: i32, cz: i32, biome: u32) -> ClientboundLevelChunkWithLight {
-    let col = world.column(cx, cz);
+fn chunk_packet(world: &World, wid: u32, cx: i32, cz: i32, biome: u32) -> ClientboundLevelChunkWithLight {
+    let col = world.column(wid, cx, cz);
+    let lv = world.level(wid);
+    let lights = lv.as_ref().map(|l| &l.lights);
     let heights = chunk::pack_heights(&col.heights());
     // свет — по-настоящему, по колонкам 3×3 вокруг (light.rs, данные света у самой игры)
-    let cached = world.lights.lock().unwrap().get(&(cx, cz)).cloned();
+    let cached = lights.and_then(|l| l.lock().unwrap().get(&(cx, cz)).cloned());
     let light = cached.unwrap_or_else(|| {
-        let near: Vec<Arc<Column>> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| world.column(cx + dx, cz + dz)).collect();
+        let near: Vec<Arc<Column>> = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz))).map(|(dx, dz)| world.column(wid, cx + dx, cz + dz)).collect();
         let cols: [&Column; 9] = std::array::from_fn(|i| near[i].as_ref());
         let l = Arc::new(crate::light::compute(&cols, crate::light::props()));
-        world.lights.lock().unwrap().insert((cx, cz), l.clone());
+        if let Some(lights) = lights {
+            lights.lock().unwrap().insert((cx, cz), l.clone());
+        }
         l
     });
     let n = chunk::SECTIONS + 2;
@@ -529,6 +591,7 @@ impl View {
         &mut self,
         wr: &mut azalea_protocol::connect::WriteConnection<ClientboundGamePacket>,
         world: &World,
+        wid: u32,
         c: (i32, i32),
         biome: u32,
     ) -> Result<(), Err> {
@@ -554,7 +617,7 @@ impl View {
         }
         send!(wr, ClientboundChunkBatchStart).await?;
         for &p in &want {
-            send!(wr, chunk_packet(world, p.0, p.1, biome)).await?;
+            send!(wr, chunk_packet(world, wid, p.0, p.1, biome)).await?;
             self.sent.insert(p);
         }
         send!(wr, ClientboundChunkBatchFinished { batch_size: want.len() as u32 }).await?;
@@ -617,8 +680,10 @@ pub async fn play(
     send!(wr, ClientboundGameEvent { event: EventType::WaitForLevelChunks, param: 0.0 }).await?;
     // чанки вокруг игрока: при переходе в другой чанк — досылка новых и забывание дальних (`View`)
     let mut view = View::default();
+    // в каком мире игрок (0 — главный; карты «Хамелеона» — 12…47)
+    let mut wid: u32 = 0;
     let at = (world.spawn.0.floor() as i32 >> 4, world.spawn.2.floor() as i32 >> 4);
-    view.move_to(&mut wr, &world, at, plains).await?;
+    view.move_to(&mut wr, &world, wid, at, plains).await?;
     send!(
         wr,
         ClientboundPlayerPosition {
@@ -634,7 +699,7 @@ pub async fn play(
     .await?;
 
     world.online.fetch_add(1, Ordering::Relaxed);
-    let me = Seen { name: name.clone(), uuid, pos: Vec3::new(world.spawn.0, world.spawn.1, world.spawn.2), yaw: world.spawn.3, pitch: 0.0 };
+    let me = Seen { wid: 0, name: name.clone(), uuid, pos: Vec3::new(world.spawn.0, world.spawn.1, world.spawn.2), yaw: world.spawn.3, pitch: 0.0 };
     // подписка до объявления о себе — ни одно событие о других не потеряется
     let mut ev_rx = world.events.subscribe();
     let mut chat_rx = world.chat.subscribe();
@@ -643,10 +708,12 @@ pub async fn play(
         ps.insert(eid, me.clone());
         ps.iter().map(|(&k, v)| (k, v.clone())).collect()
     };
-    // список игроков (Tab): все, включая себя; фигуры — все, кроме себя
+    // список игроков (Tab): все, включая себя; фигуры — кроме себя и только своего мира
     send!(wr, info_add(others.iter().map(|(_, s)| s))).await?;
-    for (oid, o) in others.iter().filter(|(k, _)| *k != eid) {
+    let mut visible: std::collections::HashSet<i32> = Default::default();
+    for (oid, o) in others.iter().filter(|(k, o)| *k != eid && o.wid == wid) {
         send!(wr, add_player(*oid, o)).await?;
+        visible.insert(*oid);
     }
     let _ = world.events.send(Event::Join(eid, me.clone()));
     if let Some(l) = world.join_line(&name, true) {
@@ -674,7 +741,7 @@ pub async fn play(
                 crate::lobby::npc_names(),
             )),
         }).await?;
-        for p in crate::lobby::spawn_all() {
+        for p in crate::lobby::spawn_all(0) {
             wr.write(crate::registries::ctx(), p).await?;
         }
         for (ch, data) in crate::lobby::payloads_all() {
@@ -762,13 +829,13 @@ pub async fn play(
                         ServerboundGamePacket::PlayerAction(a) => {
                             // творческий режим: удар — сразу ломает (как в ванили), коренную породу на y=0 — нет (как SAO)
                             if a.action == azalea_protocol::packets::game::s_player_action::Action::StartDestroyBlock && a.pos.y > 0 {
-                                let old = world.name_at((a.pos.x, a.pos.y, a.pos.z));
+                                let old = world.name_at(wid, (a.pos.x, a.pos.y, a.pos.z));
                                 if crate::modules::block_break(eid, a.pos.x, a.pos.y, a.pos.z, &old) {
                                     // модуль (регионы и т.п.) запретил — вернуть блок клиенту
                                     let id = crate::blocks::get().id(&old).unwrap_or(0);
                                     send!(wr, block_update((a.pos.x, a.pos.y, a.pos.z), id)).await?;
                                 } else {
-                                    world.set_block((a.pos.x, a.pos.y, a.pos.z), "minecraft:air");
+                                    world.set_block(wid, (a.pos.x, a.pos.y, a.pos.z), "minecraft:air");
                                 }
                             }
                             send!(wr, ClientboundBlockChangedAck { seq: a.seq }).await?;
@@ -791,16 +858,16 @@ pub async fn play(
                                 // модуль забрал действие (или предмет закреплён) — ничего не ставим
                             } else if let Some(item) = hotbar[held].clone() {
                                 let h = &u.block_hit;
-                                let clicked = world.name_at((h.block_pos.x, h.block_pos.y, h.block_pos.z));
+                                let clicked = world.name_at(wid, (h.block_pos.x, h.block_pos.y, h.block_pos.z));
                                 let hit_y = h.location.y - h.block_pos.y as f64;
-                                let get = |b: BlockPos| world.name_at((b.x, b.y, b.z));
+                                let get = |b: BlockPos| world.name_at(wid, (b.x, b.y, b.z));
                                 match crate::place::place(&item, h.block_pos, &clicked, h.direction, hit_y, yaw, pitch, &get) {
                                     Some(list) => {
                                         for (b, n) in list {
                                             if b.y > 0 && !crate::modules::block_place(eid, b.x, b.y, b.z, &n) {
-                                                world.set_block((b.x, b.y, b.z), &n);
+                                                world.set_block(wid, (b.x, b.y, b.z), &n);
                                             } else {
-                                                let id = crate::blocks::get().id(&world.name_at((b.x, b.y, b.z))).unwrap_or(0);
+                                                let id = crate::blocks::get().id(&world.name_at(wid, (b.x, b.y, b.z))).unwrap_or(0);
                                                 send!(wr, block_update((b.x, b.y, b.z), id)).await?;
                                             }
                                         }
@@ -808,7 +875,7 @@ pub async fn play(
                                     None => {
                                         // не ставится — вернуть клиенту, что там на самом деле
                                         let b = crate::place::offset(h.block_pos, h.direction);
-                                        let id = crate::blocks::get().id(&world.name_at((b.x, b.y, b.z))).unwrap_or(0);
+                                        let id = crate::blocks::get().id(&world.name_at(wid, (b.x, b.y, b.z))).unwrap_or(0);
                                         send!(wr, block_update((b.x, b.y, b.z), id)).await?;
                                     }
                                 }
@@ -819,20 +886,35 @@ pub async fn play(
                     }
                     if let Some((p2, y2, x2, ground)) = moved {
                         (pos, yaw, pitch) = (p2, y2, x2);
-                        view.move_to(&mut wr, &world, (pos.x.floor() as i32 >> 4, pos.z.floor() as i32 >> 4), plains).await?;
+                        view.move_to(&mut wr, &world, wid, (pos.x.floor() as i32 >> 4, pos.z.floor() as i32 >> 4), plains).await?;
                         if let Some(s) = world.players.lock().unwrap().get_mut(&eid) {
                             (s.pos, s.yaw, s.pitch) = (pos, yaw, pitch);
                         }
-                        let _ = world.events.send(Event::Move(eid, pos, yaw, pitch, ground));
+                        let _ = world.events.send(Event::Move(eid, wid, pos, yaw, pitch, ground));
                     }
                 }
                 e = ev_rx.recv() => {
                     match e {
                         Ok(Event::Join(oid, o)) if oid != eid => {
                             send!(wr, info_add(std::iter::once(&o))).await?;
-                            send!(wr, add_player(oid, &o)).await?;
+                            if o.wid == wid {
+                                send!(wr, add_player(oid, &o)).await?;
+                                visible.insert(oid);
+                            }
                         }
-                        Ok(Event::Move(oid, p, y, x, ground)) if oid != eid => {
+                        // ушёл в другой мир — убрать фигуру; пришёл в наш — показать
+                        Ok(Event::Move(oid, ow, ..)) if oid != eid && ow != wid => {
+                            if visible.remove(&oid) {
+                                send!(wr, ClientboundRemoveEntities { entity_ids: vec![azalea_core::entity_id::MinecraftEntityId(oid)] }).await?;
+                            }
+                        }
+                        Ok(Event::Move(oid, _, p, y, x, ground)) if oid != eid => {
+                            if !visible.contains(&oid) {
+                                if let Some(o) = world.seen(oid) {
+                                    send!(wr, add_player(oid, &o)).await?;
+                                    visible.insert(oid);
+                                }
+                            }
                             send!(wr, ClientboundTeleportEntity {
                                 id: azalea_core::entity_id::MinecraftEntityId(oid),
                                 change: PositionMoveRotation { pos: p, delta: Vec3::ZERO, look_direction: azalea_entity::LookDirection::new(y, x) },
@@ -841,10 +923,11 @@ pub async fn play(
                             }).await?;
                             send!(wr, ClientboundRotateHead { entity_id: azalea_core::entity_id::MinecraftEntityId(oid), y_head_rot: angle(y) }).await?;
                         }
-                        Ok(Event::Block(p, id)) => {
+                        Ok(Event::Block(bw, p, id)) if bw == wid => {
                             send!(wr, block_update(p, id)).await?;
                         }
                         Ok(Event::Leave(oid, ou)) if oid != eid => {
+                            visible.remove(&oid);
                             send!(wr, ClientboundRemoveEntities { entity_ids: vec![azalea_core::entity_id::MinecraftEntityId(oid)] }).await?;
                             send!(wr, ClientboundPlayerInfoRemove { profile_ids: vec![ou] }).await?;
                         }
@@ -872,9 +955,53 @@ pub async fn play(
                                 change: PositionMoveRotation { pos, delta: Vec3::ZERO, look_direction: azalea_entity::LookDirection::new(yaw, pitch) },
                                 relative: RelativeMovements::default(),
                             }).await?;
-                            view.move_to(&mut wr, &world, (x.floor() as i32 >> 4, z.floor() as i32 >> 4), plains).await?;
-                            let _ = world.events.send(Event::Move(eid, pos, yaw, pitch, true));
+                            view.move_to(&mut wr, &world, wid, (x.floor() as i32 >> 4, z.floor() as i32 >> 4), plains).await?;
+                            let _ = world.events.send(Event::Move(eid, wid, pos, yaw, pitch, true));
                         }
+                        Some(Out::MoveWorld(nw, x, y, z)) if world.level(nw).is_some() => {
+                            // другой мир: возрождение в измерении с другим именем — клиент сбрасывает мир; чанки, фигуры, сущности — заново
+                            use azalea_protocol::packets::game::c_respawn::ClientboundRespawn;
+                            let old: Vec<_> = visible.drain().map(azalea_core::entity_id::MinecraftEntityId).collect();
+                            if !old.is_empty() {
+                                send!(wr, ClientboundRemoveEntities { entity_ids: old }).await?;
+                            }
+                            wid = nw;
+                            send!(wr, ClientboundRespawn {
+                                common: CommonPlayerSpawnInfo {
+                                    dimension_type: azalea_registry::data::DimensionKind::Overworld,
+                                    dimension: dim_name(wid).parse().unwrap(),
+                                    game_type: GameMode::Creative,
+                                    previous_game_type: OptionalGameType(None),
+                                    is_flat: wid == 0,
+                                    last_death_location: None,
+                                    portal_cooldown: 0,
+                                    sea_level: 3,
+                                },
+                                data_to_keep: 0,
+                            }).await?;
+                            send!(wr, ClientboundGameEvent { event: EventType::WaitForLevelChunks, param: 0.0 }).await?;
+                            pos = Vec3::new(x, y, z);
+                            view = View::default();
+                            view.move_to(&mut wr, &world, wid, (x.floor() as i32 >> 4, z.floor() as i32 >> 4), plains).await?;
+                            send!(wr, ClientboundPlayerPosition {
+                                id: 3,
+                                change: PositionMoveRotation { pos, delta: Vec3::ZERO, look_direction: azalea_entity::LookDirection::new(yaw, pitch) },
+                                relative: RelativeMovements::default(),
+                            }).await?;
+                            if let Some(s) = world.players.lock().unwrap().get_mut(&eid) {
+                                (s.wid, s.pos) = (wid, pos);
+                            }
+                            let here: Vec<(i32, Seen)> = world.players.lock().unwrap().iter().filter(|(k, o)| **k != eid && o.wid == wid).map(|(k, v)| (*k, v.clone())).collect();
+                            for (oid, o) in here {
+                                send!(wr, add_player(oid, &o)).await?;
+                                visible.insert(oid);
+                            }
+                            for p in crate::lobby::spawn_all(wid) {
+                                wr.write(crate::registries::ctx(), p).await?;
+                            }
+                            let _ = world.events.send(Event::Move(eid, wid, pos, yaw, pitch, true));
+                        }
+                        Some(Out::MoveWorld(nw, ..)) => println!("{name}: нет мира {nw}"),
                         Some(Out::GameMode(g)) => {
                             send!(wr, ClientboundGameEvent { event: EventType::ChangeGameMode, param: g as f32 }).await?;
                         }

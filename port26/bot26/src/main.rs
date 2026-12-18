@@ -90,6 +90,44 @@ async fn menu(
     }
 }
 
+async fn go_world(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    spec: &str,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    conn.write(Default::default(), azalea_protocol::packets::game::s_chat_command::ServerboundChatCommand { command: format!("goworld {spec}") }).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(15);
+    let (mut dim, mut chunks, mut kinds) = (None, 0, std::collections::HashSet::new());
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("мир: измерение {dim:?}, чанков {chunks}").into()),
+        };
+        match p {
+            ClientboundGamePacket::Respawn(r) => dim = Some(r.common.dimension.to_string()),
+            ClientboundGamePacket::LevelChunkWithLight(c) if dim.is_some() => {
+                chunks += 1;
+                let mut cur = Cursor::new(&c.chunk_data.buffer[..]);
+                let ch = azalea_world::chunk::Chunk::read_with_dimension_height(Default::default(), &mut cur, 384, -64, &c.chunk_data.heightmaps).map_err(|e| format!("чанк: {e}"))?;
+                for y in -64..320 {
+                    for x in 0..16u8 {
+                        if let Some(s) = ch.get_block_state(&ChunkBlockPos { x, y, z: 8 }, -64) {
+                            kinds.insert(u32::from(s));
+                        }
+                    }
+                }
+            }
+            ClientboundGamePacket::ChunkBatchFinished(_) if dim.is_some() => {
+                conn.write(Default::default(), ServerboundChunkBatchReceived { desired_chunks_per_tick: 20.0 }).await?;
+                println!("мир: {}, чанков {chunks}, видов блоков в срезах {}", dim.unwrap(), kinds.len());
+                return if kinds.len() > 5 { Ok(()) } else { Err("в новом мире пусто".into()) };
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+}
+
 async fn edit(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     at: Vec3,
@@ -314,6 +352,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     // BOT_MENU="heads": команда должна открыть меню-сундук — заголовок и заполненные ячейки
                     if let Ok(cmd) = std::env::var("BOT_MENU") {
                         menu(&mut conn, &cmd, vanilla).await?;
+                    }
+                    // BOT_WORLD="12 -119.5 67 -184.5": перейти в мир (оператор), дождаться возрождения и чанков нового мира
+                    if let Ok(spec) = std::env::var("BOT_WORLD") {
+                        go_world(&mut conn, &spec, vanilla).await?;
                     }
                     // BOT_EDIT=1: поставить камень на траву под точкой появления и сломать его — ждать подтверждения сервера
                     if std::env::var("BOT_EDIT").is_ok() {
