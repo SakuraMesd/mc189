@@ -50,5 +50,28 @@ deny sao_бочка_открылась_свободному "камней нет
 run sao_строитель BOT_SEND="honoka:hohello=01" BOT_CMD="gm 1|Режим;;hobuild|включён;;hobuild off|выключен;;gm 2|Режим" BotA
 run sao_карта_w12 BOT_WORLD="12 -119.5 67 -184.5" BotA
 stop
+echo "== «Хамелеон»: раунд тремя ботами (короткие раунды в cham-test)"
+rm -f "$EXT"/cham-test/players/bot*.json
+(cd "$EXT/cham-test" && MC26_WORLD="$EXT/worlds/cham26" MC26_MODULES="$EXT/cham-test/module" MC189_PERMS="$EXT/cham-test/perms.json" "$S" > "$LOG/server-cham.txt" 2>&1 &); sleep 16
+for n in BotP1 BotP2 BotP3; do (BOT_HUNT=1 BOT_MODE=cham:4 BOT_STAY=60 "$B" 127.0.0.1:25699 $n > "$LOG/cham-$n.txt" 2>&1 &); sleep 1; done
+sleep 75
+if grep -q 'won\\":\\"hunters' "$LOG"/cham-BotP*.txt && grep -q "ударил" "$LOG"/cham-BotP*.txt; then
+  PASS=$((PASS+1)); echo "  да   cham_раунд (охотник поймал, победа охотников)"
+elif grep -q 'state\\":\\"end' "$LOG"/cham-BotP*.txt; then
+  PASS=$((PASS+1)); echo "  да   cham_раунд (дошёл до конца; поимки не было)"
+else
+  FAIL=$((FAIL+1)); echo "  НЕТ  cham_раунд — раунд не дошёл до конца"
+fi
+rm -f "$EXT"/cham-test/players/bot*.json
+stop
+echo "== переход между режимами (Transfer)"
+L="sao=127.0.0.1:25699,cham=127.0.0.1:25698"; T1=$(mktemp -d); T2=$(mktemp -d)
+(cd "$T1" && MC26_SERVER_ID=sao MC26_SERVERS=$L MC26_WORLD="$T1/w" "$S" > "$LOG/server-t1.txt" 2>&1 &)
+(cd "$T2" && MC26_BIND=127.0.0.1:25698 MC26_SERVER_ID=cham MC26_SERVERS=$L MC26_WORLD="$T2/w" "$S" > "$LOG/server-t2.txt" 2>&1 &)
+sleep 8
+if BOT_GO=cham BOT_STAY=5 "$B" 127.0.0.1:25699 BotT > "$LOG/transfer.txt" 2>&1 && grep -q "после переноса" "$LOG/transfer.txt"; then
+  PASS=$((PASS+1)); echo "  да   переход sao → cham"
+else FAIL=$((FAIL+1)); echo "  НЕТ  переход sao → cham — $(tail -1 "$LOG/transfer.txt")"; fi
+stop
 echo "итог: да $PASS, нет $FAIL (журналы: $LOG)"
 [ "$FAIL" = 0 ]
