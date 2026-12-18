@@ -327,6 +327,16 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
             }
             ClientboundGamePacket::KeepAlive(p) => conn.write(Default::default(), ServerboundKeepAlive { id: p.id }).await?,
             ClientboundGamePacket::AddEntity(a) => *ents.entry(format!("{:?}", a.entity_type)).or_default() += 1,
+            ClientboundGamePacket::CustomPayload(c) => {
+                let id = c.identifier.to_string();
+                if id == "honoka:panel" {
+                    let j: serde_json::Value = serde_json::from_slice(&c.data).map_err(|e| format!("панель не JSON: {e}"))?;
+                    if j["op"] != "show" || j["style"].as_object().is_none() {
+                        return Err(format!("панель без show/style: {j}").into());
+                    }
+                }
+                *ents.entry(format!("канал {id}")).or_default() += 1
+            }
             ClientboundGamePacket::ContainerSetSlot(c) if c.container_id == 0 && !c.item_stack.is_empty() => {
                 *ents.entry(format!("ячейка {}: {}", c.slot, c.item_stack.kind())).or_default() += 1
             }

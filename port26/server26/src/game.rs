@@ -280,6 +280,19 @@ impl World {
             let _ = tx.send(Out::Packets(packets.clone()));
         }
     }
+    /// Пакеты — игрокам одного мира.
+    pub fn to_world(&self, wid: u32, packets: Vec<ClientboundGamePacket>) {
+        let here: Vec<i32> = self.players.lock().unwrap().iter().filter(|(_, s)| s.wid == wid).map(|(k, _)| *k).collect();
+        for p in here {
+            self.send_to(p, Out::Packets(packets.clone()));
+        }
+    }
+    pub fn payload_world(&self, wid: u32, ch: &str, data: &[u8]) {
+        let here: Vec<i32> = self.players.lock().unwrap().iter().filter(|(_, s)| s.wid == wid).map(|(k, _)| *k).collect();
+        for p in here {
+            self.send_to(p, Out::Payload(ch.to_string(), data.to_vec()));
+        }
+    }
     pub fn payload_all(&self, ch: &str, data: &[u8]) {
         for tx in self.outbox.lock().unwrap().values() {
             let _ = tx.send(Out::Payload(ch.to_string(), data.to_vec()));
@@ -744,7 +757,7 @@ pub async fn play(
         for p in crate::lobby::spawn_all(0) {
             wr.write(crate::registries::ctx(), p).await?;
         }
-        for (ch, data) in crate::lobby::payloads_all() {
+        for (ch, data) in crate::lobby::payloads_all(0) {
             if let Ok(id) = ch.parse() {
                 send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: id, data: data.into() }).await?;
             }
@@ -965,6 +978,9 @@ pub async fn play(
                             if !old.is_empty() {
                                 send!(wr, ClientboundRemoveEntities { entity_ids: old }).await?;
                             }
+                            for (ch, data) in crate::lobby::panel_hides(wid) {
+                                send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: ch.parse().unwrap(), data: data.into() }).await?;
+                            }
                             wid = nw;
                             send!(wr, ClientboundRespawn {
                                 common: CommonPlayerSpawnInfo {
@@ -998,6 +1014,11 @@ pub async fn play(
                             }
                             for p in crate::lobby::spawn_all(wid) {
                                 wr.write(crate::registries::ctx(), p).await?;
+                            }
+                            for (ch, data) in crate::lobby::payloads_all(wid) {
+                                if let Ok(id) = ch.parse() {
+                                    send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: id, data: data.into() }).await?;
+                                }
                             }
                             let _ = world.events.send(Event::Move(eid, wid, pos, yaw, pitch, true));
                         }

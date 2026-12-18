@@ -69,6 +69,18 @@ fn item(v: &Value) -> Option<azalea_inventory::ItemStack> {
     let count = v.get("count").and_then(Value::as_i64).unwrap_or(1).clamp(1, 64) as i32;
     crate::legacy::item(id as i32, dmg as i32, count)
 }
+fn b64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    s
+}
+
 fn md(index: u8, value: EntityDataValue) -> EntityDataItem {
     EntityDataItem { index, value }
 }
@@ -216,7 +228,22 @@ fn build(handle: u32, owner: &str, v: &Value, eid: &mut dyn FnMut() -> i32) -> R
                 out.push(ClientboundSetEquipment { entity_id: MinecraftEntityId(id), slots: EquipmentSlots { slots } }.into_variant());
             }
         }
-        "panel" => return Err("панели-голограммы на 26.4.1 ещё нет (нужен loader26)".into()),
+        "panel" => {
+            // панель рисует loader26 (Codex C7, loader26/PANELS.md): канал honoka:panel, JSON show/hide; картинки — base64
+            let style = v.get("panel").cloned().filter(Value::is_object).ok_or("у панели нет объекта panel")?;
+            let mut images = serde_json::Map::new();
+            if let Some(name) = style.pointer("/bg/image").and_then(Value::as_str).filter(|n| !n.is_empty() && !n.contains("..")) {
+                let p = crate::modules::dir().join(owner).join("images").join(name);
+                match std::fs::read(&p) {
+                    Ok(png) => {
+                        images.insert(name.to_string(), Value::String(b64(&png)));
+                    }
+                    Err(e) => println!("[{owner}] панель: {}: {e}", p.display()),
+                }
+            }
+            let show = serde_json::json!({"op": "show", "id": handle, "x": x, "y": y, "z": z, "style": style, "images": images});
+            extra.push(("honoka:panel".to_string(), show.to_string().into_bytes()));
+        }
         t => return Err(format!("неизвестный type «{t}»")),
     }
     Ok((eids, out, extra))
@@ -262,16 +289,16 @@ pub fn set(world: &crate::World, owner: &str, handle: u32, spec: &str) -> u32 {
             return 0;
         }
     };
+    let wid = v.get("world").and_then(Value::as_u64).unwrap_or(0) as u32;
     if let Some(old) = old {
-        world.to_all(vec![ClientboundRemoveEntities { entity_ids: old.into_iter().map(MinecraftEntityId).collect() }.into_variant()]);
+        world.to_world(wid, vec![ClientboundRemoveEntities { entity_ids: old.into_iter().map(MinecraftEntityId).collect() }.into_variant()]);
     }
     for (ch, data) in &extra {
-        world.payload_all(ch, data);
+        world.payload_world(wid, ch, data);
     }
     let extra = extra;
-    world.to_all(spawn.clone());
+    world.to_world(wid, spawn.clone());
     let npc = (v.get("type").and_then(Value::as_str) == Some("npc")).then(|| format!("npc{h}"));
-    let wid = v.get("world").and_then(Value::as_u64).unwrap_or(0) as u32;
     st().ents.insert(h, Ent { wid, npc, payloads: extra, owner: owner.into(), spec: spec.into(), eids, spawn });
     h
 }
@@ -286,7 +313,12 @@ pub fn remove(world: &crate::World, owner: &str, handle: u32) -> bool {
     };
     match gone {
         Some(e) => {
-            world.to_all(vec![ClientboundRemoveEntities { entity_ids: e.eids.into_iter().map(MinecraftEntityId).collect() }.into_variant()]);
+            if !e.eids.is_empty() {
+                world.to_world(e.wid, vec![ClientboundRemoveEntities { entity_ids: e.eids.into_iter().map(MinecraftEntityId).collect() }.into_variant()]);
+            }
+            if e.payloads.iter().any(|(c, _)| c == "honoka:panel") {
+                world.payload_world(e.wid, "honoka:panel", serde_json::json!({"op": "hide", "id": handle}).to_string().as_bytes());
+            }
             true
         }
         None => false,
@@ -301,8 +333,17 @@ pub fn spawn_all(wid: u32) -> Vec<ClientboundGamePacket> {
 pub fn npc_names() -> Vec<String> {
     st().ents.values().filter_map(|e| e.npc.clone()).collect()
 }
-pub fn payloads_all() -> Vec<(String, Vec<u8>)> {
-    st().ents.values().flat_map(|e| e.payloads.clone()).collect()
+/// Свои каналы сущностей мира (скины НПС, панели) — при входе и переходе в мир.
+pub fn payloads_all(wid: u32) -> Vec<(String, Vec<u8>)> {
+    st().ents.values().filter(|e| e.wid == wid).flat_map(|e| e.payloads.clone()).collect()
+}
+/// Снять панели мира (при уходе игрока из него).
+pub fn panel_hides(wid: u32) -> Vec<(String, Vec<u8>)> {
+    st().ents
+        .iter()
+        .filter(|(_, e)| e.wid == wid && e.payloads.iter().any(|(c, _)| c == "honoka:panel"))
+        .map(|(h, _)| ("honoka:panel".to_string(), serde_json::json!({"op": "hide", "id": h}).to_string().into_bytes()))
+        .collect()
 }
 
 /// Чья сущность с этим номером (для клика): (владелец, handle).
