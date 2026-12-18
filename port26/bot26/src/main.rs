@@ -154,6 +154,17 @@ async fn see(
     Err(format!("{other}: в списке {}, фигура {}, движений {moves} — не дождался ухода", listed.is_some(), figure.is_some()).into())
 }
 
+fn answer(key_hex: &str, name: &str, nonce: &[u8]) -> Vec<u8> {
+    use hmac::{Hmac, Mac};
+    let key: Vec<u8> = (0..key_hex.len() / 2).filter_map(|i| u8::from_str_radix(&key_hex[2 * i..2 * i + 2], 16).ok()).collect();
+    let mut m = Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
+    m.update(b"honoka:auth/v1\0");
+    m.update(name.to_ascii_lowercase().as_bytes());
+    m.update(&[0]);
+    m.update(nonce);
+    m.finalize().into_bytes().to_vec()
+}
+
 async fn run(addr: &str, name: &str) -> Result<(), Err> {
     let sock = addr.to_socket_addrs()?.next().ok_or("адрес")?;
     let mut conn = Connection::new(&sock).await?;
@@ -172,6 +183,11 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                 break;
             }
             ClientboundLoginPacket::LoginDisconnect(p) => return Err(format!("сервер не пустил: {}", p.reason).into()),
+            // вход по аккаунту: BOT_KEY — ключ (64 hex), ответ HMAC-SHA256 как у loader26 (auth26, C6)
+            ClientboundLoginPacket::CustomQuery(q) if q.identifier.to_string() == "honoka:auth" => {
+                let data = std::env::var("BOT_KEY").ok().map(|k| answer(&k, name, &q.data));
+                conn.write(Default::default(), azalea_protocol::packets::login::s_custom_query_answer::ServerboundCustomQueryAnswer { transaction_id: q.transaction_id, data: data.map(Into::into) }).await?;
+            }
             p => println!("вход: {p:?}"),
         }
     }

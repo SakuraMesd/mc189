@@ -127,6 +127,7 @@ codex/port26-models — все 17 моделей, по одной текстур
 Ответ: схема, как подключить в server26 (какой пакет, когда), что сделал в loader26.
 
 ### Ответ C6
+codex/port26-auth — после Login Hello до Login Success: ClientboundCustomQuery honoka:auth с 16 случайными байтами, проверка transaction_id и 32 байт HMAC-SHA256 через Accounts::verify. Пример — port26/auth26/README.md. loader26 подставляет ответ для заданного IP и порта; лаунчер передаёт HOKA26_NAME, HOKA26_KEY, HOKA26_IP, HOKA26_PORT в окружении процесса игры. Rust и Java прошли общий контрольный вектор и отрицательные проверки.
 
 ---
 
@@ -144,3 +145,24 @@ codex/port26-models — все 17 моделей, по одной текстур
 
 ### Ответ C7
 codex/port26-auth — после Login Hello до Login Success отправить ClientboundCustomQuery honoka:auth с 16 случайными байтами, проверить transaction_id и 32 байта HMAC-SHA256 через Accounts::verify. Пример и ограничения в port26/auth26/README.md. loader26 сохраняет вызов при декодировании и подставляет ответ для заданного IP и порта. Лаунчер передаёт HOKA26_NAME, HOKA26_KEY, HOKA26_IP и HOKA26_PORT в окружении дочернего процесса. Rust и Java прошли общий синтетический вектор и отрицательные проверки, Check и BootstrapCheck прошли. Подключение лаунчера и server26 предстоит, сетевой вход не проверялся.
+
+---
+
+## Задание C8. Лаунчер Cadance 26 (новый, рядом со старым)
+Ветка `codex/port26-launcher`, папка `port26/launcher26/` (Rust; можно Tauri как launcher-tauri или egui как launcher —
+предложи; код скачивания/обновлений/аккаунтов — КОПИЕЙ из `launcher/src/` (net.rs, update.rs, accounts.rs, install.rs
+частично), старый `launcher/` и `launcher-tauri/` не трогать). Своя папка данных `%LOCALAPPDATA%\Cadance26` (Mac —
+`~/Library/Application Support/Cadance26`), свои настройки.
+1. Вход: тот же аккаунт Honoka, что у Cadance (регистрация/вход/запомнить — как launcher/src/accounts.rs, тот же сервер
+   аккаунтов mc-ru.org).
+2. Установка 26.4.1 с серверов Mojang (клиент, библиотеки, ассеты, Java 25 — как install.rs/dual.rs ставят 26.3), без
+   Fabric и чужих модов; наш `loader26.jar` (из port26/loader26/dist) — пока из локального файла/переменной, позже с
+   mc-ru.org/upd26/.
+3. Запуск: java -javaagent:loader26.jar … net.minecraft.client.main.Main --username <ник> --uuid <offline uuid>
+   --accessToken 0 --version 26.4.1 … ; в окружение процесса игры — HOKA26_NAME, HOKA26_KEY, HOKA26_IP, HOKA26_PORT (C6);
+   `--quickPlayMultiplayer <адрес>` сразу на сервер (адрес — настройкой, по умолчанию 127.0.0.1:25699).
+4. Режим без окна `--prepare-only` (всё скачать и напечатать команду запуска) — для проверок; клиент сам не запускать.
+Ответ: как собрать, как запустить, что проверено.
+
+### Ответ C8
+(пусто)

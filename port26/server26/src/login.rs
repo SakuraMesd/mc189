@@ -77,6 +77,36 @@ pub async fn handle(stream: TcpStream, world: Arc<World>) -> Result<(), Err> {
                 conn.write(Default::default(), ClientboundLoginDisconnect { reason: "Недопустимый ник".into() }).await?;
                 return Ok(());
             }
+            // вход по аккаунту Honoka (auth26, Codex C6): вызов honoka:auth → ответ HMAC ключом из лаунчера (через loader26).
+            // MC26_ACCOUNTS — та же база, что у прокси 1.8.9 (только чтение); не задан — режим разработки, без проверки.
+            if let Ok(path) = std::env::var("MC26_ACCOUNTS") {
+                let challenge = auth26::Challenge::new().map_err(|e| format!("{e:?}"))?;
+                let tid = rand_u32();
+                conn.write(
+                    Default::default(),
+                    azalea_protocol::packets::login::c_custom_query::ClientboundCustomQuery {
+                        transaction_id: tid,
+                        identifier: "honoka:auth".parse().unwrap(),
+                        data: challenge.bytes().to_vec().into(),
+                    },
+                )
+                .await?;
+                let answer = match tokio::time::timeout(std::time::Duration::from_secs(10), conn.read(Default::default())).await {
+                    Ok(Ok(ServerboundLoginPacket::CustomQueryAnswer(a))) if a.transaction_id == tid => a.data.map(|d| d.to_vec()).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let n = name.clone();
+                let ok = tokio::task::spawn_blocking(move || auth26::Accounts::new(path).verify(&n, challenge, &answer)).await;
+                if !matches!(ok, Ok(Ok(()))) {
+                    println!("{name}: вход по аккаунту не прошёл ({ok:?})");
+                    let msg = "Не удалось проверить аккаунт Honoka — зайди через лаунчер Cadance";
+                    conn.write(Default::default(), ClientboundLoginDisconnect { reason: msg.into() }).await?;
+                    return Ok(());
+                }
+            } else {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| println!("вход без проверки аккаунтов (MC26_ACCOUNTS не задан) — только для разработки"));
+            }
             let uuid = offline_uuid(&name);
             let profile = GameProfile::new(uuid, name.clone());
             conn.write(
@@ -141,6 +171,13 @@ async fn configure(conn: &mut Connection<ServerboundConfigPacket, ClientboundCon
             _ => {}
         }
     }
+}
+
+fn rand_u32() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0));
+    h.finish() as u32
 }
 
 fn valid_name(n: &str) -> bool {

@@ -1,0 +1,12 @@
+{
+  "ops": [],
+  "groups": {
+    "default": {
+      "perms": [
+        "world"
+      ],
+      "inherit": []
+    }
+  },
+  "players": {}
+}
