@@ -41,9 +41,10 @@ impl Column {
             let sec = &self.blocks[s * 4096..(s + 1) * 4096];
             let solid = sec.iter().filter(|&&b| b != AIR).count() as i16;
             out.extend_from_slice(&solid.to_be_bytes());
-            // с 26.x — ещё счётчик жидкостей в секции (вода, лава, блоки с водой); пока в мире их нет — 0.
-            // TODO этап 1: считать по таблице блоков (свойство waterlogged и сами жидкости)
-            out.extend_from_slice(&0u16.to_be_bytes());
+            // с 26.x — ещё счётчик жидкостей в секции: вода, лава, блоки с водой (waterlogged, водоросли…) — по правилу
+            // самой игры (azalea FluidState из состояния); наши блоки honoka: — без жидкости
+            let fluids = sec.iter().filter(|&&b| has_fluid(b)).count() as u16;
+            out.extend_from_slice(&fluids.to_be_bytes());
             paletted(&mut out, sec, 4, 8);
             // биом один на секцию: одно значение, без массива
             out.push(0);
@@ -157,5 +158,31 @@ mod tests {
     #[test]
     fn heights_pack_into_37_longs() {
         assert_eq!(pack_heights(&[4; 256]).len(), 37);
+    }
+}
+
+/// Есть ли в состоянии жидкость (таблица на все ванильные состояния считается один раз).
+pub fn has_fluid(s: State) -> bool {
+    static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    let t = T.get_or_init(|| {
+        (0..37_840u32)
+            .map(|i| {
+                azalea_block::BlockState::try_from(i)
+                    .is_ok_and(|b| azalea_block::fluid_state::FluidState::from(b).kind != azalea_block::fluid_state::FluidKind::Empty)
+            })
+            .collect()
+    });
+    t.get(s as usize).copied().unwrap_or(false)
+}
+
+#[cfg(test)]
+mod fluid_tests {
+    #[test]
+    fn water_counts() {
+        let b = crate::blocks::get();
+        assert!(super::has_fluid(b.id("minecraft:water[level=0]").unwrap()));
+        assert!(super::has_fluid(b.id("minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=true]").unwrap()));
+        assert!(!super::has_fluid(b.id("minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]").unwrap()));
+        assert!(!super::has_fluid(b.id("minecraft:stone").unwrap()));
     }
 }

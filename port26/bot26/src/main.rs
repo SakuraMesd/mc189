@@ -751,6 +751,7 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     let mut conn = conn.game();
     let (mut chunks, mut checked, mut pos, mut said) = (0, false, None::<Vec3>, false);
     let mut heads = 0usize;
+    let mut fluids = 0u64;
     let (mut bedrock, mut kinds) = (0, std::collections::HashSet::new());
     let mut ents: std::collections::BTreeMap<String, u32> = Default::default();
     loop {
@@ -769,6 +770,7 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                 if (cur.position() as usize) != p.chunk_data.buffer.len() {
                     return Err(format!("чанк {} {}: лишние байты {} из {}", p.x, p.z, p.chunk_data.buffer.len() - cur.position() as usize, p.chunk_data.buffer.len()).into());
                 }
+                fluids += ch.sections.iter().map(|s| s.fluid_count as u64).sum::<u64>();
                 // в каждом чанке: y=0 — коренная порода (плоский мир SAO или перенесённый куб над ним), считаем виды блоков
                 let at = |y| ch.get_block_state(&ChunkBlockPos { x: 3, y, z: 5 }, -64).map(u32::from);
                 if at(0) == Some(88) {
@@ -839,6 +841,9 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     }
                     if heads > 0 {
                         println!("головы с картинкой в чанках: {heads}");
+                    }
+                    if fluids > 0 {
+                        println!("жидкостей в секциях (по счётчикам): {fluids}");
                     }
                     println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
                     if !ents.is_empty() {
