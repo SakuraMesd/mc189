@@ -249,6 +249,72 @@ impl World {
         let Some(name) = self.seen(p).map(|s| s.name) else { return false };
         self.perms.lock().unwrap().has(&name, perm)
     }
+    /// Вид игрока от модуля ролей: строка в Tab, место в списке, приставка/окончание над головой (команда на игрока).
+    pub fn style_packets(&self, name: &str, uuid: Uuid) -> Vec<ClientboundGamePacket> {
+        use azalea_protocol::packets::Packet;
+        use azalea_protocol::packets::game::{
+            c_player_info_update::{ActionEnumSet, PlayerInfoEntry},
+            c_set_player_team::{ClientboundSetPlayerTeam, CollisionRule, Method, NameTagVisibility, Parameters},
+        };
+        let st = self.perms.lock().unwrap().style(name);
+        let h = name.to_lowercase().bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+        let team = format!("r{h:08x}");
+        let params = Parameters {
+            display_name: team.clone().into(),
+            player_prefix: st.pre.clone().into(),
+            player_suffix: st.suf.clone().into(),
+            nametag_visibility: NameTagVisibility::Always,
+            collision_rule: CollisionRule::Always,
+            color: None,
+            options: 1,
+        };
+        vec![
+            // команда могла остаться от прошлого входа — сперва убрать, потом создать
+            ClientboundSetPlayerTeam { name: team.clone(), method: Method::Remove }.into_variant(),
+            ClientboundSetPlayerTeam { name: team, method: Method::Add((params, vec![name.to_string()])) }.into_variant(),
+            ClientboundPlayerInfoUpdate {
+                actions: ActionEnumSet {
+                    add_player: false,
+                    initialize_chat: false,
+                    update_game_mode: false,
+                    update_listed: false,
+                    update_latency: false,
+                    update_display_name: true,
+                    // azalea (d8efbb8) при ЗАПИСИ этого пакета не пишет list_order/hat — клиент не прочтёт; порядок — после правки azalea
+                    update_list_order: false,
+                    update_hat: false,
+                },
+                entries: vec![PlayerInfoEntry {
+                    profile: azalea_auth::game_profile::GameProfile::new(uuid, name.to_string()),
+                    display_name: (!st.tab.is_empty()).then(|| Box::new(st.tab.clone().into())),
+                    list_order: -(st.order as i32),
+                    ..Default::default()
+                }],
+            }
+            .into_variant(),
+        ]
+    }
+    /// Всем — вид всех игроков (роли поменялись).
+    pub fn restyle(&self) {
+        let ps: Vec<(String, Uuid)> = self.players.lock().unwrap().values().map(|s| (s.name.clone(), s.uuid)).collect();
+        let packets: Vec<ClientboundGamePacket> = ps.iter().flat_map(|(n, u)| self.style_packets(n, *u)).collect();
+        self.to_all(packets);
+    }
+    /// Строка чата по шаблону роли ({msg}); пусто — «<ник> сообщение».
+    pub fn chat_line(&self, name: &str, msg: &str) -> String {
+        let st = self.perms.lock().unwrap().style(name);
+        if st.chat.is_empty() { format!("<{name}> {msg}") } else { st.chat.replace("{msg}", msg).replace("{name}", name) }
+    }
+    /// Вход/выход по шаблону роли: None — молча («-»).
+    pub fn join_line(&self, name: &str, join: bool) -> Option<String> {
+        let st = self.perms.lock().unwrap().style(name);
+        let t = if join { st.join } else { st.quit };
+        match t.as_str() {
+            "-" => None,
+            "" => Some(format!("§e{name} {}", if join { "зашёл" } else { "вышел" })),
+            t => Some(t.replace("{name}", name)),
+        }
+    }
     pub fn roles_set(&self, who: &str, json: &str) -> bool {
         let v = if json.is_empty() {
             None
@@ -262,6 +328,7 @@ impl World {
             }
         };
         self.perms.lock().unwrap().set_roles(v.as_ref());
+        self.restyle();
         true
     }
     pub fn roles_info(&self) -> String {
@@ -582,7 +649,9 @@ pub async fn play(
         send!(wr, add_player(*oid, o)).await?;
     }
     let _ = world.events.send(Event::Join(eid, me.clone()));
-    let _ = world.chat.send(format!("{name} зашёл"));
+    if let Some(l) = world.join_line(&name, true) {
+        let _ = world.chat.send(l);
+    }
     println!("{name} вошёл (entity {eid}), онлайн {}", world.online());
     let mut keep = tokio::time::interval(Duration::from_secs(10));
     let (mut pos, mut yaw, mut pitch) = (me.pos, me.yaw, me.pitch);
@@ -616,6 +685,15 @@ pub async fn play(
     }
     world.outbox.lock().unwrap().insert(eid, out_tx);
     world.invs.join(eid);
+    {
+        let ps: Vec<(String, Uuid)> = world.players.lock().unwrap().values().map(|s| (s.name.clone(), s.uuid)).collect();
+        for (n, u) in ps.iter().filter(|(n, _)| *n != name) {
+            for p in world.style_packets(n, *u) {
+                wr.write(crate::registries::ctx(), p).await?;
+            }
+        }
+        world.to_all(world.style_packets(&name, uuid));
+    }
     crate::modules::join(eid);
     // хотбар (творческий режим присылает предметы сам) и выбранная ячейка
     let mut hotbar: [Option<String>; 9] = Default::default();
@@ -628,7 +706,7 @@ pub async fn play(
                     match p? {
                         ServerboundGamePacket::Chat(c) => {
                             if !crate::modules::chat(eid, &c.message) {
-                                let _ = world.chat.send(format!("<{name}> {}", c.message));
+                                let _ = world.chat.send(world.chat_line(&name, &c.message));
                             }
                         }
                         ServerboundGamePacket::CustomPayload(c) => {
@@ -829,7 +907,9 @@ pub async fn play(
     world.players.lock().unwrap().remove(&eid);
     let _ = world.events.send(Event::Leave(eid, uuid));
     world.online.fetch_sub(1, Ordering::Relaxed);
-    let _ = world.chat.send(format!("{name} вышел"));
+    if let Some(l) = world.join_line(&name, false) {
+        let _ = world.chat.send(l);
+    }
     println!("{name} вышел: {result:?}");
     Ok(())
 }
