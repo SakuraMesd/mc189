@@ -36,6 +36,7 @@ run сундук BOT_CMD="gm 1|Режим" BOT_CHEST=put BotE
 run редактор BOT_ED=1 BotE
 run редактор_65536 BOT_ED=big BotE
 run выделение BOT_CMD="/pos1|Точка 1;;/pos2|Точка 2" BotR
+run пустота_в_хаб BOT_VOID=1 BotV
 stop
 echo "== мир SAO + 15 модулей"
 # профили ТЕСТОВЫХ ботов (bot*.json) — с чистого листа: иначе бот входит туда, где закончил прошлый прогон (мир карты)

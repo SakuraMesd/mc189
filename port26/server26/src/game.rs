@@ -1309,6 +1309,12 @@ pub async fn play(
                     });
                     if let Some((p2, y2, x2, ground)) = moved {
                         (pos, yaw, pitch) = (p2, y2, x2);
+                        // ниже y −20 — пустота (под плоским миром SAO и под картами): в хаб, как go_hub у 1.8.9 (sao)
+                        if pos.y < -20.0 && wid != u32::MAX {
+                            let s = world.spawn;
+                            wid = u32::MAX;
+                            world.send_to(eid, Out::MoveWorld(0, s.0, s.1, s.2));
+                        }
                         let bits = world.zones.lock().unwrap().get(&eid).copied().unwrap_or(0);
                         let can = (gm == 0 || gm == 2) && bits & mc189_module_api::zone::GOD == 0;
                         let feet = world.name_at(wid, (pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32));

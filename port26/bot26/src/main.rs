@@ -869,6 +869,27 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     if std::env::var("BOT_ED").is_ok() {
                         editor(&mut conn, pos.unwrap(), vanilla).await?;
                     }
+                    // BOT_VOID=1: шагнуть в пустоту (y −30) — сервер должен вернуть в хаб (позиция выше 0)
+                    if std::env::var("BOT_VOID").is_ok() {
+                        let p = pos.unwrap();
+                        conn.write(Default::default(), ServerboundMovePlayerPos { pos: Vec3::new(p.x, -30.0, p.z), flags: MoveFlags { on_ground: false, horizontal_collision: false } }).await?;
+                        let end = tokio::time::Instant::now() + Duration::from_secs(8);
+                        loop {
+                            let pk = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+                                Ok(pk) => pk?,
+                                Err(_) => return Err("пустота: в хаб не вернули".into()),
+                            };
+                            match pk {
+                                ClientboundGamePacket::PlayerPosition(pp) if pp.change.pos.y > 0.0 => {
+                                    println!("пустота: вернули в {:.1} {:.1} {:.1}", pp.change.pos.x, pp.change.pos.y, pp.change.pos.z);
+                                    conn.write(Default::default(), ServerboundAcceptTeleportation { id: pp.id, position: pp.change.pos, direction: pp.change.look_direction }).await?;
+                                    break;
+                                }
+                                ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+                                _ => {}
+                            }
+                        }
+                    }
                     // BOT_STAY=сек: остаться в игре и печатать, что происходит (раунды режимов): заголовки, чат, переходы
                     // между мирами (с подтверждением телепорта), предметы в руку, скины
                     // BOT_SEND="honoka:hohello=01": послать свой канал (тело — hex), как загрузчик
