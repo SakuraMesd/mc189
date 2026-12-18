@@ -126,6 +126,12 @@ pub fn block_break(p: i32, x: i32, y: i32, z: i32, old_name: &str) -> bool {
     let b = crate::legacy::get().old_id(old_name);
     MODS.read().unwrap().iter().any(|m| (m.vt.block_break)(m.vt.state, p, 0, x, y, z, b))
 }
+/// Спросить модули (регионы и т.п.), можно ли действие guard::*; true — ЗАПРЕЩЕНО (как server/src/modules.rs guard).
+/// what — состояние блока/предмет 1.8.9 (id << 4 | meta или id).
+pub fn guard(p: i32, act: u32, world: u32, at: [f64; 3], what: i32) -> bool {
+    let g = Guard { act, world, at, what, ..Guard::default() };
+    MODS.read().unwrap().iter().filter(|m| m.abi >= 13).any(|m| (m.vt.guard)(m.vt.state, p, &g))
+}
 pub fn block_place(p: i32, x: i32, y: i32, z: i32, name: &str) -> bool {
     let b = crate::legacy::get().old_id(name);
     MODS.read().unwrap().iter().any(|m| (m.vt.block_place)(m.vt.state, p, 0, x, y, z, b))

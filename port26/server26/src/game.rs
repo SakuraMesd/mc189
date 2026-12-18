@@ -829,7 +829,8 @@ pub async fn play(
                     )]);
                 }
                 crate::survival::Effect::Died(why) => {
-                    let (loot, pk) = world.invs.death_loot(eid);
+                    let keep = world.zones.lock().unwrap().get(&eid).copied().unwrap_or(0) & mc189_module_api::zone::KEEP_INV != 0;
+                    let (loot, pk) = if keep { (Vec::new(), Vec::new()) } else { world.invs.death_loot(eid) };
                     for x in pk {
                         wr.write(crate::registries::ctx(), x).await?;
                     }
@@ -990,7 +991,15 @@ pub async fn play(
                         ServerboundGamePacket::PlayerAction(a) => {
                             // творческий режим: удар — сразу ломает (как в ванили), коренную породу на y=0 — нет (как SAO)
                             use azalea_protocol::packets::game::s_player_action::Action as A;
-                            if matches!(a.action, A::DropItem | A::DropAllItems) && gm != 3 {
+                            if matches!(a.action, A::DropItem | A::DropAllItems) && (gm == 3 || {
+                                let held_id = world.invs.get(eid, crate::inv::HOTBAR + held).flatten().map_or(0, |i| i.0 as i32);
+                                crate::modules::guard(eid, mc189_module_api::guard::DROP, wid, [pos.x, pos.y, pos.z], held_id)
+                            }) {
+                                // нельзя (наблюдатель, регион «item-drop») — вернуть вещь клиенту
+                                if let Some(pk) = world.invs.content(eid) {
+                                    wr.write(crate::registries::ctx(), pk).await?;
+                                }
+                            } else if matches!(a.action, A::DropItem | A::DropAllItems) {
                                 let slot = crate::inv::HOTBAR + held;
                                 let n = if a.action == A::DropAllItems { 64 } else { 1 };
                                 if let Some((it, pk)) = world.invs.take(eid, slot, n) {
@@ -1044,6 +1053,16 @@ pub async fn play(
                         ServerboundGamePacket::UseItemOn(u) if !sneaking && gm != 3 && {
                             let h = &u.block_hit.block_pos;
                             crate::chests::title(&world.name_at(wid, (h.x, h.y, h.z))).is_some()
+                        } && {
+                            // регионы: «chest-access» — нельзя: окно не открываем (клиенту — подтверждение, блок не трогаем)
+                            let h = u.block_hit.block_pos;
+                            let b = crate::legacy::get().old_id(&world.name_at(wid, (h.x, h.y, h.z))) as i32;
+                            if crate::modules::guard(eid, mc189_module_api::guard::CHEST, wid, [h.x as f64 + 0.5, h.y as f64 + 0.5, h.z as f64 + 0.5], b) {
+                                send!(wr, ClientboundBlockChangedAck { seq: u.seq }).await?;
+                                false
+                            } else {
+                                true
+                            }
                         } => {
                             let h = u.block_hit.block_pos;
                             let t = crate::chests::title(&world.name_at(wid, (h.x, h.y, h.z))).unwrap_or("Сундук");
@@ -1128,6 +1147,9 @@ pub async fn play(
                         // подбор вещей рядом (выживание и приключение; не мёртвым)
                         if (gm == 0 || gm == 2) && !life.dead {
                             for (ie, it) in world.ground.near(wid, pos) {
+                                if crate::modules::guard(eid, mc189_module_api::guard::PICKUP, wid, [pos.x, pos.y, pos.z], it.0 as i32) {
+                                    continue; // регион «item-pickup»
+                                }
                                 let (left, pk) = world.invs.add(eid, it);
                                 if left == it.1 {
                                     continue; // не влезло ничего
