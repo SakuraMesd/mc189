@@ -94,10 +94,17 @@ fn admin(world: &World, p: i32, cmd: &str, args: &str, reply: &dyn Fn(String)) -
             };
             let c: Vec<f64> = rest.iter().filter_map(|x| x.parse::<f64>().ok().filter(|v| v.is_finite())).collect();
             if c.len() == 3 {
+                let tw = world.seen(t).map(|s| s.wid).unwrap_or(0);
+                if t == p && !may_tp(world, p, tw, (c[0], c[1], c[2]), "tp") {
+                    return true;
+                }
                 world.send_to(t, Out::Teleport(c[0], c[1], c[2]));
                 reply(format!("§a→ {:.0} {:.0} {:.0}", c[0], c[1], c[2]));
             } else if let Some(o) = rest.first().and_then(|n| world.find(n)).and_then(|o| world.seen(o)) {
                 let tw = world.seen(t).map(|s| s.wid).unwrap_or(0);
+                if t == p && !may_tp(world, p, o.wid, (o.pos.x, o.pos.y, o.pos.z), "tp") {
+                    return true;
+                }
                 world.send_to(t, if o.wid == tw { Out::Teleport(o.pos.x, o.pos.y, o.pos.z) } else { Out::MoveWorld(o.wid, o.pos.x, o.pos.y, o.pos.z) });
                 reply(format!("§a→ {}", o.name));
             } else {
@@ -132,9 +139,18 @@ fn admin(world: &World, p: i32, cmd: &str, args: &str, reply: &dyn Fn(String)) -
         },
         "spawn" | "hub" => {
             let s = world.spawn;
+            if !may_tp(world, p, 0, (s.0, s.1, s.2), "spawn") {
+                return true;
+            }
             world.send_to(p, Out::MoveWorld(0, s.0, s.1, s.2));
         }
         _ => return false,
     }
     true
+}
+
+/// Телепорт себя своей командой — регионы (guard::TELEPORT) могут не пустить (как may_go 1.8.9); модуль сам пишет почему.
+fn may_tp(world: &World, p: i32, to_w: u32, to: (f64, f64, f64), why: &str) -> bool {
+    let Some(me) = world.seen(p) else { return true };
+    !crate::modules::guard_full(p, mc189_module_api::guard::TELEPORT, to_w, [to.0, to.1, to.2], [me.pos.x, me.pos.y, me.pos.z], me.wid as i32, why)
 }

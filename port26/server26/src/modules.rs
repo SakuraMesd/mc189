@@ -129,8 +129,16 @@ pub fn block_break(p: i32, x: i32, y: i32, z: i32, old_name: &str) -> bool {
 /// Спросить модули (регионы и т.п.), можно ли действие guard::*; true — ЗАПРЕЩЕНО (как server/src/modules.rs guard).
 /// what — состояние блока/предмет 1.8.9 (id << 4 | meta или id).
 pub fn guard(p: i32, act: u32, world: u32, at: [f64; 3], what: i32) -> bool {
-    let g = Guard { act, world, at, what, ..Guard::default() };
-    MODS.read().unwrap().iter().filter(|m| m.abi >= 13).any(|m| (m.vt.guard)(m.vt.state, p, &g))
+    guard_full(p, act, world, at, [0.0; 3], what, "")
+}
+/// То же с «откуда» (MOVE, TELEPORT) и текстом (команда целиком, «tp»/«spawn»).
+pub fn guard_full(p: i32, act: u32, world: u32, at: [f64; 3], from: [f64; 3], what: i32, text: &str) -> bool {
+    let g = Guard { act, world, at, from, what, text: Str::new(text) };
+    let no = MODS.read().unwrap().iter().filter(|m| m.abi >= 13).any(|m| (m.vt.guard)(m.vt.state, p, &g));
+    if std::env::var("MC26_DEBUG_GUARD").is_ok() {
+        println!("guard {act} мир {world} at {at:?} from {from:?} → {}", if no { "нельзя" } else { "можно" });
+    }
+    no
 }
 pub fn block_place(p: i32, x: i32, y: i32, z: i32, name: &str) -> bool {
     let b = crate::legacy::get().old_id(name);

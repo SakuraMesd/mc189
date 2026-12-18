@@ -923,7 +923,9 @@ pub async fn play(
                         ServerboundGamePacket::MovePlayerRot(m) => moved = Some((pos, m.look_direction.y_rot(), m.look_direction.x_rot(), m.flags.on_ground)),
                         ServerboundGamePacket::ChatCommand(c) => {
                             let (cmd, args) = c.command.split_once(' ').unwrap_or((c.command.as_str(), ""));
-                            if !crate::commands::run(&world, eid, cmd, args) && !crate::modules::command(eid, cmd, args) {
+                            if crate::modules::guard_full(eid, mc189_module_api::guard::COMMAND, wid, [pos.x, pos.y, pos.z], [0.0; 3], 0, &c.command) {
+                                // модуль (регионы: «blocked-cmds») запретил — он сам пишет игроку почему
+                            } else if !crate::commands::run(&world, eid, cmd, args) && !crate::modules::command(eid, cmd, args) {
                                 send!(wr, ClientboundSystemChat { content: format!("§cНеизвестная команда /{cmd}").into(), overlay: false }).await?;
                             }
                         }
@@ -1174,6 +1176,17 @@ pub async fn play(
                         }
                         _ => {}
                     }
+                    // шаг в другой блок — регионы (вход запрещён: «entry») могут не пустить → обратно
+                    let moved = moved.filter(|(p2, ..)| {
+                        let cell = |v: &Vec3| (v.x.floor(), v.y.floor(), v.z.floor());
+                        let denied = cell(p2) != cell(&pos)
+                            && [p2.x, p2.y, p2.z].iter().all(|v| v.is_finite())
+                            && crate::modules::guard_full(eid, mc189_module_api::guard::MOVE, wid, [p2.x, p2.y, p2.z], [pos.x, pos.y, pos.z], wid as i32, "");
+                        if denied {
+                            world.send_to(eid, Out::Teleport(pos.x, pos.y, pos.z));
+                        }
+                        !denied
+                    });
                     if let Some((p2, y2, x2, ground)) = moved {
                         (pos, yaw, pitch) = (p2, y2, x2);
                         let bits = world.zones.lock().unwrap().get(&eid).copied().unwrap_or(0);
