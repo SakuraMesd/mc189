@@ -165,6 +165,8 @@ pub enum Event {
     Join(i32, Seen),
     /// блок изменился: мир, позиция и номер состояния
     Block(u32, (i32, i32, i32), u32),
+    /// много блоков сразу (редактор): мир и колонки — переслать их целиком тем, у кого они видны
+    Chunks(u32, Vec<(i32, i32)>),
     /// игрок сдвинулся: номер, мир, где, поворот, на земле
     Move(i32, u32, Vec3, f32, f32, bool),
     Leave(i32, Uuid),
@@ -499,6 +501,84 @@ impl World {
         drop(l);
         let _ = self.events.send(Event::Block(wid, p, id));
         Some(id)
+    }
+
+    /// Много блоков разом (редактор): каждый куб пишется на диск один раз, игрокам — колонки целиком (если правок
+    /// много) или по блоку. Вернёт прежние имена тех, что действительно поменялись. Незнакомое имя — пропуск.
+    pub fn set_many(&self, wid: u32, cells: Vec<(i32, i32, i32, String)>) -> Vec<(i32, i32, i32, String)> {
+        let Some(lv) = self.level(wid) else { return Vec::new() };
+        let mut old = Vec::with_capacity(cells.len());
+        let mut changed: Vec<((i32, i32, i32), u32)> = Vec::new();
+        let mut cubes: std::collections::HashSet<(i32, i32, i32)> = Default::default();
+        {
+            let mut s = lv.store.lock().unwrap();
+            let flat = lv.flat;
+            for (x, y, z, name) in cells {
+                if !(chunk::MIN_Y..chunk::MIN_Y + chunk::HEIGHT).contains(&y) {
+                    continue;
+                }
+                let Some(id) = crate::blocks::get().id(&name) else { continue };
+                let k = (x >> 4, y >> 4, z >> 4);
+                let c = s.cubes.entry(k).or_insert_with(|| {
+                    let mut palette: Vec<String> = Vec::new();
+                    let mut idx = Vec::with_capacity(4096);
+                    for i in 0..4096 {
+                        let q = (k.0 * 16 + (i & 15), k.1 * 16 + (i >> 8), k.2 * 16 + ((i >> 4) & 15));
+                        let n = if flat { crate::neighbors::sao_flat(q) } else { "minecraft:air" };
+                        let pi = palette.iter().position(|x| x == n).unwrap_or_else(|| {
+                            palette.push(n.into());
+                            palette.len() - 1
+                        });
+                        idx.push(pi as u16);
+                    }
+                    crate::world::Cube { palette, idx }
+                });
+                let at = ((y & 15) << 8 | (z & 15) << 4 | (x & 15)) as usize;
+                let was = c.palette[c.idx[at] as usize].clone();
+                if was == name {
+                    continue;
+                }
+                let pi = c.palette.iter().position(|x| *x == name).unwrap_or_else(|| {
+                    c.palette.push(name.clone());
+                    c.palette.len() - 1
+                });
+                c.idx[at] = pi as u16;
+                cubes.insert(k);
+                changed.push(((x, y, z), id));
+                old.push((x, y, z, was));
+            }
+            let _ = std::fs::create_dir_all(&s.dir);
+            for k in &cubes {
+                if let Some(c) = s.cubes.get(k) {
+                    let path = s.dir.join(format!("c.{}.{}.{}.bin", k.0, k.1, k.2));
+                    let tmp = path.with_extension("tmp");
+                    if std::fs::write(&tmp, c.encode()).is_ok() {
+                        let _ = std::fs::rename(&tmp, &path);
+                    }
+                }
+            }
+        }
+        let cols: std::collections::HashSet<(i32, i32)> = cubes.iter().map(|k| (k.0, k.2)).collect();
+        {
+            let mut c = lv.columns.lock().unwrap();
+            let mut l = lv.lights.lock().unwrap();
+            for &(cx, cz) in &cols {
+                c.remove(&(cx, cz));
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        l.remove(&(cx + dx, cz + dz));
+                    }
+                }
+            }
+        }
+        if changed.len() <= 256 {
+            for (p, id) in changed {
+                let _ = self.events.send(Event::Block(wid, p, id));
+            }
+        } else {
+            let _ = self.events.send(Event::Chunks(wid, cols.into_iter().collect()));
+        }
+        old
     }
 
     /// Заранее посчитать колонки и свет вокруг точки появления (в фоне при запуске) — первый вход без ожидания.
@@ -1277,6 +1357,11 @@ pub async fn play(
                         }
                         Ok(Event::Block(bw, p, id)) if bw == wid => {
                             send!(wr, block_update(p, id)).await?;
+                        }
+                        Ok(Event::Chunks(bw, cols)) if bw == wid => {
+                            for (cx, cz) in cols.into_iter().filter(|c| view.sent.contains(c)) {
+                                send!(wr, chunk_packet(&world, wid, cx, cz, plains)).await?;
+                            }
                         }
                         Ok(Event::Leave(oid, ou)) if oid != eid => {
                             visible.remove(&oid);

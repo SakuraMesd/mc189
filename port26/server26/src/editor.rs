@@ -180,19 +180,9 @@ fn history(w: &World, p: i32, wid: u32) {
     send(w, p, 2, body.as_bytes());
 }
 
-/// Записать клетки в мир: что было (для отмены). Только в высоте 26.x.
+/// Записать клетки в мир разом (World::set_many): что было (для отмены).
 fn write(w: &World, wid: u32, cells: Vec<Change>) -> Vec<Change> {
-    let mut old = Vec::with_capacity(cells.len());
-    for (x, y, z, b) in cells {
-        if !(crate::chunk::MIN_Y..crate::chunk::MIN_Y + crate::chunk::HEIGHT).contains(&y) {
-            continue;
-        }
-        let o = w.name_at(wid, (x, y, z));
-        if o != b && w.set_block(wid, (x, y, z), &b).is_some() {
-            old.push((x, y, z, o));
-        }
-    }
-    old
+    w.set_many(wid, cells)
 }
 
 /// Пакет honoka:ed от игрока p (мир wid).

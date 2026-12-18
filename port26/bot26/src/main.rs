@@ -250,6 +250,24 @@ async fn editor(
     body.extend_from_slice(&(-26i32).to_be_bytes());
     body.extend_from_slice(&1i32.to_be_bytes());
     s(&mut body, "minecraft:glass");
+    let big = std::env::var("BOT_ED").is_ok_and(|v| v == "big");
+    if big {
+        // 4×4 секции у ног на высоте 16..31: 64×16×64 = 65 536 блоков
+        let (sx, sz) = ((at.x.floor() as i32 >> 4) + 1, at.z.floor() as i32 >> 4);
+        body.extend_from_slice(&16i32.to_be_bytes());
+        for dx in 0..4 {
+            for dz in 0..4 {
+                for v in [sx + dx, 1, sz + dz] {
+                    body.extend_from_slice(&v.to_be_bytes());
+                }
+                body.extend_from_slice(&4096u16.to_be_bytes());
+                for i in 0..4096u16 {
+                    body.extend_from_slice(&i.to_be_bytes());
+                    body.extend_from_slice(&0u16.to_be_bytes());
+                }
+            }
+        }
+    } else {
     body.extend_from_slice(&1i32.to_be_bytes());
     for v in [bx >> 4, by >> 4, bz >> 4] {
         body.extend_from_slice(&v.to_be_bytes());
@@ -261,14 +279,20 @@ async fn editor(
         body.extend_from_slice(&i.to_be_bytes());
         body.extend_from_slice(&0u16.to_be_bytes());
     }
+    }
     let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     z.write_all(&body)?;
     let zb = z.finish()?;
-    let mut m = vec![1u8];
-    m.extend_from_slice(&5i32.to_be_bytes());
-    m.extend_from_slice(&0u16.to_be_bytes());
-    m.extend_from_slice(&1u16.to_be_bytes());
-    m.extend_from_slice(&zb);
+    let parts: Vec<Vec<u8>> = zb.chunks(30_000).enumerate().map(|(i, c)| {
+        let mut m = vec![1u8];
+        m.extend_from_slice(&5i32.to_be_bytes());
+        m.extend_from_slice(&(i as u16).to_be_bytes());
+        m.extend_from_slice(&(zb.len().div_ceil(30_000) as u16).to_be_bytes());
+        m.extend_from_slice(c);
+        m
+    }).collect();
+    let mut sent_at = tokio::time::Instant::now();
+    let mut chunks_after = 0;
     let (mut can, mut placed, mut undone, mut asked_undo) = (None, 0, 0, false);
     let end = tokio::time::Instant::now() + Duration::from_secs(8);
     loop {
@@ -287,14 +311,33 @@ async fn editor(
                         if can != Some(true) {
                             return Err("редактор: нет права edit".into());
                         }
-                        conn.write(Default::default(), ed(m.clone())).await?;
+                        sent_at = tokio::time::Instant::now();
+                        for m in &parts {
+                            conn.write(Default::default(), ed(m.clone())).await?;
+                        }
                     }
-                    1 => println!("редактор: ответ на правку — блоков {}, «{}»", u32::from_be_bytes([b[4], b[5], b[6], b[7]]), String::from_utf8_lossy(&b[8..])),
-                    2 => println!("редактор: история {}", String::from_utf8_lossy(b)),
+                    1 => {
+                        println!("редактор: ответ на правку — блоков {}, «{}» за {} мс", u32::from_be_bytes([b[4], b[5], b[6], b[7]]), String::from_utf8_lossy(&b[8..]), sent_at.elapsed().as_millis());
+                        if big && !asked_undo {
+                            asked_undo = true;
+                            sent_at = tokio::time::Instant::now();
+                            conn.write(Default::default(), ed(vec![2, 1])).await?;
+                        } else if big {
+                            println!("редактор: отмена за {} мс", sent_at.elapsed().as_millis());
+                        }
+                    }
+                    2 => {
+                        println!("редактор: история {}", String::from_utf8_lossy(b));
+                        if big && asked_undo && String::from_utf8_lossy(b).contains("\"redo\":[[") {
+                            println!("редактор: отмена готова за {} мс, колонок пришло {chunks_after}", sent_at.elapsed().as_millis());
+                            return if chunks_after >= 16 { Ok(()) } else { Err("колонки после большой правки не пришли".into()) };
+                        }
+                    }
                     6 => println!("редактор: сообщение {}", String::from_utf8_lossy(&b[1..])),
                     _ => {}
                 }
             }
+            ClientboundGamePacket::LevelChunkWithLight(_) => chunks_after += 1,
             ClientboundGamePacket::BlockUpdate(u) if u.pos.y == by && (bx..bx + 3).contains(&u.pos.x) && u.pos.z == bz => {
                 if !asked_undo {
                     placed += 1;
