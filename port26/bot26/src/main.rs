@@ -85,6 +85,7 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     }
     let mut conn = conn.game();
     let (mut chunks, mut checked, mut pos, mut said) = (0, false, None::<Vec3>, false);
+    let (mut bedrock, mut kinds) = (0, std::collections::HashSet::new());
     loop {
         match conn.read(vanilla.into()).await? {
             ClientboundGamePacket::Login(p) => println!("игра: сущность {}, мир {}", p.entity_id.0, p.common.dimension),
@@ -96,14 +97,19 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                 if (cur.position() as usize) != p.chunk_data.buffer.len() {
                     return Err(format!("чанк {} {}: лишние байты {} из {}", p.x, p.z, p.chunk_data.buffer.len() - cur.position() as usize, p.chunk_data.buffer.len()).into());
                 }
-                if !checked && p.x == 0 && p.z == 0 {
-                    let at = |y| ch.get_block_state(&ChunkBlockPos { x: 3, y, z: 5 }, -64).map(u32::from);
-                    let got = [at(-1), at(0), at(1), at(3), at(4)];
-                    if got != [Some(0), Some(88), Some(10), Some(9), Some(0)] {
-                        return Err(format!("плоский мир не тот: {got:?}").into());
-                    }
-                    checked = true;
+                // в каждом чанке: y=0 — коренная порода (плоский мир SAO или перенесённый куб над ним), считаем виды блоков
+                let at = |y| ch.get_block_state(&ChunkBlockPos { x: 3, y, z: 5 }, -64).map(u32::from);
+                if at(0) == Some(88) {
+                    bedrock += 1;
                 }
+                for y in -64..320 {
+                    for x in 0..16u8 {
+                        if let Some(s) = ch.get_block_state(&ChunkBlockPos { x, y, z: 7 }, -64) {
+                            kinds.insert(u32::from(s));
+                        }
+                    }
+                }
+                checked = true;
             }
             ClientboundGamePacket::ChunkBatchFinished(p) => {
                 println!("чанков {chunks} (пачка {})", p.batch_size);
@@ -131,9 +137,12 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                 println!("чат: {t}");
                 if said && t.contains("привет из бота") {
                     if !checked {
-                        return Err("чанк 0,0 так и не пришёл".into());
+                        return Err("чанков не пришло".into());
                     }
-                    println!("итог: чанков {chunks}, плоский мир верный, ходьба до {:?}, чат вернулся", pos.unwrap());
+                    if bedrock * 10 < chunks * 9 {
+                        return Err(format!("коренная порода на y=0 только в {bedrock} чанках из {chunks}").into());
+                    }
+                    println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
                     return Ok(());
                 }
             }

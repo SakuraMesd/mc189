@@ -8,6 +8,7 @@ mod chunk;
 mod game;
 mod login;
 mod registries;
+mod world;
 
 use std::sync::Arc;
 
@@ -17,6 +18,10 @@ pub use game::World;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("port-world") {
+        return port_world(&args[2..]);
+    }
     let bind = std::env::var("MC26_BIND").unwrap_or_else(|_| "127.0.0.1:25699".into());
     let listener = TcpListener::bind(&bind).await?;
     let world = Arc::new(World::new());
@@ -30,4 +35,33 @@ async fn main() -> std::io::Result<()> {
             }
         });
     }
+}
+
+/// `server26 port-world <старый мир 1.8.9> <blocks26.json> <новый мир>` — перевод карты (docs/PORT-26.md §5).
+fn port_world(a: &[String]) -> std::io::Result<()> {
+    let [old, table, out] = a else {
+        eprintln!("server26 port-world <старый мир> <blocks26.json> <новый мир>");
+        std::process::exit(2);
+    };
+    let t: std::collections::HashMap<String, String> =
+        serde_json::from_str(&std::fs::read_to_string(table)?).expect("таблица blocks26.json");
+    let r = world::port_world(old.as_ref(), &t, out.as_ref()).unwrap_or_else(|e| {
+        eprintln!("перевод: {e}");
+        std::process::exit(1)
+    });
+    let blocks: u64 = r.kinds.values().sum();
+    println!("перевод: кубов {}, записано {}, блоков {blocks}, видов {}", r.cubes, r.written, r.kinds.len());
+    if !r.out_of_height.is_empty() {
+        println!("вне высоты 26.x (−64…319), не перенесены: {:?}", r.out_of_height);
+    }
+    let unknown: u64 = r.unknown.values().sum();
+    if unknown > 0 {
+        println!("нет в таблице — стали воздухом: {unknown} блоков {:?}", r.unknown);
+    }
+    let mut own: Vec<_> = r.kinds.iter().filter(|(k, _)| k.starts_with("honoka:")).collect();
+    own.sort();
+    if !own.is_empty() {
+        println!("наши блоки (нужен loader26 C3): {own:?}");
+    }
+    Ok(())
 }

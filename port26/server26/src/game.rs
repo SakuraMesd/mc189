@@ -64,16 +64,46 @@ pub struct World {
     next_entity: AtomicI32,
     chat: broadcast::Sender<String>,
     columns: Mutex<HashMap<(i32, i32), Arc<Column>>>,
+    /// изменённые кубы с диска (`MC26_WORLD`, по умолчанию папка `world26`); нет папки — чистый плоский мир
+    store: crate::world::Store,
+    /// точка появления: `spawn.json` в папке мира (как у SAO) или (0.5, 4, 0.5)
+    pub spawn: (f64, f64, f64, f32),
+    /// имя состояния → номер (кэш справочника; неизвестные — в `unknown`)
+    ids: Mutex<HashMap<String, chunk::State>>,
+    unknown: Mutex<HashMap<String, u64>>,
 }
 
 impl World {
     pub fn new() -> Self {
+        let dir = std::path::PathBuf::from(std::env::var("MC26_WORLD").unwrap_or_else(|_| "world26".into()));
+        let spawn = std::fs::read_to_string(dir.join("spawn.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .and_then(|j| Some((j["x"].as_f64()?, j["y"].as_f64()?, j["z"].as_f64()?, j["yaw"].as_f64().unwrap_or(0.0) as f32)))
+            .unwrap_or((SPAWN.0, SPAWN.1, SPAWN.2, 0.0));
         World {
             online: AtomicI32::new(0),
             next_entity: AtomicI32::new(1),
             chat: broadcast::channel(256).0,
             columns: Mutex::new(HashMap::new()),
+            store: crate::world::Store::load(&dir),
+            spawn,
+            ids: Mutex::new(HashMap::new()),
+            unknown: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Номер состояния по имени; блок, которого нет в этой версии/у клиента (наши `honoka:` до C3), — пока камень.
+    fn state(&self, name: &str) -> chunk::State {
+        if let Some(&id) = self.ids.lock().unwrap().get(name) {
+            return id;
+        }
+        let id = crate::blocks::get().id(name).unwrap_or_else(|| {
+            *self.unknown.lock().unwrap().entry(name.to_string()).or_default() += 1;
+            crate::blocks::get().id("minecraft:stone").unwrap_or(1)
+        });
+        self.ids.lock().unwrap().insert(name.to_string(), id);
+        id
     }
     pub fn online(&self) -> i32 {
         self.online.load(Ordering::Relaxed)
@@ -93,6 +123,15 @@ impl World {
                         c.set(x, 1, z, DIRT);
                         c.set(x, 2, z, DIRT);
                         c.set(x, 3, z, GRASS);
+                    }
+                }
+                // изменённые кубы заменяют сгенерированные целиком (как в server/src/world.rs)
+                for cy in crate::world::CY_MIN..=crate::world::CY_MAX {
+                    let Some(cube) = self.store.cubes.get(&(cx, cy, cz)) else { continue };
+                    let ids: Vec<chunk::State> = cube.palette.iter().map(|n| self.state(n)).collect();
+                    for (i, &p) in cube.idx.iter().enumerate() {
+                        let (x, z, y) = (i & 15, (i >> 4) & 15, (i >> 8) as i32);
+                        c.set(x, cy * 16 + y, z, ids[p as usize]);
                     }
                 }
                 Arc::new(c)
@@ -132,6 +171,51 @@ fn chunk_packet(world: &World, cx: i32, cz: i32, biome: u32) -> ClientboundLevel
             sky_updates: Arc::new((0..n).map(|_| vec![0xffu8; 2048].into_boxed_slice()).collect::<Vec<_>>().into_boxed_slice()),
             block_updates: Arc::new(Vec::new().into_boxed_slice()),
         },
+    }
+}
+
+/// Какие чанки у клиента: центр и присланные. Переход в другой чанк — новые пачкой (ChunkBatch), дальние — забыть.
+#[derive(Default)]
+struct View {
+    center: Option<(i32, i32)>,
+    sent: std::collections::HashSet<(i32, i32)>,
+}
+
+impl View {
+    async fn move_to(
+        &mut self,
+        wr: &mut azalea_protocol::connect::WriteConnection<ClientboundGamePacket>,
+        world: &World,
+        c: (i32, i32),
+        biome: u32,
+    ) -> Result<(), Err> {
+        if self.center == Some(c) {
+            return Ok(());
+        }
+        self.center = Some(c);
+        send!(wr, ClientboundSetChunkCacheCenter { x: c.0, z: c.1 }).await?;
+        let near = |p: &(i32, i32)| (p.0 - c.0).abs() <= VIEW && (p.1 - c.1).abs() <= VIEW;
+        let far: Vec<_> = self.sent.iter().filter(|p| !near(p)).copied().collect();
+        for p in far {
+            self.sent.remove(&p);
+            send!(wr, azalea_protocol::packets::game::c_forget_level_chunk::ClientboundForgetLevelChunk { pos: azalea_core::position::ChunkPos::new(p.0, p.1) }).await?;
+        }
+        // ближние — первыми
+        let mut want: Vec<(i32, i32)> = (-VIEW..=VIEW)
+            .flat_map(|dz| (-VIEW..=VIEW).map(move |dx| (c.0 + dx, c.1 + dz)))
+            .filter(|p| !self.sent.contains(p))
+            .collect();
+        want.sort_by_key(|p| (p.0 - c.0).pow(2) + (p.1 - c.1).pow(2));
+        if want.is_empty() {
+            return Ok(());
+        }
+        send!(wr, ClientboundChunkBatchStart).await?;
+        for &p in &want {
+            send!(wr, chunk_packet(world, p.0, p.1, biome)).await?;
+            self.sent.insert(p);
+        }
+        send!(wr, ClientboundChunkBatchFinished { batch_size: want.len() as u32 }).await?;
+        Ok(())
     }
 }
 
@@ -178,31 +262,28 @@ pub async fn play(
     send!(
         wr,
         ClientboundSetDefaultSpawnPosition {
-            global_pos: GlobalPos { dimension: dim.clone(), pos: BlockPos::new(0, 4, 0) },
-            yaw: 0.0,
+            global_pos: GlobalPos {
+                dimension: dim.clone(),
+                pos: BlockPos::new(world.spawn.0.floor() as i32, world.spawn.1.floor() as i32, world.spawn.2.floor() as i32),
+            },
+            yaw: world.spawn.3,
             pitch: 0.0,
         },
     )
     .await?;
     send!(wr, ClientboundGameEvent { event: EventType::WaitForLevelChunks, param: 0.0 }).await?;
-    send!(wr, ClientboundSetChunkCacheCenter { x: 0, z: 0 }).await?;
-    send!(wr, ClientboundChunkBatchStart).await?;
-    let mut sent = 0;
-    for cz in -VIEW..=VIEW {
-        for cx in -VIEW..=VIEW {
-            send!(wr, chunk_packet(&world, cx, cz, plains)).await?;
-            sent += 1;
-        }
-    }
-    send!(wr, ClientboundChunkBatchFinished { batch_size: sent }).await?;
+    // чанки вокруг игрока: при переходе в другой чанк — досылка новых и забывание дальних (`View`)
+    let mut view = View::default();
+    let at = (world.spawn.0.floor() as i32 >> 4, world.spawn.2.floor() as i32 >> 4);
+    view.move_to(&mut wr, &world, at, plains).await?;
     send!(
         wr,
         ClientboundPlayerPosition {
             id: 1,
             change: PositionMoveRotation {
-                pos: Vec3::new(SPAWN.0, SPAWN.1, SPAWN.2),
+                pos: Vec3::new(world.spawn.0, world.spawn.1, world.spawn.2),
                 delta: Vec3::ZERO,
-                look_direction: Default::default(),
+                look_direction: azalea_entity::LookDirection::new(world.spawn.3, 0.0),
             },
             relative: RelativeMovements::default(),
         },
@@ -221,6 +302,12 @@ pub async fn play(
                     match p? {
                         ServerboundGamePacket::Chat(c) => {
                             let _ = world.chat.send(format!("<{name}> {}", c.message));
+                        }
+                        ServerboundGamePacket::MovePlayerPos(m) => {
+                            view.move_to(&mut wr, &world, (m.pos.x.floor() as i32 >> 4, m.pos.z.floor() as i32 >> 4), plains).await?;
+                        }
+                        ServerboundGamePacket::MovePlayerPosRot(m) => {
+                            view.move_to(&mut wr, &world, (m.pos.x.floor() as i32 >> 4, m.pos.z.floor() as i32 >> 4), plains).await?;
                         }
                         ServerboundGamePacket::ChatCommand(c) => {
                             send!(wr, ClientboundSystemChat { content: format!("Команда /{} пока не знаю", c.command).into(), overlay: false }).await?;
