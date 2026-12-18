@@ -92,6 +92,8 @@ pub struct World {
     pub perms: Mutex<crate::perms::Perms>,
     /// инвентари игроков для модулей (inv.rs)
     pub invs: crate::inv::Invs,
+    /// запреты зоны, где стоит игрок (модуль регионов, zone_set): игрок → zone::* биты
+    pub zones: Mutex<HashMap<i32, u64>>,
     /// посчитанный свет колонок (сбрасывается правкой блоков рядом — этап «ломать/ставить»)
     lights: Mutex<HashMap<(i32, i32), Arc<crate::light::Light>>>,
 }
@@ -117,6 +119,10 @@ pub enum Out {
     Payload(String, Vec<u8>),
     /// готовые пакеты (сущности лобби)
     Packets(Vec<ClientboundGamePacket>),
+    /// перенести игрока в точку (x, y, z) его мира
+    Teleport(f64, f64, f64),
+    /// режим игры 0–3
+    GameMode(u8),
 }
 
 /// События между соединениями игроков.
@@ -155,6 +161,7 @@ impl World {
             lights: Mutex::new(HashMap::new()),
             outbox: Mutex::new(HashMap::new()),
             invs: Default::default(),
+            zones: Mutex::new(HashMap::new()),
             perms: Mutex::new(crate::perms::Perms::load()),
         }
     }
@@ -779,6 +786,19 @@ pub async fn play(
                             for p in ps {
                                 wr.write(crate::registries::ctx(), p).await?;
                             }
+                        }
+                        Some(Out::Teleport(x, y, z)) => {
+                            pos = Vec3::new(x, y, z);
+                            send!(wr, ClientboundPlayerPosition {
+                                id: 2,
+                                change: PositionMoveRotation { pos, delta: Vec3::ZERO, look_direction: azalea_entity::LookDirection::new(yaw, pitch) },
+                                relative: RelativeMovements::default(),
+                            }).await?;
+                            view.move_to(&mut wr, &world, (x.floor() as i32 >> 4, z.floor() as i32 >> 4), plains).await?;
+                            let _ = world.events.send(Event::Move(eid, pos, yaw, pitch, true));
+                        }
+                        Some(Out::GameMode(g)) => {
+                            send!(wr, ClientboundGameEvent { event: EventType::ChangeGameMode, param: g as f32 }).await?;
                         }
                         Some(Out::Payload(ch, data)) => {
                             if let Ok(id) = modern_channel(&ch).parse() {

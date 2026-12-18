@@ -344,9 +344,22 @@ extern "C" fn n_set_hitbox(_c: *mut c_void, _p: i32, _d: *const f64, _n: usize) 
     not_yet("set_hitbox");
     false
 }
-extern "C" fn n_player_op(_c: *mut c_void, _p: i32, _op: u32, _a: f64, _b: f64, _d: f64) -> bool {
-    not_yet("player_op");
-    false
+/// Молча сделать с игроком (module-api): 0 вылечить, 1 очистить инвентарь, 2 режим игры, 3 в точку его мира, 4 бессмертие.
+extern "C" fn n_player_op(_c: *mut c_void, p: i32, op: u32, a: f64, b: f64, d: f64) -> bool {
+    if ![a, b, d].iter().all(|v| v.is_finite()) || w().seen(p).is_none() {
+        return false;
+    }
+    match op {
+        // здоровья на сервере 26 пока нет (все в творческом) — лечение и бессмертие принимаются как сделанные
+        0 | 4 => true,
+        1 => {
+            let pk: Vec<_> = (0..crate::inv::SLOTS).filter_map(|s| w().invs.set_old(p, s, i32::MIN, None)).collect();
+            w().send_to(p, Out::Packets(pk))
+        }
+        2 if (0.0..=3.0).contains(&a) => w().send_to(p, Out::GameMode(a as u8)),
+        3 => w().send_to(p, Out::Teleport(a, b, d)),
+        _ => false,
+    }
 }
 extern "C" fn n_give_head(_c: *mut c_void, _p: i32, _h: Str, _n: Str, _k: u8) -> bool {
     not_yet("give_head");
@@ -378,12 +391,31 @@ extern "C" fn h_roles_set(c: *mut c_void, json: Str) -> bool {
 extern "C" fn n_roles_info(_c: *mut c_void, buf: *mut u8, cap: usize) -> usize {
     put(buf, cap, &w().roles_info())
 }
-extern "C" fn n_zone_set(_c: *mut c_void, _p: i32, _j: Str) -> bool {
-    not_yet("zone_set");
-    false
+/// Что действует на игрока в зоне (модуль регионов). Сейчас — запреты (bits) для zone_bits; эффекты зоны (полёт, скорость,
+/// своё время и дождь, эффекты, точка возрождения) на 26.4.1 пока не применяются (одна строка в журнал).
+extern "C" fn n_zone_set(c: *mut c_void, p: i32, json: Str) -> bool {
+    let t = s(json);
+    let bits = if t.is_empty() {
+        0
+    } else {
+        match serde_json::from_str::<serde_json::Value>(t) {
+            Ok(v) => {
+                if v.as_object().is_some_and(|o| o.keys().any(|k| k != "bits")) {
+                    not_yet("эффекты зон (полёт, скорость, время, дождь, эффекты, возрождение)");
+                }
+                v["bits"].as_u64().unwrap_or(0)
+            }
+            Err(e) => {
+                println!("[{}] zone_set: {e}", ctx_id(c));
+                return false;
+            }
+        }
+    };
+    w().zones.lock().unwrap().insert(p, bits);
+    true
 }
-extern "C" fn n_zone_bits(_c: *mut c_void, _p: i32) -> u64 {
-    0
+extern "C" fn n_zone_bits(_c: *mut c_void, p: i32) -> u64 {
+    w().zones.lock().unwrap().get(&p).copied().unwrap_or(0)
 }
 extern "C" fn n_selection(_c: *mut c_void, _p: i32, _o: *mut i32) -> bool {
     false
