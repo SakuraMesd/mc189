@@ -315,6 +315,10 @@
 5. Дальше по этапам PORT-26.md: module-api v2 и модули, редактор, режимы, прокси, лаунчер; загрузчик — свои блоки (C3).
 
 ## Грабли
+- Первый живой запуск 19 дек 01:06: падение при старте «This registry can't create intrusive holders» (Own.register).
+  freeze() у BuiltinRegistryBuilder зовётся ДВАЖДЫ — общие реестры, потом клиентские (BuiltInClientRegistries), а к
+  тому времени реестр блоков заморожен. Исправлено: регистрация один раз. BootstrapCheck шёл только серверным путём —
+  теперь проверяет и повторный вызов. Урок: проверки без окна не повторяют клиентский запуск целиком.
 - `cargo test` НЕ пересобирает `target/release/server26.exe` — перед проверкой ботом всегда `cargo build --release`.
 - Cadance26 собирать `cargo +stable-x86_64-pc-windows-gnu build --release --locked` (по умолчанию тут nightly-msvc — нет link.exe).
   У Cadance26 нет `--help`: любой запуск без `--prepare-only` открывает окно лаунчера (19:20 открыл и сразу закрыл — игра не запускалась).

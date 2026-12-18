@@ -12,6 +12,11 @@ public class BootstrapCheck {
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        // второй шаг загрузки клиента (ClientBootstrap): клиентские реестры зовут freeze() ещё раз — свои блоки
+        // не должны регистрироваться повторно (19 дек игра падала здесь при запуске)
+        // (BuiltInClientRegistries.bootStrap здесь не поднять — нужны библиотеки окна): повторяем сам повторный вызов
+        Own.register();
+        System.out.println("second freeze OK (own blocks registered once)");
         BenchCheck.run();
         AuthCheck.run();
         ChannelCheck.run(); EditorCheck.run();

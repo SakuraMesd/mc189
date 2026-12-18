@@ -42,7 +42,13 @@ public final class Own {
         } catch (IOException e) { throw new UncheckedIOException(e); }
     }
 
-    public static void register() {
+    /** freeze() вызывается не один раз: общие реестры (Bootstrap), затем клиентские (BuiltInClientRegistries) — к тому
+     *  времени реестр блоков уже заморожен, и повторная регистрация роняла игру при запуске («can't create intrusive
+     *  holders», 19 дек). Регистрируем только при первом вызове, пока реестр блоков открыт. */
+    private static boolean registered;
+    public static synchronized void register() {
+        if (registered) return;
+        registered = true;
         com.google.gson.JsonObject boxes;
         Gson gson=new Gson();
         try(var in=Own.class.getResourceAsStream("/model_boxes.json")) {
