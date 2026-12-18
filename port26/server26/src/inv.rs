@@ -175,6 +175,72 @@ impl Invs {
         }
         (loot, out)
     }
+    /// Клик в окне инвентаря (выживание): клиент сообщает итог ячейки — предмет и количество (компоненты — только хэшем).
+    /// Тот же предмет — меняем только количество (сохраняя имя/описание); другой — новый по таблице. Закреплённые ячейки
+    /// трогать нельзя: false — откатить у клиента.
+    pub fn set_from_click(&self, p: i32, slot: usize, kind: Option<(String, i32)>) -> bool {
+        let mut m = self.0.lock().unwrap();
+        let Some(inv) = m.get_mut(&p) else { return false };
+        if slot >= SLOTS || inv.locked.contains(&slot) {
+            return false;
+        }
+        match kind {
+            None => {
+                inv.stacks[slot] = ItemStack::Empty;
+                inv.old[slot] = None;
+            }
+            Some((name, count)) => {
+                let count = count.clamp(1, 99);
+                let same = inv.stacks[slot].as_present().is_some_and(|d| d.kind.to_string() == name);
+                if same {
+                    if let ItemStack::Present(d) = &mut inv.stacks[slot] {
+                        d.count = count;
+                    }
+                    if let Some(o) = &mut inv.old[slot] {
+                        o.1 = count as u8;
+                    }
+                } else {
+                    let (id, dmg) = crate::legacy::old_item(&name).unwrap_or((1, 0));
+                    inv.old[slot] = Some((id, count as u8, dmg));
+                    inv.stacks[slot] = crate::legacy::item(id as i32, dmg as i32, count).unwrap_or(ItemStack::Empty);
+                }
+            }
+        }
+        true
+    }
+    /// Всё окно игрока — откатить клиента к тому, что знает сервер.
+    pub fn content(&self, p: i32) -> Option<ClientboundGamePacket> {
+        let m = self.0.lock().unwrap();
+        let inv = m.get(&p)?;
+        Some(
+            azalea_protocol::packets::game::c_container_set_content::ClientboundContainerSetContent {
+                container_id: 0,
+                state_id: 0,
+                items: inv.stacks.clone(),
+                carried_item: ItemStack::Empty,
+            }
+            .into_variant(),
+        )
+    }
+    /// Забрать из ячейки n штук (установка блока, выброс): что забрали и пакет ячейки.
+    pub fn take(&self, p: i32, slot: usize, n: u8) -> Option<((i16, u8, i16), ClientboundGamePacket)> {
+        let mut m = self.0.lock().unwrap();
+        let inv = m.get_mut(&p)?;
+        if inv.locked.contains(&slot) {
+            return None;
+        }
+        let it = inv.old.get(slot).copied().flatten()?;
+        let k = n.min(it.1);
+        let left = it.1 - k;
+        inv.old[slot] = (left > 0).then_some((it.0, left, it.2));
+        if let ItemStack::Present(d) = &mut inv.stacks[slot] {
+            d.count = left as i32;
+        }
+        if left == 0 {
+            inv.stacks[slot] = ItemStack::Empty;
+        }
+        Some(((it.0, k, it.2), set_packet(slot, &inv.stacks[slot])))
+    }
     pub fn is_locked(&self, p: i32, slot: usize) -> bool {
         self.0.lock().unwrap().get(&p).is_some_and(|i| i.locked.contains(&slot))
     }

@@ -249,6 +249,7 @@ async fn edit(
                     placed = true;
                     println!("стройка: камень встал на {target:?}");
                     conn.write(Default::default(), ServerboundPlayerAction { action: Action::StartDestroyBlock, pos: target, direction: Direction::Up, seq: 8 }).await?;
+                    conn.write(Default::default(), ServerboundPlayerAction { action: Action::StopDestroyBlock, pos: target, direction: Direction::Up, seq: 9 }).await?;
                 } else if placed && id == 0 {
                     broke = true;
                     println!("стройка: камень сломан");

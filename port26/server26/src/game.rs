@@ -926,6 +926,19 @@ pub async fn play(
                             }
                         }
                         ServerboundGamePacket::SetCarriedItem(c) => held = (c.slot as usize).min(8),
+                        // окно своего инвентаря (выживание): итог ячеек от клиента; закреплённые — откат
+                        ServerboundGamePacket::ContainerClick(c) if c.container_id == 0 && gm != 1 => {
+                            let mut ok = true;
+                            for (slot, h) in &c.changed_slots {
+                                let k = h.0.as_ref().map(|a| (a.kind.to_string(), a.count));
+                                ok &= world.invs.set_from_click(eid, *slot as usize, k);
+                            }
+                            if !ok {
+                                if let Some(pk) = world.invs.content(eid) {
+                                    wr.write(crate::registries::ctx(), pk).await?;
+                                }
+                            }
+                        }
                         ServerboundGamePacket::ContainerClick(c) if c.container_id == crate::menus::WIN => {
                             if let Some((owner, id, back)) = crate::menus::clicked(eid) {
                                 // клик отменён: ячейки как были, в руке пусто; модулю — что нажали (режим 1.8.9: 0 обычный, 1 с Shift…)
@@ -950,7 +963,8 @@ pub async fn play(
                                 crate::modules::entity_click(&owner, eid, h, 1);
                             }
                         }
-                        ServerboundGamePacket::SetCreativeModeSlot(c) => {
+                        // только в творческом (иначе выдать себе что угодно) — как on_creative_slot 1.8.9
+                        ServerboundGamePacket::SetCreativeModeSlot(c) if gm == 1 => {
                             let st = match &c.item_stack {
                                 azalea_protocol::packets::game::s_set_creative_mode_slot::UntrustedItemStack::Present(d) => azalea_inventory::ItemStack::Present(d.clone()),
                                 _ => azalea_inventory::ItemStack::Empty,
@@ -966,6 +980,19 @@ pub async fn play(
                         ServerboundGamePacket::PlayerAction(a) => {
                             // творческий режим: удар — сразу ломает (как в ванили), коренную породу на y=0 — нет (как SAO)
                             use azalea_protocol::packets::game::s_player_action::Action as A;
+                            if matches!(a.action, A::DropItem | A::DropAllItems) && gm != 3 {
+                                let slot = crate::inv::HOTBAR + held;
+                                let n = if a.action == A::DropAllItems { 64 } else { 1 };
+                                if let Some((it, pk)) = world.invs.take(eid, slot, n) {
+                                    wr.write(crate::registries::ctx(), pk).await?;
+                                    let (yr, xr) = (yaw.to_radians() as f64, pitch.to_radians() as f64);
+                                    let front = Vec3::new(pos.x - yr.sin() * 0.3, pos.y + 1.3 - xr.sin() * 0.3, pos.z + yr.cos() * 0.3);
+                                    world.drop_items(wid, front, vec![it]);
+                                } else if let Some(pk) = world.invs.content(eid) {
+                                    // закреплённое не выбрасывается — вернуть
+                                    wr.write(crate::registries::ctx(), pk).await?;
+                                }
+                            }
                             // творческий — ломается ударом; выживание — когда клиент доломал; приключение и наблюдатель — нельзя
                             let breaks = match gm { 1 => a.action == A::StartDestroyBlock, 0 => a.action == A::StopDestroyBlock, _ => false };
                             if breaks && a.pos.y > 0 {
@@ -1000,7 +1027,7 @@ pub async fn play(
                             };
                             if taken {
                                 // модуль забрал действие (или предмет закреплён) — ничего не ставим
-                            } else if let Some(item) = hotbar[held].clone() {
+                            } else if let Some(item) = world.invs.stack(eid, crate::inv::HOTBAR + held).as_present().map(|d| d.kind.to_string()) {
                                 let h = &u.block_hit;
                                 let clicked = world.name_at(wid, (h.block_pos.x, h.block_pos.y, h.block_pos.z));
                                 let hit_y = h.location.y - h.block_pos.y as f64;
@@ -1010,6 +1037,11 @@ pub async fn play(
                                         for (b, n) in list {
                                             if b.y > 0 && !crate::modules::block_place(eid, b.x, b.y, b.z, &n) {
                                                 world.set_block(wid, (b.x, b.y, b.z), &n);
+                                                if gm == 0 && !n.contains("half=upper") {
+                                                    if let Some((_, pk)) = world.invs.take(eid, crate::inv::HOTBAR + held, 1) {
+                                                        wr.write(crate::registries::ctx(), pk).await?;
+                                                    }
+                                                }
                                             } else {
                                                 let id = crate::blocks::get().id(&world.name_at(wid, (b.x, b.y, b.z))).unwrap_or(0);
                                                 send!(wr, block_update((b.x, b.y, b.z), id)).await?;
