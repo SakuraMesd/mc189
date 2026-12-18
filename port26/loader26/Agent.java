@@ -40,6 +40,8 @@ public final class Agent implements ClassFileTransformer {
             "shadow","(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;)V"),
         new Patch("poseYaw","net/minecraft/client/renderer/entity/player/AvatarRenderer","extractRenderState",
             "(Lnet/minecraft/world/entity/Avatar;"+AVATAR+"F)V",Point.RETURN,"yaw","("+AVATAR+")V"),
+        new Patch("sendSkin","net/minecraft/client/multiplayer/ClientPacketListener","handleLogin",
+            "(Lnet/minecraft/network/protocol/game/ClientboundLoginPacket;)V",Point.RETURN,"sendSkin","()V"),
         new Patch("canvasHello","net/minecraft/client/multiplayer/ClientPacketListener","handleLogin",
             "(Lnet/minecraft/network/protocol/game/ClientboundLoginPacket;)V",Point.RETURN,"hello","()V"),
         new Patch("moduleCodec","net/minecraft/network/protocol/common/ServerboundCustomPayloadPacket","lambda$static$0",
