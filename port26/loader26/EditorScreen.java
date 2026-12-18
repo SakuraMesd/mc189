@@ -73,6 +73,11 @@ final class EditorScreen extends Screen {
         }
         if(e.x()<=side || view==null || e.y()>height-22)return false;
         run(()->{
+            if(!brush && preview==null && (e.modifiers()&1)!=0 && (e.button()==0 || e.button()==1)){
+                selectLocal(e.button()==0?null:a,e.button()==1?null:b);
+                message="A "+pos(a)+"     B "+pos(b);
+                return;
+            }
             var hit=view.pick(e.x(),e.y());
             if(hit.getType()==HitResult.Type.MISS){message="Наведите на блок";return;}
             var at=hit.getBlockPos();
@@ -85,7 +90,7 @@ final class EditorScreen extends Screen {
                 anchor=at.relative(hit.getDirection());message="Вставка · "+pos(anchor);
             }else{
                 preview=null;
-                if(e.button()==0)a=at;else if(e.button()==1)b=at;
+                if(e.button()==0)selectLocal(at,b);else if(e.button()==1)selectLocal(a,at);
                 message="A "+pos(a)+"     B "+pos(b);
             }
         });
@@ -162,7 +167,7 @@ final class EditorScreen extends Screen {
         button(g,0,3,"Копировать",this::copy);button(g,1,3,"Вставка",this::paste);
         button(g,0,4,"Поворот 90°",()->transform(true));button(g,1,4,"Зеркало X",()->transform(false));
         button(g,0,5,"Очистка",()->fill(4));button(g,1,5,skipAir?"Без воздуха":"С воздухом",()->skipAir=!skipAir);
-        button(g,0,6,"Применить",this::apply);button(g,1,6,"Сброс",()->{preview=null;a=b=null;message="";});
+        button(g,0,6,"Применить",this::apply);button(g,1,6,"Сброс",()->{preview=null;selectLocal(null,null);message="";});
         button(g,0,7,"Отмена "+undo,()->history(true));button(g,1,7,"Повтор "+redo,()->history(false));
         if(height>225){
             g.text(font,"A  "+pos(a),7,186,0xffffbf58);g.text(font,"B  "+pos(b),7,197,0xffef88ff);

@@ -19,6 +19,12 @@ final class Editor {
         allowed=false;limit=undo=redo=waiting=0;
         a=b=null;clipboard=null;message="";
     }
+    // Only UI actions publish a selection. Server updates below never echo.
+    static void selectLocal(BlockPos first,BlockPos second){
+        if(!allowed)return;
+        a=first;b=second;
+        send("editsel",EditWire.selection(a,b));
+    }
     static void update(String tag,byte[] body){
         if(tag.equals("editsel")){
             var pair=EditWire.selection(body);a=pair[0];b=pair[1];return;
