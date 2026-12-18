@@ -7,6 +7,7 @@ mod blocks;
 mod chunk;
 mod game;
 mod login;
+mod neighbors;
 mod registries;
 mod world;
 
@@ -21,6 +22,14 @@ async fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("port-world") {
         return port_world(&args[2..]);
+    }
+    if args.get(1).map(String::as_str) == Some("fix-neighbors") {
+        let dir = std::path::PathBuf::from(args.get(2).expect("server26 fix-neighbors <мир>"));
+        let mut store = world::Store::load(&dir);
+        let (n, chests, touched) = neighbors::fix(&mut store, &neighbors::sao_flat);
+        neighbors::save_all(&store, &touched)?;
+        println!("связи: блоков пересчитано {n}, двойных сундуков {chests}, кубов записано {}", touched.len());
+        return Ok(());
     }
     let bind = std::env::var("MC26_BIND").unwrap_or_else(|_| "127.0.0.1:25699".into());
     let listener = TcpListener::bind(&bind).await?;

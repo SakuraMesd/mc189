@@ -29,16 +29,20 @@ pub fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("MC26_DATA") {
         return d.into();
     }
-    let mut here = std::env::current_dir().unwrap_or_default();
-    loop {
-        let c = here.join("data26");
-        if c.join("blocks.json").is_file() {
-            return c;
-        }
-        if !here.pop() {
-            return "data26".into();
+    // от текущей папки и от папки программы — вверх до корня
+    let starts = [std::env::current_dir().ok(), std::env::current_exe().ok().and_then(|p| p.parent().map(Into::into))];
+    for mut here in starts.into_iter().flatten() {
+        loop {
+            let c = here.join("data26");
+            if c.join("blocks.json").is_file() {
+                return c;
+            }
+            if !here.pop() {
+                break;
+            }
         }
     }
+    "data26".into()
 }
 
 pub fn get() -> &'static Blocks {
