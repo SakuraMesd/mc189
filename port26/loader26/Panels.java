@@ -3,6 +3,9 @@ package honoka.loader26;
 import java.util.*;
 import java.util.concurrent.*;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.net.InetSocketAddress;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.*;
@@ -23,6 +26,24 @@ public final class Panels {
         new ThreadPoolExecutor.DiscardPolicy());
     static volatile long generation;
     static final Queue<Object> ready = new ArrayBlockingQueue<>(32);
+
+    /** Login is once per connection. Respawns retain the server-side skin. */
+    public static void sendSkin(){
+        var mc=Minecraft.getInstance();
+        var listener=mc.getConnection();
+        if(listener==null || !(listener.getConnection().getRemoteAddress() instanceof InetSocketAddress peer)
+            || peer.isUnresolved() || !peer.getAddress().getHostAddress().equals(System.getenv("HOKA26_IP"))
+            || !Integer.toString(peer.getPort()).equals(System.getenv("HOKA26_PORT")))return;
+        var dir=mc.gameDirectory.toPath().resolve("mc189");
+        var file=dir.resolve("skin.png");
+        if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))return;
+        try(var in=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)){
+            var body=PanelData.uploadBody(in.readNBytes(31996),Files.isRegularFile(dir.resolve("skin_slim")));
+            Channels.send("skin",body);
+        }catch(IOException|RuntimeException ex){
+            System.err.println("Honoka: invalid or unavailable local skin");
+        }
+    }
 
     public static void receive(Identifier channel,FriendlyByteBuf buf){
         if(Channels.receive(channel,buf))return;
@@ -72,7 +93,7 @@ public final class Panels {
     static void accept(Object event) throws IOException {
         if(event instanceof PanelData.Skin s){
             if(skins.size()>=256 && !skins.containsKey(s.name()))return;
-            var id=Identifier.parse("honoka:npc/"+s.name());
+            var id=Identifier.parse("honoka:skin/"+s.name().toLowerCase(Locale.ROOT));
             upload(id,s.png());
             skins.put(s.name(),PlayerSkin.insecure(new ClientAsset.ResourceTexture(id,id),null,null,
                 s.slim()?PlayerModelType.SLIM:PlayerModelType.WIDE));

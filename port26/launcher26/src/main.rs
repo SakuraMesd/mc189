@@ -2,6 +2,7 @@ mod accounts;
 mod auth;
 mod install;
 mod net;
+mod skin;
 use eframe::egui;
 use install::{Paths, Res, Shared};
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,7 @@ fn play(s: Settings, password: String, register: bool, p: Shared) -> Res<()> {
 }
 
 struct App {
+    skin: skin::Choice,
     settings: Settings,
     password: String,
     progress: Shared,
@@ -151,6 +153,7 @@ impl eframe::App for App {
                     egui::TextEdit::singleline(&mut self.settings.server)
                         .desired_width(f32::INFINITY),
                 );
+                self.skin.ui(ui, &mut self.message);
                 ui.add_space(16.);
                 ui.horizontal(|ui| {
                     let login = ui
@@ -213,8 +216,8 @@ fn main() -> Res<()> {
     }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([440., 400.])
-            .with_min_inner_size([365., 370.]),
+            .with_inner_size([460., 470.])
+            .with_min_inner_size([385., 440.]),
         ..Default::default()
     };
     eframe::run_native(
@@ -222,6 +225,7 @@ fn main() -> Res<()> {
         options,
         Box::new(move |_| {
             Ok(Box::new(App {
+                skin: skin::Choice::new(&paths.game()),
                 settings,
                 password: String::new(),
                 progress: Default::default(),

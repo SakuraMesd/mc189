@@ -32,13 +32,22 @@ final class PanelData {
         return stream.toByteArray();
     }
 
+    static byte[] uploadBody(byte[] png,boolean slim) throws IOException {
+        if(png.length>31995)throw new IOException("skin too large");
+        BufferedImage image=decode(png,64);
+        if(image.getWidth()!=64 || image.getHeight()!=64)throw new IOException("skin dimensions");
+        // The server currently discards capes. Always include a zero-length cape field.
+        return ByteBuffer.allocate(5+png.length).put((byte)(slim?1:0)).putShort((short)png.length)
+            .put(png).putShort((short)0).array();
+    }
+
     static Skin skin(byte[] data) throws IOException {
         var in=new DataInputStream(new ByteArrayInputStream(data));
         int n=in.readUnsignedShort();
-        if(n<4 || n>16) throw new IOException("NPC");
+        if(n<1 || n>16) throw new IOException("player name");
         String name=new String(in.readNBytes(n),StandardCharsets.US_ASCII);
         int slim=in.readUnsignedByte();
-        if(!name.matches("npc[0-9]+") || slim>1) throw new IOException("NPC");
+        if(!name.matches("[a-zA-Z0-9_]{1,16}") || slim>1) throw new IOException("player skin");
         BufferedImage img=decode(in.readAllBytes(),256);
         if(img.getWidth()!=img.getHeight() || img.getWidth()%64!=0) throw new IOException("skin dimensions");
         return new Skin(name,slim==1,encode(img));

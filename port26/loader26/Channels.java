@@ -58,12 +58,13 @@ public final class Channels {
             .put((byte)(rgb>>16)).put((byte)(rgb>>8)).put((byte)rgb).array();
     }
 
+    static boolean outgoing(String channel){return channel.equals("skin") || OUT.contains(channel);}
     record Raw(Identifier id,byte[] body) implements CustomPacketPayload {
         public Type<Raw> type(){return new Type<>(id);}
     }
     @SuppressWarnings({"rawtypes","unchecked"})
     public static StreamCodec codec(StreamCodec fallback,Identifier id){
-        if(!"honoka".equals(id.getNamespace()) || !OUT.contains(id.getPath()))return fallback;
+        if(!"honoka".equals(id.getNamespace()) || !outgoing(id.getPath()))return fallback;
         return StreamCodec.<FriendlyByteBuf,CustomPacketPayload>of((buf,payload)->{
             if(payload instanceof Raw r && r.id.equals(id) && r.body.length<=32767)buf.writeBytes(r.body);
             else fallback.encode(buf,payload);
@@ -71,7 +72,7 @@ public final class Channels {
     }
     static void send(String channel,byte[] body){
         var connection=Minecraft.getInstance().getConnection();
-        if(connection!=null && OUT.contains(channel) && body.length<=32767)
+        if(connection!=null && outgoing(channel) && body.length<=32767)
             connection.send(new ServerboundCustomPayloadPacket(new Raw(Identifier.parse("honoka:"+channel),body)));
     }
     static byte[] utf(String text){return text.getBytes(StandardCharsets.UTF_8);}
