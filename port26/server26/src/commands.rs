@@ -49,9 +49,92 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
             }
             true
         }
-        _ => {
-            let _ = args;
-            false
-        }
+        // команды ядра 1.8.9 (server/src/admin.rs): те же имена прав, та же система ролей
+        "gm" | "gamemode" | "tp" | "tphere" | "kick" | "say" | "bc" | "broadcast" | "clear" | "spawn" | "hub" => admin(world, p, cmd, args, &reply),
+        _ => false,
     }
+}
+
+fn admin(world: &World, p: i32, cmd: &str, args: &str, reply: &dyn Fn(String)) -> bool {
+    let a: Vec<&str> = args.split_whitespace().collect();
+    let me = world.seen(p).map(|s| s.name).unwrap_or_default();
+    let perm = match cmd {
+        "gm" | "gamemode" => "gamemode",
+        "tp" | "tphere" => "tp",
+        "say" | "bc" | "broadcast" => "say",
+        "spawn" | "hub" => "",
+        c => c,
+    };
+    if !perm.is_empty() && !world.has_perm(p, perm) {
+        reply(format!("§cНет права {perm}"));
+        return true;
+    }
+    let who = |n: Option<&&str>| -> Option<i32> { n.map_or(Some(p), |n| world.find(n)) };
+    match cmd {
+        "gm" | "gamemode" => {
+            let Some(g) = a.first().and_then(|g| g.parse::<u8>().ok()).filter(|g| *g <= 3) else {
+                reply("§c/gm <0|1|2|3> [ник]".into());
+                return true;
+            };
+            match who(a.get(1)) {
+                Some(t) => {
+                    world.send_to(t, Out::GameMode(g));
+                    reply(format!("§aРежим игры {g}"));
+                }
+                None => reply("§cНет такого игрока в сети".into()),
+            }
+        }
+        "tp" => {
+            // /tp <к кому> | /tp <x y z> | /tp <кого> <к кому> | /tp <кого> <x y z>
+            let nums: Vec<f64> = a.iter().filter_map(|x| x.parse::<f64>().ok().filter(|v| v.is_finite())).collect();
+            let (target, rest) = if nums.len() == 3 && a.len() == 3 { (Some(p), &a[..]) } else if a.len() == 1 { (Some(p), &a[..]) } else { (a.first().and_then(|n| world.find(n)), &a[1.min(a.len())..]) };
+            let Some(t) = target else {
+                reply("§cНет такого игрока в сети".into());
+                return true;
+            };
+            let c: Vec<f64> = rest.iter().filter_map(|x| x.parse::<f64>().ok().filter(|v| v.is_finite())).collect();
+            if c.len() == 3 {
+                world.send_to(t, Out::Teleport(c[0], c[1], c[2]));
+                reply(format!("§a→ {:.0} {:.0} {:.0}", c[0], c[1], c[2]));
+            } else if let Some(o) = rest.first().and_then(|n| world.find(n)).and_then(|o| world.seen(o)) {
+                let tw = world.seen(t).map(|s| s.wid).unwrap_or(0);
+                world.send_to(t, if o.wid == tw { Out::Teleport(o.pos.x, o.pos.y, o.pos.z) } else { Out::MoveWorld(o.wid, o.pos.x, o.pos.y, o.pos.z) });
+                reply(format!("§a→ {}", o.name));
+            } else {
+                reply("§c/tp <к кому> | /tp <x y z> | /tp <кого> <к кому> | /tp <кого> <x y z>".into());
+            }
+        }
+        "tphere" => match a.first().and_then(|n| world.find(n)) {
+            Some(t) => {
+                if let Some(me) = world.seen(p) {
+                    world.send_to(t, Out::MoveWorld(me.wid, me.pos.x, me.pos.y, me.pos.z));
+                    reply("§aПеренесён к тебе".into());
+                }
+            }
+            None => reply("§c/tphere <ник>".into()),
+        },
+        "kick" => match a.first().and_then(|n| world.find(n)) {
+            Some(t) => {
+                let reason = a[1..].join(" ");
+                world.send_to(t, Out::Kick(if reason.is_empty() { "§cТебя выкинули с сервера".into() } else { format!("§cТебя выкинули: {reason}") }));
+                world.broadcast(&format!("§7{} выкинут ({me})", a[0]));
+            }
+            None => reply("§c/kick <ник> [причина]".into()),
+        },
+        "say" | "bc" | "broadcast" => world.broadcast(&format!("§d[Сервер] {args}")),
+        "clear" => match who(a.first()) {
+            Some(t) => {
+                let pk: Vec<_> = (0..crate::inv::SLOTS).filter_map(|sl| world.invs.set_old(t, sl, i32::MIN, None)).collect();
+                world.send_to(t, Out::Packets(pk));
+                reply("§aИнвентарь очищен".into());
+            }
+            None => reply("§cНет такого игрока в сети".into()),
+        },
+        "spawn" | "hub" => {
+            let s = world.spawn;
+            world.send_to(p, Out::MoveWorld(0, s.0, s.1, s.2));
+        }
+        _ => return false,
+    }
+    true
 }

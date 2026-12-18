@@ -147,6 +147,8 @@ pub enum Out {
     MoveWorld(u32, f64, f64, f64),
     /// режим игры 0–3
     GameMode(u8),
+    /// выкинуть с сервера с причиной
+    Kick(String),
 }
 
 /// События между соединениями игроков.
@@ -985,6 +987,16 @@ pub async fn play(
                             view.move_to(&mut wr, &world, wid, (x.floor() as i32 >> 4, z.floor() as i32 >> 4), plains).await?;
                             let _ = world.events.send(Event::Move(eid, wid, pos, yaw, pitch, true));
                         }
+                        Some(Out::MoveWorld(nw, x, y, z)) if nw == wid => {
+                            pos = Vec3::new(x, y, z);
+                            send!(wr, ClientboundPlayerPosition {
+                                id: 2,
+                                change: PositionMoveRotation { pos, delta: Vec3::ZERO, look_direction: azalea_entity::LookDirection::new(yaw, pitch) },
+                                relative: RelativeMovements::default(),
+                            }).await?;
+                            view.move_to(&mut wr, &world, wid, (x.floor() as i32 >> 4, z.floor() as i32 >> 4), plains).await?;
+                            let _ = world.events.send(Event::Move(eid, wid, pos, yaw, pitch, true));
+                        }
                         Some(Out::MoveWorld(nw, x, y, z)) if world.level(nw).is_some() => {
                             // другой мир: возрождение в измерении с другим именем — клиент сбрасывает мир; чанки, фигуры, сущности — заново
                             use azalea_protocol::packets::game::c_respawn::ClientboundRespawn;
@@ -1037,6 +1049,10 @@ pub async fn play(
                             let _ = world.events.send(Event::Move(eid, wid, pos, yaw, pitch, true));
                         }
                         Some(Out::MoveWorld(nw, ..)) => println!("{name}: нет мира {nw}"),
+                        Some(Out::Kick(why)) => {
+                            send!(wr, azalea_protocol::packets::game::c_disconnect::ClientboundDisconnect { reason: why.into() }).await?;
+                            return Err("выкинут".into());
+                        }
                         Some(Out::GameMode(g)) => {
                             send!(wr, ClientboundGameEvent { event: EventType::ChangeGameMode, param: g as f32 }).await?;
                         }
