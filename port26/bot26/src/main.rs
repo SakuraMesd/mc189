@@ -212,7 +212,15 @@ async fn zone_wait(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     vanilla: &azalea_registry::holder::Registries,
 ) -> Result<(), Err> {
-    let end = tokio::time::Instant::now() + Duration::from_secs(4);
+    zone_wait_secs(conn, vanilla, 4).await
+}
+
+async fn zone_wait_secs(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    secs: u64,
+) -> Result<(), Err> {
+    let end = tokio::time::Instant::now() + Duration::from_secs(secs);
     let mut n = 0;
     loop {
         let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
@@ -568,6 +576,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
             ClientboundGamePacket::AddEntity(a) => *ents.entry(format!("{:?}", a.entity_type)).or_default() += 1,
             ClientboundGamePacket::CustomPayload(c) => {
                 let id = c.identifier.to_string();
+                if id == "honoka:skin" && c.data.len() > 2 {
+                    let n = u16::from_be_bytes([c.data[0], c.data[1]]) as usize;
+                    println!("скин игрока/НПС: {} ({} байт PNG)", String::from_utf8_lossy(&c.data[2..2 + n]), c.data.len() - 3 - n);
+                }
                 if id == "honoka:panel" {
                     let j: serde_json::Value = serde_json::from_slice(&c.data).map_err(|e| format!("панель не JSON: {e}"))?;
                     if j["op"] != "show" || j["style"].as_object().is_none() {
@@ -595,6 +607,17 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
                     if !ents.is_empty() {
                         println!("сущности: {ents:?}");
+                    }
+                    // BOT_SKIN=1: прислать свой скин (тело 1.8.9) и постоять 6 с — другие должны получить honoka:skin с моим ником
+                    if std::env::var("BOT_SKIN").is_ok() {
+                        let png = [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+                        let mut d = vec![0u8];
+                        d.extend_from_slice(&(png.len() as u16).to_be_bytes());
+                        d.extend_from_slice(&png);
+                        d.extend_from_slice(&0u16.to_be_bytes());
+                        conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:skin".parse().unwrap(), data: d.into() }).await?;
+                        println!("скин отправлен");
+                        let _ = zone_wait_secs(&mut conn, vanilla, 6).await;
                     }
                     // BOT_ZONE=1: постоять 4 с и показать, что прислала зона (время, дождь, способности, скорость, эффекты)
                     if std::env::var("BOT_ZONE").is_ok() {

@@ -809,6 +809,10 @@ pub async fn play(
         send!(wr, add_player(*oid, o)).await?;
         visible.insert(*oid);
     }
+    crate::skins::join(eid, &name);
+    for b in crate::skins::known(eid) {
+        send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: crate::skins::CHANNEL.parse().unwrap(), data: b.into() }).await?;
+    }
     let _ = world.events.send(Event::Join(eid, me.clone()));
     if let Some(l) = world.join_line(&name, true) {
         let _ = world.chat.send(l);
@@ -916,6 +920,11 @@ pub async fn play(
                         ServerboundGamePacket::Chat(c) => {
                             if !crate::modules::chat(eid, &c.message) {
                                 let _ = world.chat.send(world.chat_line(&name, &c.message));
+                            }
+                        }
+                        ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::skins::CHANNEL => {
+                            if let Some(b) = crate::skins::own(eid, &c.data) {
+                                world.payload_all(crate::skins::CHANNEL, &b);
                             }
                         }
                         ServerboundGamePacket::CustomPayload(c) => {
@@ -1426,6 +1435,9 @@ pub async fn play(
     crate::modules::quit(eid);
     world.players.lock().unwrap().remove(&eid);
     crate::chests::close(eid);
+    if let Some(b) = crate::skins::leave(eid) {
+        world.payload_all(crate::skins::CHANNEL, &b);
+    }
     let _ = world.events.send(Event::Leave(eid, uuid));
     world.online.fetch_sub(1, Ordering::Relaxed);
     if let Some(l) = world.join_line(&name, false) {

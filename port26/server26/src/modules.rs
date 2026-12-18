@@ -397,9 +397,17 @@ extern "C" fn n_menu_close(c: *mut c_void, p: i32) -> bool {
         None => false,
     }
 }
-extern "C" fn n_set_skin(_c: *mut c_void, _p: i32, _d: *const u8, _n: usize) -> bool {
-    not_yet("set_skin");
-    false
+/// Подменить скин игрока на время (тело как MC189|Skin 1.8.9; пусто — вернуть свой) — всем (skins.rs).
+extern "C" fn n_set_skin(_c: *mut c_void, p: i32, d: *const u8, n: usize) -> bool {
+    let data = if d.is_null() || n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(d, n) } };
+    match crate::skins::set_override(p, data) {
+        Ok(Some(b)) => {
+            w().payload_all(crate::skins::CHANNEL, &b);
+            true
+        }
+        Ok(None) => true,
+        Err(()) => false,
+    }
 }
 extern "C" fn n_set_nametag(_c: *mut c_void, p: i32, visible: bool) -> bool {
     let Some(st) = w().seen(p) else { return false };
