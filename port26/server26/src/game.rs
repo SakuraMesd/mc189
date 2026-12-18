@@ -157,6 +157,8 @@ pub enum Out {
     Immortal(bool),
     /// эффекты зоны (полёт, скорость, время, дождь, эффекты, возрождение)
     Zone(crate::zone::Fx),
+    /// пакеты, собранные вручную (номер + тело): то, что azalea пишет неполно (порядок в Tab)
+    Raw(Vec<Vec<u8>>),
 }
 
 /// События между соединениями игроков.
@@ -376,7 +378,7 @@ impl World {
                     update_listed: false,
                     update_latency: false,
                     update_display_name: true,
-                    // azalea (d8efbb8) при ЗАПИСИ этого пакета не пишет list_order/hat — клиент не прочтёт; порядок — после правки azalea
+                    // azalea (d8efbb8) при ЗАПИСИ этого пакета не пишет list_order/hat — порядок отдельным сырым пакетом (order_raw)
                     update_list_order: false,
                     update_hat: false,
                 },
@@ -389,6 +391,17 @@ impl World {
             }
             .into_variant(),
         ]
+    }
+    /// Порядок в Tab (роль: чем «старше», тем выше): PlayerInfoUpdate только с действием update_list_order, собранный
+    /// вручную — azalea это поле не пишет. Тело: EnumSet действий (1 байт, бит 6), VarInt число, uuid, VarInt порядок.
+    pub fn order_raw(&self, name: &str, uuid: Uuid) -> Vec<u8> {
+        let order = self.perms.lock().unwrap().style(name).order as i32;
+        list_order_packet(uuid, order)
+    }
+    pub fn to_all_raw(&self, raw: Vec<Vec<u8>>) {
+        for tx in self.outbox.lock().unwrap().values() {
+            let _ = tx.send(Out::Raw(raw.clone()));
+        }
     }
     pub fn set_tag_hidden(&self, name: &str, hidden: bool) {
         let changed = {
@@ -406,6 +419,7 @@ impl World {
         let ps: Vec<(String, Uuid)> = self.players.lock().unwrap().values().map(|s| (s.name.clone(), s.uuid)).collect();
         let packets: Vec<ClientboundGamePacket> = ps.iter().flat_map(|(n, u)| self.style_packets(n, *u)).collect();
         self.to_all(packets);
+        self.to_all_raw(ps.iter().map(|(n, u)| self.order_raw(n, *u)).collect());
     }
     /// Строка чата по шаблону роли ({msg}); пусто — «<ник> сообщение».
     pub fn chat_line(&self, name: &str, msg: &str) -> String {
@@ -982,8 +996,10 @@ pub async fn play(
             for p in world.style_packets(n, *u) {
                 wr.write(crate::registries::ctx(), p).await?;
             }
+            wr.raw.write(crate::registries::ctx(), &world.order_raw(n, *u)).await?;
         }
         world.to_all(world.style_packets(&name, uuid));
+        world.to_all_raw(vec![world.order_raw(&name, uuid)]);
     }
     crate::modules::join(eid);
     // хотбар (творческий режим присылает предметы сам) и выбранная ячейка
@@ -1470,6 +1486,11 @@ pub async fn play(
                             apply!(e);
                         }
                         Some(Out::Immortal(on)) => life.immortal = on,
+                        Some(Out::Raw(list)) => {
+                            for b in list {
+                                wr.raw.write(crate::registries::ctx(), &b).await?;
+                            }
+                        }
                         Some(Out::Zone(nf)) => {
                             for pk in crate::zone::changed(eid, gm, &fx, &nf) {
                                 wr.write(crate::registries::ctx(), pk).await?;
@@ -1538,4 +1559,42 @@ pub async fn play(
     }
     println!("{name} вышел: {result:?}");
     Ok(())
+}
+
+/// PlayerInfoUpdate (номер 72 в 26.4.1, data26/packets.json) только с порядком: старшие роли выше (порядок по убыванию
+/// у клиента — поэтому со знаком минус, как было в style_packets).
+pub fn list_order_packet(uuid: Uuid, order: i32) -> Vec<u8> {
+    fn varint(b: &mut Vec<u8>, v: i32) {
+        let mut v = v as u32;
+        loop {
+            if v & !0x7f == 0 {
+                b.push(v as u8);
+                return;
+            }
+            b.push((v as u8 & 0x7f) | 0x80);
+            v >>= 7;
+        }
+    }
+    let mut b = Vec::with_capacity(24);
+    varint(&mut b, 72);
+    b.push(1 << 6); // update_list_order
+    varint(&mut b, 1);
+    b.extend_from_slice(uuid.as_bytes());
+    varint(&mut b, -order);
+    b
+}
+
+#[cfg(test)]
+mod order_tests {
+    #[test]
+    fn reads_back_in_azalea() {
+        use azalea_buf::AzBuf;
+        let u = uuid::Uuid::from_u128(0x1234);
+        let b = super::list_order_packet(u, 5);
+        assert_eq!(b[0], 72);
+        let mut c = std::io::Cursor::new(&b[1..]);
+        let p = azalea_protocol::packets::game::c_player_info_update::ClientboundPlayerInfoUpdate::azalea_read(crate::registries::ctx(), &mut c).unwrap();
+        assert!(p.actions.update_list_order && !p.actions.add_player);
+        assert_eq!((p.entries[0].profile.uuid, p.entries[0].list_order), (u, -5));
+    }
 }
