@@ -29,6 +29,10 @@ fn fail(msg: String) -> ! {
     std::process::exit(1)
 }
 
+/// куда перенёс сервер (пакет Transfer) и входить ли как «перенос»
+static TRANSFER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+static INTENT_TRANSFER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -36,7 +40,23 @@ async fn main() {
     let name = args.get(2).cloned().unwrap_or_else(|| "BotA".into());
     // общий срок: 30 с + сколько бот должен простоять (BOT_STAY)
     let limit = 30 + std::env::var("BOT_STAY").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    match tokio::time::timeout(Duration::from_secs(limit), run(&addr, &name)).await {
+    let r = tokio::time::timeout(Duration::from_secs(limit), run(&addr, &name)).await;
+    // сервер перенёс (пакет Transfer): войти на новый адрес как «перенос», без прежних заданий
+    let moved = TRANSFER.lock().unwrap().take();
+    if let (Ok(Ok(())), Some(to)) = (&r, moved) {
+        println!("перенос → {to}: вхожу заново");
+        INTENT_TRANSFER.store(true, std::sync::atomic::Ordering::Relaxed);
+        for k in ["BOT_CMD", "BOT_STAY", "BOT_MODE", "BOT_HUNT", "BOT_GO"] {
+            unsafe { std::env::remove_var(k) };
+        }
+        match tokio::time::timeout(Duration::from_secs(30), run(&to, &name)).await {
+            Ok(Ok(())) => println!("ГОТОВО: всё прошло (после переноса)"),
+            Ok(Err(e)) => fail(format!("после переноса: {e}")),
+            Err(_) => fail("после переноса не уложился в 30 с".into()),
+        }
+        return;
+    }
+    match r {
         Ok(Ok(())) => println!("ГОТОВО: всё прошло"),
         Ok(Err(e)) => fail(e.to_string()),
         Err(_) => fail(format!("не уложился в {limit} с")),
@@ -219,6 +239,10 @@ async fn stay(
     let me = std::env::args().nth(2).unwrap_or_default();
     // BOT_HUNT=1: охотник в фазе охоты подходит к каждому игроку рядом и бьёт его (3 раза)
     let hunt = std::env::var("BOT_HUNT").is_ok();
+    // BOT_GO="cham": сразу /server cham — ждём пакет Transfer
+    if let Ok(id) = std::env::var("BOT_GO") {
+        conn.write(Default::default(), azalea_protocol::packets::game::s_chat_command::ServerboundChatCommand { command: format!("server {id}") }).await?;
+    }
     let mut others: std::collections::HashMap<i32, Vec3> = Default::default();
     let mut role = String::new();
     let mut hunted: std::collections::HashSet<i32> = Default::default();
@@ -240,6 +264,11 @@ async fn stay(
                 for e in &r.entity_ids {
                     others.remove(&e.0);
                 }
+            }
+            ClientboundGamePacket::Transfer(t) => {
+                println!("[{me}] сервер переносит на {}:{}", t.host, t.port);
+                *TRANSFER.lock().unwrap() = Some(format!("{}:{}", t.host, t.port));
+                return Ok(());
             }
             ClientboundGamePacket::SetTitleText(t) => println!("[{me}] заголовок: {}", t.text.to_string()),
             ClientboundGamePacket::SetSubtitleText(t) => println!("[{me}] подзаголовок: {}", t.text.to_string()),
@@ -547,7 +576,7 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     let mut conn = Connection::new(&sock).await?;
     conn.write(
         Default::default(),
-        ServerboundIntention { protocol_version: PROTOCOL_VERSION, hostname: sock.ip().to_string(), port: sock.port(), intention: ClientIntention::Login },
+        ServerboundIntention { protocol_version: PROTOCOL_VERSION, hostname: sock.ip().to_string(), port: sock.port(), intention: if INTENT_TRANSFER.load(std::sync::atomic::Ordering::Relaxed) { ClientIntention::Transfer } else { ClientIntention::Login } },
     )
     .await?;
     let mut conn = conn.login();

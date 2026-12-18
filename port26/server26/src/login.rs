@@ -62,7 +62,8 @@ pub async fn handle(stream: TcpStream, world: Arc<World>) -> Result<(), Err> {
                 }
             }
         }
-        ClientIntention::Login => {
+        // Transfer — пришёл с другого нашего сервера (пакет Transfer): вход как обычно, тем же аккаунтом
+        ClientIntention::Login | ClientIntention::Transfer => {
             let mut conn = conn.login();
             if intent.protocol_version != PROTOCOL_VERSION {
                 let msg = format!("Нужен Minecraft {VERSION_NAME} — зайди через лаунчер Honoka");
@@ -128,7 +129,6 @@ pub async fn handle(stream: TcpStream, world: Arc<World>) -> Result<(), Err> {
             configure(&mut conn).await?;
             crate::game::play(conn.game(), world, name, uuid).await
         }
-        ClientIntention::Transfer => Err("перенос с другого сервера пока не принимаем".into()),
     }
 }
 

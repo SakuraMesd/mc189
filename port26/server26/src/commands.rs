@@ -49,6 +49,18 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
             }
             true
         }
+        // переход на сервер режима (bridge.rs): /server cham; /hub — на главный
+        "server" => {
+            let reply = |t: String| {
+                world.send_to(p, Out::System(t));
+            };
+            match args.split_whitespace().next().map(|s| s.to_lowercase()) {
+                Some(id) if crate::bridge::server_id().as_deref() == Some(id.as_str()) || (id == "hub" && crate::bridge::is_hub()) => reply("§7Ты уже здесь".into()),
+                Some(id) => transfer(world, p, &id, &reply),
+                None => reply(format!("§c/server <режим>§7 — есть: {}", crate::bridge::known().join(", "))),
+            }
+            true
+        }
         // команды ядра 1.8.9 (server/src/admin.rs): те же имена прав, та же система ролей
         "gm" | "gamemode" | "tp" | "tphere" | "kick" | "say" | "bc" | "broadcast" | "clear" | "spawn" | "hub" => admin(world, p, cmd, args, &reply),
         _ => false,
@@ -137,6 +149,7 @@ fn admin(world: &World, p: i32, cmd: &str, args: &str, reply: &dyn Fn(String)) -
             }
             None => reply("§cНет такого игрока в сети".into()),
         },
+        "hub" if !crate::bridge::is_hub() => transfer(world, p, "hub", &reply),
         "spawn" | "hub" => {
             let s = world.spawn;
             if !may_tp(world, p, 0, (s.0, s.1, s.2), "spawn") {
@@ -153,4 +166,16 @@ fn admin(world: &World, p: i32, cmd: &str, args: &str, reply: &dyn Fn(String)) -
 fn may_tp(world: &World, p: i32, to_w: u32, to: (f64, f64, f64), why: &str) -> bool {
     let Some(me) = world.seen(p) else { return true };
     !crate::modules::guard_full(p, mc189_module_api::guard::TELEPORT, to_w, [to.0, to.1, to.2], [me.pos.x, me.pos.y, me.pos.z], me.wid as i32, why)
+}
+
+/// Перенести игрока на сервер режима id (пакет Transfer 26.x): клиент сам переподключается.
+fn transfer(world: &World, p: i32, id: &str, reply: &dyn Fn(String)) {
+    match crate::bridge::addr(id) {
+        Some((host, port)) => {
+            world.send_to(p, Out::Packets(vec![azalea_protocol::packets::Packet::<azalea_protocol::packets::game::ClientboundGamePacket>::into_variant(
+                azalea_protocol::packets::common::c_transfer::ClientboundTransfer { host, port, properties: Default::default() },
+            )]));
+        }
+        None => reply(format!("§cНет режима «{id}»§7 — есть: {}", crate::bridge::known().join(", "))),
+    }
 }
