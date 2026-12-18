@@ -554,11 +554,18 @@ extern "C" fn n_zone_set(c: *mut c_void, p: i32, json: Str) -> bool {
 extern "C" fn n_zone_bits(_c: *mut c_void, p: i32) -> u64 {
     w().zones.lock().unwrap().get(&p).copied().unwrap_or(0)
 }
-extern "C" fn n_selection(_c: *mut c_void, _p: i32, _o: *mut i32) -> bool {
-    false
+/// Выделение редактора мира (ABI 13): x1 y1 z1 x2 y2 z2; false — выделено не всё (selection.rs).
+extern "C" fn n_selection(_c: *mut c_void, p: i32, out: *mut i32) -> bool {
+    let Some([a, b]) = crate::selection::get(p) else { return false };
+    for (i, v) in a.into_iter().chain(b).enumerate() {
+        unsafe { *out.add(i) = v };
+    }
+    true
 }
-extern "C" fn n_selection_set(_c: *mut c_void, _p: i32, _a: *const i32, _b: *const i32) -> bool {
-    false
+extern "C" fn n_selection_set(_c: *mut c_void, p: i32, a: *const i32, b: *const i32) -> bool {
+    let one = |v: *const i32| (!v.is_null()).then(|| unsafe { *(v as *const [i32; 3]) });
+    crate::selection::set(w(), p, one(a), one(b));
+    true
 }
 
 fn host(ctx: *mut c_void) -> Host {

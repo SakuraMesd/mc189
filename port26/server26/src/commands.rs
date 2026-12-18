@@ -49,6 +49,18 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
             }
             true
         }
+        // выделение (selection.rs): //pos1, //pos2 — блок под ногами; право edit (как у 1.8.9)
+        "/pos1" | "/pos2" => {
+            if !world.has_perm(p, "edit") {
+                world.send_to(p, Out::System("§cНет прав (нужно: edit)".into()));
+            } else if let Some(me) = world.seen(p) {
+                let v = [me.pos.x.floor() as i32, me.pos.y.floor() as i32 - 1, me.pos.z.floor() as i32];
+                let first = cmd == "/pos1";
+                crate::selection::set(world, p, first.then_some(v), (!first).then_some(v));
+                world.send_to(p, Out::System(format!("§aТочка {}: {} {} {}", if first { 1 } else { 2 }, v[0], v[1], v[2])));
+            }
+            true
+        }
         // переход на сервер режима (bridge.rs): /server cham; /hub — на главный
         "server" => {
             let reply = |t: String| {

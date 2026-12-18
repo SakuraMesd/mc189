@@ -873,9 +873,12 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         zone_wait(&mut conn, vanilla).await?;
                     }
                     // BOT_CMD="hello|Привет": команда и кусок ответа, который должен прийти
-                    if let Ok(spec) = std::env::var("BOT_CMD") {
-                        let (cmd, want) = spec.split_once('|').unwrap_or((spec.as_str(), ""));
-                        command(&mut conn, cmd, want, vanilla).await?;
+                    // несколько команд подряд — через «;;»
+                    if let Ok(all) = std::env::var("BOT_CMD") {
+                        for spec in all.split(";;") {
+                            let (cmd, want) = spec.split_once('|').unwrap_or((spec, ""));
+                            command(&mut conn, cmd, want, vanilla).await?;
+                        }
                     }
                     // BOT_MENU="heads": команда должна открыть меню-сундук — заголовок и заполненные ячейки
                     if let Ok(cmd) = std::env::var("BOT_MENU") {

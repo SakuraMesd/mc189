@@ -25,6 +25,7 @@ mod place;
 mod profile;
 mod ray;
 mod registries;
+mod selection;
 mod skins;
 mod skulls;
 mod survival;
