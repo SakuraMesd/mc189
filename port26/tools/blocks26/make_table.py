@@ -1,0 +1,137 @@
+"""Run with Python 3.12. Legacy data: PrismarineJS/minecraft-data (MIT)."""
+import json
+import sys
+from pathlib import Path
+from urllib.request import urlopen
+
+HERE = Path(__file__).resolve().parent
+REPORT = Path("D:/HOKARIA-Project/port26-ext/mc/gen/out/reports/blocks.json")
+SOURCE = HERE.parents[2] / "loader/res/mc189_blocks.txt"
+URL = "https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/data/pc/common/legacy.json"
+HORIZONTAL = "south west north east".split()
+FACE = "down up north south west east".split()
+SIDE = "east west south north".split()
+
+
+def parse(value):
+    name, _, props = value.rstrip("]").partition("[")
+    return name, dict(p.split("=") for p in props.split(",") if p)
+
+
+def convert(name, props, report):
+    block = report[name]
+    values = {k: str(v).lower() for k, v in props.items()}
+    for key, value in values.items():
+        if value not in block.get("properties", {}).get(key, []):
+            raise ValueError(f"{name}: {key}={value}")
+    if not any(values.items() <= state.get("properties", {}).items() for state in block["states"]):
+        raise ValueError(f"{name}: {values}")
+    suffix = ",".join(f"{k}={v}" for k, v in sorted(values.items()))
+    return name + (f"[{suffix}]" if suffix else "")
+
+
+def vanilla(value):
+    name, props = parse(value.removeprefix("minecraft:"))
+    name = {"grass": "short_grass", "sign": "oak_sign", "wall_sign": "oak_wall_sign",
+            "grass_path": "dirt_path"}.get(name, name)
+    if name == "cauldron":
+        if props["level"] == "0":
+            props.clear()
+        else:
+            name = "water_cauldron"
+    if name.endswith("_wall"):
+        for direction in HORIZONTAL:
+            props[direction] = "low" if props[direction] == "true" else "none"
+    # Legacy metadata does not encode the corner shape.
+    if name.endswith("_stairs"):
+        props["shape"] = "straight"
+    return "minecraft:" + name, props
+
+
+def custom(name, kind, m):
+    p = {}
+    if kind in ("chain", "pillar"):
+        p.update(axis="yxz"[m])
+    elif kind == "stairs":
+        p.update(facing=SIDE[m & 3], half="top" if m & 4 else "bottom")
+    elif kind == "slab":
+        p.update(type="top" if m else "bottom")
+    elif kind == "facing":
+        p.update(facing=HORIZONTAL[m])
+    elif kind in ("dir", "dirh"):
+        p.update(facing=FACE[m])
+    elif kind == "rot16":
+        p.update(rotation=m)
+    elif kind == "lantern":
+        p.update(hanging=m == 0)
+    elif kind == "gate":
+        p.update(facing=HORIZONTAL[m & 3], open=bool(m & 4), powered=bool(m & 8))
+    elif kind == "trapdoor":
+        p.update(facing=FACE[2 + (m & 3)], open=bool(m & 4), half="top" if m & 8 else "bottom")
+    elif kind == "door":
+        if m & 8:
+            p.update(half="upper", hinge="right" if m & 1 else "left", powered=bool(m & 2))
+        else:
+            p.update(half="lower", facing=HORIZONTAL[(m - 1) & 3], open=bool(m & 4))
+    elif kind == "tall":
+        p.update(half="upper" if m else "lower")
+    elif kind == "button":
+        face = m & 7
+        p.update(face={0: "ceiling", 5: "floor"}.get(face, "wall"), powered=bool(m & 8))
+        if 1 <= face <= 4:
+            p.update(facing=SIDE[face - 1])
+    elif kind == "torch" and m != 5:
+        name = name.replace("_torch", "_wall_torch")
+        p.update(facing=SIDE[m-1])
+    elif kind == "fan" and m != 1:
+        name = name.replace("_fan", "_wall_fan")
+        p.update(facing=FACE[m])
+    return "minecraft:" + name, p
+
+
+def build(report):
+    cache = HERE / "legacy.json"
+    if not cache.exists():
+        with urlopen(URL, timeout=60) as response:
+            data = response.read()
+        json.loads(data)["blocks"]
+        cache.write_bytes(data)
+    legacy = json.loads(cache.read_bytes())["blocks"]
+    table, own, errors = {}, {}, {}
+    for i in range(198):
+        for m in range(16):
+            key = f"{i}:{m}"
+            if key not in legacy:
+                errors[key] = "no legacy state"
+                continue
+            try:
+                table[key] = convert(*vanilla(legacy[key]), report)
+            except (KeyError, ValueError) as e:
+                errors[key] = str(e)
+    metas = dict(chain=range(3), pillar=range(3), stairs=range(8), slab=range(2),
+                 facing=range(4), dir=range(6), dirh=range(2, 6), rot16=range(16),
+                 lantern=range(2), gate=range(16), trapdoor=range(16), door=range(12),
+                 tall=(0, 8), button=(*range(6), *range(8, 14)), torch=range(1, 6), fan=range(1, 6))
+    for line in SOURCE.read_text(encoding="utf-8-sig").splitlines():
+        fields = line.split(";")
+        i, name = fields[:2]
+        kind = fields[5] if len(fields) > 5 else "cube"
+        for m in metas.get(kind, (0,)):
+            key = f"{i}:{m}"
+            if name.startswith("mc189_") and "minecraft:" + name not in report:
+                own[key] = table[key] = "honoka:" + name
+                continue
+            try:
+                table[key] = convert(*custom(name, kind, m), report)
+            except (KeyError, ValueError) as e:
+                errors[key] = str(e)
+    return table, own, errors
+
+
+if __name__ == "__main__":
+    table, own, errors = build(json.loads((Path(sys.argv[1]) if len(sys.argv)>1 else REPORT).read_bytes()))
+    for name, result in [("blocks26", table), ("own_blocks", own)]:
+        (HERE / (name + ".json")).write_text(json.dumps(result, indent=2), encoding="utf8")
+    (HERE / "unmapped.txt").write_text("".join(f"{k} {v}\n" for k,v in errors.items()), encoding="utf8")
+    print(len(table), "mapped,", len(own), "own,", len(errors), "unmapped")
+
