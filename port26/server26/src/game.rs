@@ -558,13 +558,32 @@ pub fn modern_channel(ch: &str) -> String {
         None => format!("honoka:{}", ch.to_ascii_lowercase()),
     }
 }
+/// Все каналы MC189|<Имя> сервера, модулей и загрузчика 1.8.9 (собраны из кода): обратный перевод возвращает ТОЧНОЕ имя
+/// (ModesC, UiC, CanvasC… — с заглавными внутри; иначе модули не узнают свои ответы — нашёл Codex, C9).
+const LEGACY_CHANNELS: &[&str] = &["Ack", "Arena", "Asset", "AssetC", "Auth", "Bodies", "Canvas", "CanvasC", "Caps", "Col", "Dual", "Ed", "EditSel", "Go", "Gun", "GunFx", "HandC", "HandEd", "Hands", "HeadL", "HeadQ", "Hello", "Hi", "HoBuild", "HoHello", "HoReset", "Holo", "HoloEd", "Items", "ItemsHave", "ItemsP", "Model", "ModelC", "Modes", "ModesC", "ModesOpen", "Mods", "ModsC", "NpcBox", "NpcEd", "OffHand", "OffP", "Paint", "PaintC", "Planet", "PlanetC", "Pose", "PoseC", "Regions", "Rocks", "Roles", "Round", "Scale", "Sec", "Shift", "Ship", "ShipC", "Skin", "StandEd", "Switch", "SwitchNo", "Toast", "Tp", "TpSoon", "Transfer", "Ui", "UiC", "Unl", "Win", "World", "Zone"];
+
 pub fn legacy_channel(id: &str) -> String {
     match id.strip_prefix("honoka:") {
-        Some(p) => {
-            let mut c = p.chars();
-            format!("MC189|{}", c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default())
-        }
+        Some(p) => match LEGACY_CHANNELS.iter().find(|n| n.eq_ignore_ascii_case(p)) {
+            Some(n) => format!("MC189|{n}"),
+            None => {
+                let mut c = p.chars();
+                format!("MC189|{}", c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default())
+            }
+        },
         None => id.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod channel_tests {
+    #[test]
+    fn channels_both_ways() {
+        for n in ["ModesC", "UiC", "CanvasC", "PoseC", "PaintC", "NpcBox", "Transfer"] {
+            let m = super::modern_channel(&format!("MC189|{n}"));
+            assert_eq!(m, format!("honoka:{}", n.to_ascii_lowercase()));
+            assert_eq!(super::legacy_channel(&m), format!("MC189|{n}"));
+        }
     }
 }
 
