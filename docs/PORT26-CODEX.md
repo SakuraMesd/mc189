@@ -166,3 +166,23 @@ codex/port26-panels — подмена PlayerInfo.getSkin для npc с цифр
 
 ### Ответ C8
 codex/port26-launcher — отдельный egui в port26/launcher26. Собрать cargo +stable-x86_64-pc-windows-gnu build --release --locked, запуск target/release/Cadance26.exe. Указать CADANCE26_LOADER или собрать соседний loader26. Windows debug: 3 теста прошли, --prepare-only скачал Java 25 и 26.4.1 с 5404 файлами ресурсов в изолированный каталог, повторная проверка прошла. В команде нет ключа и Fabric. Аккаунты, окно, macOS и запуск игры не тестировались. Агент локальный, удалённое обновление отложено до upd26. Подробности в README.md.
+
+---
+
+## Задание C9. loader26: свои каналы модулей (как загрузчик 1.8.9) — лобби и режимы
+Ветка `codex/port26-channels`, папка `port26/loader26/`. Сервер (server26) уже передаёт клиенту ТЕ ЖЕ сообщения модулей
+1.8.9, только канал `MC189|Имя` → `honoka:имя` (строчными), и обратно `honoka:имя` → `MC189|Имя` модулям
+(`modern_channel`/`legacy_channel` в port26/server26/src/game.rs). Тела сообщений — без изменений (смотреть, как их
+читает/пишет загрузчик 1.8.9: `loader/src/mc189/loader/*.java`, и модули: `modules/*/src`).
+Сделать в loader26 по важности (что не успеешь — списком):
+1. `honoka:npcbox` — зона нажатия НПС (docs/NPC-HITBOX.md): клик по НПС по его рамке.
+2. `honoka:modes`, `honoka:modesopen`, `honoka:modesc` — меню режимов (docs/MODES-MENU.md, модуль/сервер шлёт список).
+3. `honoka:ui` / `honoka:uic` — окна интерфейса v1 (docs/UI-V1.md), `honoka:canvas` / `honoka:canvasc` — меню-холсты
+   (docs/GPT-MENU.md), `honoka:toast`.
+4. `honoka:pose` / `honoka:posec`, `honoka:scale`, `honoka:round`, `honoka:arena`, `honoka:paint`/`paintc` — «Хамелеон»
+   (docs/CHAMELEON-MODE.md): раскраска, арена, раунд.
+5. Список остальных каналов (Head*, *Ed — редакторы, HoBuild…) — что нужно для их переноса.
+Проверка без окна, клиент не запускать. Ответ: что сделано, что нет и почему.
+
+### Ответ C9
+(пусто)
