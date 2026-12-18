@@ -78,7 +78,7 @@ codex/port26-loader — title меняет результат Minecraft.createTi
 Ответ: число состояний после правки, номер первого нашего, что вошло в ресурсы, что нет.
 
 ### Ответ C3
-(пусто)
+codex/port26-ownblocks — BootstrapCheck с агентом: first=37840 total=37945 items=54. own26.json содержит legacy, name, kind, properties и first_state. 34 куба, 3 растения и 17 моделей с facing north/south/west/east (порядок проверен для каждого состояния). Плит и ступенек среди 54 нет. Встроены 47 текстур, модели кубов, растений и предметов. Для всех kind=model пока железный куб вместо геометрии Blockbench, без специальных коллизий. Проверены доступность ресурсов через VanillaPackResourcesBuilder и 11761 класс, без запуска игры. Сборке нужны библиотеки gen/libraries рядом с клиентским jar.
 
 ---
 

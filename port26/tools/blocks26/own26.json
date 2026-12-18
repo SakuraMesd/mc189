@@ -1,0 +1,499 @@
+[
+  {
+    "legacy": 200,
+    "name": "honoka:mc189_asteroid_basalt",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37840
+  },
+  {
+    "legacy": 201,
+    "name": "honoka:mc189_asteroid_carbon",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37841
+  },
+  {
+    "legacy": 202,
+    "name": "honoka:mc189_asteroid_ice",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37842
+  },
+  {
+    "legacy": 203,
+    "name": "honoka:mc189_meteorite_charred",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37843
+  },
+  {
+    "legacy": 204,
+    "name": "honoka:mc189_meteorite_iron",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37844
+  },
+  {
+    "legacy": 205,
+    "name": "honoka:mc189_meteorite_pallasite",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37845
+  },
+  {
+    "legacy": 206,
+    "name": "honoka:mc189_platinum_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37846
+  },
+  {
+    "legacy": 207,
+    "name": "honoka:mc189_silver_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37847
+  },
+  {
+    "legacy": 208,
+    "name": "honoka:mc189_iron_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37848
+  },
+  {
+    "legacy": 209,
+    "name": "honoka:mc189_uranium_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37849
+  },
+  {
+    "legacy": 210,
+    "name": "honoka:mc189_coal_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37850
+  },
+  {
+    "legacy": 211,
+    "name": "honoka:mc189_brass_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37851
+  },
+  {
+    "legacy": 212,
+    "name": "honoka:mc189_copper_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37852
+  },
+  {
+    "legacy": 213,
+    "name": "honoka:mc189_gold_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37853
+  },
+  {
+    "legacy": 214,
+    "name": "honoka:mc189_tungsten_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37854
+  },
+  {
+    "legacy": 215,
+    "name": "honoka:mc189_cobalt_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37855
+  },
+  {
+    "legacy": 216,
+    "name": "honoka:mc189_flint_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37856
+  },
+  {
+    "legacy": 820,
+    "name": "honoka:mc189_hydrant",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37857
+  },
+  {
+    "legacy": 821,
+    "name": "honoka:mc189_trash_bin",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37861
+  },
+  {
+    "legacy": 822,
+    "name": "honoka:mc189_traffic_cone",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37865
+  },
+  {
+    "legacy": 823,
+    "name": "honoka:mc189_cone_stack",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37869
+  },
+  {
+    "legacy": 824,
+    "name": "honoka:mc189_leaning_ladder",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37873
+  },
+  {
+    "legacy": 825,
+    "name": "honoka:mc189_stepladder",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37877
+  },
+  {
+    "legacy": 826,
+    "name": "honoka:mc189_road_barrier",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37881
+  },
+  {
+    "legacy": 827,
+    "name": "honoka:mc189_caution_sign",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37885
+  },
+  {
+    "legacy": 828,
+    "name": "honoka:mc189_funny_tv",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37889
+  },
+  {
+    "legacy": 829,
+    "name": "honoka:mc189_bracket_monitor",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37893
+  },
+  {
+    "legacy": 830,
+    "name": "honoka:mc189_monitor_cluster",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37897
+  },
+  {
+    "legacy": 831,
+    "name": "honoka:mc189_hanging_tv",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37901
+  },
+  {
+    "legacy": 832,
+    "name": "honoka:mc189_terminal_desk",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37905
+  },
+  {
+    "legacy": 833,
+    "name": "honoka:mc189_control_desk",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37909
+  },
+  {
+    "legacy": 834,
+    "name": "honoka:mc189_space_workbench",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37913
+  },
+  {
+    "legacy": 835,
+    "name": "honoka:mc189_snack_machine",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37917
+  },
+  {
+    "legacy": 836,
+    "name": "honoka:mc189_drink_machine",
+    "kind": "model",
+    "properties": {
+      "facing": [
+        "north",
+        "south",
+        "west",
+        "east"
+      ]
+    },
+    "first_state": 37921
+  },
+  {
+    "legacy": 1028,
+    "name": "honoka:mc189_titanium_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37925
+  },
+  {
+    "legacy": 1029,
+    "name": "honoka:mc189_solar_quartz_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37926
+  },
+  {
+    "legacy": 1030,
+    "name": "honoka:mc189_cryo_ice",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37927
+  },
+  {
+    "legacy": 1031,
+    "name": "honoka:mc189_obsidian_shale",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37928
+  },
+  {
+    "legacy": 1032,
+    "name": "honoka:mc189_plasma_crystal_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37929
+  },
+  {
+    "legacy": 1033,
+    "name": "honoka:mc189_rare_earth_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37930
+  },
+  {
+    "legacy": 1034,
+    "name": "honoka:mc189_nickel_ore",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37931
+  },
+  {
+    "legacy": 1035,
+    "name": "honoka:mc189_ai_scrap",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37932
+  },
+  {
+    "legacy": 1036,
+    "name": "honoka:mc189_nanochip_node",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37933
+  },
+  {
+    "legacy": 1037,
+    "name": "honoka:mc189_ai_core",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37934
+  },
+  {
+    "legacy": 1038,
+    "name": "honoka:mc189_ai_plating",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37935
+  },
+  {
+    "legacy": 1039,
+    "name": "honoka:mc189_ai_conduit",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37936
+  },
+  {
+    "legacy": 1040,
+    "name": "honoka:mc189_biomass",
+    "kind": "plant",
+    "properties": {},
+    "first_state": 37937
+  },
+  {
+    "legacy": 1041,
+    "name": "honoka:mc189_healing_herb",
+    "kind": "plant",
+    "properties": {},
+    "first_state": 37938
+  },
+  {
+    "legacy": 1042,
+    "name": "honoka:mc189_toxic_mushroom",
+    "kind": "plant",
+    "properties": {},
+    "first_state": 37939
+  },
+  {
+    "legacy": 1043,
+    "name": "honoka:mc189_build_iron",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37940
+  },
+  {
+    "legacy": 1044,
+    "name": "honoka:mc189_build_titanium",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37941
+  },
+  {
+    "legacy": 1045,
+    "name": "honoka:mc189_build_steel",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37942
+  },
+  {
+    "legacy": 1046,
+    "name": "honoka:mc189_build_copper",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37943
+  },
+  {
+    "legacy": 1047,
+    "name": "honoka:mc189_build_emerald",
+    "kind": "cube",
+    "properties": {},
+    "first_state": 37944
+  }
+]

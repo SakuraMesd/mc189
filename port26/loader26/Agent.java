@@ -10,7 +10,12 @@ public final class Agent implements ClassFileTransformer {
     enum Point { ENTRY, RETURN }
     record Patch(String id, String owner, String method, String desc, Point point,
                  String hook, String signature) {}
+    static final String BUILDER = "Lnet/minecraft/server/packs/VanillaPackResourcesBuilder;";
     static final List<Patch> patches = List.of(
+        new Patch("ownblocks", "net/minecraft/core/registries/BuiltinRegistryBuilder", "freeze", "()V",
+                  Point.ENTRY, "register", "()V"),
+        new Patch("resources", "net/minecraft/server/packs/VanillaPackResourcesBuilder", "pushJarResources",
+                  "()"+BUILDER, Point.RETURN, "assets", "("+BUILDER+")"+BUILDER),
         new Patch("title", "net/minecraft/client/Minecraft", "createTitle", "()Ljava/lang/String;",
                   Point.RETURN, "title", "(Ljava/lang/String;)Ljava/lang/String;")
     );
@@ -40,7 +45,7 @@ public final class Agent implements ClassFileTransformer {
                     int op = insn.getOpcode();
                     if (p.point == Point.ENTRY || (op >= IRETURN && op <= RETURN)) {
                         target.instructions.insertBefore(insn, new MethodInsnNode(INVOKESTATIC,
-                            Type.getInternalName(Agent.class), p.hook, p.signature, false));
+                            p.id.equals("title") ? Type.getInternalName(Agent.class) : "honoka/loader26/Own", p.hook, p.signature, false));
                         inserted++;
                         if (p.point == Point.ENTRY) break;
                     }
