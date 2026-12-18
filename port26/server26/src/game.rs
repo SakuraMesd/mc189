@@ -1050,6 +1050,43 @@ pub async fn play(
                             send!(wr, ClientboundBlockChangedAck { seq: u.seq }).await?;
                         }
                         ServerboundGamePacket::PlayerInput(i) => sneaking = i.shift,
+                        // двери, люки, калитки, рычаги, кнопки (usable.rs); регион «use» — нельзя
+                        ServerboundGamePacket::UseItemOn(u) if !sneaking && gm != 3 && {
+                            let h = &u.block_hit.block_pos;
+                            crate::usable::is_usable(&world.name_at(wid, (h.x, h.y, h.z)))
+                        } => {
+                            let h = u.block_hit.block_pos;
+                            let p = (h.x, h.y, h.z);
+                            let n = world.name_at(wid, p);
+                            let b = crate::legacy::get().old_id(&n) as i32;
+                            let denied = crate::modules::guard(eid, mc189_module_api::guard::USE, wid, [h.x as f64 + 0.5, h.y as f64 + 0.5, h.z as f64 + 0.5], b);
+                            let ch = if denied { None } else { crate::usable::use_block(p, &n, &|q| world.name_at(wid, q)) };
+                            match ch {
+                                Some(c) => {
+                                    for (q, nn) in &c.set {
+                                        world.set_block(wid, *q, nn);
+                                    }
+                                    if let Some((ms, q, nn)) = c.back_after {
+                                        let w = world.clone();
+                                        tokio::spawn(async move {
+                                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                                            // вернуть, только если там всё ещё нажатая кнопка
+                                            if w.name_at(wid, q).contains("powered=true") {
+                                                w.set_block(wid, q, &nn);
+                                            }
+                                        });
+                                    }
+                                }
+                                None => {
+                                    // нельзя — клиенту вернуть, что на самом деле (он мог уже открыть у себя)
+                                    for q in [p, (p.0, p.1 + 1, p.2), (p.0, p.1 - 1, p.2)] {
+                                        let id = crate::blocks::get().id(&world.name_at(wid, q)).unwrap_or(0);
+                                        send!(wr, block_update(q, id)).await?;
+                                    }
+                                }
+                            }
+                            send!(wr, ClientboundBlockChangedAck { seq: u.seq }).await?;
+                        }
                         ServerboundGamePacket::UseItemOn(u) if !sneaking && gm != 3 && {
                             let h = &u.block_hit.block_pos;
                             crate::chests::title(&world.name_at(wid, (h.x, h.y, h.z))).is_some()

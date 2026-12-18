@@ -24,6 +24,7 @@ mod ray;
 mod registries;
 mod skulls;
 mod survival;
+mod usable;
 mod world;
 
 use std::sync::Arc;

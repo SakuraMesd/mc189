@@ -208,6 +208,40 @@ async fn drop_pick(
     }
 }
 
+async fn use_block(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    at: &str,
+) -> Result<(), Err> {
+    use azalea_core::{direction::Direction, position::BlockPos};
+    use azalea_protocol::packets::game::{s_interact::InteractionHand, s_use_item_on::{BlockHit, ServerboundUseItemOn}};
+    let v: Vec<i32> = at.split(' ').filter_map(|n| n.parse().ok()).collect();
+    let b = BlockPos::new(v[0], v[1], v[2]);
+    conn.write(Default::default(), ServerboundUseItemOn {
+        hand: InteractionHand::MainHand,
+        block_hit: BlockHit { block_pos: b, direction: Direction::Up, location: Vec3::new(b.x as f64 + 0.5, b.y as f64 + 0.5, b.z as f64 + 0.5), inside: false, world_border: false },
+        seq: 40,
+    }).await?;
+    let end = tokio::time::Instant::now() + Duration::from_millis(2500);
+    let mut changes = 0;
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => break,
+        };
+        match p {
+            ClientboundGamePacket::BlockUpdate(u) if (u.pos.x, u.pos.z) == (b.x, b.z) && (u.pos.y - b.y).abs() <= 1 => {
+                changes += 1;
+                println!("ПКМ: {:?} → {:?}", u.pos, u.block_state);
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+    println!("ПКМ: изменений {changes}");
+    Ok(())
+}
+
 async fn chest(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     at: Vec3,
@@ -550,6 +584,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     // BOT_DROP=1 (выживание): доломать траву рядом — выпала земля — подойти — подобрал в хотбар
                     if std::env::var("BOT_DROP").is_ok() {
                         drop_pick(&mut conn, pos.unwrap(), vanilla).await?;
+                    }
+                    // BOT_USE="x y z": ПКМ по блоку (дверь, рычаг…) — какое состояние пришло
+                    if let Ok(v) = std::env::var("BOT_USE") {
+                        use_block(&mut conn, vanilla, &v).await?;
                     }
                     // BOT_CHEST=put|check (творческий): put — поставить сундук и положить 5 камней в ячейку 0;
                     // check — открыть сундук (после перезапуска сервера), камни на месте → сломать → вещи на земле
