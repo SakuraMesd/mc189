@@ -37,6 +37,7 @@ public class BootstrapCheck {
                 if (pack.getResource(PackType.CLIENT_RESOURCES, Identifier.parse("honoka:"+folder+"/"+id.getPath()+".json")) == null) throw new AssertionError(id);
         }
         if (Block.BLOCK_STATE_REGISTRY.size()!=n) throw new AssertionError(n);
+        if(args.length>0)ModelCheck.serverShapes(java.nio.file.Path.of(args[0]),args.length==2 && args[1].equals("--generate"));
         System.out.println("first="+Own.entries()[0].first_state()+" total="+n+" items="+Own.entries().length);
     }
 }

@@ -4,6 +4,11 @@ import com.google.gson.*;
 import com.mojang.serialization.JsonOps;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelDispatcher;
 import net.minecraft.client.resources.model.cuboid.*;
 import net.minecraft.core.BlockPos;
@@ -16,6 +21,58 @@ import net.minecraft.world.phys.AABB;
 import org.joml.Vector3f;
 
 final class ModelCheck {
+    private static final double[][] CUBE={{0,0,0,1,1,1}};
+
+    static double[][] boxes(VoxelShape shape){
+        var list=shape.toAabbs();
+        if(list.isEmpty())throw new AssertionError("empty model shape");
+        double[][] out=new double[list.size()][];
+        for(int i=0;i<list.size();i++){
+            var b=list.get(i);
+            out[i]=new double[]{b.minX,b.minY,b.minZ,b.maxX,b.maxY,b.maxZ};
+            for(int axis=0;axis<3;axis++){
+                double lo=out[i][axis],hi=out[i][axis+3];
+                if(!(0<=lo && lo<hi && hi<=1))throw new AssertionError(b);
+            }
+        }
+        return out;
+    }
+
+    // Export the actual registered collision shapes after all state IDs have been checked.
+    static void serverShapes(Path path,boolean generate)throws IOException{
+        var states=new TreeMap<Integer,BlockState>();
+        for(var e:Own.entries())if(e.kind().equals("model")){
+            var block=BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.name()));
+            for(var s:block.getStateDefinition().getPossibleStates()){
+                if(states.put(Block.getId(s),s)!=null)throw new AssertionError(s);
+            }
+        }
+        if(states.size()!=68)throw new AssertionError(states.size());
+        var gson=new Gson();
+        if(generate){
+            var lines=new StringJoiner(",\n","{\n","\n}\n");
+            states.forEach((id,s)->{
+                var collision=boxes(s.getCollisionShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO));
+                if(!Arrays.deepEquals(collision,CUBE))
+                    lines.add("  \""+id+"\": "+gson.toJson(collision));
+            });
+            Files.writeString(path,lines.toString());
+        }
+        var file=JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+        int entries=file.size();
+        for(var entry:states.entrySet()){
+            var state=entry.getValue();
+            var value=file.remove(entry.getKey().toString());
+            double[][] saved=value==null?CUBE:gson.fromJson(value,double[][].class);
+            if(value!=null && Arrays.deepEquals(saved,CUBE))throw new AssertionError("explicit cube "+state);
+            if(!Arrays.deepEquals(saved,boxes(state.getShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO))) ||
+               !Arrays.deepEquals(saved,boxes(state.getCollisionShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO))))
+                throw new AssertionError("server shape mismatch "+entry);
+        }
+        if(!file.isEmpty() || entries!=64)throw new AssertionError("unexpected shapes "+file);
+        System.out.println("own_shapes26.json entries="+entries+" states="+states.size());
+    }
+
     static Reader read(PackResources pack,String path)throws IOException{
         var resource=pack.getResource(PackType.CLIENT_RESOURCES,Identifier.parse("honoka:"+path+".json"));
         if(resource==null)throw new AssertionError(path);

@@ -25,7 +25,7 @@ try {
     if ($LASTEXITCODE) {throw "panel checks failed"}
     Push-Location dist
     try {
-        java "-javaagent:loader26.jar" -cp "loader26.jar;$Client;$libs" honoka.loader26.BootstrapCheck
+        java "-javaagent:loader26.jar" -cp "loader26.jar;$Client;$libs" honoka.loader26.BootstrapCheck "../../tools/blocks26/own_shapes26.json" --generate
         if ($LASTEXITCODE) {throw "bootstrap failed"}
     } finally { Pop-Location }
 } finally { Pop-Location }
