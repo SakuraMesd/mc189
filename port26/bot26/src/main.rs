@@ -41,6 +41,62 @@ async fn main() {
     }
 }
 
+async fn edit(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    at: Vec3,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    use azalea_core::{direction::Direction, position::BlockPos};
+    use azalea_protocol::packets::game::{
+        s_interact::InteractionHand,
+        s_player_action::{Action, ServerboundPlayerAction},
+        s_set_carried_item::ServerboundSetCarriedItem,
+        s_set_creative_mode_slot::{ServerboundSetCreativeModeSlot, UntrustedItemStack},
+        s_use_item_on::{BlockHit, ServerboundUseItemOn},
+    };
+    let ground = BlockPos::new(at.x.floor() as i32 + 2, at.y.floor() as i32 - 1, at.z.floor() as i32);
+    let target = BlockPos::new(ground.x, ground.y + 1, ground.z);
+    conn.write(Default::default(), ServerboundSetCreativeModeSlot {
+        slot_num: 36,
+        item_stack: UntrustedItemStack::Present(azalea_inventory::ItemStackData { count: 1, kind: azalea_registry::builtin::ItemKind::Stone, component_patch: Default::default() }),
+    }).await?;
+    conn.write(Default::default(), ServerboundSetCarriedItem { slot: 0 }).await?;
+    conn.write(Default::default(), ServerboundUseItemOn {
+        hand: InteractionHand::MainHand,
+        block_hit: BlockHit { block_pos: ground, direction: Direction::Up, location: Vec3::new(ground.x as f64 + 0.5, ground.y as f64 + 1.0, ground.z as f64 + 0.5), inside: false, world_border: false },
+        seq: 7,
+    }).await?;
+    let want = |c: &mut i32| { *c += 1; };
+    let (mut placed, mut broke, mut acks) = (false, false, 0);
+    let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    while !(placed && broke) {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("стройка: поставлен {placed}, сломан {broke}, подтверждений {acks}").into()),
+        };
+        match p {
+            ClientboundGamePacket::BlockChangedAck(_) => want(&mut acks),
+            ClientboundGamePacket::BlockUpdate(u) if u.pos == target => {
+                let id = u32::from(u.block_state);
+                if !placed && id == 1 {
+                    placed = true;
+                    println!("стройка: камень встал на {target:?}");
+                    conn.write(Default::default(), ServerboundPlayerAction { action: Action::StartDestroyBlock, pos: target, direction: Direction::Up, seq: 8 }).await?;
+                } else if placed && id == 0 {
+                    broke = true;
+                    println!("стройка: камень сломан");
+                }
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+    }
+    if acks < 2 {
+        return Err(format!("подтверждений {acks} из 2").into());
+    }
+    Ok(())
+}
+
 /// Ждать другого игрока: строка в списке, фигура, движение, уход — как видит его клиент.
 async fn see(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
@@ -177,6 +233,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         return Err(format!("коренная порода на y=0 только в {bedrock} чанках из {chunks}").into());
                     }
                     println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
+                    // BOT_EDIT=1: поставить камень на траву под точкой появления и сломать его — ждать подтверждения сервера
+                    if std::env::var("BOT_EDIT").is_ok() {
+                        edit(&mut conn, pos.unwrap(), vanilla).await?;
+                    }
                     // BOT_SEE=<ник>: подождать (до 8 с), пока появится и подвигается другой игрок
                     let Ok(other) = std::env::var("BOT_SEE") else { return Ok(()) };
                     return see(&mut conn, &other, vanilla).await;

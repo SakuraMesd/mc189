@@ -9,6 +9,7 @@ mod game;
 mod light;
 mod login;
 mod neighbors;
+mod place;
 mod registries;
 mod world;
 

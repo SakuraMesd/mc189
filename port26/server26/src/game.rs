@@ -31,6 +31,8 @@ use azalea_protocol::{
         c_set_default_spawn_position::ClientboundSetDefaultSpawnPosition,
         c_system_chat::ClientboundSystemChat,
         c_add_entity::ClientboundAddEntity,
+        c_block_changed_ack::ClientboundBlockChangedAck,
+        c_block_update::ClientboundBlockUpdate,
         c_player_info_remove::ClientboundPlayerInfoRemove,
         c_player_info_update::ClientboundPlayerInfoUpdate,
         c_remove_entities::ClientboundRemoveEntities,
@@ -71,7 +73,7 @@ pub struct World {
     chat: broadcast::Sender<String>,
     columns: Mutex<HashMap<(i32, i32), Arc<Column>>>,
     /// изменённые кубы с диска (`MC26_WORLD`, по умолчанию папка `world26`); нет папки — чистый плоский мир
-    store: crate::world::Store,
+    store: Mutex<crate::world::Store>,
     /// точка появления: `spawn.json` в папке мира (как у SAO) или (0.5, 4, 0.5)
     pub spawn: (f64, f64, f64, f32),
     /// имя состояния → номер (кэш справочника; неизвестные — в `unknown`)
@@ -98,6 +100,8 @@ pub struct Seen {
 #[derive(Clone, Debug)]
 pub enum Event {
     Join(i32, Seen),
+    /// блок изменился: позиция и номер состояния
+    Block((i32, i32, i32), u32),
     Move(i32, Vec3, f32, f32, bool),
     Leave(i32, Uuid),
 }
@@ -119,7 +123,7 @@ impl World {
             next_entity: AtomicI32::new(1),
             chat: broadcast::channel(256).0,
             columns: Mutex::new(HashMap::new()),
-            store: crate::world::Store::load(&dir),
+            store: Mutex::new(crate::world::Store::load(&dir)),
             spawn,
             ids: Mutex::new(HashMap::new()),
             unknown: Mutex::new(HashMap::new()),
@@ -162,8 +166,9 @@ impl World {
                     }
                 }
                 // изменённые кубы заменяют сгенерированные целиком (как в server/src/world.rs)
+                let store = self.store.lock().unwrap();
                 for cy in crate::world::CY_MIN..=crate::world::CY_MAX {
-                    let Some(cube) = self.store.cubes.get(&(cx, cy, cz)) else { continue };
+                    let Some(cube) = store.cubes.get(&(cx, cy, cz)) else { continue };
                     let ids: Vec<chunk::State> = cube.palette.iter().map(|n| self.state(n)).collect();
                     for (i, &p) in cube.idx.iter().enumerate() {
                         let (x, z, y) = (i & 15, (i >> 4) & 15, (i >> 8) as i32);
@@ -177,6 +182,63 @@ impl World {
 }
 
 impl World {
+    /// Имя блока в точке (кубы мира, вне них — плоский мир SAO).
+    pub fn name_at(&self, p: (i32, i32, i32)) -> String {
+        let s = self.store.lock().unwrap();
+        match s.cubes.get(&(p.0 >> 4, p.1 >> 4, p.2 >> 4)) {
+            Some(c) => c.palette[c.idx[((p.1 & 15) << 8 | (p.2 & 15) << 4 | (p.0 & 15)) as usize] as usize].clone(),
+            None => crate::neighbors::sao_flat(p).to_string(),
+        }
+    }
+
+    /// Поставить блок: куб (созданный из генератора, если его не было) → диск → кэши колонок и света → всем игрокам.
+    pub fn set_block(&self, p: (i32, i32, i32), name: &str) -> Option<u32> {
+        if !(chunk::MIN_Y..chunk::MIN_Y + chunk::HEIGHT).contains(&p.1) {
+            return None;
+        }
+        let id = crate::blocks::get().id(name)?;
+        let k = (p.0 >> 4, p.1 >> 4, p.2 >> 4);
+        {
+            let mut s = self.store.lock().unwrap();
+            let c = s.cubes.entry(k).or_insert_with(|| {
+                let mut palette: Vec<String> = Vec::new();
+                let mut idx = Vec::with_capacity(4096);
+                for i in 0..4096 {
+                    let q = (k.0 * 16 + (i & 15), k.1 * 16 + (i >> 8), k.2 * 16 + ((i >> 4) & 15));
+                    let n = crate::neighbors::sao_flat(q);
+                    let pi = palette.iter().position(|x| x == n).unwrap_or_else(|| {
+                        palette.push(n.into());
+                        palette.len() - 1
+                    });
+                    idx.push(pi as u16);
+                }
+                crate::world::Cube { palette, idx }
+            });
+            let pi = c.palette.iter().position(|x| x == name).unwrap_or_else(|| {
+                c.palette.push(name.into());
+                c.palette.len() - 1
+            });
+            c.idx[((p.1 & 15) << 8 | (p.2 & 15) << 4 | (p.0 & 15)) as usize] = pi as u16;
+            let bytes = c.encode();
+            let _ = std::fs::create_dir_all(&s.dir);
+            let path = s.dir.join(format!("c.{}.{}.{}.bin", k.0, k.1, k.2));
+            let tmp = path.with_extension("tmp");
+            if std::fs::write(&tmp, bytes).is_ok() {
+                let _ = std::fs::rename(&tmp, &path);
+            }
+        }
+        self.columns.lock().unwrap().remove(&(k.0, k.2));
+        let mut l = self.lights.lock().unwrap();
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                l.remove(&(k.0 + dx, k.2 + dz));
+            }
+        }
+        drop(l);
+        let _ = self.events.send(Event::Block(p, id));
+        Some(id)
+    }
+
     /// Заранее посчитать колонки и свет вокруг точки появления (в фоне при запуске) — первый вход без ожидания.
     pub fn warm(&self) {
         let (sx, sz) = (self.spawn.0.floor() as i32 >> 4, self.spawn.2.floor() as i32 >> 4);
@@ -238,6 +300,10 @@ fn chunk_packet(world: &World, cx: i32, cz: i32, biome: u32) -> ClientboundLevel
             block_updates: Arc::new(blk_arr.into_boxed_slice()),
         },
     }
+}
+
+fn block_update(p: (i32, i32, i32), id: u32) -> ClientboundBlockUpdate {
+    ClientboundBlockUpdate { pos: BlockPos::new(p.0, p.1, p.2), block_state: azalea_block::BlockState::try_from(id).unwrap_or_default() }
 }
 
 /// Строка списка игроков: добавить, режим, показывать в Tab.
@@ -416,6 +482,9 @@ pub async fn play(
     println!("{name} вошёл (entity {eid}), онлайн {}", world.online());
     let mut keep = tokio::time::interval(Duration::from_secs(10));
     let (mut pos, mut yaw, mut pitch) = (me.pos, me.yaw, me.pitch);
+    // хотбар (творческий режим присылает предметы сам) и выбранная ячейка
+    let mut hotbar: [Option<String>; 9] = Default::default();
+    let mut held = 0usize;
     let result: Result<(), Err> = async {
         loop {
             tokio::select! {
@@ -430,6 +499,46 @@ pub async fn play(
                         ServerboundGamePacket::MovePlayerRot(m) => moved = Some((pos, m.look_direction.y_rot(), m.look_direction.x_rot(), m.flags.on_ground)),
                         ServerboundGamePacket::ChatCommand(c) => {
                             send!(wr, ClientboundSystemChat { content: format!("Команда /{} пока не знаю", c.command).into(), overlay: false }).await?;
+                        }
+                        ServerboundGamePacket::SetCarriedItem(c) => held = (c.slot as usize).min(8),
+                        ServerboundGamePacket::SetCreativeModeSlot(c) => {
+                            if (36..45).contains(&c.slot_num) {
+                                hotbar[c.slot_num as usize - 36] = match &c.item_stack {
+                                    azalea_protocol::packets::game::s_set_creative_mode_slot::UntrustedItemStack::Present(d) => Some(d.kind.to_string()),
+                                    _ => None,
+                                };
+                            }
+                        }
+                        ServerboundGamePacket::PlayerAction(a) => {
+                            // творческий режим: удар — сразу ломает (как в ванили), коренную породу на y=0 — нет (как SAO)
+                            if a.action == azalea_protocol::packets::game::s_player_action::Action::StartDestroyBlock && a.pos.y > 0 {
+                                world.set_block((a.pos.x, a.pos.y, a.pos.z), "minecraft:air");
+                            }
+                            send!(wr, ClientboundBlockChangedAck { seq: a.seq }).await?;
+                        }
+                        ServerboundGamePacket::UseItemOn(u) => {
+                            if let Some(item) = hotbar[held].clone() {
+                                let h = &u.block_hit;
+                                let clicked = world.name_at((h.block_pos.x, h.block_pos.y, h.block_pos.z));
+                                let hit_y = h.location.y - h.block_pos.y as f64;
+                                let get = |b: BlockPos| world.name_at((b.x, b.y, b.z));
+                                match crate::place::place(&item, h.block_pos, &clicked, h.direction, hit_y, yaw, pitch, &get) {
+                                    Some(list) => {
+                                        for (b, n) in list {
+                                            if b.y > 0 {
+                                                world.set_block((b.x, b.y, b.z), &n);
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        // не ставится — вернуть клиенту, что там на самом деле
+                                        let b = crate::place::offset(h.block_pos, h.direction);
+                                        let id = crate::blocks::get().id(&world.name_at((b.x, b.y, b.z))).unwrap_or(0);
+                                        send!(wr, block_update((b.x, b.y, b.z), id)).await?;
+                                    }
+                                }
+                            }
+                            send!(wr, ClientboundBlockChangedAck { seq: u.seq }).await?;
                         }
                         _ => {}
                     }
@@ -456,6 +565,9 @@ pub async fn play(
                                 on_ground: ground,
                             }).await?;
                             send!(wr, ClientboundRotateHead { entity_id: azalea_core::entity_id::MinecraftEntityId(oid), y_head_rot: angle(y) }).await?;
+                        }
+                        Ok(Event::Block(p, id)) => {
+                            send!(wr, block_update(p, id)).await?;
                         }
                         Ok(Event::Leave(oid, ou)) if oid != eid => {
                             send!(wr, ClientboundRemoveEntities { entity_ids: vec![azalea_core::entity_id::MinecraftEntityId(oid)] }).await?;

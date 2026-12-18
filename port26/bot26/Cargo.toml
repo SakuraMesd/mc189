@@ -10,6 +10,7 @@ azalea-core.workspace = true
 azalea-buf.workspace = true
 azalea-world.workspace = true
 azalea-registry.workspace = true
+azalea-inventory = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a81d9acc73c1ed405291f825602c4dc1" }
 azalea-chat.workspace = true
 tokio.workspace = true
 uuid.workspace = true

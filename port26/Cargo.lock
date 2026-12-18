@@ -639,6 +639,7 @@ dependencies = [
  "azalea-buf",
  "azalea-chat",
  "azalea-core",
+ "azalea-inventory",
  "azalea-protocol",
  "azalea-registry",
  "azalea-world",
