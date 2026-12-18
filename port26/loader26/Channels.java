@@ -1,0 +1,241 @@
+package honoka.loader26;
+
+import com.google.gson.*;
+import java.util.*;
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.model.player.PlayerModel;
+import net.minecraft.client.renderer.entity.state.AvatarRenderState;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.*;
+
+public final class Channels {
+    static final Set<String> IN=Set.of("asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint");
+    static final Set<String> OUT=Set.of("modesc","uic","canvasc","posec","paintc");
+    static final Map<String,AABB> boxes=new HashMap<>();
+    static final Map<String,Float> scales=new ConcurrentHashMap<>();
+    static final Map<String,Integer> poses=new ConcurrentHashMap<>();
+    static final Map<String,Float> angles=new ConcurrentHashMap<>();
+    static final AtomicInteger pending=new AtomicInteger();
+    static String toast="",round="";
+    static long toastEnd,roundEnd,paintEnd;
+    static boolean arena;
+    static JsonObject modes,canvasHud;
+    static final int[] pixels=new int[4096];
+
+    record Raw(Identifier id,byte[] body) implements CustomPacketPayload {
+        public Type<Raw> type(){return new Type<>(id);}
+    }
+    @SuppressWarnings({"rawtypes","unchecked"})
+    public static StreamCodec codec(StreamCodec fallback,Identifier id){
+        if(!"honoka".equals(id.getNamespace()) || !OUT.contains(id.getPath()))return fallback;
+        return StreamCodec.<FriendlyByteBuf,CustomPacketPayload>of((buf,payload)->{
+            if(payload instanceof Raw r && r.id.equals(id) && r.body.length<=32767)buf.writeBytes(r.body);
+            else fallback.encode(buf,payload);
+        },buf->(CustomPacketPayload)fallback.decode(buf));
+    }
+    static void send(String channel,byte[] body){
+        var connection=Minecraft.getInstance().getConnection();
+        if(connection!=null && OUT.contains(channel) && body.length<=32767)
+            connection.send(new ServerboundCustomPayloadPacket(new Raw(Identifier.parse("honoka:"+channel),body)));
+    }
+    static byte[] utf(String text){return text.getBytes(StandardCharsets.UTF_8);}
+    static byte[] canvas(int op,String text){
+        byte[] raw=utf(text);
+        return ByteBuffer.allocate(1+raw.length).put((byte)op).put(raw).array();
+    }
+    static byte[] ui(int op,String... args){
+        var b=new FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        try{
+            b.writeByte(op);
+            for(String s:args)b.writeUtf(s,30000);
+            byte[] data=new byte[b.readableBytes()];
+            b.readBytes(data);
+            return data;
+        }finally{b.release();}
+    }
+
+    static boolean receive(Identifier channel,FriendlyByteBuf buf){
+        String tag=channel.getPath();
+        if(!channel.getNamespace().equals("honoka") || !IN.contains(tag))return false;
+        int n=buf.readableBytes();
+        if(n>262144 || pending.get()>=64)return true;
+        byte[] b=new byte[n];
+        buf.getBytes(buf.readerIndex(),b);
+        pending.incrementAndGet();
+        Minecraft.getInstance().execute(()->{
+            try{handle(tag,b);}catch(RuntimeException ignored){/* Reject malformed module packets. */}
+            finally{pending.decrementAndGet();}
+        });
+        return true;
+    }
+    static String get(JsonObject o,String k,String d){
+        return o!=null && o.has(k) && o.get(k).isJsonPrimitive()?o.get(k).getAsString():d;
+    }
+    static double num(JsonObject o,String k,double d){
+        try{double v=Double.parseDouble(get(o,k,""));return Double.isFinite(v)?Math.clamp(v,-10000,10000):d;}
+        catch(NumberFormatException e){return d;}
+    }
+    static JsonObject json(String s){return JsonParser.parseString(s).getAsJsonObject();}
+    static void clear(){
+        CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=roundEnd=paintEnd=0;
+        arena=false;modes=canvasHud=null;Arrays.fill(pixels,0xffffffff);
+    }
+    static void handle(String tag,byte[] b){
+        long now=System.currentTimeMillis();
+        if(tag.equals("asset")){CanvasImages.part(b);return;}
+        if(tag.equals("arena")){arena=b.length>0 && b[0]==1;return;}
+        if(tag.equals("modesopen") && b.length==0){if(modes!=null)ModuleScreen.show("modes",modes);return;}
+        if(tag.equals("canvas") || tag.equals("ui")){
+            if(b.length==0)return;
+            int op=b[0]&255;
+            String value;
+            if(tag.equals("ui")){
+                if(op!=1 && op!=2)return;
+                var buf=new FriendlyByteBuf(io.netty.buffer.Unpooled.wrappedBuffer(b));
+                try{buf.readByte();value=buf.readUtf(30000);}finally{buf.release();}
+            }else{
+                value=new String(b,1,b.length-1,StandardCharsets.UTF_8);
+                if(op==5)hello();
+                if(op==6)canvasHud=value.isBlank()?null:json(value);
+            }
+            if(op==1)ModuleScreen.show(tag,json(value));
+            if(op==2)ModuleScreen.close(tag,value);
+            return;
+        }
+        var o=json(new String(b,StandardCharsets.UTF_8));
+        String name=get(o,"name","").toLowerCase(Locale.ROOT);
+        switch(tag){
+            case "npcbox" -> updateBoxes(o);
+            case "modes","modesopen" -> {
+                if(o.has("close")){modes=null;ModuleScreen.close("modes","");}
+                else {modes=o;ModuleScreen.show("modes",o);}
+            }
+            case "toast" -> {toast=get(o,"title","")+"   "+get(o,"text","");toastEnd=now+4500;}
+            case "round" -> {
+                int time=Math.max(0,(int)num(o,"left",0));
+                round=get(o,"state","")+"  "+String.format(Locale.ROOT,"%02d:%02d",time/60,time%60)
+                    +"   "+get(o,"role","")+"  "+get(o,"hiders",get(o,"n",""));
+                roundEnd=now+3500;
+            }
+            case "paint" -> {
+                if("open".equals(get(o,"op",""))){
+                    paintEnd=now+1000L*(long)num(o,"secs",60); Arrays.fill(pixels,0xffffffff);
+                }else{paintEnd=0;ModuleScreen.close("paint","");}
+            }
+            case "scale" -> {
+                float s=(float)num(o,"scale",1);
+                if(s==1)scales.remove(name);
+                else if(s>.05 && s<=4 && scales.size()<512)scales.put(name,s);
+            }
+            case "pose" -> {
+                int p=(int)num(o,"pose",0);
+                if(p==0){poses.remove(name);angles.remove(name);}
+                else if(p>0 && p<=4 && poses.size()<512){poses.put(name,p);angles.put(name,(float)num(o,"yaw",0));}
+            }
+        }
+    }
+
+    static void updateBoxes(JsonObject o){
+        Map<String,AABB> next=new HashMap<>();
+        for(var e:o.getAsJsonObject("npcs").entrySet()){
+            if(next.size()>=2048)break;
+            if(!e.getKey().matches("[0-9]{1,16}"))continue;
+            var raw=e.getValue().getAsJsonObject().get("hit");
+            if(raw==null || !raw.isJsonObject())continue;
+            var hit=raw.getAsJsonObject();
+            String mode=get(hit,"mode","auto");
+            if(!mode.equals("own"))continue;
+            double w=num(hit,"w",1),h=num(hit,"h",2),d=num(hit,"d",1);
+            double x=num(hit,"x",0),y=num(hit,"y",0),z=num(hit,"z",0);
+            if(w<=0||h<=0||d<=0||Math.max(w,Math.max(h,d))>64)continue;
+            next.put("npc"+e.getKey(),new AABB(x-w/2,y,z-d/2,x+w/2,y+h,z+d/2));
+        }
+        boxes.clear();boxes.putAll(next);
+    }
+    public static void pick(float partial){
+        if(boxes.isEmpty())return;
+        var mc=Minecraft.getInstance();
+        if(mc.level==null || mc.player==null || mc.getCameraEntity()!=mc.player)return;
+        var start=mc.player.getEyePosition(partial);
+        double reach=mc.player.entityInteractionRange();
+        var end=start.add(mc.player.getViewVector(partial).scale(reach));
+        double best=reach*reach;
+        if(mc.hitResult!=null && mc.hitResult.getType()!=HitResult.Type.MISS)
+            best=Math.min(best,start.distanceToSqr(mc.hitResult.getLocation()));
+        for(var npc:mc.level.players()){
+            var offset=boxes.get(npc.getGameProfile().name());
+            if(offset==null || npc==mc.player || npc.isRemoved())continue;
+            var zone=offset.move(npc.position());
+            var hit=zone.contains(start)?start:zone.clip(start,end).orElse(null);
+            if(hit==null || start.distanceToSqr(hit)>=best)continue;
+            best=start.distanceToSqr(hit);
+            mc.hitResult=new EntityHitResult(npc,hit);
+            mc.crosshairPickEntity=npc;
+        }
+    }
+    public static void hello(){send("canvasc",new byte[]{0,1});}
+    public static void key(int action,KeyEvent e){
+        if(action!=1)return;
+        var mc=Minecraft.getInstance();
+        if(mc.player==null || mc.gui.screen()!=null)return;
+        if(e.key()==90 && System.currentTimeMillis()<paintEnd)ModuleScreen.show("paint",new JsonObject());
+        if(e.key()==88 && arena)ModuleScreen.show("pose",new JsonObject());
+    }
+    public static float scale(float original,LivingEntity entity){
+        if(scales.isEmpty() || !(entity instanceof Player p) || p.getGameProfile()==null)return original;
+        return scales.getOrDefault(p.getGameProfile().name().toLowerCase(Locale.ROOT),original);
+    }
+    public static void shadow(net.minecraft.client.renderer.entity.state.EntityRenderState state){
+        if(arena && state instanceof AvatarRenderState){state.shadowPieces.clear();state.shadowRadius=0;}
+    }
+    public static void yaw(AvatarRenderState state){
+        var level=Minecraft.getInstance().level;
+        if(!angles.isEmpty() && level!=null && level.getEntity(state.id) instanceof Player player){
+            Float yaw=angles.get(player.getGameProfile().name().toLowerCase(Locale.ROOT));
+            if(yaw!=null){state.bodyRot=yaw;state.yRot=0;}
+        }
+    }
+    public static void pose(PlayerModel model,AvatarRenderState state){
+        if(poses.isEmpty())return;
+        var level=Minecraft.getInstance().level;
+        if(level==null || !(level.getEntity(state.id) instanceof Player player))return;
+        int p=poses.getOrDefault(player.getGameProfile().name().toLowerCase(Locale.ROOT),0);
+        if(p==0)return;
+        var parts=List.of(model.head,model.body,model.rightArm,model.leftArm,model.rightLeg,model.leftLeg);
+        float[][] positions=p==4?new float[][]{{0,22,0},{0,12,0},{-1,14,4},{1,14,4},{-2,12,-4},{2,12,-4}}:
+            new float[][]{{0,0,0},{0,0,2},{-5,2,2},{5,2,2},{-1.9f,12,2},{1.9f,12,2}};
+        for(int i=0;i<6;i++){
+            var part=parts.get(i);var v=positions[i];
+            part.setPos(v[0],p==3?20+v[2]:v[1],p==3?8-v[1]:v[2]);
+            float angle=p==2?switch(i){case 2->2.2f;case 3->-2.2f;case 4->.35f;case 5->-.35f;default->0;}:0;
+            part.setRotation(p==3?-1.5707964f:0,0,angle);
+        }
+    }
+    static void hud(GuiGraphicsExtractor gui){
+        long now=System.currentTimeMillis();
+        var f=Minecraft.getInstance().font;
+        int w=gui.guiWidth();
+        if(canvasHud!=null)ModuleScreen.canvas(gui,canvasHud,"",null);
+        if(now<toastEnd){
+            String text=f.plainSubstrByWidth(toast,Math.min(w-20,260));
+            int x=w-f.width(text)-12;
+            gui.fill(x-5,24,w-5,43,0xe01a2133);gui.text(f,text,x,29,0xffffffff);
+        }
+        if(now<roundEnd){
+            int x=(w-f.width(round))/2;
+            gui.fill(x-6,4,w-x+6,21,0xdc101629);gui.text(f,round,x,8,0xff85eddf);
+        }
+    }
+}

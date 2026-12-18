@@ -17,6 +17,9 @@ public final class Agent implements ClassFileTransformer {
     static final String READ = "(Lnet/minecraft/resources/Identifier;Lnet/minecraft/network/FriendlyByteBuf;)L"+LOGIN+"custom/CustomQueryPayload;";
     static final String SKIN = "Lnet/minecraft/world/entity/player/PlayerSkin;";
     static final String HUD = "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;)V";
+    static final String CODEC="Lnet/minecraft/network/codec/StreamCodec;";
+    static final String KEY="Lnet/minecraft/client/input/KeyEvent;";
+    static final String AVATAR="Lnet/minecraft/client/renderer/entity/state/AvatarRenderState;";
     static final List<Patch> patches = List.of(
         new Patch("ownblocks", "net/minecraft/core/registries/BuiltinRegistryBuilder", "freeze", "()V",
                   Point.ENTRY, "register", "()V"),
@@ -32,6 +35,20 @@ public final class Agent implements ClassFileTransformer {
             "skin","("+SKIN+"Lnet/minecraft/client/multiplayer/PlayerInfo;)"+SKIN),
         new Patch("panels","net/minecraft/client/gui/Hud","extractRenderState",HUD,Point.ENTRY,"draw",HUD),
         new Patch("panelClear","net/minecraft/client/multiplayer/ClientPacketListener","close","()V",Point.ENTRY,"clear","()V"),
+        new Patch("moduleShadow","net/minecraft/client/renderer/entity/EntityRenderDispatcher","extractShadow",
+            "(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;Lnet/minecraft/world/level/Level;)V",Point.RETURN,
+            "shadow","(Lnet/minecraft/client/renderer/entity/state/EntityRenderState;)V"),
+        new Patch("poseYaw","net/minecraft/client/renderer/entity/player/AvatarRenderer","extractRenderState",
+            "(Lnet/minecraft/world/entity/Avatar;"+AVATAR+"F)V",Point.RETURN,"yaw","("+AVATAR+")V"),
+        new Patch("canvasHello","net/minecraft/client/multiplayer/ClientPacketListener","handleLogin",
+            "(Lnet/minecraft/network/protocol/game/ClientboundLoginPacket;)V",Point.RETURN,"hello","()V"),
+        new Patch("moduleCodec","net/minecraft/network/protocol/common/ServerboundCustomPayloadPacket","lambda$static$0",
+            "(Lnet/minecraft/resources/Identifier;)"+CODEC,Point.RETURN,"codec","("+CODEC+"Lnet/minecraft/resources/Identifier;)"+CODEC),
+        new Patch("npcBox","net/minecraft/client/Minecraft","pick","(F)V",Point.RETURN,"pick","(F)V"),
+        new Patch("moduleKey","net/minecraft/client/KeyboardHandler","keyPress","(JI"+KEY+")V",Point.RETURN,"key","(I"+KEY+")V"),
+        new Patch("moduleScale","net/minecraft/world/entity/LivingEntity","getScale","()F",Point.RETURN,"scale","(FLnet/minecraft/world/entity/LivingEntity;)F"),
+        new Patch("modulePose","net/minecraft/client/model/player/PlayerModel","setupAnim","("+AVATAR+")V",Point.RETURN,
+            "pose","(Lnet/minecraft/client/model/player/PlayerModel;"+AVATAR+")V"),
         new Patch("title", "net/minecraft/client/Minecraft", "createTitle", "()Ljava/lang/String;",
                   Point.RETURN, "title", "(Ljava/lang/String;)Ljava/lang/String;")
     );
@@ -75,12 +92,19 @@ public final class Agent implements ClassFileTransformer {
                     } else if (p.point == Point.ENTRY || (op >= IRETURN && op <= RETURN)) {
                         int[] args = switch(p.id) {
                             case "honokaPayload" -> new int[]{1,2};
-                            case "npcSkin" -> new int[]{0};
+                            case "moduleShadow" -> new int[]{1};
+                            case "poseYaw" -> new int[]{2};
+                            case "modulePose" -> new int[]{0,1};
+                            case "moduleKey" -> new int[]{4};
+                            case "moduleCodec","moduleScale","npcSkin" -> new int[]{0};
                             case "panels" -> new int[]{1};
                             default -> new int[]{};
                         };
+                        if(p.id.equals("npcBox"))target.instructions.insertBefore(insn,new VarInsnNode(FLOAD,1));
+                        if(p.id.equals("moduleKey"))target.instructions.insertBefore(insn,new VarInsnNode(ILOAD,3));
                         for(int arg:args)target.instructions.insertBefore(insn,new VarInsnNode(ALOAD,arg));
                         String owner=switch(p.id){
+                            case "poseYaw","moduleShadow","canvasHello","moduleCodec","npcBox","moduleKey","moduleScale","modulePose" -> "honoka/loader26/Channels";
                             case "title" -> Type.getInternalName(Agent.class);
                             case "ownblocks","resources" -> "honoka/loader26/Own";
                             default -> "honoka/loader26/Panels";

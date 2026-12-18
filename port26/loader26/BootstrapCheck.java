@@ -13,6 +13,7 @@ public class BootstrapCheck {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         AuthCheck.run();
+        ChannelCheck.run();
         var pack = new VanillaPackResourcesBuilder().pushJarResources().build(new PackLocationInfo(
             "test", net.minecraft.network.chat.Component.literal("test"),
             net.minecraft.server.packs.repository.PackSource.BUILT_IN, java.util.Optional.empty())).fullResources();
