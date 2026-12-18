@@ -425,6 +425,10 @@ extern "C" fn n_claim_hits(c: *mut c_void, on: bool) {
         v.push(id);
     }
 }
+/// Какой-то модуль забрал попадания (мини-режим вроде «Хамелеона»).
+pub fn hits_claimed() -> bool {
+    !CLAIMS.lock().unwrap().is_empty()
+}
 /// Удар рукой игрока shooter по игроку target (точка — середина цели): модулям, что забрали попадания; true — забрали
 /// (урон от удара не наносить).
 pub fn melee_hit(shooter: i32, target: i32, at: [f64; 3], dist: f64) -> bool {

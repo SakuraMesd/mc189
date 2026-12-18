@@ -1008,10 +1008,15 @@ pub async fn play(
         world.to_all_raw(vec![world.order_raw(&name, uuid)]);
     }
     crate::modules::join(eid);
+    // приветствие как у SAO 1.8.9; мини-режим («Хамелеон», забрал попадания) здоровается сам
+    if !crate::modules::hits_claimed() {
+        send!(wr, ClientboundSystemChat { content: "§bДобро пожаловать! §7Команды: /help".into(), overlay: false }).await?;
+    }
     // хотбар (творческий режим присылает предметы сам) и выбранная ячейка
     let mut hotbar: [Option<String>; 9] = Default::default();
     let mut held = 0usize;
     let mut sneaking = false;
+    let mut seconds = 0u64;
     let mut fx = crate::zone::Fx::default();
     let result: Result<(), Err> = async {
         loop {
@@ -1534,6 +1539,10 @@ pub async fn play(
                     }
                 }
                 _ = second.tick() => {
+                    seconds += 1;
+                    if seconds % 30 == 0 {
+                        save_profile(&world, eid, &name, &mut profile, wid, pos, yaw, pitch, gm, &life);
+                    }
                     let bits = world.zones.lock().unwrap().get(&eid).copied().unwrap_or(0);
                     let e = life.regen(bits & mc189_module_api::zone::NO_REGEN != 0);
                     apply!(e);
@@ -1546,16 +1555,7 @@ pub async fn play(
     }
     .await;
     world.outbox.lock().unwrap().remove(&eid);
-    // профиль: место, мир, режим, инвентарь (номерами 1.8.9); прочие поля — как были
-    profile.set_place(wid, pos.x, pos.y, pos.z, yaw, pitch);
-    profile.set_gamemode(gm);
-    profile.raw.as_object_mut().unwrap().insert("health".into(), serde_json::json!(if life.dead { crate::survival::MAX_HEALTH } else { life.health }));
-    let items: Vec<(usize, i16, u8, i16)> = (0..crate::inv::SLOTS)
-        .filter(|s| !world.invs.is_locked(eid, *s))
-        .filter_map(|s| world.invs.get(eid, s).flatten().map(|(id, c, d)| (s, id, c, d)))
-        .collect();
-    profile.set_inventory(&items);
-    profile.save(&name);
+    save_profile(&world, eid, &name, &mut profile, wid, pos, yaw, pitch, gm, &life);
     world.invs.quit(eid);
     if let Some((owner, id)) = crate::menus::closed_by(eid) {
         crate::modules::menu_closed(&owner, eid, &id);
@@ -1611,4 +1611,22 @@ mod order_tests {
         assert!(p.actions.update_list_order && !p.actions.add_player);
         assert_eq!((p.entries[0].profile.uuid, p.entries[0].list_order), (u, -5));
     }
+}
+
+/// Профиль: место, мир, режим, здоровье, инвентарь (номерами 1.8.9); прочие поля — как были. При выходе и раз в 30 с
+/// (как save_profiles 1.8.9: сервер упал — игрок теряет не больше 30 секунд).
+#[allow(clippy::too_many_arguments)]
+fn save_profile(world: &World, eid: i32, name: &str, profile: &mut crate::profile::Profile, wid: u32, pos: Vec3, yaw: f32, pitch: f32, gm: u8, life: &crate::survival::Life) {
+    if wid == u32::MAX {
+        return; // посреди перехода между мирами — мир ещё не известен
+    }
+    profile.set_place(wid, pos.x, pos.y, pos.z, yaw, pitch);
+    profile.set_gamemode(gm);
+    profile.raw.as_object_mut().unwrap().insert("health".into(), serde_json::json!(if life.dead { crate::survival::MAX_HEALTH } else { life.health }));
+    let items: Vec<(usize, i16, u8, i16)> = (0..crate::inv::SLOTS)
+        .filter(|s| !world.invs.is_locked(eid, *s))
+        .filter_map(|s| world.invs.get(eid, s).flatten().map(|(id, c, d)| (s, id, c, d)))
+        .collect();
+    profile.set_inventory(&items);
+    profile.save(name);
 }
