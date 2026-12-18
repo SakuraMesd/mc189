@@ -133,6 +133,10 @@ pub fn block_place(p: i32, x: i32, y: i32, z: i32, name: &str) -> bool {
 pub fn plugin_message(p: i32, ch: &str, data: &[u8]) -> bool {
     MODS.read().unwrap().iter().filter(|m| m.abi >= 2).any(|m| (m.vt.plugin_message)(m.vt.state, p, Str::new(ch), data.as_ptr(), data.len()))
 }
+/// Клик по сущности модуля (0 — ПКМ, 1 — удар).
+pub fn entity_click(owner: &str, p: i32, handle: u32, action: u32) -> bool {
+    MODS.read().unwrap().iter().filter(|m| m.abi >= 4 && m.id == owner).any(|m| (m.vt.entity_click)(m.vt.state, p, handle, action))
+}
 pub fn tick() {
     for m in MODS.read().unwrap().iter().filter(|m| m.abi >= 4) {
         (m.vt.tick)(m.vt.state);
@@ -270,12 +274,11 @@ extern "C" fn n_sound_to(_c: *mut c_void, _p: i32, _x: f64, _y: f64, _z: f64, _n
     not_yet("play_sound_to");
     false
 }
-extern "C" fn n_entity_set(_c: *mut c_void, _h: u32, _s: Str) -> u32 {
-    not_yet("entity_set");
-    0
+extern "C" fn n_entity_set(c: *mut c_void, h: u32, spec: Str) -> u32 {
+    crate::lobby::set(w(), &ctx_id(c), h, s(spec))
 }
-extern "C" fn n_entity_remove(_c: *mut c_void, _h: u32) -> bool {
-    false
+extern "C" fn n_entity_remove(c: *mut c_void, h: u32) -> bool {
+    crate::lobby::remove(w(), &ctx_id(c), h)
 }
 extern "C" fn n_menu_open(_c: *mut c_void, _p: i32, _s: Str) -> bool {
     not_yet("menu_open");

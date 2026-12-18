@@ -9,6 +9,7 @@ mod chunk;
 mod game;
 mod legacy;
 mod light;
+mod lobby;
 mod login;
 mod modules;
 mod perms;

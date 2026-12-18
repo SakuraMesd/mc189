@@ -96,3 +96,38 @@ mod tests {
         assert_eq!(l.new_name(4000 << 4), "minecraft:air");
     }
 }
+
+/// Предметы 1.8.9 (id, урон) → предмет 26.x по таблице items26.json (port26/tools/items26, Codex C4).
+static ITEMS: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+fn items() -> &'static HashMap<String, String> {
+    ITEMS.get_or_init(|| {
+        let p = table_path().with_file_name("x").parent().and_then(|d| d.parent()).map(|t| t.join("items26/items26.json")).unwrap_or_default();
+        let text = std::fs::read_to_string(&p).unwrap_or_else(|_| {
+            eprintln!("{}: нет таблицы предметов (python port26/tools/items26/make_items.py)", p.display());
+            "{}".into()
+        });
+        let v: HashMap<String, serde_json::Value> = serde_json::from_str(&text).unwrap_or_default();
+        v.into_iter().filter_map(|(k, x)| Some((k, x["id"].as_str()?.to_string()))).collect()
+    })
+}
+
+/// Номер предмета в реестре 26.x по имени (data26/registries.json, реестр minecraft:item).
+fn item_ids() -> &'static HashMap<String, u32> {
+    static IDS: OnceLock<HashMap<String, u32>> = OnceLock::new();
+    IDS.get_or_init(|| {
+        let p = crate::blocks::data_dir().join("registries.json");
+        let v: serde_json::Value = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        v["minecraft:item"]["entries"]
+            .as_object()
+            .map(|o| o.iter().filter_map(|(k, e)| Some((k.clone(), e["protocol_id"].as_u64()? as u32))).collect())
+            .unwrap_or_default()
+    })
+}
+
+pub fn item(id: i32, damage: i32, count: i32) -> Option<azalea_inventory::ItemStack> {
+    let name = items().get(&format!("{id}:{damage}")).or_else(|| items().get(&format!("{id}:0")))?;
+    let pid = *item_ids().get(name)?;
+    let kind = azalea_registry::builtin::ItemKind::try_from(pid).ok()?;
+    Some(azalea_inventory::ItemStack::Present(azalea_inventory::ItemStackData { count, kind, component_patch: Default::default() }))
+}

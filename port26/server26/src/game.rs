@@ -113,6 +113,8 @@ pub enum Out {
     Title(String, String, i32),
     /// свой канал (MC189|X у модулей 1.8.9 → honoka:x) и данные
     Payload(String, Vec<u8>),
+    /// готовые пакеты (сущности лобби)
+    Packets(Vec<ClientboundGamePacket>),
 }
 
 /// События между соединениями игроков.
@@ -125,7 +127,7 @@ pub enum Event {
     Leave(i32, Uuid),
 }
 
-fn angle(deg: f32) -> i8 {
+pub fn angle(deg: f32) -> i8 {
     ((deg / 360.0 * 256.0).round() as i32 & 0xff) as u8 as i8
 }
 
@@ -205,6 +207,19 @@ impl World {
 impl World {
     pub fn send_to(&self, p: i32, o: Out) -> bool {
         self.outbox.lock().unwrap().get(&p).is_some_and(|tx| tx.send(o).is_ok())
+    }
+    pub fn new_entity_id(&self) -> i32 {
+        self.next_entity.fetch_add(1, Ordering::Relaxed)
+    }
+    pub fn to_all(&self, packets: Vec<ClientboundGamePacket>) {
+        for tx in self.outbox.lock().unwrap().values() {
+            let _ = tx.send(Out::Packets(packets.clone()));
+        }
+    }
+    pub fn payload_all(&self, ch: &str, data: &[u8]) {
+        for tx in self.outbox.lock().unwrap().values() {
+            let _ = tx.send(Out::Payload(ch.to_string(), data.to_vec()));
+        }
     }
     pub fn broadcast(&self, m: &str) {
         let _ = self.chat.send(m.to_string());
@@ -562,6 +577,33 @@ pub async fn play(
     let mut keep = tokio::time::interval(Duration::from_secs(10));
     let (mut pos, mut yaw, mut pitch) = (me.pos, me.yaw, me.pitch);
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Out>();
+    // лобби: команда, прячущая ники НПС, и все виртуальные сущности (до регистрации в очереди — без дублей)
+    {
+        use azalea_protocol::packets::game::c_set_player_team::{ClientboundSetPlayerTeam, CollisionRule, Method, NameTagVisibility, Parameters};
+        send!(wr, ClientboundSetPlayerTeam {
+            name: "honoka_npc".into(),
+            method: Method::Add((
+                Parameters {
+                    display_name: "".to_string().into(),
+                    player_prefix: "".to_string().into(),
+                    player_suffix: "".to_string().into(),
+                    nametag_visibility: NameTagVisibility::Never,
+                    collision_rule: CollisionRule::Never,
+                    color: None,
+                    options: 0,
+                },
+                crate::lobby::npc_names(),
+            )),
+        }).await?;
+        for p in crate::lobby::spawn_all() {
+            wr.write(crate::registries::ctx(), p).await?;
+        }
+        for (ch, data) in crate::lobby::payloads_all() {
+            if let Ok(id) = ch.parse() {
+                send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: id, data: data.into() }).await?;
+            }
+        }
+    }
     world.outbox.lock().unwrap().insert(eid, out_tx);
     crate::modules::join(eid);
     // хотбар (творческий режим присылает предметы сам) и выбранная ячейка
@@ -591,6 +633,17 @@ pub async fn play(
                             }
                         }
                         ServerboundGamePacket::SetCarriedItem(c) => held = (c.slot as usize).min(8),
+                        // ПКМ по сущности — 0, удар — 1 (module-api click::RIGHT / LEFT)
+                        ServerboundGamePacket::Interact(i) if i.hand == azalea_protocol::packets::game::s_interact::InteractionHand::MainHand => {
+                            if let Some((owner, h)) = crate::lobby::owner_of(i.entity_id.0) {
+                                crate::modules::entity_click(&owner, eid, h, 0);
+                            }
+                        }
+                        ServerboundGamePacket::Attack(a) => {
+                            if let Some((owner, h)) = crate::lobby::owner_of(a.entity_id.0) {
+                                crate::modules::entity_click(&owner, eid, h, 1);
+                            }
+                        }
                         ServerboundGamePacket::SetCreativeModeSlot(c) => {
                             if (36..45).contains(&c.slot_num) {
                                 hotbar[c.slot_num as usize - 36] = match &c.item_stack {
@@ -684,6 +737,11 @@ pub async fn play(
                             send!(wr, ClientboundSetTitlesAnimation { fade_in: 10, stay: stay.max(1) as u32, fade_out: 20 }).await?;
                             send!(wr, ClientboundSetSubtitleText { text: sub.into() }).await?;
                             send!(wr, ClientboundSetTitleText { text: t.into() }).await?;
+                        }
+                        Some(Out::Packets(ps)) => {
+                            for p in ps {
+                                wr.write(crate::registries::ctx(), p).await?;
+                            }
                         }
                         Some(Out::Payload(ch, data)) => {
                             if let Ok(id) = modern_channel(&ch).parse() {

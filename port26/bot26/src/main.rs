@@ -199,6 +199,7 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     let mut conn = conn.game();
     let (mut chunks, mut checked, mut pos, mut said) = (0, false, None::<Vec3>, false);
     let (mut bedrock, mut kinds) = (0, std::collections::HashSet::new());
+    let mut ents: std::collections::BTreeMap<String, u32> = Default::default();
     loop {
         match conn.read(vanilla.into()).await? {
             ClientboundGamePacket::Login(p) => println!("игра: сущность {}, мир {}", p.entity_id.0, p.common.dimension),
@@ -245,6 +246,7 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                 said = true;
             }
             ClientboundGamePacket::KeepAlive(p) => conn.write(Default::default(), ServerboundKeepAlive { id: p.id }).await?,
+            ClientboundGamePacket::AddEntity(a) => *ents.entry(format!("{:?}", a.entity_type)).or_default() += 1,
             ClientboundGamePacket::SystemChat(p) => {
                 let t = p.content.to_string();
                 println!("чат: {t}");
@@ -256,6 +258,9 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         return Err(format!("коренная порода на y=0 только в {bedrock} чанках из {chunks}").into());
                     }
                     println!("итог: чанков {chunks} (порода на y=0 в {bedrock}), видов блоков в срезах {}, ходьба до {:?}, чат вернулся", kinds.len(), pos.unwrap());
+                    if !ents.is_empty() {
+                        println!("сущности: {ents:?}");
+                    }
                     // BOT_CMD="hello|Привет": команда и кусок ответа, который должен прийти
                     if let Ok(spec) = std::env::var("BOT_CMD") {
                         let (cmd, want) = spec.split_once('|').unwrap_or((spec.as_str(), ""));
