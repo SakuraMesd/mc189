@@ -904,6 +904,11 @@ pub async fn play(
         visible.insert(*oid);
     }
     wr.write(crate::registries::ctx(), crate::zone::time_packet()).await?;
+    if crate::zone::raining() {
+        for pk in crate::zone::rain_packets(true) {
+            wr.write(crate::registries::ctx(), pk).await?;
+        }
+    }
     crate::skins::join(eid, &name);
     for b in crate::skins::known(eid) {
         send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: crate::skins::CHANNEL.parse().unwrap(), data: b.into() }).await?;

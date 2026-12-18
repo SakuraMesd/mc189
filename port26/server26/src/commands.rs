@@ -100,7 +100,8 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
             true
         }
         // команды ядра 1.8.9 (server/src/admin.rs): те же имена прав, та же система ролей
-        "gm" | "gamemode" | "tp" | "tphere" | "kick" | "say" | "bc" | "broadcast" | "clear" | "spawn" | "hub" => admin(world, p, cmd, args, &reply),
+        "gm" | "gamemode" | "tp" | "tphere" | "kick" | "say" | "bc" | "broadcast" | "clear" | "spawn" | "hub" | "heal" | "kill" | "falldamage"
+        | "weather" | "ban" | "unban" | "pardon" | "banlist" => admin(world, p, cmd, args, &reply),
         _ => false,
     }
 }
@@ -112,6 +113,7 @@ fn admin(world: &World, p: i32, cmd: &str, args: &str, reply: &dyn Fn(String)) -
         "gm" | "gamemode" => "gamemode",
         "tp" | "tphere" => "tp",
         "say" | "bc" | "broadcast" => "say",
+        "ban" | "unban" | "pardon" | "banlist" => "ban",
         "spawn" | "hub" => "",
         c => c,
     };
@@ -179,6 +181,59 @@ fn admin(world: &World, p: i32, cmd: &str, args: &str, reply: &dyn Fn(String)) -
             None => reply("§c/kick <ник> [причина]".into()),
         },
         "say" | "bc" | "broadcast" => world.broadcast(&format!("§d[Сервер] {args}")),
+        "heal" | "kill" => match who(a.first()) {
+            Some(t) => {
+                world.send_to(t, if cmd == "heal" { Out::Heal(0.0) } else { Out::Damage(1000.0, "убит".into()) });
+                reply(format!("§a{}: {}", a.first().copied().unwrap_or(&me), if cmd == "heal" { "вылечен" } else { "убит" }));
+            }
+            None => reply("§cНет такого игрока в сети".into()),
+        },
+        "falldamage" => {
+            use std::sync::atomic::Ordering::Relaxed;
+            match a.first().copied() {
+                Some("on") => crate::survival::FALL.store(true, Relaxed),
+                Some("off") => crate::survival::FALL.store(false, Relaxed),
+                None => {}
+                _ => {
+                    reply("§c/falldamage on|off".into());
+                    return true;
+                }
+            }
+            reply(format!("§aУрон от падений: {}", if crate::survival::FALL.load(Relaxed) { "есть" } else { "нет" }));
+        }
+        "weather" => {
+            let on = match a.first().copied() {
+                Some("rain" | "дождь" | "storm" | "thunder") => true,
+                Some("clear" | "ясно" | "sun") => false,
+                _ => {
+                    reply("§c/weather clear|rain".into());
+                    return true;
+                }
+            };
+            crate::zone::set_rain(on);
+            world.to_all(crate::zone::rain_packets(on));
+            reply(format!("§aПогода: {}", if on { "дождь" } else { "ясно" }));
+        }
+        "ban" => match a.first() {
+            Some(n) => {
+                let reason = a[1..].join(" ");
+                crate::bans::ban(n, &reason, &me);
+                if let Some(t) = world.find(n) {
+                    world.send_to(t, Out::Kick(crate::bans::text(&reason)));
+                }
+                println!("бан: {n} ({me}): {reason}");
+                reply(format!("§a{n} забанен"));
+            }
+            None => reply("§c/ban <ник> [причина]".into()),
+        },
+        "unban" | "pardon" => match a.first() {
+            Some(n) => reply(if crate::bans::unban(n) { format!("§a{n} разбанен") } else { format!("§e{n} не в бане") }),
+            None => reply("§c/unban <ник>".into()),
+        },
+        "banlist" => {
+            let l = crate::bans::list();
+            reply(if l.is_empty() { "§7Банов нет".into() } else { format!("§7Баны ({}): {}", l.len(), l.join(", ")) });
+        }
         "clear" => match who(a.first()) {
             Some(t) => {
                 let pk: Vec<_> = (0..crate::inv::SLOTS).filter_map(|sl| world.invs.set_old(t, sl, i32::MIN, None)).collect();

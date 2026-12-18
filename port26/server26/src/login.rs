@@ -108,6 +108,11 @@ pub async fn handle(stream: TcpStream, world: Arc<World>) -> Result<(), Err> {
                 static ONCE: std::sync::Once = std::sync::Once::new();
                 ONCE.call_once(|| println!("вход без проверки аккаунтов (MC26_ACCOUNTS не задан) — только для разработки"));
             }
+            if let Some(why) = crate::bans::banned(&name) {
+                println!("{name}: в бане ({why})");
+                conn.write(Default::default(), ClientboundLoginDisconnect { reason: crate::bans::text(&why).into() }).await?;
+                return Ok(());
+            }
             let uuid = offline_uuid(&name);
             let profile = GameProfile::new(uuid, name.clone());
             conn.write(

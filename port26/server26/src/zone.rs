@@ -68,6 +68,21 @@ pub fn parse_time(s: &str) -> Option<i64> {
     }
 }
 
+/// Погода мира (/weather): дождь у всех, кроме зон со своей погодой.
+static RAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_rain(on: bool) {
+    RAIN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn raining() -> bool {
+    RAIN.load(std::sync::atomic::Ordering::Relaxed)
+}
+pub fn rain_packets(on: bool) -> Vec<ClientboundGamePacket> {
+    vec![
+        ClientboundGameEvent { event: if on { EventType::StartRaining } else { EventType::StopRaining }, param: 0.0 }.into_variant(),
+        ClientboundGameEvent { event: EventType::RainLevelChange, param: if on { 1.0 } else { 0.0 } }.into_variant(),
+    ]
+}
+
 /// Пакет времени мира (часы overworld 26.4).
 pub fn time_packet() -> ClientboundGamePacket {
     let (t, rate) = world_clock();
@@ -154,7 +169,8 @@ pub fn changed(eid: i32, gm: u8, old: &Fx, new: &Fx) -> Vec<ClientboundGamePacke
         out.push(ClientboundSetTime { game_time: t, clock_updates: clocks }.into_variant());
     }
     if old.rain != new.rain {
-        let rain = new.rain == Some(true);
+        // зона кончилась — погода мира
+        let rain = new.rain.unwrap_or_else(raining);
         out.push(ClientboundGameEvent { event: if rain { EventType::StartRaining } else { EventType::StopRaining }, param: 0.0 }.into_variant());
         out.push(ClientboundGameEvent { event: EventType::RainLevelChange, param: if rain { 1.0 } else { 0.0 } }.into_variant());
     }

@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 pub const MAX_HEALTH: f32 = 20.0;
 const REGEN_EVERY: Duration = Duration::from_secs(4);
 
+/// /falldamage on|off (по умолчанию есть).
+pub static FALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 pub struct Life {
     pub health: f32,
     pub dead: bool,
@@ -78,6 +81,8 @@ impl Life {
 
     /// Шаг игрока: `feet` — блок у ног; `soft` — падение не считается (режим, зона, полёт).
     pub fn fall(&mut self, y: f64, on_ground: bool, feet: &str, soft: bool, can: bool) -> Effect {
+        // /falldamage off — урона от падений нет ни у кого (как survival::FALL 1.8.9)
+        let soft = soft || !FALL.load(std::sync::atomic::Ordering::Relaxed);
         if !can || self.dead || soft {
             self.air_top = None;
             return Effect::None;
