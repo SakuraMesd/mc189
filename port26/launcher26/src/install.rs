@@ -1,16 +1,26 @@
+//! Установка и запуск 26.4.1 — как launcher/src/install.rs Cadance 1.8.9 (ветка pc/launcher-tauri): Java, библиотеки,
+//! ресурсы со штампом проверенных файлов (docs/FAST-START.md З3), прогресс со скоростью, починка, команда запуска.
+//! Окна здесь нет: всё отдаётся функциями (окно — пакет W2-launcher-ui).
 use serde_json::Value;
 use std::collections::VecDeque;
-
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub type Res<T> = Result<T, String>;
-const VERSION: &str = "26.4.1";
+pub const VERSION: &str = "26.4.1";
 const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const JAVA_ALL: &str =
     "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
+/// Java для 26.4.1
+pub const JAVA_MAJOR: u32 = 25;
+/// Класс агента в manifest загрузчика: без него -javaagent не дал бы Java запуститься.
+const PREMAIN: &str = "Premain-Class: honoka.loader26.Agent";
+/// Библиотеки загрузчика рядом с ним (Class-Path: lib/…).
+const LOADER_LIBS: [&str; 2] = ["asm-9.8.jar", "asm-tree-9.8.jar"];
+
 #[derive(Default)]
 pub struct Progress {
     pub status: String,
@@ -29,6 +39,13 @@ fn status(p: &Shared, s: impl Into<String>) {
     g.status = s;
     g.done = 0;
     g.total = 0;
+}
+
+/// Строка в журнал лаунчера (в отчёт), строку состояния не трогает.
+pub fn log(p: &Shared, s: impl Into<String>) {
+    let s = s.into();
+    eprintln!("{s}");
+    p.lock().unwrap().log.push(s);
 }
 
 pub fn agent() -> ureq::Agent {
@@ -115,18 +132,351 @@ fn get_json_from(urls: &[String]) -> Res<Value> {
 }
 
 fn sha1_file(path: &Path) -> Option<String> {
-    let data = std::fs::read(path).ok()?;
-    Some(sha1_smol::Sha1::from(&data).digest().to_string())
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut h = sha1_smol::Sha1::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(h.digest().to_string())
 }
+
+// ---------- штамп проверенных файлов (docs/FAST-START.md З3) ----------
+//
+// Файл ресурсов, прошедший полную sha1, записывается в штамп (размер, время изменения, ожидаемая sha1, когда проверен).
+// Пока размер и время те же, а sha1 в описании Mojang та же, при запуске файл не читается; полная проверка таких файлов —
+// фоном после запуска игры (`Installed::verify`) или сразу, если установка упала. Старше суток или «из будущего» — проверка
+// сразу. Только данные (ресурсы и их индекс): код — client.jar, библиотеки, Java — полной sha1 каждый запуск.
+
+const STAMP_FILE: &str = "verified-v1.txt";
+/// старше — полная проверка при запуске, без доверия штампу
+const STAMP_MAX_AGE: u64 = 24 * 3600;
+/// «когда проверен» позже текущего времени больше чем на это — штамп не годится
+const STAMP_FUTURE_SLACK: u64 = 300;
+/// данные меньше — по размеру, больше — по sha1
+const SMALL: u64 = 64 * 1024;
+
+type StampMap = std::collections::HashMap<String, (u64, u128, String, u64)>;
+
+#[derive(Default)]
+struct Stamps {
+    root: PathBuf,
+    /// ключ — путь от корня через «/»: (размер, время изменения мс, sha1, когда проверен — с от 1970)
+    map: StampMap,
+    touched: std::collections::HashSet<String>,
+    removed: std::collections::HashSet<String>,
+    /// приняты по штампу — проверить полностью после запуска
+    later: Vec<(PathBuf, String)>,
+}
+
+static STAMPS: Mutex<Option<Stamps>> = Mutex::new(None);
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Проверка в момент `at` ещё годится в момент `now`: не старше суток и не из будущего.
+fn stamp_fresh(at: u64, now: u64) -> bool {
+    at <= now + STAMP_FUTURE_SLACK && now.saturating_sub(at) < STAMP_MAX_AGE
+}
+
+fn mtime_ms(m: &std::fs::Metadata) -> u128 {
+    m.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn stamp_key(root: &Path, path: &Path) -> Option<String> {
+    Some(path.strip_prefix(root).ok()?.to_string_lossy().replace('\\', "/"))
+}
+
+fn stamps_parse(t: &str) -> StampMap {
+    let mut m = StampMap::new();
+    for l in t.lines() {
+        let f: Vec<&str> = l.splitn(5, '\t').collect();
+        if f.len() != 5 {
+            continue;
+        }
+        if let (Ok(sz), Ok(mt), Ok(at)) = (f[0].parse(), f[1].parse(), f[3].parse()) {
+            m.insert(f[4].to_string(), (sz, mt, f[2].to_string(), at));
+        }
+    }
+    m
+}
+
+fn stamps_load(root: &Path) {
+    let map = std::fs::read_to_string(root.join(STAMP_FILE))
+        .map(|t| stamps_parse(&t))
+        .unwrap_or_default();
+    *STAMPS.lock().unwrap() = Some(Stamps {
+        root: root.to_path_buf(),
+        map,
+        ..Default::default()
+    });
+}
+
+/// Записать штамп, если менялся: свежий файл с диска + свои изменения (чужие удаления не воскрешаем).
+fn stamps_save() {
+    static TMP: AtomicUsize = AtomicUsize::new(0);
+    let mut g = STAMPS.lock().unwrap();
+    let Some(s) = g
+        .as_mut()
+        .filter(|s| !s.touched.is_empty() || !s.removed.is_empty())
+    else {
+        return;
+    };
+    let f = s.root.join(STAMP_FILE);
+    let mut disk = std::fs::read_to_string(&f)
+        .map(|t| stamps_parse(&t))
+        .unwrap_or_default();
+    for k in &s.touched {
+        if let Some(v) = s.map.get(k) {
+            disk.insert(k.clone(), v.clone());
+        }
+    }
+    for k in &s.removed {
+        disk.remove(k);
+    }
+    let mut out = String::new();
+    for (k, (sz, mt, h, at)) in &disk {
+        out.push_str(&format!("{sz}\t{mt}\t{h}\t{at}\t{k}\n"));
+    }
+    let _ = std::fs::create_dir_all(&s.root);
+    let tmp = s.root.join(format!(
+        "{STAMP_FILE}.{}-{}.part",
+        std::process::id(),
+        TMP.fetch_add(1, Ordering::Relaxed)
+    ));
+    if std::fs::write(&tmp, out).is_ok() && std::fs::rename(&tmp, &f).is_ok() {
+        s.touched.clear();
+        s.removed.clear();
+        s.map = disk;
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// Файл прошёл полную sha1 — в штамп.
+fn stamp_ok(path: &Path, sha1: &str) {
+    let Ok(m) = std::fs::metadata(path) else { return };
+    let mut g = STAMPS.lock().unwrap();
+    let Some(s) = g.as_mut() else { return };
+    let Some(k) = stamp_key(&s.root, path) else { return };
+    s.map
+        .insert(k.clone(), (m.len(), mtime_ms(&m), sha1.to_string(), now_secs()));
+    s.removed.remove(&k);
+    s.touched.insert(k);
+}
+
+/// Верна ли sha1 файла: по штампу (тогда — в список фоновой проверки) или полной проверкой.
+fn sha1_ok(path: &Path, m: &std::fs::Metadata, sha1: &str) -> bool {
+    {
+        let mut g = STAMPS.lock().unwrap();
+        if let Some(s) = g.as_mut() {
+            if let Some(k) = stamp_key(&s.root, path) {
+                if let Some((sz, mt, h, at)) = s.map.get(&k) {
+                    if *sz == m.len()
+                        && *mt == mtime_ms(m)
+                        && h == sha1
+                        && stamp_fresh(*at, now_secs())
+                    {
+                        s.later.push((path.to_path_buf(), sha1.to_string()));
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    let ok = sha1_file(path).as_deref() == Some(sha1);
+    if ok {
+        stamp_ok(path, sha1);
+    }
+    ok
+}
+
+/// Полная проверка файлов, принятых по штампу: испорченные — из штампа вон. (проверено, испорченные)
+fn recheck_later() -> (usize, Vec<PathBuf>) {
+    let list = match STAMPS.lock().unwrap().as_mut() {
+        Some(s) => std::mem::take(&mut s.later),
+        None => return (0, Vec::new()),
+    };
+    let mut bad = Vec::new();
+    let mut good = Vec::new();
+    for (path, h) in &list {
+        if sha1_file(path).as_deref() == Some(h.as_str()) {
+            good.push(path);
+        } else {
+            bad.push(path.clone());
+        }
+    }
+    {
+        let mut g = STAMPS.lock().unwrap();
+        if let Some(s) = g.as_mut() {
+            let now = now_secs();
+            for path in good {
+                if let Some(k) = stamp_key(&s.root, path) {
+                    if let Some(e) = s.map.get_mut(&k) {
+                        e.3 = now;
+                        s.touched.insert(k);
+                    }
+                }
+            }
+            for b in &bad {
+                if let Some(k) = stamp_key(&s.root, b) {
+                    s.map.remove(&k);
+                    s.touched.remove(&k);
+                    s.removed.insert(k);
+                }
+            }
+        }
+    }
+    stamps_save();
+    (list.len(), bad)
+}
+
+/// Полная проверка файлов, принятых при запуске по штампу (фоном, после запуска игры). (проверено, испорчено)
+pub fn verify_later(p: &Shared) -> (usize, usize) {
+    let (n, bad) = recheck_later();
+    for b in &bad {
+        log(
+            p,
+            format!(
+                "Файл повреждён: {} — при следующем запуске скачается заново. Перезапусти игру.",
+                b.display()
+            ),
+        );
+    }
+    (n, bad.len())
+}
+
+/// Обязательная фоновая проверка после запуска игры (`Installed::verify`): `run()` — сейчас; не позвали — уйдёт в
+/// фоновый поток, когда `Installed` удалится (после `command()`).
+pub struct VerifyLater {
+    p: Option<Shared>,
+}
+
+impl VerifyLater {
+    pub fn run(mut self) -> (usize, usize) {
+        match self.p.take() {
+            Some(p) => verify_later(&p),
+            None => (0, 0),
+        }
+    }
+}
+
+impl Drop for VerifyLater {
+    fn drop(&mut self) {
+        if let Some(p) = self.p.take() {
+            std::thread::spawn(move || {
+                verify_later(&p);
+            });
+        }
+    }
+}
+
+/// Сколько файлов скачано (починка: сколько исправлено).
+pub static FETCHED: AtomicUsize = AtomicUsize::new(0);
+
+/// «312 из 590 МБ · 8,4 МБ/с · ещё 35 с»; bps 0 — скорость ещё не ясна.
+pub fn speed(got: u64, all: u64, bps: f64) -> String {
+    const M: f64 = 1048576.0;
+    let (g, a) = (got as f64 / M, all as f64 / M);
+    let mut s = if a < 10.0 {
+        format!("{g:.1} из {a:.1} МБ")
+    } else {
+        format!("{g:.0} из {a:.0} МБ")
+    };
+    if bps >= 1024.0 {
+        s += &if bps >= M {
+            format!(" · {:.1} МБ/с", bps / M)
+        } else {
+            format!(" · {:.0} КБ/с", bps / 1024.0)
+        };
+        let left = (all.saturating_sub(got) as f64 / bps).round() as u64;
+        if left >= 2 {
+            s += &match left {
+                0..=59 => format!(" · ещё {left} с"),
+                60..=3599 => format!(" · ещё {} мин", (left + 30) / 60),
+                _ => format!(" · ещё {} ч {} мин", left / 3600, left % 3600 / 60),
+            };
+        }
+    }
+    s.replace('.', ",")
+}
+
+/// «Проверить файлы»: забыть всё, чему верили на слово (штамп, отметки .ok Java, копия загрузчика), — установка сверит
+/// каждый файл и скачает испорченные. Настройки и папку игрока не трогает.
+pub fn distrust(paths: &Paths) {
+    let mut marks = vec![paths.sys().join(STAMP_FILE)];
+    for e in std::fs::read_dir(paths.sys().join("runtime"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        marks.push(e.path().join(".ok"));
+        marks.push(e.path().join(".manifest.json"));
+    }
+    for f in marks {
+        let _ = std::fs::remove_file(f);
+    }
+    let _ = std::fs::remove_dir_all(paths.sys().join("loader26"));
+    *STAMPS.lock().unwrap() = None;
+}
+
+/// «Проверить файлы» целиком: distrust + установка. Ok(сколько файлов исправлено).
+pub fn repair(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<usize> {
+    status(p, "Проверяю файлы игры…");
+    distrust(paths);
+    FETCHED.store(0, Ordering::SeqCst);
+    let inst = install(p, paths, loader)?;
+    let _ = inst.verify.run(); // штампа нет — проверять фоном нечего, но и не оставлять поток
+    let n = FETCHED.load(Ordering::SeqCst);
+    status(
+        p,
+        match n {
+            0 => "Файлы проверены: всё в порядке".to_string(),
+            n => format!("Файлы проверены: исправлено {n}"),
+        },
+    );
+    Ok(n)
+}
+
 pub struct Job {
     pub url: String,
     pub path: PathBuf,
     pub sha1: Option<String>,
     pub size: Option<u64>,
+    /// можно доверять штампу — только данные (ресурсы и их индекс); код (jar, Java) — полная sha1 каждый запуск
+    pub stamp: bool,
 }
+
 impl Job {
     fn ok(&self) -> bool {
-        self.sha1.is_some() && self.sha1 == sha1_file(&self.path)
+        crate::home::know(&self.path); // остальное в system/ — лишнее
+        let Ok(m) = std::fs::metadata(&self.path) else {
+            return false;
+        };
+        if let Some(sz) = self.size {
+            if m.len() != sz {
+                return false;
+            }
+        }
+        match &self.sha1 {
+            // код — всегда полностью
+            Some(h) if !self.stamp => sha1_file(&self.path).as_deref() == Some(h.as_str()),
+            // большие данные — по штампу или полностью, мелкие — по размеру
+            Some(h) if self.size.map_or(true, |s| s > SMALL) => sha1_ok(&self.path, &m, h),
+            _ => true,
+        }
     }
     fn fetch(&self) -> Res<()> {
         if !self.url.starts_with("https://")
@@ -137,21 +487,47 @@ impl Job {
         {
             return Err("Invalid download path".into());
         }
-        let mut urls = vec![self.url.clone()];
-        if let Some(m) = mirror(&self.url) {
-            urls.push(m);
+        if let Some(d) = self.path.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        let buf = crate::net::get(&urls, self.size.unwrap_or(0), 1 << 30)?;
-        if Some(sha1_smol::Sha1::from(&buf).digest().to_string()) != self.sha1 {
-            return Err(format!("SHA1: {}", self.path.display()));
+        let urls: Vec<String> = [Some(self.url.clone()), mirror(&self.url)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let mut last = String::new();
+        // повтор, если байты пришли битые (sha1 не совпал); сетевые ошибки net::get повторяет сам
+        for _ in 0..3 {
+            match crate::net::get(&urls, self.size.unwrap_or(0), 1 << 30) {
+                Ok(buf) => {
+                    if let Some(h) = &self.sha1 {
+                        if &sha1_smol::Sha1::from(&buf).digest().to_string() != h {
+                            last = format!("sha1 не совпал: {}", self.path.display());
+                            continue;
+                        }
+                    }
+                    let tmp = part(&self.path);
+                    std::fs::write(&tmp, &buf)
+                        .and_then(|_| std::fs::rename(&tmp, &self.path))
+                        .map_err(|e| {
+                            let _ = std::fs::remove_file(&tmp);
+                            format!("запись {}: {e}", self.path.display())
+                        })?;
+                    if let (Some(h), true) = (&self.sha1, self.stamp) {
+                        stamp_ok(&self.path, h);
+                    }
+                    return Ok(());
+                }
+                Err(e) => {
+                    last = e;
+                    break;
+                }
+            }
         }
-        std::fs::create_dir_all(self.path.parent().unwrap()).map_err(|e| e.to_string())?;
-        let tmp = part(&self.path);
-        std::fs::write(&tmp, buf)
-            .and_then(|_| std::fs::rename(tmp, &self.path))
-            .map_err(|e| e.to_string())
+        Err(net_error(&self.url, &last))
     }
 }
+
+/// Временный файл рядом с path: полное имя + номер процесса и счётчик.
 fn part(path: &Path) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
     let mut s = path.as_os_str().to_owned();
@@ -163,7 +539,7 @@ fn part(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Качает список файлов в 16 потоков (уже скачанные пропускает).
+/// Качает список файлов в 16 потоков (уже скачанные и верные пропускает). Больше 3 МБ — строка со скоростью.
 fn download_all(p: &Shared, what: &str, jobs: Vec<Job>) -> Res<()> {
     // в индексе ресурсов один и тот же файл встречается под разными именами — качаем его один раз
     let mut seen = std::collections::HashSet::new();
@@ -174,15 +550,59 @@ fn download_all(p: &Shared, what: &str, jobs: Vec<Job>) -> Res<()> {
     if jobs.is_empty() {
         return Ok(());
     }
+    let total = jobs.len();
+    let bytes: u64 = jobs.iter().filter_map(|j| j.size).sum();
+    let big = bytes > 3 << 20; // мелочь — по числу файлов
     {
         let mut g = p.lock().unwrap();
-        g.status = format!("{what}: 0/{}", jobs.len());
-        g.log
-            .push(format!("{what}: скачиваю {} файлов", jobs.len()));
+        g.log.push(format!("{what}: скачиваю {total} файлов"));
+        g.status = if big {
+            format!("{what}…")
+        } else {
+            format!("{what}: 0/{total}")
+        };
         g.done = 0;
-        g.total = jobs.len();
+        g.total = if big { (bytes >> 10) as usize } else { total };
     }
-    let total = jobs.len();
+    let end = Arc::new(AtomicBool::new(false));
+    if big {
+        let (p, end, what, net0) = (
+            p.clone(),
+            end.clone(),
+            what.to_string(),
+            crate::net::NET.load(Ordering::Relaxed),
+        );
+        std::thread::spawn(move || {
+            let mut w: VecDeque<(std::time::Instant, u64)> = VecDeque::new(); // последние 6 с
+            loop {
+                let now = std::time::Instant::now();
+                let got = crate::net::NET
+                    .load(Ordering::Relaxed)
+                    .saturating_sub(net0)
+                    .min(bytes);
+                w.push_back((now, got));
+                while w.len() > 2 && (now - w[0].0).as_secs() >= 6 {
+                    w.pop_front();
+                }
+                let dt = (now - w[0].0).as_secs_f64();
+                let bps = if dt < 0.9 {
+                    0.0
+                } else {
+                    (got - w[0].1) as f64 / dt
+                };
+                let text = speed(got, bytes, bps);
+                {
+                    let mut g = p.lock().unwrap();
+                    if end.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    g.done = (got >> 10) as usize;
+                    g.status = format!("{what}: {text}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+        });
+    }
     let queue = Arc::new(Mutex::new(VecDeque::from(jobs)));
     let done = Arc::new(AtomicUsize::new(0));
     let err: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
@@ -196,21 +616,32 @@ fn download_all(p: &Shared, what: &str, jobs: Vec<Job>) -> Res<()> {
             what.to_string(),
         );
         hs.push(std::thread::spawn(move || loop {
+            if e.lock().unwrap().is_some() {
+                break;
+            }
             let Some(j) = q.lock().unwrap().pop_front() else {
                 break;
             };
             if let Err(x) = j.fetch() {
-                *e.lock().unwrap() = Some(x);
+                e.lock().unwrap().get_or_insert(x);
                 break;
             }
             let n = d.fetch_add(1, Ordering::Relaxed) + 1;
+            FETCHED.fetch_add(1, Ordering::Relaxed);
+            if big {
+                continue;
+            }
             let mut g = p.lock().unwrap();
             g.done = n;
             g.status = format!("{what}: {n}/{total}");
         }));
     }
     for h in hs {
-        h.join().map_err(|_| "Download worker failed")?;
+        let _ = h.join();
+    }
+    {
+        let _g = p.lock().unwrap(); // счётчик скорости больше не перепишет строку состояния
+        end.store(true, Ordering::SeqCst);
     }
     let e = err.lock().unwrap().take();
     match e {
@@ -218,33 +649,58 @@ fn download_all(p: &Shared, what: &str, jobs: Vec<Job>) -> Res<()> {
         None => Ok(()),
     }
 }
+
+/// Папка данных (docs: README «Папка данных»): game/ — своё у игрока, system/ — всё, чем управляет лаунчер (home.rs).
 pub struct Paths {
     pub root: PathBuf,
 }
 
 impl Paths {
+    /// CADANCE26_HOME — своя папка (проверки); Windows — %LOCALAPPDATA%\Cadance26, macOS — ~/Library/Application
+    /// Support/Cadance26, Linux — ~/.cadance26.
     pub fn new() -> Res<Self> {
-        let base = if cfg!(target_os = "macos") {
-            PathBuf::from(std::env::var_os("HOME").ok_or("HOME")?)
-                .join("Library/Application Support")
+        if let Some(h) = std::env::var_os("CADANCE26_HOME").filter(|h| !h.is_empty()) {
+            return Ok(Self { root: PathBuf::from(h) });
+        }
+        let home = || std::env::var_os("HOME").map(PathBuf::from).ok_or("HOME");
+        let root = if cfg!(target_os = "macos") {
+            home()?.join("Library/Application Support/Cadance26")
+        } else if cfg!(windows) {
+            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?).join("Cadance26")
         } else {
-            PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?)
+            home()?.join(".cadance26")
         };
-        Ok(Self {
-            root: base.join("Cadance26"),
-        })
+        Ok(Self { root })
+    }
+    /// Переезд в system/ не вышел (открыта игра) — всё на прежних местах (home.rs).
+    pub fn legacy(&self) -> bool {
+        crate::home::legacy(&self.root)
     }
     pub fn game(&self) -> PathBuf {
         self.root.join("game")
     }
+    pub fn sys(&self) -> PathBuf {
+        if self.legacy() {
+            self.root.clone()
+        } else {
+            self.root.join("system")
+        }
+    }
     pub fn libs(&self) -> PathBuf {
-        self.root.join("libraries")
+        self.sys().join("libraries")
     }
     pub fn assets(&self) -> PathBuf {
-        self.root.join("assets")
+        self.sys().join("assets")
+    }
+    pub fn version_dir(&self) -> PathBuf {
+        self.sys().join("versions").join(VERSION)
     }
     pub fn java_dir(&self, component: &str) -> PathBuf {
-        self.root.join("runtime").join(component)
+        self.sys().join("runtime").join(component)
+    }
+    /// Журнал вывода игры (до log4j: premain загрузчика, VerifyError) — его читают trouble.rs и отчёт.
+    pub fn game_log(&self) -> PathBuf {
+        self.game().join("logs").join("cadance26-game.log")
     }
 }
 
@@ -252,7 +708,7 @@ fn str_of<'a>(v: &'a Value, k: &str) -> Res<&'a str> {
     v[k].as_str().ok_or_else(|| format!("нет поля {k}"))
 }
 
-// ---------- Java 8 ----------
+// ---------- Java ----------
 
 /// Компонент Java у Mojang: 25 → java-runtime-epsilon, 8 → jre-legacy.
 pub fn java_component(major: u32) -> &'static str {
@@ -263,36 +719,70 @@ pub fn java_component(major: u32) -> &'static str {
     }
 }
 
+/// Платформа в списке Java Mojang. На Linux windows-x64 не выбирать никогда.
+fn java_platform() -> &'static str {
+    match (
+        cfg!(target_os = "macos"),
+        cfg!(windows),
+        cfg!(target_arch = "aarch64"),
+    ) {
+        (true, _, true) => "mac-os-arm64",
+        (true, _, false) => "mac-os",
+        (_, true, true) => "windows-arm64",
+        (_, true, false) => "windows-x64",
+        (_, _, true) => "linux-arm64",
+        _ => "linux",
+    }
+}
+
+fn java_exe() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "jre.bundle/Contents/Home/bin/java"
+    } else if cfg!(windows) {
+        "bin/javaw.exe"
+    } else {
+        "bin/java"
+    }
+}
+
+/// Java Mojang. Список файлов сохраняется рядом (.manifest.json): при каждом запуске все файлы Java сверяются по sha1
+/// без сети. .ok — установка была полной (без него список берётся у Mojang заново).
 fn install_java(p: &Shared, paths: &Paths, major: u32) -> Res<PathBuf> {
     let comp = java_component(major);
     let jdir = paths.java_dir(comp);
-    let mac = cfg!(target_os = "macos");
-    let platform = match (mac, cfg!(target_arch = "aarch64")) {
-        (true, true) => "mac-os-arm64",
-        (true, false) => "mac-os",
-        (false, true) => "windows-arm64",
-        _ => "windows-x64",
-    };
-    let javaw = jdir.join(if mac {
-        "jre.bundle/Contents/Home/bin/java"
-    } else {
-        "bin/javaw.exe"
-    });
-    let marker = jdir.join(".ok");
-    if javaw.exists() && marker.exists() {
-        return Ok(javaw);
-    }
+    let javaw = jdir.join(java_exe());
+    let (marker, cache) = (jdir.join(".ok"), jdir.join(".manifest.json"));
+    crate::home::know(&marker);
+    crate::home::know(&cache);
     let what = format!("Java {major}");
-    status(p, format!("{what}: получаю список файлов"));
-    let all = get_json(JAVA_ALL)?;
-    let murl = all[platform][comp][0]["manifest"]["url"]
-        .as_str()
-        .ok_or(format!("нет {comp} для windows-x64"))?
-        .to_string();
-    let man = get_json(&murl)?;
+    let saved: Option<Value> = marker
+        .is_file()
+        .then(|| std::fs::read(&cache).ok())
+        .flatten()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .filter(|m: &Value| m["files"].is_object());
+    let man = match saved {
+        Some(m) => m,
+        None => {
+            let _ = std::fs::remove_file(&marker);
+            status(p, format!("{what}: получаю список файлов"));
+            let all = get_json(JAVA_ALL)?;
+            let murl = all[java_platform()][comp][0]["manifest"]["url"]
+                .as_str()
+                .ok_or(format!("нет {comp} для {}", java_platform()))?
+                .to_string();
+            get_json(&murl)?
+        }
+    };
     let files = man["files"].as_object().ok_or("пустой манифест Java")?;
     let mut jobs = Vec::new();
     for (rel, f) in files {
+        if Path::new(rel)
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err("Invalid Java path".into());
+        }
         let dest = jdir.join(rel);
         match f["type"].as_str() {
             Some("directory") => {
@@ -305,6 +795,7 @@ fn install_java(p: &Shared, paths: &Paths, major: u32) -> Res<PathBuf> {
                     path: dest,
                     sha1: raw["sha1"].as_str().map(String::from),
                     size: raw["size"].as_u64(),
+                    stamp: false,
                 });
             }
             _ => {}
@@ -324,13 +815,26 @@ fn install_java(p: &Shared, paths: &Paths, major: u32) -> Res<PathBuf> {
         }
     }
     if !javaw.exists() {
-        return Err("после скачивания нет javaw.exe".into());
+        return Err(format!("после скачивания нет java: {}", javaw.display()));
     }
-    std::fs::write(&marker, b"ok").ok();
+    if !marker.is_file() {
+        std::fs::write(&cache, serde_json::to_vec(&man).unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(&marker, b"ok").map_err(|e| e.to_string())?;
+    }
     Ok(javaw)
 }
 
 // ---------- Minecraft ----------
+
+fn os_name() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "osx"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    }
+}
 
 fn rules_allow(lib: &Value) -> bool {
     let Some(rules) = lib["rules"].as_array() else {
@@ -340,13 +844,7 @@ fn rules_allow(lib: &Value) -> bool {
     for r in rules {
         let os_ok = match r["os"]["name"].as_str() {
             None => true,
-            Some(n) => {
-                n == if cfg!(target_os = "macos") {
-                    "osx"
-                } else {
-                    "windows"
-                }
-            }
+            Some(n) => n == os_name(),
         };
         if os_ok {
             allow = r["action"].as_str() == Some("allow");
@@ -362,40 +860,128 @@ pub fn offline_uuid(name: &str) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// jvm — свои ключи Java перед -javaagent (main.rs launch_flags: -Dhonoka.auto, -Dhonoka.go, -Dhonoka.pilot).
-pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[String]) -> Res<Command> {
-    // порядок: CADANCE26_LOADER, loader26.jar рядом с exe (раздача игрокам), dist сборки на этом ПК
+pub struct Installed {
+    pub java: PathBuf,
+    /// конфиг логов Mojang: (аргумент с ${path}, файл) — в нём выключены подстановки ${...} (Log4Shell)
+    pub log_config: (String, PathBuf),
+    pub classpath: Vec<PathBuf>,
+    pub asset_index: String,
+    /// путь загрузчика для -javaagent от папки игры (ASCII, без «=»)
+    pub agent: String,
+    /// полная проверка файлов, принятых по штампу: `inst.verify.run()` после запуска игры, иначе — сама фоном
+    pub verify: VerifyLater,
+}
+
+/// Где взять загрузчик: свой путь (upd26), CADANCE26_LOADER, loader26.jar рядом с exe (раздача игрокам), dist сборки.
+pub fn loader_source(given: Option<&Path>) -> Res<PathBuf> {
     let near_exe = std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|d| d.join("loader26.jar")))
         .filter(|p| p.is_file());
-    let loader = std::env::var_os("CADANCE26_LOADER")
-        .map(PathBuf::from)
+    let loader = given
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("CADANCE26_LOADER").map(PathBuf::from))
         .or(near_exe)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../loader26/dist/loader26.jar")
         });
     let loader = std::path::absolute(loader).map_err(|e| e.to_string())?;
-    if !loader.is_file()
-        || ["asm", "asm-tree"].iter().any(|a| {
-            !loader
-                .parent()
-                .unwrap()
-                .join(format!("lib/{a}-9.8.jar"))
-                .is_file()
-        })
-    {
+    let dir = loader.parent().unwrap_or(Path::new("."));
+    if !loader.is_file() || LOADER_LIBS.iter().any(|a| !dir.join("lib").join(a).is_file()) {
         return Err(
-            "Соберите loader26 или задайте CADANCE26_LOADER (рядом нужна папка lib)".into(),
+            "нет загрузчика loader26 — соберите loader26 или задайте CADANCE26_LOADER (рядом нужна папка lib)".into(),
         );
     }
-    let java = install_java(p, paths, 25)?;
+    Ok(loader)
+}
+
+/// Путь загрузчика для -javaagent от папки игры: в полном пути бывают русские буквы и «=» — с ними Java агент не
+/// находит и не запускает игру. Только относительный ASCII-путь без «=» и только jar с Premain-Class (как hot_agent 1.8.9).
+fn agent_path(game: &Path, jar: &Path) -> Option<String> {
+    let mut up = 0;
+    let mut base = game;
+    let rel = loop {
+        if let Ok(r) = jar.strip_prefix(base) {
+            break r;
+        }
+        base = base.parent()?;
+        up += 1;
+    };
+    let rel = "../".repeat(up) + &rel.to_str()?.replace('\\', "/");
+    if up > 3 || !rel.is_ascii() || rel.contains('=') || rel.contains(' ') {
+        return None;
+    }
+    let mut m = String::new();
+    let mut z = zip::ZipArchive::new(std::fs::File::open(jar).ok()?).ok()?;
+    z.by_name("META-INF/MANIFEST.MF").ok()?.read_to_string(&mut m).ok()?;
+    m.lines().any(|l| l.trim() == PREMAIN).then_some(rel)
+}
+
+fn copy_if_changed(from: &Path, to: &Path) -> Res<()> {
+    crate::home::know(to);
+    let src = std::fs::read(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    if std::fs::read(to).ok().as_deref() == Some(&src[..]) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
+    let tmp = part(to);
+    std::fs::write(&tmp, &src)
+        .and_then(|_| std::fs::rename(&tmp, to))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{}: {e}", to.display())
+        })
+}
+
+/// Агент для игры: загрузчик на своём месте, если путь годится, иначе копия в system/loader26 (путь от game/ — ASCII).
+fn agent_for(paths: &Paths, src: &Path) -> Res<String> {
+    if let Some(a) = agent_path(&paths.game(), src) {
+        return Ok(a);
+    }
+    let dir = paths.sys().join("loader26");
+    let jar = dir.join("loader26.jar");
+    copy_if_changed(src, &jar)?;
+    for l in LOADER_LIBS {
+        copy_if_changed(&src.parent().unwrap().join("lib").join(l), &dir.join("lib").join(l))?;
+    }
+    agent_path(&paths.game(), &jar)
+        .ok_or_else(|| "загрузчик loader26 повреждён (нет Premain-Class) — нажми «Проверить файлы»".to_string())
+}
+
+/// Установить или проверить всё для запуска. Упало — возможно, из-за файла, принятого по штампу: проверить такие
+/// полностью сейчас и, если нашлись испорченные, повторить (они скачаются заново).
+pub fn install(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Installed> {
+    stamps_load(&paths.sys());
+    crate::home::forget();
+    let mut r = install_inner(p, paths, loader);
+    if r.is_err() {
+        let (_, bad) = recheck_later();
+        if !bad.is_empty() {
+            log(
+                p,
+                format!(
+                    "Файлы, принятые по штампу, испорчены ({}) — проверяю и скачиваю заново",
+                    bad.len()
+                ),
+            );
+            r = install_inner(p, paths, loader);
+        }
+    }
+    stamps_save();
+    r
+}
+
+fn install_inner(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Installed> {
+    let src = loader_source(loader)?;
+    let java = install_java(p, paths, JAVA_MAJOR)?;
     status(p, format!("Minecraft {VERSION}: описание версии"));
-    let dir = paths.root.join("versions").join(VERSION);
+    let dir = paths.version_dir();
     let vj = dir.join(format!("{VERSION}.json"));
+    crate::home::know(&vj);
     let v: Value = match std::fs::read(&vj)
         .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .filter(|v| v["id"] == VERSION)
     {
         Some(v) => v,
         None => {
@@ -412,7 +998,7 @@ pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[Strin
             v
         }
     };
-    if v["id"] != VERSION || v["javaVersion"]["majorVersion"] != 25 {
+    if v["id"] != VERSION || v["javaVersion"]["majorVersion"] != JAVA_MAJOR {
         return Err("Invalid version".into());
     }
     let jar = dir.join(format!("{VERSION}.jar"));
@@ -422,8 +1008,8 @@ pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[Strin
         path: jar.clone(),
         sha1: cl["sha1"].as_str().map(String::from),
         size: cl["size"].as_u64(),
+        stamp: false,
     }];
-
     let mut cp = Vec::new();
     for lib in v["libraries"].as_array().ok_or("нет libraries")? {
         if !rules_allow(lib) {
@@ -451,17 +1037,35 @@ pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[Strin
             path: f.clone(),
             sha1: a["sha1"].as_str().map(String::from),
             size: a["size"].as_u64(),
+            stamp: false,
         });
-
         cp.push(f);
     }
     cp.push(jar);
-    download_all(p, VERSION, jobs)?;
+    // Log4Shell: конфиг логов от Mojang, в нём подстановки ${...} в сообщениях выключены
+    let lc = &v["logging"]["client"];
+    let (Some(arg), Some(f)) = (lc["argument"].as_str(), lc.get("file").filter(|f| f.is_object())) else {
+        return Err("в описании версии нет конфига логов — без него игра уязвима к Log4Shell".into());
+    };
+    let id = str_of(f, "id")?;
+    if id.contains(['/', '\\']) || id.starts_with('.') {
+        return Err("Invalid log config".into());
+    }
+    let lpath = paths.assets().join("log_configs").join(id);
+    jobs.push(Job {
+        url: str_of(f, "url")?.to_string(),
+        path: lpath.clone(),
+        sha1: f["sha1"].as_str().map(String::from),
+        size: f["size"].as_u64(),
+        stamp: false,
+    });
+    let log_config = (arg.to_string(), lpath);
+    download_all(p, "Библиотеки", jobs)?;
 
-    status(p, format!("Ресурсы {VERSION}: индекс"));
+    status(p, "Ресурсы: индекс");
     let ai = &v["assetIndex"];
     let id = str_of(ai, "id")?.to_string();
-    if !id.bytes().all(|c| c.is_ascii_digit()) {
+    if !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'_' || c == b'-') {
         return Err("Invalid asset index".into());
     }
     let idx = paths.assets().join("indexes").join(format!("{id}.json"));
@@ -470,12 +1074,13 @@ pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[Strin
         path: idx.clone(),
         sha1: ai["sha1"].as_str().map(String::from),
         size: None,
+        stamp: true,
     };
-    if !ij.ok() || !idx.exists() {
+    if !ij.ok() {
         ij.fetch()?;
     }
     let index: Value = serde_json::from_slice(&std::fs::read(&idx).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("индекс ресурсов: json {e}"))?;
     let mut jobs = Vec::new();
     for (_, o) in index["objects"]
         .as_object()
@@ -490,44 +1095,136 @@ pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[Strin
             path: paths.assets().join("objects").join(&h[..2]).join(h),
             sha1: Some(h.to_string()),
             size: o["size"].as_u64(),
+            stamp: true,
         });
     }
-    download_all(p, &format!("Ресурсы {VERSION}"), jobs)?;
+    download_all(p, "Ресурсы", jobs)?;
 
+    let agent = agent_for(paths, &src)?;
+    status(p, "Проверка файлов");
+    let gone = crate::home::clean(paths, true, java_component(JAVA_MAJOR));
+    if !gone.is_empty() {
+        log(
+            p,
+            format!(
+                "Удалено лишних файлов: {} — {}{}",
+                gone.len(),
+                gone.iter().take(12).cloned().collect::<Vec<_>>().join(", "),
+                if gone.len() > 12 { "…" } else { "" }
+            ),
+        );
+    }
+    std::fs::create_dir_all(paths.game()).map_err(|e| e.to_string())?;
+    status(p, "Готово");
+    Ok(Installed {
+        java,
+        log_config,
+        classpath: cp,
+        asset_index: id,
+        agent,
+        verify: VerifyLater { p: Some(p.clone()) },
+    })
+}
+
+#[cfg(windows)]
+pub fn no_window(c: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+}
+#[cfg(not(windows))]
+pub fn no_window(_: &mut Command) {}
+
+/// Что нужно для команды запуска (settings.rs Settings::launch_opts).
+#[derive(Clone, Debug, Default)]
+pub struct LaunchOpts {
+    pub nick: String,
+    /// «хост:порт» ИМЕНЕМ, не IP (--quickPlayMultiplayer)
+    pub server: String,
+    /// -Xmx = -Xms, 1024..8192
+    pub mem_mb: u32,
+    /// "zgc" | "g1"
+    pub gc: String,
+    /// запись Java Flight Recorder в game/bench
+    pub jfr: bool,
+    /// автонастройка качества (-Dhonoka.auto)
+    pub auto: bool,
+    /// свои ключи Java (-Dhonoka.go, -Dhonoka.pilot)
+    pub extra: Vec<String>,
+    /// HOKA26_HOSTS: кому загрузчик может отвечать ключом (Auth.trusted)
+    pub hosts: Vec<String>,
+}
+
+/// Чужие переменные, через которые в Java подсовывают свой код (-javaagent, classpath).
+pub const FOREIGN_ENV: [&str; 4] = ["JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH"];
+
+pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
     let game = paths.game();
-    std::fs::create_dir_all(&game).map_err(|e| e.to_string())?;
-    let mut c = Command::new(java);
+    let _ = first_options(&game, old_options().as_deref());
+    let mut c = Command::new(&inst.java);
     c.current_dir(&game);
+    for k in FOREIGN_ENV {
+        c.env_remove(k);
+    }
+    c.env("HOKA26_HOSTS", o.hosts.join(","));
     if cfg!(target_os = "macos") {
         c.arg("-XstartOnFirstThread");
     }
+    // вся память сразу: Java не тратит время на расширение кучи во время игры (без AlwaysPreTouch — FAST-START З1)
+    let mem = o.mem_mb.clamp(1024, 8192);
+    c.arg(format!("-Xmx{mem}M")).arg(format!("-Xms{mem}M"));
+    if o.gc == "g1" {
+        // G1: обычно выше средний FPS, но паузы длиннее
+        c.args(["-XX:+UseG1GC", "-XX:MaxGCPauseMillis=10"]);
+    } else {
+        // Generational ZGC: паузы < 1 мс — меньше фризов
+        c.arg("-XX:+UseZGC");
+    }
+    // компактные заголовки объектов (Java 25): меньше памяти и мусора
+    c.arg("-XX:+UseCompactObjectHeaders");
+    c.arg("-XX:StackShadowPages=32");
+    if o.jfr {
+        let dir = game.join("bench");
+        let _ = std::fs::create_dir_all(&dir);
+        c.arg(format!(
+            "-XX:StartFlightRecording=settings=profile,maxsize=300m,dumponexit=true,filename={}",
+            dir.join(format!("rec-{}.jfr", now_secs())).display()
+        ));
+    }
     c.args([
-        "-Xmx4G",
-        "-XX:StackShadowPages=32",
         "--enable-native-access=ALL-UNNAMED",
+        "--sun-misc-unsafe-memory-access=allow",
         "--add-exports",
         "java.base/jdk.internal.misc=ALL-UNNAMED",
-    ])
-    .args(jvm)
-    .arg(format!("-javaagent:{}", loader.display()))
-    .arg("-cp")
-    .arg(std::env::join_paths(cp).map_err(|e| e.to_string())?)
-    .args([
+    ]);
+    let (arg, path) = &inst.log_config;
+    c.arg(arg.replace("${path}", &path.display().to_string()));
+    c.args([
+        "-Dlog4j2.formatMsgNoLookups=true",
+        "-Dfile.encoding=UTF-8",
+        "-Dstdout.encoding=UTF-8",
+        "-Dstderr.encoding=UTF-8",
+    ]);
+    c.arg(format!("-Dhonoka.auto={}", o.auto as u8));
+    c.args(&o.extra);
+    c.arg(format!("-javaagent:{}", inst.agent));
+    c.arg("-cp")
+        .arg(std::env::join_paths(&inst.classpath).unwrap_or_default());
+    c.args([
         "net.minecraft.client.main.Main",
         "--username",
-        nick,
+        &o.nick,
         "--version",
         VERSION,
         "--gameDir",
     ])
-    .arg(game)
+    .arg(&game)
     .arg("--assetsDir")
     .arg(paths.assets())
     .args([
         "--assetIndex",
-        &id,
+        &inst.asset_index,
         "--uuid",
-        &offline_uuid(nick),
+        &offline_uuid(&o.nick),
         "--accessToken",
         "0",
         "--clientId",
@@ -537,7 +1234,340 @@ pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[Strin
         "--versionType",
         "release",
         "--quickPlayMultiplayer",
-        server,
+        &o.server,
     ]);
-    Ok(c)
+    c
+}
+
+/// options.txt игры 1.8.9 (Cadance): язык, чувствительность мыши и угол обзора берутся оттуда.
+pub fn old_options() -> Option<PathBuf> {
+    let f = PathBuf::from(std::env::var_os("LOCALAPPDATA")?)
+        .join("MC189")
+        .join("game")
+        .join("options.txt");
+    f.is_file().then_some(f)
+}
+
+/// Первый запуск: без приветственных экранов, по-русски, язык, чувствительность и FOV — как в 1.8.9 (dual.rs options()).
+/// Есть options.txt — не трогать. true — записан.
+pub fn first_options(game: &Path, old: Option<&Path>) -> Res<bool> {
+    let f = game.join("options.txt");
+    if f.exists() {
+        return Ok(false);
+    }
+    let (mut lang, mut sens, mut fov) = ("ru_ru".to_string(), None, None);
+    if let Some(t) = old.and_then(|o| std::fs::read_to_string(o).ok()) {
+        let num = |v: &str| v.trim().parse::<f64>().ok().filter(|x| x.is_finite()).map(|_| v.trim().to_string());
+        for l in t.lines() {
+            if let Some(v) = l.strip_prefix("lang:") {
+                let v = v.trim().to_lowercase();
+                if (2..=12).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                    lang = v;
+                }
+            } else if let Some(v) = l.strip_prefix("mouseSensitivity:") {
+                sens = num(v);
+            } else if let Some(v) = l.strip_prefix("fov:") {
+                fov = num(v);
+            }
+        }
+    }
+    let mut s = format!(
+        "lang:{lang}\nonboardAccessibility:false\njoinedFirstServer:true\nskipMultiplayerWarning:true\ntutorialStep:none\nrealmsNotifications:false\nnarrator:0\nrenderDistance:8\nsimulationDistance:6\npreferredGraphicsBackend:\"opengl\"\n"
+    );
+    if let Some(v) = sens {
+        s += &format!("mouseSensitivity:{v}\n");
+    }
+    if let Some(v) = fov {
+        s += &format!("fov:{v}\n");
+    }
+    std::fs::create_dir_all(game).map_err(|e| e.to_string())?;
+    std::fs::write(&f, s).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// Прежний вход окна (main.rs): установка + команда по settings.json; jvm — ключи из Settings::launch_flags main.rs.
+pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[String]) -> Res<Command> {
+    let s = crate::settings::Settings::load(paths);
+    let inst = install(p, paths, None)?;
+    let mut o = s.launch_opts(&paths.root, nick);
+    o.server = server.to_string();
+    o.auto = !jvm.iter().any(|f| f == "-Dhonoka.auto=0");
+    o.extra = jvm.iter().filter(|f| !f.starts_with("-Dhonoka.auto=")).cloned().collect();
+    o.hosts = crate::settings::hosts(&paths.root, server);
+    Ok(command(paths, &inst, &o))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(n: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cadance26-{n}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn jar(f: &Path, manifest: &str) {
+        use std::io::Write;
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let mut z = zip::ZipWriter::new(std::fs::File::create(f).unwrap());
+        z.start_file("META-INF/MANIFEST.MF", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        z.write_all(manifest.as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn agent_path_rules() {
+        let d = tmp("агент=1");
+        let (game, j) = (d.join("game"), d.join("system").join("loader26").join("l.jar"));
+        std::fs::create_dir_all(&game).unwrap();
+        jar(&j, "Manifest-Version: 1.0\r\n");
+        assert_eq!(agent_path(&game, &j), None, "без Premain-Class");
+        jar(&j, &format!("Manifest-Version: 1.0\r\n{PREMAIN}\r\n"));
+        assert_eq!(agent_path(&game, &j).as_deref(), Some("../system/loader26/l.jar"));
+        // кириллица и «=» в самом пути от игры — нет
+        let bad = d.join("загрузчик").join("l.jar");
+        jar(&bad, &format!("{PREMAIN}\r\n"));
+        assert_eq!(agent_path(&game, &bad), None);
+        assert_eq!(agent_path(&game, &d.join("нет.jar")), None);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Загрузчик в папке с кириллицей копируется в system/loader26 вместе с lib/, путь агента — ASCII.
+    #[test]
+    fn agent_copied_to_ascii() {
+        let d = tmp("copy");
+        let src = d.join("Пользователь").join("loader26.jar");
+        jar(&src, &format!("Manifest-Version: 1.0\r\n{PREMAIN}\r\n"));
+        for l in LOADER_LIBS {
+            std::fs::write(src.parent().unwrap().join("lib").join(l), l).ok();
+            std::fs::create_dir_all(src.parent().unwrap().join("lib")).unwrap();
+            std::fs::write(src.parent().unwrap().join("lib").join(l), l).unwrap();
+        }
+        let paths = Paths { root: d.join("root") };
+        let a = agent_for(&paths, &src).unwrap();
+        assert!(a.is_ascii() && !a.contains('='), "{a}");
+        assert!(paths.sys().join("loader26/lib/asm-9.8.jar").is_file());
+        assert_eq!(paths.game().join(&a).canonicalize().unwrap(), paths.sys().join("loader26/loader26.jar").canonicalize().unwrap());
+        // битый jar не годится
+        jar(&src, "Manifest-Version: 1.0\r\n");
+        assert!(agent_for(&paths, &src).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    fn fake_installed(d: &Path) -> Installed {
+        Installed {
+            java: d.join("java"),
+            log_config: ("-Dlog4j.configurationFile=${path}".into(), d.join("client-1.21.2.xml")),
+            classpath: vec![d.join("a.jar"), d.join("b.jar")],
+            asset_index: "30".into(),
+            agent: "../system/loader26/loader26.jar".into(),
+            verify: VerifyLater { p: None },
+        }
+    }
+
+    #[test]
+    fn command_line() {
+        let d = tmp("cmd");
+        let paths = Paths { root: d.clone() };
+        std::env::set_var("JAVA_TOOL_OPTIONS", "-javaagent:evil.jar");
+        let o = LaunchOpts {
+            nick: "Test_1".into(),
+            server: "play.mc-ru.org:25565".into(),
+            mem_mb: 3072,
+            gc: "g1".into(),
+            jfr: false,
+            auto: false,
+            extra: vec!["-Dhonoka.go=cham".into()],
+            hosts: vec!["play.mc-ru.org:25565".into(), "cham.mc-ru.org".into()],
+        };
+        let c = command(&paths, &fake_installed(&d), &o);
+        let a: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let has = |s: &str| a.iter().any(|x| x == s);
+        for s in ["-Xmx3072M", "-Xms3072M", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=10", "-XX:+UseCompactObjectHeaders",
+            "--enable-native-access=ALL-UNNAMED", "--sun-misc-unsafe-memory-access=allow", "-Dfile.encoding=UTF-8",
+            "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Dhonoka.auto=0", "-Dhonoka.go=cham",
+            "-javaagent:../system/loader26/loader26.jar", "play.mc-ru.org:25565"] {
+            assert!(has(s), "нет {s}: {a:?}");
+        }
+        assert!(a.iter().any(|x| x.starts_with("-Dlog4j.configurationFile=") && x.ends_with("client-1.21.2.xml")));
+        assert!(!has("-XX:+UseZGC") && !a.iter().any(|x| x.contains("${")));
+        let env: Vec<(String, Option<String>)> = c
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into(), v.map(|v| v.to_string_lossy().into())))
+            .collect();
+        for k in FOREIGN_ENV {
+            assert!(env.contains(&(k.to_string(), None)), "{k} не убран");
+        }
+        assert!(env.contains(&("HOKA26_HOSTS".into(), Some("play.mc-ru.org:25565,cham.mc-ru.org".into()))));
+        assert_eq!(c.get_current_dir(), Some(paths.game().as_path()));
+        // ZGC и пределы памяти
+        let c = command(&paths, &fake_installed(&d), &LaunchOpts { gc: "zgc".into(), mem_mb: 99999, auto: true, ..o });
+        let a: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(a.contains(&"-XX:+UseZGC".into()) && a.contains(&"-Xmx8192M".into()) && a.contains(&"-Dhonoka.auto=1".into()));
+        assert!(paths.game().join("options.txt").is_file());
+        std::env::remove_var("JAVA_TOOL_OPTIONS");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn options_first_run() {
+        let d = tmp("opts");
+        let old = d.join("old.txt");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&old, "lang:EN_us\nmouseSensitivity:0.71830986\nfov:0.25\nfov2:x\n").unwrap();
+        let g = d.join("game");
+        assert!(first_options(&g, Some(&old)).unwrap());
+        let t = std::fs::read_to_string(g.join("options.txt")).unwrap();
+        for l in ["lang:en_us", "onboardAccessibility:false", "joinedFirstServer:true", "skipMultiplayerWarning:true",
+            "tutorialStep:none", "realmsNotifications:false", "narrator:0", "renderDistance:8", "simulationDistance:6",
+            "mouseSensitivity:0.71830986", "fov:0.25"] {
+            assert!(t.lines().any(|x| x == l), "нет {l}: {t}");
+        }
+        // второй раз не трогает
+        std::fs::write(g.join("options.txt"), "lang:de_de\n").unwrap();
+        assert!(!first_options(&g, Some(&old)).unwrap());
+        assert_eq!(std::fs::read_to_string(g.join("options.txt")).unwrap(), "lang:de_de\n");
+        // без 1.8.9 — по-русски, без чувствительности
+        let g2 = d.join("g2");
+        first_options(&g2, None).unwrap();
+        let t = std::fs::read_to_string(g2.join("options.txt")).unwrap();
+        assert!(t.starts_with("lang:ru_ru\n") && !t.contains("mouseSensitivity"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn speed_words() {
+        assert_eq!(speed(312 << 20, 590 << 20, 8.4 * 1048576.0), "312 из 590 МБ · 8,4 МБ/с · ещё 33 с");
+        assert_eq!(speed(1 << 20, 5 << 20, 0.0), "1,0 из 5,0 МБ");
+        assert_eq!(speed(0, 100 << 20, 512.0 * 1024.0), "0 из 100 МБ · 512 КБ/с · ещё 3 мин");
+    }
+
+    #[test]
+    fn net_mirrors_and_words() {
+        assert_eq!(
+            mirror("https://launchermeta.mojang.com/v1/a").as_deref(),
+            Some("https://piston-meta.mojang.com/v1/a")
+        );
+        assert_eq!(mirror("https://repo1.maven.org/x"), None);
+        assert!(net_error("u", "invalid peer certificate: UnknownIssuer").starts_with("проверь дату"));
+        assert!(net_error("u", "Dns Failed: x").contains("DNS"));
+        assert!(tls().is_ok());
+    }
+
+    #[test]
+    fn platform_not_windows_elsewhere() {
+        if !cfg!(windows) {
+            assert!(!java_platform().starts_with("windows"));
+        }
+        assert_eq!(os_name() == "windows", cfg!(windows));
+    }
+
+    #[test]
+    fn part_names_differ() {
+        let (a, b) = (part(Path::new("bin/java.dll")), part(Path::new("bin/java.exe")));
+        assert_ne!(a, b);
+        assert!(a.parent() == b.parent() && a.to_string_lossy().starts_with("bin/java.dll."));
+    }
+
+    #[test]
+    fn stamp_fresh_rules() {
+        let now = 1_000_000;
+        assert!(stamp_fresh(now, now));
+        assert!(stamp_fresh(now - STAMP_MAX_AGE + 1, now));
+        assert!(!stamp_fresh(now - STAMP_MAX_AGE, now));
+        // часы уходили вперёд: проверка «из будущего» не годится
+        assert!(stamp_fresh(now + STAMP_FUTURE_SLACK, now));
+        assert!(!stamp_fresh(now + STAMP_FUTURE_SLACK + 1, now));
+        assert!(!stamp_fresh(now + 30 * 24 * 3600, now));
+    }
+
+    /// Всё про общий STAMPS — в одном тесте (тесты идут в потоках параллельно).
+    #[test]
+    fn stamps_recheck_and_merge() {
+        use std::io::Write;
+        let root = tmp("stamps");
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let a = root.join("assets").join("a.json");
+        let b = root.join("assets").join("b.bin");
+        std::fs::write(&a, b"{\"objects\":{}}").unwrap();
+        std::fs::write(&b, vec![7u8; 1000]).unwrap();
+        let ha = sha1_file(&a).unwrap();
+        let hb = sha1_file(&b).unwrap();
+
+        // 1. полная проверка → штамп; второй раз — по штампу (в список later)
+        stamps_load(&root);
+        let ma = std::fs::metadata(&a).unwrap();
+        assert!(sha1_ok(&a, &ma, &ha));
+        assert!(sha1_ok(&b, &std::fs::metadata(&b).unwrap(), &hb));
+        stamps_save();
+        stamps_load(&root);
+        assert!(sha1_ok(&a, &ma, &ha));
+        assert_eq!(STAMPS.lock().unwrap().as_ref().unwrap().later.len(), 1);
+
+        // 2. испорчен с тем же размером и временем — по штампу «верен»; recheck находит и выкидывает
+        let mut bytes = std::fs::read(&a).unwrap();
+        bytes[0] = b'x';
+        let f = std::fs::OpenOptions::new().write(true).open(&a).unwrap();
+        (&f).write_all(&bytes).unwrap();
+        f.set_modified(ma.modified().unwrap()).unwrap();
+        drop(f);
+        let ma2 = std::fs::metadata(&a).unwrap();
+        assert_eq!(mtime_ms(&ma2), mtime_ms(&ma));
+        let (n, bad) = recheck_later();
+        assert_eq!((n, bad.len()), (1, 1));
+        stamps_load(&root);
+        assert!(!STAMPS.lock().unwrap().as_ref().unwrap().map.contains_key("assets/a.json"));
+        assert!(!sha1_ok(&a, &ma2, &ha), "после recheck — полная проверка");
+
+        // 3. два процесса: чужое удаление не воскресает
+        std::fs::write(&a, b"{\"objects\":{}}").unwrap();
+        stamps_load(&root);
+        assert!(STAMPS.lock().unwrap().as_ref().unwrap().map.contains_key("assets/b.bin"));
+        std::fs::write(root.join(STAMP_FILE), "").unwrap();
+        assert!(sha1_ok(&a, &std::fs::metadata(&a).unwrap(), &ha));
+        stamps_save();
+        let disk = stamps_parse(&std::fs::read_to_string(root.join(STAMP_FILE)).unwrap());
+        assert!(disk.contains_key("assets/a.json") && !disk.contains_key("assets/b.bin"));
+        assert!(std::fs::read_dir(&root).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".part")));
+
+        // 4. штамп «из будущего» не принимается — полная проверка (later пуст)
+        let fut = format!("{}\t{}\t{ha}\t{}\tassets/a.json\n", std::fs::metadata(&a).unwrap().len(), mtime_ms(&std::fs::metadata(&a).unwrap()), now_secs() + 3600);
+        std::fs::write(root.join(STAMP_FILE), fut).unwrap();
+        stamps_load(&root);
+        assert!(sha1_ok(&a, &std::fs::metadata(&a).unwrap(), &ha));
+        assert!(STAMPS.lock().unwrap().as_ref().unwrap().later.is_empty());
+
+        // 5. Job: мелкие данные — по размеру, код — всегда полностью
+        let small = Job { url: String::new(), path: b.clone(), sha1: Some("0".repeat(40)), size: Some(1000), stamp: true };
+        assert!(small.ok(), "мелкий ресурс — по размеру");
+        let code = Job { stamp: false, ..small };
+        assert!(!code.ok(), "код — по sha1");
+
+        // 6. verify без run() — уходит в фон при удалении
+        stamps_load(&root);
+        stamps_save();
+        stamps_load(&root);
+        assert!(sha1_ok(&a, &std::fs::metadata(&a).unwrap(), &ha));
+        assert!(sha1_ok(&a, &std::fs::metadata(&a).unwrap(), &ha));
+        let p: Shared = Arc::new(Mutex::new(Progress::default()));
+        drop(VerifyLater { p: Some(p) });
+        let t0 = std::time::Instant::now();
+        while !STAMPS.lock().unwrap().as_ref().unwrap().later.is_empty() && t0.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(STAMPS.lock().unwrap().as_ref().unwrap().later.is_empty());
+
+        // 7. distrust стирает штамп и отметки Java
+        let paths = Paths { root: root.join("r") };
+        let j = paths.java_dir("java-runtime-epsilon");
+        std::fs::create_dir_all(&j).unwrap();
+        for f in [j.join(".ok"), j.join(".manifest.json"), paths.sys().join(STAMP_FILE)] {
+            std::fs::write(f, "x").unwrap();
+        }
+        distrust(&paths);
+        assert!(!j.join(".ok").exists() && !j.join(".manifest.json").exists() && !paths.sys().join(STAMP_FILE).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

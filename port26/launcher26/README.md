@@ -4,12 +4,54 @@
 
 1. Собрать соседний loader26 через ../loader26/build.ps1 или указать CADANCE26_LOADER (полный путь к доверенному loader26.jar с каталогом lib рядом).
 2. cargo +stable-x86_64-pc-windows-gnu build --release --locked
-3. target/release/Cadance26.exe --prepare-only скачивает Java, библиотеки, клиент и ресурсы, выводит команду без ключа. Не запускает клиент и не обращается к аккаунтам.
+3. target/release/Cadance26.exe --prepare-only (с CADANCE26_HOME на временную папку) скачивает Java, библиотеки, клиент и ресурсы, выводит команду без ключа. Не запускает клиент и не обращается к аккаунтам.
 4. target/release/Cadance26.exe открывает окно входа. Для Mac использовать cargo +stable build --release --locked и target/release/Cadance26.
 
-В settings.json сохраняются ник, флаг запоминания, адрес сервера (изначально 127.0.0.1:25699), автонастройка (auto) и режим (mode),
-а также список запомненных ников (remembered) и кто вошёл (session) — только ники, без ключей (src/remember.rs).
-Каталог данных %LOCALAPPDATA%/Cadance26, на macOS ~/Library/Application Support/Cadance26.
+В settings.json (src/settings.rs) — ник, запоминание, адрес сервера, автонастройка (auto), режим (mode), память игры mem_mb
+(1024..8192, шаг 512, по умолчанию 4096), сборщик gc (zgc | g1), запись jfr; там же remember.rs ведёт remembered и session —
+только ники, без ключей. Запись — слиянием. Наш адрес по умолчанию `play.mc-ru.org:25565` хранится ПУСТЫМ (сменится в
+выпуске — подхватится сам); прежние локальные 127.0.0.1:25699/25565 переезжают на него. server.txt рядом с exe (у игроков —
+рядом с Cadance26.exe, путь в CADANCE_EXE) важнее. **Порт 26 согласовать с proxy26** (его ещё нет): сейчас 25565, как в
+assets/modes26.json; поменять — в DEFAULT_SERVER и modes26.json вместе.
+
+## Папка данных (src/home.rs, как 1.8.9 docs/LAUNCHER-FILES.md)
+
+%LOCALAPPDATA%/Cadance26, на macOS ~/Library/Application Support/Cadance26, на Linux ~/.cadance26; CADANCE26_HOME — своя (проверки).
+
+- `game/` — своё у игрока (options.txt, mc189/ со скином, logs/, crash-reports/, reports/, сохранения настроек загрузчика).
+- `system/` — assets, libraries, versions, runtime (Java Mojang), loader26 (копия загрузчика, если путь до него не годится
+  для -javaagent), verified-v1.txt (штамп). Лишнее удаляется перед каждым запуском; в game/ — папка mods, чужие
+  jar/dll/exe (кроме resourcepacks, shaderpacks, saves), журналы, отчёты о сбоях и hs_err старше 14 дней.
+- `launcher/` — сам лаунчер (Cadance26.exe распаковывает), `upd26/` — обновления, `settings.json`.
+- Прежняя раскладка (всё в корне) переезжает в system/ переименованием при первом запуске; открыта игра — пока по-старому.
+
+## Установка и запуск (src/install.rs — как install.rs 1.8.9)
+
+- Java 25 Mojang (java-runtime-epsilon; на Linux — linux, не windows-x64), её список файлов хранится рядом (.manifest.json).
+  Код — client.jar, библиотеки, Java — сверяется полной sha1 при каждом запуске. Ресурсы: до 64 КБ — по размеру, больше — по
+  sha1 со штампом system/verified-v1.txt (сутки, время «из будущего» не принимается), полная проверка — фоном после
+  запуска игры (`Installed::verify`); упала установка — сразу полная проверка и повтор. Конфиг логов Mojang (client.logging).
+- Прогресс: «Библиотеки: 312 из 590 МБ · 8,4 МБ/с · ещё 35 с» (net::NET, окно 6 с), мелочь — «Ресурсы: 12/40».
+- `repair()` («Проверить файлы»): стирает штамп, .ok Java и копию загрузчика, ставит заново, возвращает число исправленных.
+- `command()`: -Xmx = -Xms = mem_mb, ZGC или G1 (-XX:MaxGCPauseMillis=10), -XX:+UseCompactObjectHeaders,
+  --enable-native-access, --sun-misc-unsafe-memory-access=allow, UTF-8 (file/stdout/stderr), -Dhonoka.auto, конфиг логов.
+  Убраны JAVA_TOOL_OPTIONS, _JAVA_OPTIONS, JDK_JAVA_OPTIONS, CLASSPATH. -javaagent — только относительный ASCII-путь без «=»
+  и только jar с `Premain-Class: honoka.loader26.Agent` (иначе копия в system/loader26). Текущая папка — game/.
+  `--quickPlayMultiplayer` — ИМЯ хоста (settings::quick_play), IP — только для HOKA26_IP (settings::resolve).
+  HOKA26_HOSTS — наш адрес, выбранный и адреса режимов (settings::hosts): им загрузчик отвечает ключом.
+- Первый запуск: game/options.txt — ru_ru (или язык 1.8.9 из %LOCALAPPDATA%/MC189/game/options.txt), без онбординга,
+  renderDistance 8, simulationDistance 6, чувствительность мыши и FOV из 1.8.9.
+- Журнал вывода игры — game/logs/cadance26-game.log (прошлый — .prev.log, home::game_log).
+
+## Ошибки и отчёт (src/trouble.rs, report.rs, assets/troubles26.txt)
+
+Таблица как 1.8.9 (docs/LAUNCHER-ERRORS.md), приметы — под 26.4.1 (LWJGL 3, GLFW, драйверы, память, Vulkan/GL).
+`from_error(e)` — не скачалось/не запустилось; `from_game(paths, код, вошла, когда)` — по свежему crash-report, hs_err или
+«Game crashed!», код выхода до входа; `watch()` ждёт метку `[mc189] JOINED`. Карточка: title, text, `buttons()`.
+`report::report()` — game/reports/cadance26-report-<время>.zip: журналы игры и загрузчика, crash-reports, hs_err,
+settings.json без ключей, выпуск, ОС, память; ключи (и любые 64 hex подряд) вырезаны, папка пользователя — «~».
+
+Проверки: `cargo test`; без окна — `CADANCE26_HOME=<временная> LOCALAPPDATA=<временная> Cadance26.exe --prepare-only`.
 
 ## Аккаунты (src/accounts.rs, auth.rs, remember.rs — как Cadance 1.8.9)
 

@@ -3,9 +3,18 @@
 mod accounts;
 #[allow(dead_code)]
 mod auth;
+#[allow(dead_code)]
+mod home;
+#[allow(dead_code)] // API окна W2-launcher-ui (установка, починка, команда запуска)
 mod install;
 mod modes;
 mod net;
+#[allow(dead_code)]
+mod report;
+#[allow(dead_code)]
+mod settings;
+#[allow(dead_code)]
+mod trouble;
 #[allow(dead_code)]
 mod remember;
 mod skin;
