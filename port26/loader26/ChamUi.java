@@ -39,7 +39,7 @@ public final class ChamUi {
     /** Начало MouseHandler.onButton: true — нажатие забрало меню поз. */
     public static boolean button(MouseButtonInfo info, int action) {
         try {
-            return PoseWheel.button(info.button(), action);
+            return PoseWheel.button(ModuleScreen.button(info.button()), action); // кнопка SDL → 0/1/2
         } catch (Throwable t) {
             fail("button", t);
             return false;

@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.multiplayer.PlayerInfo;
@@ -941,23 +942,23 @@ final class Paint implements Win {
         if (code == 1) ModuleScreen.closeWin(this);
     }
 
-    /** Клавиша (код GLFW) из ModuleScreen.keyPressed; ctrl — зажат Ctrl. */
+    /** Клавиша (скан-код SDL, InputConstants.KEY_*: 26.4.1 — SDL3, не GLFW) из ModuleScreen.keyPressed; ctrl — зажат Ctrl. */
     void key26(int key, boolean ctrl) {
-        if (key == 256 || key == 90 && !ctrl) { // Esc, Z
+        if (key == InputConstants.KEY_ESCAPE || key == InputConstants.KEY_Z && !ctrl) { // Esc, Z
             ModuleScreen.closeWin(this);
             return;
         }
-        if (ctrl && key == 90) {
+        if (ctrl && key == InputConstants.KEY_Z) {
             undoStep();
             return;
         }
         if (hexFocus) {
-            if (ctrl && key == 86) { // Ctrl+V
+            if (ctrl && key == InputConstants.KEY_V) { // Ctrl+V
                 String clip = Gfx.headless ? null : Minecraft.getInstance().keyboardHandler.getClipboard();
                 if (clip != null) hex = hexOnly(clip);
-            } else if (key == 259) { // Backspace
+            } else if (key == InputConstants.KEY_BACKSPACE) {
                 if (!hex.isEmpty()) hex = hex.substring(0, hex.length() - 1);
-            } else if (key == 257 || key == 335) { // Enter
+            } else if (key == InputConstants.KEY_RETURN || key == InputConstants.KEY_NUMPADENTER) { // Enter
                 hexTyped();
                 hexFocus = false;
                 setColor(color);
@@ -967,11 +968,11 @@ final class Paint implements Win {
             return;
         }
         if (ctrl) return;
-        if (key >= 49 && key <= 51) brush = key - 48; // 1, 2, 3
-        else if (key == 66) tool = "brush";            // B
-        else if (key == 70) tool = "fill";             // F
-        else if (key == 69) tool = "erase";            // E
-        else if (key == 73) tool = "pick";             // I
+        if (key >= InputConstants.KEY_1 && key <= InputConstants.KEY_3) brush = key - InputConstants.KEY_1 + 1; // 1, 2, 3
+        else if (key == InputConstants.KEY_B) tool = "brush";
+        else if (key == InputConstants.KEY_F) tool = "fill";
+        else if (key == InputConstants.KEY_E) tool = "erase";
+        else if (key == InputConstants.KEY_I) tool = "pick";
     }
 
     /** Набранный знак (ModuleScreen.charTyped): только в поле HEX. */

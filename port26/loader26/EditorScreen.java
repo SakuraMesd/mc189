@@ -1,5 +1,6 @@
 package honoka.loader26;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.client.Minecraft;
@@ -68,29 +69,30 @@ final class EditorScreen extends Screen {
         if(super.mouseClicked(e,twice))return true;
         if(!allowed || busy() || loading)return false;
         setFocused(null);
-        for(Action t:actions)if(e.button()==0 && e.x()>=t.x && e.x()<t.x+t.width && e.y()>=t.y && e.y()<t.y+15){
+        int btn=ModuleScreen.button(e.button()); // кнопка SDL → 0 левая, 1 правая, 2 средняя
+        for(Action t:actions)if(btn==0 && e.x()>=t.x && e.x()<t.x+t.width && e.y()>=t.y && e.y()<t.y+15){
             run(t.task);return true;
         }
         if(e.x()<=side || view==null || e.y()>height-22)return false;
         run(()->{
-            if(!brush && preview==null && (e.modifiers()&1)!=0 && (e.button()==0 || e.button()==1)){
-                selectLocal(e.button()==0?null:a,e.button()==1?null:b);
+            if(!brush && preview==null && e.hasShiftDown() && (btn==0 || btn==1)){
+                selectLocal(btn==0?null:a,btn==1?null:b);
                 message="A "+pos(a)+"     B "+pos(b);
                 return;
             }
             var hit=view.pick(e.x(),e.y());
             if(hit.getType()==HitResult.Type.MISS){message="Наведите на блок";return;}
             var at=hit.getBlockPos();
-            if(e.button()==2){
+            if(btn==2){
                 input.setValue(Clip.name(net.minecraft.world.level.block.Block.getId(Minecraft.getInstance().level.getBlockState(at))));
             }else if(brush){
                 int n=radius*2+1;
-                prepare(shape(n,n,n,e.button()==1?0:Clip.parse(material),2),at.offset(-radius,-radius,-radius),"Кисть");
+                prepare(shape(n,n,n,btn==1?0:Clip.parse(material),2),at.offset(-radius,-radius,-radius),"Кисть");
             }else if(preview!=null && label.equals("Вставка")){
                 anchor=at.relative(hit.getDirection());message="Вставка · "+pos(anchor);
             }else{
                 preview=null;
-                if(e.button()==0)selectLocal(at,b);else if(e.button()==1)selectLocal(a,at);
+                if(btn==0)selectLocal(at,b);else if(btn==1)selectLocal(a,at);
                 message="A "+pos(a)+"     B "+pos(b);
             }
         });
@@ -99,18 +101,18 @@ final class EditorScreen extends Screen {
     @Override public boolean keyPressed(KeyEvent event){
         if(input.isFocused())return super.keyPressed(event);
         int k=event.key();
-        if((event.modifiers()&2)!=0){
+        if(event.hasControlDown()){ // скан-коды SDL (26.4.1)
             switch(k){
-                case 67 -> run(this::copy);
-                case 86 -> run(this::paste);
-                case 90 -> run(()->history((event.modifiers()&1)==0));
-                case 89 -> run(()->history(false));
+                case InputConstants.KEY_C -> run(this::copy);
+                case InputConstants.KEY_V -> run(this::paste);
+                case InputConstants.KEY_Z -> run(()->history(!event.hasShiftDown()));
+                case InputConstants.KEY_Y -> run(()->history(false));
                 default -> {return super.keyPressed(event);}
             }
             return true;
         }
-        if(k==257){run(this::apply);return true;}
-        if(k==256 && preview!=null){preview=null;message="Предпросмотр отменён";return true;}
+        if(k==InputConstants.KEY_RETURN || k==InputConstants.KEY_NUMPADENTER){run(this::apply);return true;}
+        if(k==InputConstants.KEY_ESCAPE && preview!=null){preview=null;message="Предпросмотр отменён";return true;}
         return super.keyPressed(event);
     }
     void copy(){clipboard=selection(true);preview=null;message="Скопировано: "+clipboard.d.length;}

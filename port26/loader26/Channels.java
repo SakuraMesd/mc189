@@ -236,8 +236,8 @@ public final class Channels {
         var mc=Minecraft.getInstance();
         if(mc.player==null || mc.gui.screen()!=null)return;
         if(Editor.open(e.key()))return;
-        if(e.key()==90)Paint.openByKey(); // Z — раскраска, пока можно
-        if(e.key()==88)PoseWheel.openByKey(); // X — круглое меню поз (бегать можно)
+        if(e.key()==com.mojang.blaze3d.platform.InputConstants.KEY_Z)Paint.openByKey(); // Z (скан-код SDL) — раскраска, пока можно
+        if(e.key()==com.mojang.blaze3d.platform.InputConstants.KEY_X)PoseWheel.openByKey(); // X — круглое меню поз (бегать можно)
     }
     public static float scale(float original,LivingEntity entity){
         if(scales.isEmpty() || !(entity instanceof Player p) || p.getGameProfile()==null)return original;

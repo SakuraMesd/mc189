@@ -57,8 +57,8 @@ final class Editor {
         try{return Integer.parseInt(get(h,key,""));}catch(NumberFormatException e){return fallback;}
     }
     static boolean open(int key){
-        if(!allowed || (key!=344 && key!=342 && key!=346))return false;
-        Minecraft.getInstance().gui.setScreen(new EditorScreen(key!=344));return true;
+        if(!allowed || (key!=com.mojang.blaze3d.platform.InputConstants.KEY_RSHIFT && key!=com.mojang.blaze3d.platform.InputConstants.KEY_LALT && key!=com.mojang.blaze3d.platform.InputConstants.KEY_RALT))return false; // скан-коды SDL
+        Minecraft.getInstance().gui.setScreen(new EditorScreen(key!=com.mojang.blaze3d.platform.InputConstants.KEY_RSHIFT));return true;
     }
     static void history(boolean back){
         if(allowed && !busy())send("ed",new byte[]{(byte)(back?2:3),1});

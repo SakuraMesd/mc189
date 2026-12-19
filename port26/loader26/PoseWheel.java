@@ -96,7 +96,7 @@ final class PoseWheel {
             return;
         }
         hover = at(cx, cy, sc);
-        if (!com.mojang.blaze3d.platform.InputConstants.isKeyDown(88)) { // X отпустили — выбрал то, на что навёл
+        if (!com.mojang.blaze3d.platform.InputConstants.isKeyDown(com.mojang.blaze3d.platform.InputConstants.KEY_X)) { // X (скан-код SDL) отпустили — выбрал то, на что навёл
             finish();
             return;
         }

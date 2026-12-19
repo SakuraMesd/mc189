@@ -3,6 +3,7 @@ package honoka.loader26;
 import com.google.gson.*;
 import java.util.*;
 import java.nio.ByteBuffer;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -15,7 +16,9 @@ import static honoka.loader26.Channels.*;
  * Экран игры для окон загрузчика — как Mc189Screen + Screens.Host 1.8.9: показывает одно окно {@link Win}
  * (холст, меню режимов, окно сервера) в ПИКСЕЛЯХ окна игры; под окнами, кроме холста, — затемнение 0x66060810,
  * без размытия 26.4.1. Закрытие экрана (Esc, другой экран, смерть) — win.close() (CLOSED серверу).
- * Раскраска «Хамелеона» — тоже окно Win (Paint); клавиши ей — коды GLFW и набранные знаки (поле HEX).
+ * Раскраска «Хамелеона» — тоже окно Win (Paint); клавиши ей — скан-коды SDL (InputConstants.KEY_*) и набранные знаки (поле HEX).
+ * Ввод 26.4.1 идёт через SDL3, не GLFW: KeyEvent.key() — скан-код SDL (Esc 41, Enter 40), кнопки мыши — SDL (левая 1,
+ * средняя 2, правая 3). Окнам 1.8.9 — коды LWJGL 2 (Esc 1) и кнопки 0/1/2: переводят {@link #lwjgl} и {@link #button}.
  */
 final class ModuleScreen extends Screen {
     final String kind;
@@ -53,8 +56,10 @@ final class ModuleScreen extends Screen {
         mc.gui.setScreen(new ModuleScreen(w));
     }
     /** Закрыть окно w, если оно открыто. */
+    /** Проверка без окна (InputCheck): последнее закрытое окно. */
+    static Win closedHeadless;
     static void closeWin(Win w){
-        if(Gfx.headless){w.close();return;} // проверка без окна
+        if(Gfx.headless){closedHeadless=w;w.close();return;} // проверка без окна
         var m=current();
         if(m!=null && m.win==w)Minecraft.getInstance().gui.setScreen(null);
     }
@@ -138,18 +143,20 @@ final class ModuleScreen extends Screen {
         return guiY*w.getHeight()/Math.max(1,w.getGuiScaledHeight());
     }
     void sized(){var w=Minecraft.getInstance().getWindow();win.size(w.getWidth(),w.getHeight());}
-    /** GLFW → LWJGL 2 (коды клавиш окон 1.8.9). */
-    static int lwjgl(int glfw){
-        return switch(glfw){
-            case 256 -> 1; case 265 -> 200; case 264 -> 208; case 266 -> 201; case 267 -> 209;
-            case 268 -> 199; case 269 -> 207; case 257 -> 28; case 335 -> 156; case 258 -> 15;
-            case 72 -> 35; case 75 -> 37;
-            default -> 0;
+    /** Скан-код SDL (KeyEvent.key() 26.4.1) → код LWJGL 2 (клавиши окон 1.8.9: Esc 1, Enter 28, ↑ 200…); неизвестная — 0. */
+    static int lwjgl(int sdl){return honoka.loader26.kit.Keys.lwjgl(sdl);}
+    /** Кнопка мыши SDL (MouseButtonInfo.button() 26.4.1: левая 1, средняя 2, правая 3) → как в 1.8.9: левая 0, правая 1, средняя 2. */
+    static int button(int sdl){
+        return switch(sdl){
+            case InputConstants.MOUSE_BUTTON_LEFT -> 0;
+            case InputConstants.MOUSE_BUTTON_RIGHT -> 1;
+            case InputConstants.MOUSE_BUTTON_MIDDLE -> 2;
+            default -> sdl-1; // боковые 4, 5 → 3, 4
         };
     }
     @Override public boolean mouseClicked(MouseButtonEvent e,boolean twice){
         if(win!=null){
-            try{sized();win.click((int)px(e.x()),(int)py(e.y()),e.button());}
+            try{sized();win.click((int)px(e.x()),(int)py(e.y()),button(e.button()));}
             catch(RuntimeException x){Log.often("win-click","окно "+win.id()+": "+x);}
             return true;
         }
@@ -177,7 +184,7 @@ final class ModuleScreen extends Screen {
     }
     @Override public boolean keyPressed(KeyEvent e){
         if(win==null)return super.keyPressed(e);
-        if(win instanceof Paint p){ // раскраска: Z, Ctrl+Z, Ctrl+V, 1–3, B F E I, поле HEX
+        if(win instanceof Paint p){ // раскраска: Z, Ctrl+Z, Ctrl+V, 1–3, B F E I, поле HEX (скан-коды SDL)
             try{p.key26(e.key(),e.hasControlDown());}catch(RuntimeException x){Log.often("win-key","окно paint: "+x);}
             return true;
         }

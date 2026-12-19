@@ -135,8 +135,8 @@ public final class Bench {
     }
     public static void key(int action,KeyEvent key){
         if(action!=1)return;
-        if(key.key()==296){Overlay.toggle();return;} // F7 — экран показателей на ходу
-        if((key.key()!=299 && key.key()!=295) || active!=null || !PerfFlags.enabled("benchFrame"))return; // F10, F6
+        if(key.key()==com.mojang.blaze3d.platform.InputConstants.KEY_F7){Overlay.toggle();return;} // F7 (скан-коды SDL) — экран показателей на ходу
+        if((key.key()!=com.mojang.blaze3d.platform.InputConstants.KEY_F10 && key.key()!=com.mojang.blaze3d.platform.InputConstants.KEY_F6) || active!=null || !PerfFlags.enabled("benchFrame"))return; // F10, F6
         var mc=Minecraft.getInstance();
         if(mc.player!=null && mc.gui.screen()==null)pending=KEY_SECONDS;
     }
