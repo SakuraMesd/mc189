@@ -146,6 +146,21 @@ async fn configure(conn: &mut Connection<ServerboundConfigPacket, ClientboundCon
         },
     )
     .await?;
+    // название сервера (minecraft:brand): без него клиент 26.4.1 падает на F3 (DebugEntryTps → Component.literal(null))
+    {
+        let mut b = Vec::new();
+        let s = b"Honoka";
+        b.push(s.len() as u8);
+        b.extend_from_slice(s);
+        conn.write(
+            Default::default(),
+            azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload {
+                identifier: "minecraft:brand".parse().expect("brand"),
+                data: b.into(),
+            },
+        )
+        .await?;
+    }
     for r in crate::registries::SYNCED.iter() {
         conn.write(
             Default::default(),
