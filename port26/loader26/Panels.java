@@ -205,31 +205,53 @@ public final class Panels {
         double sx=(behind && b.back().equals("read")?1:-1)*k,sy=k;
         // точка голограммы — середина холста по x, по y — середина или низ (anchor)
         double cx=b.bw()/2,cy=p.center()?b.bh()/2:b.bh(),ppb=b.ppb();
-        int grid=d<3?8:d<8?6:d<20?4:2;
-        float[][] sp=new float[(grid+1)*(grid+1)][];
-        for(int j=0;j<=grid;j++)for(int i=0;i<=grid;i++){
-            // узел картинки → точка холста → смещение в блоках от точки голограммы
-            double cu=b.left()+(b.right()-b.left())*i/grid,cv=b.top()+(b.bottom()-b.top())*j/grid;
-            double lx=(cu/ppb-cx)*sx,ly=(cy-cv/ppb)*sy;
+        // узел картинки (доли 0..1) → точка на экране {x, y, w}; w — глубина (до камеры по взгляду)
+        final double fsx=sx,fsy=sy,fdx=dx,fdy=dy,fdz=dz,fcx=cx,fcy=cy;
+        java.util.function.BiFunction<Double,Double,float[]> at=(fu,fv)->{
+            double cu=b.left()+(b.right()-b.left())*fu,cv=b.top()+(b.bottom()-b.top())*fv;
+            double lx=(cu/ppb-fcx)*fsx,ly=(fcy-cv/ppb)*fsy;
             double px=lx*Math.cos(roll)-ly*Math.sin(roll),py=lx*Math.sin(roll)+ly*Math.cos(roll);
-            var v=projection.transform(new org.joml.Vector4f((float)(dx+px*rx+py*ux),(float)(dy+py*uy),(float)(dz+px*rz+py*uz),1));
-            sp[j*(grid+1)+i]=v.w<.05f?null:new float[]{(1+v.x/v.w)*gui.guiWidth()/2f,(1-v.y/v.w)*gui.guiHeight()/2f};
-        }
+            var v=projection.transform(new org.joml.Vector4f((float)(fdx+px*rx+py*ux),(float)(fdy+py*uy),(float)(fdz+px*rz+py*uz),1));
+            return new float[]{(1+v.x/v.w)*gui.guiWidth()/2f,(1-v.y/v.w)*gui.guiHeight()/2f,v.w};
+        };
+        int grid=d<3?8:d<8?6:d<20?4:2;
         int tw=p.width(),th=p.height(),color=((int)Math.round(a*255)<<24)|0xffffff;
         var id=panelId(p.id(),page);
-        for(int j=0;j<grid;j++)for(int i=0;i<grid;i++){
-            float[] tl=sp[j*(grid+1)+i],tr=sp[j*(grid+1)+i+1],bl=sp[(j+1)*(grid+1)+i],br=sp[(j+1)*(grid+1)+i+1];
-            if(tl==null || tr==null || bl==null || br==null)continue;
-            int u0=tw*i/grid,u1=tw*(i+1)/grid,v0=th*j/grid,v1=th*(j+1)/grid,cw=u1-u0,ch=v1-v0;
-            if(cw<1 || ch<1)continue;
-            // оси куска — средние противоположных рёбер, середина — средняя четырёх углов: швы между кусками меньше
-            float ax=(tr[0]-tl[0]+br[0]-bl[0])/2/cw,ay=(tr[1]-tl[1]+br[1]-bl[1])/2/cw;
-            float bx=(bl[0]-tl[0]+br[0]-tr[0])/2/ch,by=(bl[1]-tl[1]+br[1]-tr[1])/2/ch;
-            float ox=(tl[0]+tr[0]+bl[0]+br[0])/4-(ax*cw+bx*ch)/2,oy=(tl[1]+tr[1]+bl[1]+br[1])/4-(ay*cw+by*ch)/2;
-            gui.pose().pushMatrix();
-            gui.pose().mul(new org.joml.Matrix3x2f(ax,ay,bx,by,ox,oy));
-            gui.blit(GuiPipeline.TEXTURED,id,0,0,u0,v0,cw,ch,cw,ch,tw,th,color);
-            gui.pose().popMatrix();
+        for(int j=0;j<grid;j++)for(int i=0;i<grid;i++)
+            piece(gui,id,at,tw,th,color,(double)i/grid,(double)(i+1)/grid,(double)j/grid,(double)(j+1)/grid,0);
+    }
+
+    /** Ближе к камере, чем NEAR (по взгляду), кусок не рисуется: его проекция уходит в бесконечность. */
+    static final float NEAR=.1f;
+
+    /** Кусок холста [u0,u1]×[v0,v1] (доли картинки): плоский параллелограмм верен, только пока углы на близкой глубине —
+     *  иначе (край панели у самой камеры) он вытягивается в полосу через весь экран. Тогда — делим на 4, до 5 раз. */
+    static void piece(GuiGraphicsExtractor gui,net.minecraft.resources.Identifier id,java.util.function.BiFunction<Double,Double,float[]> at,
+                      int tw,int th,int color,double u0,double u1,double v0,double v1,int depth){
+        float[] tl=at.apply(u0,v0),tr=at.apply(u1,v0),bl=at.apply(u0,v1),br=at.apply(u1,v1);
+        float wmin=Math.min(Math.min(tl[2],tr[2]),Math.min(bl[2],br[2])),wmax=Math.max(Math.max(tl[2],tr[2]),Math.max(bl[2],br[2]));
+        if(wmax<NEAR)return; // весь позади камеры
+        int pu0=(int)Math.round(tw*u0),pu1=(int)Math.round(tw*u1),pv0=(int)Math.round(th*v0),pv1=(int)Math.round(th*v1);
+        boolean split=wmin<NEAR || wmax>wmin*1.25f;
+        if(split && depth<5 && (pu1-pu0>=2 || pv1-pv0>=2)){
+            double um=(u0+u1)/2,vm=(v0+v1)/2;
+            piece(gui,id,at,tw,th,color,u0,um,v0,vm,depth+1);piece(gui,id,at,tw,th,color,um,u1,v0,vm,depth+1);
+            piece(gui,id,at,tw,th,color,u0,um,vm,v1,depth+1);piece(gui,id,at,tw,th,color,um,u1,vm,v1,depth+1);
+            return;
         }
+        if(wmin<NEAR)return; // мелкий кусок, пересекающий плоскость камеры, — не рисовать
+        // страховка: кусок, раздутый далеко за экран, — не рисовать (полоса хуже дырки)
+        float lim=4f*Math.max(gui.guiWidth(),gui.guiHeight());
+        for(float[] c:new float[][]{tl,tr,bl,br})if(Math.abs(c[0])>lim || Math.abs(c[1])>lim)return;
+        int cw=pu1-pu0,ch=pv1-pv0;
+        if(cw<1 || ch<1)return;
+        // оси куска — средние противоположных рёбер, середина — средняя четырёх углов: швы между кусками меньше
+        float ax=(tr[0]-tl[0]+br[0]-bl[0])/2/cw,ay=(tr[1]-tl[1]+br[1]-bl[1])/2/cw;
+        float bx=(bl[0]-tl[0]+br[0]-tr[0])/2/ch,by=(bl[1]-tl[1]+br[1]-tr[1])/2/ch;
+        float ox=(tl[0]+tr[0]+bl[0]+br[0])/4-(ax*cw+bx*ch)/2,oy=(tl[1]+tr[1]+bl[1]+br[1])/4-(ay*cw+by*ch)/2;
+        gui.pose().pushMatrix();
+        gui.pose().mul(new org.joml.Matrix3x2f(ax,ay,bx,by,ox,oy));
+        gui.blit(GuiPipeline.TEXTURED,id,0,0,pu0,pv0,cw,ch,cw,ch,tw,th,color);
+        gui.pose().popMatrix();
     }
 }
