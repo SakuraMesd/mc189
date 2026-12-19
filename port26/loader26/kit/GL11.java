@@ -356,6 +356,9 @@ public final class GL11 {
         TextureResources res;
         int w, h;
         boolean smooth = true, dirty;
+        /** мип-уровни, как GL_GENERATE_MIPMAP + GL_LINEAR_MIPMAP_LINEAR 1.8.9; maxLevel — GL_TEXTURE_MAX_LEVEL */
+        boolean genMip, minMip;
+        int maxLevel = 1000, levels;
         int[] argb; // проверка без окна
     }
 
@@ -394,7 +397,21 @@ public final class GL11 {
 
     public static void glTexParameteri(int target, int name, int v) {
         Tex t = textures.get(bound);
-        if (t != null && name == GL_TEXTURE_MAG_FILTER) t.smooth = v != GL_NEAREST;
+        if (t == null) return;
+        if (name == GL_TEXTURE_MAG_FILTER) t.smooth = v != GL_NEAREST;
+        else if (name == GL_TEXTURE_MIN_FILTER) t.minMip = v == GL_LINEAR_MIPMAP_LINEAR;
+        else if (name == GL_GENERATE_MIPMAP) t.genMip = v == GL_TRUE;
+        else if (name == GL_TEXTURE_MAX_LEVEL) t.maxLevel = Math.max(0, v);
+        else return;
+        if (t.res != null && levels(t) != t.levels) t.dirty = t.img != null; // другие уровни — новая текстура при загрузке
+    }
+
+    /** Сколько уровней у картинки: без мип-карт — 1; иначе до 1×1, но не больше GL_TEXTURE_MAX_LEVEL + 1. */
+    static int levels(Tex t) {
+        if (!t.genMip || !t.minMip) return 1;
+        int n = 1;
+        for (int s = Math.max(t.w, t.h); s > 1 && n < t.maxLevel + 1; s >>= 1) n++;
+        return n;
     }
 
     /** RGBA-байты (как в 1.8.9) → картинка; на видеокарту — перед первым рисованием. */
@@ -495,18 +512,58 @@ public final class GL11 {
     static void upload(Tex t) {
         if (!t.dirty || t.img == null) return;
         t.dirty = false;
-        if (t.res == null || t.res.texture().getWidth(0) != t.w || t.res.texture().getHeight(0) != t.h) {
+        int lv = levels(t);
+        if (t.res == null || t.res.texture().getWidth(0) != t.w || t.res.texture().getHeight(0) != t.h || t.levels != lv) {
             if (t.res != null) { // прежняя — через два кадра (ею мог рисовать этот кадр)
                 Tex old = new Tex();
                 old.res = t.res;
                 dead.add(new Object[] {frames, old});
             }
-            t.res = TextureResources.from2dImage(() -> "honoka:kit", t.img, sampler(t.smooth));
-        } else t.img.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), t.res.texture());
+            var device = RenderSystem.getDevice();
+            var gpu = device.createTexture(() -> "honoka:kit", 5, com.mojang.renderpearl.api.GpuFormat.RGBA8_UNORM, t.w, t.h, 1, lv);
+            t.res = new TextureResources(gpu, device.createTextureView(gpu), sampler(t));
+            t.levels = lv;
+        }
+        var enc = RenderSystem.getDevice().createCommandEncoder();
+        t.img.writeToGpuTexture(enc, t.res.texture(), 0, 0, 0, 0);
+        // мип-уровни — среднее 2×2, как GL_GENERATE_MIPMAP 1.8.9 (вдали текст и картинки не рябят)
+        NativeImage prev = t.img;
+        for (int k = 1; k < lv; k++) {
+            NativeImage next = half(prev);
+            next.writeToGpuTexture(enc, t.res.texture(), k, 0, 0, 0);
+            if (prev != t.img) prev.close();
+            prev = next;
+        }
+        if (prev != t.img) prev.close();
+    }
+
+    /** Уровень вдвое меньше: среднее четырёх точек по каждому каналу (край — повтором). */
+    static NativeImage half(NativeImage a) {
+        int w = Math.max(1, a.getWidth() / 2), h = Math.max(1, a.getHeight() / 2), aw = a.getWidth(), ah = a.getHeight();
+        NativeImage b = new NativeImage(w, h, false);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int x0 = Math.min(2 * x, aw - 1), x1 = Math.min(2 * x + 1, aw - 1), y0 = Math.min(2 * y, ah - 1), y1 = Math.min(2 * y + 1, ah - 1);
+                b.setPixel(x, y, avg(a.getPixel(x0, y0), a.getPixel(x1, y0), a.getPixel(x0, y1), a.getPixel(x1, y1)));
+            }
+        return b;
+    }
+
+    static int avg(int p, int q, int r, int s) {
+        int o = 0;
+        for (int k = 0; k < 32; k += 8) o |= ((p >>> k & 255) + (q >>> k & 255) + (r >>> k & 255) + (s >>> k & 255) + 2) / 4 << k;
+        return o;
     }
 
     static com.mojang.renderpearl.api.textures.GpuSampler sampler(boolean smooth) {
         return RenderSystem.getSamplerCache().getClampToEdge(smooth ? FilterMode.LINEAR : FilterMode.NEAREST);
+    }
+
+    /** Выборка картинки: с мип-уровнями — уменьшение по ним (LINEAR_MIPMAP_LINEAR), увеличение — по smooth. */
+    static com.mojang.renderpearl.api.textures.GpuSampler sampler(Tex t) {
+        if (t.levels <= 1) return sampler(t.smooth);
+        var c = com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE;
+        return RenderSystem.getSamplerCache().getSampler(c, c, FilterMode.LINEAR, t.smooth ? FilterMode.LINEAR : FilterMode.NEAREST, true);
     }
 
     static TextureSetup setup(int id) {
@@ -514,7 +571,115 @@ public final class GL11 {
         if (t == null) return null;
         if (t.dirty) upload(t);
         if (t.res == null) return null;
-        return TextureSetup.singleTexture(t.res.textureView(), sampler(t.smooth));
+        return TextureSetup.singleTexture(t.res.textureView(), sampler(t));
+    }
+
+    // ---------- голограммы в мире (Holo/World 1.8.9 рисовали тем же GL в мире) ----------
+
+    /** Треугольники одного glBegin…glEnd в плоскости рисунка (до позы мира): четвёрки (x, y, u, v), цвета ARGB; tex 0 — без картинки. */
+    public record Part(int tex, float[] v, int[] c, int n) {}
+
+    private static List<Part> capture;
+    private static Object[] saved;
+
+    /** Дальше glBegin…glEnd копятся здесь (единичная матрица, без обрезки окна), а не уходят в интерфейс. */
+    public static void beginCapture() {
+        saved = new Object[] {m, new ArrayDeque<>(stack), color, texOn, smooth, bound, scissor, planeOn.clone(), planes.clone(), new ArrayDeque<>(attribs)};
+        m = new double[] {1, 0, 0, 1, 0, 0};
+        stack.clear();
+        attribs.clear();
+        color = 0xFFFFFFFF;
+        texOn = true;
+        smooth = false;
+        scissor = null;
+        Arrays.fill(planeOn, false);
+        capture = new ArrayList<>();
+    }
+
+    @SuppressWarnings("unchecked")
+    public static List<Part> endCapture() {
+        List<Part> r = capture == null ? List.of() : capture;
+        capture = null;
+        if (saved != null) {
+            m = (double[]) saved[0];
+            stack.clear();
+            stack.addAll((ArrayDeque<double[]>) saved[1]);
+            color = (Integer) saved[2];
+            texOn = (Boolean) saved[3];
+            smooth = (Boolean) saved[4];
+            bound = (Integer) saved[5];
+            scissor = (double[]) saved[6];
+            System.arraycopy((boolean[]) saved[7], 0, planeOn, 0, 8);
+            System.arraycopy((double[][]) saved[8], 0, planes, 0, 8);
+            attribs.clear();
+            attribs.addAll((ArrayDeque<Object[]>) saved[9]);
+            saved = null;
+        }
+        return r;
+    }
+
+    private static int white;
+
+    /** Белая точка — для частей без картинки (фон, фигуры, подчёркивание). */
+    public static int white() {
+        if (white == 0 || !textures.containsKey(white)) white = texture(new int[] {0xFFFFFFFF}, 1, 1, false);
+        return white;
+    }
+
+    /** Сколько мип-уровней получит картинка (проверка без окна). */
+    public static int mipLevels(int id) {
+        Tex t = textures.get(id);
+        return t == null ? 0 : levels(t);
+    }
+
+    /** Картинка уже есть (у видеокарты или, без окна, в памяти). */
+    public static boolean ready(int id) {
+        Tex t = textures.get(id);
+        if (t == null) return false;
+        if (Gfx.headless) return t.argb != null;
+        if (t.dirty) upload(t);
+        return t.res != null;
+    }
+
+    /** Живая ссылка на картинку для конвейера мира: после glTexSubImage2D (видео) и пересоздания — та же. */
+    public static net.minecraft.client.renderer.texture.TextureHandle handle(int id) {
+        return new net.minecraft.client.renderer.texture.TextureHandle() {
+            Tex tex() {
+                Tex t = textures.get(id);
+                if (t != null && t.dirty) upload(t);
+                if (t == null || t.res == null) t = textures.get(white());
+                if (t.dirty) upload(t);
+                return t;
+            }
+
+            @Override
+            public com.mojang.renderpearl.api.textures.GpuTextureView textureView() {
+                return tex().res.textureView();
+            }
+
+            @Override
+            public com.mojang.renderpearl.api.textures.GpuSampler sampler() {
+                return GL11.sampler(tex());
+            }
+        };
+    }
+
+    /** Проверка без окна: части — в картинку; точка рисунка (x, y) → (a·x + c·y + e, b·x + d·y + f). */
+    public static void raster(List<Part> parts, java.awt.image.BufferedImage img, double[] k) {
+        Soft.image = img;
+        try {
+            for (Part p : parts) {
+                float[] v = p.v().clone();
+                for (int i = 0; i < p.n(); i++) {
+                    double x = v[4 * i], y = v[4 * i + 1];
+                    v[4 * i] = (float) (k[0] * x + k[2] * y + k[4]);
+                    v[4 * i + 1] = (float) (k[1] * x + k[3] * y + k[5]);
+                }
+                Soft.draw(v, p.c(), p.n(), p.tex() != 0 ? textures.get(p.tex()) : null);
+            }
+        } finally {
+            Soft.image = null;
+        }
     }
 
     // ---------- элемент интерфейса ----------
@@ -605,6 +770,10 @@ public final class GL11 {
 
             void emit(int tex) {
                 if (k == 0) return;
+                if (capture != null) { // голограмма в мире: треугольники в плоскости холста (Panels.world)
+                    capture.add(new Part(tex, Arrays.copyOf(v, 4 * k), Arrays.copyOf(c, k), k));
+                    return;
+                }
                 emitted++;
                 if (Gfx.g == null) {
                     if (Soft.image != null) Soft.draw(v, c, k, tex != 0 ? textures.get(tex) : null);

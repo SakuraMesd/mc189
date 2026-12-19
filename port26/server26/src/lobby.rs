@@ -444,7 +444,10 @@ fn build(handle: u32, owner: &str, v: &Value, eid: &mut dyn FnMut() -> i32) -> R
         }
         "panel" => {
             // панель рисует loader26 (Codex C7, loader26/PANELS.md): канал honoka:panel, JSON show/hide; картинки — base64
-            let style = v.get("panel").cloned().filter(Value::is_object).ok_or("у панели нет объекта panel")?;
+            let mut style = v.get("panel").cloned().filter(Value::is_object).ok_or("у панели нет объекта panel")?;
+            // шрифты, картинки строк (<img:>), видео, слои холста — по sha, клиент качает их сам (assets.rs, как panel_json 1.8.9)
+            let refs = crate::assets::refs(owner, &style);
+            style["assets"] = Value::Object(refs);
             let mut images = serde_json::Map::new();
             // картинки: фон и рисунки слоёв холста (board.pages[*][*].src у слоёв paint/image) — из module/<владелец>/images
             let mut names: Vec<String> = style.pointer("/bg/image").and_then(Value::as_str).map(str::to_string).into_iter().collect();

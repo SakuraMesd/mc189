@@ -79,7 +79,9 @@ final class Media {
         private int[] off, len;
         private byte[] d;
         final Pic pic = new Pic();
-        private volatile BufferedImage next;
+        /** готовый кадр: точки RGBA и размер (как Clips 1.8.9 — раскодирует и переводит свой поток, игре — только загрузить) */
+        private volatile java.nio.ByteBuffer next;
+        private volatile int nextW, nextH;
         private volatile int nextAt = -1, want = -1;
         private Thread worker;
         private long used;
@@ -119,7 +121,20 @@ final class Media {
                     continue;
                 }
                 try {
-                    next = ImageIO.read(new ByteArrayInputStream(d, off[k], len[k]));
+                    BufferedImage in = ImageIO.read(new ByteArrayInputStream(d, off[k], len[k]));
+                    double sc = Math.min(1, 2048.0 / Math.max(in.getWidth(), in.getHeight()));
+                    int w = Math.max(1, (int) (in.getWidth() * sc)), h = Math.max(1, (int) (in.getHeight() * sc));
+                    BufferedImage i = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+                    java.awt.Graphics2D g = i.createGraphics();
+                    g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    g.drawImage(in, 0, 0, w, h, null);
+                    g.dispose();
+                    java.nio.ByteBuffer px = Fonts.bytes(i, 0, 0, w, h);
+                    synchronized (this) {
+                        next = px;
+                        nextW = w;
+                        nextH = h;
+                    }
                 } catch (java.io.IOException | RuntimeException ignored) { // битый кадр — останется прошлый
                 }
                 nextAt = k;
@@ -135,18 +150,23 @@ final class Media {
                 worker.setDaemon(true);
                 worker.start();
             }
-            BufferedImage i = next;
-            int at = nextAt;
-            if (i != null && at != shown) {
-                if (pic.tex < 0 || pic.w != i.getWidth() || pic.h != i.getHeight()) {
+            java.nio.ByteBuffer px;
+            int at, w, h;
+            synchronized (this) {
+                px = next;
+                at = nextAt;
+                w = nextW;
+                h = nextH;
+            }
+            if (px != null && at != shown) {
+                if (pic.tex < 0 || pic.w != w || pic.h != h) {
                     if (pic.tex >= 0) GL11.glDeleteTextures(pic.tex);
-                    pic.tex = Fonts.upload(i, true);
-                    pic.w = i.getWidth();
-                    pic.h = i.getHeight();
-                } else {
-                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, pic.tex);
-                    GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, pic.w, pic.h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, Fonts.bytes(i, 0, 0, pic.w, pic.h));
+                    pic.tex = Fonts.upload(new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB), true);
+                    pic.w = w;
+                    pic.h = h;
                 }
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, pic.tex);
+                GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, w, h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, px.duplicate());
                 shown = at;
             }
             return pic.tex < 0 ? null : pic;

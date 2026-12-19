@@ -30,103 +30,50 @@ final class PanelCheck {
               "bg":{"image":"img","alpha":1,"color":"#000000"}},"images":{"img":"%s"}}
             """.formatted(Base64.getEncoder().encodeToString(png));
         var panel=PanelData.panel(show.getBytes(StandardCharsets.UTF_8));
-        var pixels=PanelData.decode(panel.png(),1024);
-        boolean red=false,green=false,blue=false;
-        for(int x=0;x<pixels.getWidth();x++)for(int y=0;y<pixels.getHeight();y++){
-            var c=new java.awt.Color(pixels.getRGB(x,y));
-            red|=c.getRed()>190;
-            green|=c.getGreen()>190;
-            blue|=c.getBlue()>190;
-        }
-        if(!red || !green || !blue || panel.id()!=42 || panel.z()!=3 || !java.util.stream.IntStream.range(0,10).anyMatch(x->pixels.getRGB(x,2)==0xff123456))
-            throw new AssertionError("colors or image");
-        if(PanelData.panel("{\"op\":\"hide\",\"id\":42}".getBytes(StandardCharsets.UTF_8)).png()!=null)
+        if(panel.id()!=42 || panel.z()!=3 || panel.look()==null || !panel.images().has("img") || !panel.style().has("lines"))
+            throw new AssertionError("panel show");
+        if(PanelData.panel("{\"op\":\"hide\",\"id\":42}".getBytes(StandardCharsets.UTF_8)).style()!=null)
             throw new AssertionError();
-        System.out.println("NPC skin, HEX, gradient, PNG, panel show/hide OK");
+        // битая картинка — пакет отброшен целиком (как раньше)
+        try{PanelData.panel(show.replace(Base64.getEncoder().encodeToString(png),"AAAA").getBytes(StandardCharsets.UTF_8));throw new AssertionError("bad png");}
+        catch(IOException expected){}
+        System.out.println("NPC skin, panel show/hide, PNG OK (рисунок — HoloTextCheck)");
         board();
         simple();
         world();
     }
-    /** Холст (style.board) как шлёт модуль holograms: opacity 0, слои paint по PNG из images. */
+    /** Холст (style.board) как шлёт модуль holograms: значения по умолчанию 1.8.9 (Board), страницы. */
     static void board() throws Exception {
-        var red=new BufferedImage(4,2,BufferedImage.TYPE_INT_ARGB);
-        for(int x=0;x<4;x++)for(int y=0;y<2;y++)red.setRGB(x,y,x<2?0xffff0000:0xff00ff00);
-        var blue=new BufferedImage(1,1,BufferedImage.TYPE_INT_ARGB);
-        blue.setRGB(0,0,0xff0000ff);
-        String r=Base64.getEncoder().encodeToString(PanelData.encode(red)),b=Base64.getEncoder().encodeToString(PanelData.encode(blue));
-        // как holo3: w и anchor не заданы — значения 1.8.9 (w 300, h 160, ppb 100, anchor center)
         String show="""
             {"op":"show","id":7,"x":1,"y":2,"z":3,"style":{"board":{"h":100,"yaw":-135,"move":"pulse",
-              "pages":[[{"type":"paint","src":"r.png","w":200,"h":100,"pixel":true},{"type":"paint","src":"b.png","x":250,"y":10},
-                        {"type":"text","text":"пока не рисуется"}],[{"type":"image","src":"b.png","w":300,"h":100}]]},
-              "online":true,"opacity":0,"pages":[[],["<img:r.png>"]],"page_time":1e9},
-             "images":{"r.png":"%s","b.png":"%s"}}
-            """.formatted(r,b);
+              "pages":[[{"type":"paint","src":"r.png","w":200,"h":100,"pixel":true}],[{"type":"text","text":"x"}]]},
+              "online":true,"opacity":0,"pages":[[],["<img:r.png>"]],"page_time":1e9}}
+            """;
         var p=PanelData.panel(show.getBytes(StandardCharsets.UTF_8));
         var board=p.board();
-        if(board==null || board.pages().length!=2 || p.width()!=350 || p.height()!=100 || !p.center()
-            || Math.abs(board.bw()-3)>1e-9 || Math.abs(board.bh()-1)>1e-9 || board.yaw()!=-135 || !board.look().equals("fixed")
-            || !board.back().equals("read") || board.range()!=64 || board.pageTime()!=5 || board.alpha()!=1)
+        if(board==null || board.pages()!=2 || !p.center() || Math.abs(board.bw()-3)>1e-9 || Math.abs(board.bh()-1)>1e-9 || board.yaw()!=-135
+            || !board.look().equals("fixed") || !board.back().equals("read") || board.range()!=64 || board.pageTime()!=5 || board.alpha()!=1
+            || board.ppb()!=100 || !board.move().equals("pulse"))
             throw new AssertionError("board defaults");
-        var page=PanelData.decode(board.pages()[0],1024);
-        // pixel: левая половина красная, правая зелёная, без сглаживания; синий слой 100×40 с (250,10); opacity 0 не гасит
-        if(page.getRGB(10,50)!=0xffff0000 || page.getRGB(99,50)!=0xffff0000 || page.getRGB(100,50)!=0xff00ff00
-            || page.getRGB(199,99)!=0xff00ff00 || page.getRGB(255,20)!=0xff0000ff || page.getRGB(299,45)!=0xff0000ff
-            || page.getRGB(340,30)!=0xff0000ff || page.getRGB(255,60)!=0 || page.getRGB(220,5)!=0)throw new AssertionError("board layers");
-        if(PanelData.decode(board.pages()[1],1024).getRGB(150,50)!=0xff0000ff)throw new AssertionError("board page 2");
-        if(board.left()!=0 || board.top()!=0 || board.right()!=350 || board.bottom()!=100 || board.ppb()!=100)
-            throw new AssertionError("board bounds "+board);
-        if(!java.util.Arrays.equals(p.png(),board.pages()[0]))throw new AssertionError("board png");
-        var clipped=PanelData.panel(show.replace("\"h\":100,\"yaw\"","\"h\":100,\"clip\":true,\"yaw\"").getBytes(StandardCharsets.UTF_8));
-        if(clipped.width()!=300 || clipped.board().right()!=300)throw new AssertionError("board clip");
-        // anchor bottom, ppb и размер больше 1024 — картинка уменьшается, размер в мире прежний
-        var big=PanelData.panel(("""
-            {"id":8,"style":{"board":{"w":2048,"h":512,"ppb":256,"anchor":"bottom","pages":[[{"type":"paint","src":"b.png","w":2048,"h":512}]]}},
-             "images":{"b.png":"%s"}}""").formatted(b).getBytes(StandardCharsets.UTF_8));
-        if(big.width()!=1024 || big.height()!=256 || big.center() || big.board().bw()!=8 || big.board().bh()!=2
-            || PanelData.decode(big.png(),1024).getRGB(1000,250)!=0xff0000ff)throw new AssertionError("board scale");
-        // нет рисунка — слой пропущен, холст всё равно есть
-        var empty=PanelData.panel("{\"id\":9,\"style\":{\"board\":{\"pages\":[[{\"type\":\"paint\",\"src\":\"x.png\"}]]}}}"
-            .getBytes(StandardCharsets.UTF_8));
-        if(empty.board()==null || empty.width()!=300 || empty.height()!=160)throw new AssertionError("board missing image");
-        System.out.println("Board: defaults 1.8.9, paint layers, pixel, pages, anchor, scale >1024, missing image OK");
+        var big=PanelData.panel("{\"id\":8,\"style\":{\"board\":{\"w\":2048,\"h\":512,\"ppb\":256,\"anchor\":\"bottom\"}}}".getBytes(StandardCharsets.UTF_8));
+        if(big.center() || big.board().bw()!=8 || big.board().bh()!=2 || big.board().pages()!=1)throw new AssertionError("board anchor");
+        System.out.println("Board: defaults 1.8.9, pages, anchor OK");
     }
 
-    /** Простая панель как Holo.style/draw 1.8.9: страницы, billboard, anim, see_through, padding в строках, якорь. */
+    /** Простая панель как Holo.style 1.8.9: страницы, billboard, anim, see_through, якорь, opacity. */
     static void simple() throws Exception {
-        var font=PanelData.atlas();
-        if(font==null)throw new AssertionError("шрифт голограмм 1.8.9 не найден");
         String show="""
-            {"id":5,"x":0,"y":64,"z":0,"style":{"pages":[["&aОнлайн: 7","<b>жир</b> <gradient:#ff0000:#00ff00:#0000ff>ГРАД</gradient>"],["<u>x</u>"]],
-              "billboard":"y","yaw":30,"pitch":-10,"see_through":true,"page_time":0.1,"size":2,"align":"left",
+            {"id":5,"x":0,"y":64,"z":0,"style":{"pages":[["&aОнлайн: 7","<b>жир</b>"],["<u>x</u>"]],
+              "billboard":"y","yaw":30,"pitch":-10,"see_through":true,"page_time":0.1,"size":2,"align":"left","opacity":0.5,
               "anim":[{"type":"bob","speed":2},{"type":"fade"}],"bg":{"padding":0.5,"border":0.1,"color":"#102030","alpha":1}}}""";
         var p=PanelData.panel(show.getBytes(StandardCharsets.UTF_8));
         var l=p.look();
-        if(l==null || p.board()!=null || l.pages().length!=2 || !l.billboard().equals("y") || l.yaw()!=30 || l.pitch()!=-10
+        if(l==null || p.board()!=null || l.pages()!=2 || !l.billboard().equals("y") || l.yaw()!=30 || l.pitch()!=-10
             || !l.through() || l.pageTime()!=.5 || l.anims().length!=2 || !l.anims()[0].type().equals("bob") || l.anims()[0].speed()!=2
-            || p.center() || p.size()!=2)throw new AssertionError("simple style "+l);
-        // раскладка: строка = 36 точек атласа; фон 2 строки + 2×0,5 + рамка 2×0,1; низ текста — в точке, ниже pad+рамка
-        var pg=l.pages()[0];
-        double u=font.line();
-        if(Math.abs(pg.h()-Math.ceil((2+1+.2)*u))>1e-9 || Math.abs(pg.top()-(2+.5+.1)*u)>1e-9 || Math.abs(pg.left()-pg.w()/2.0)>1
-            || Math.abs(pg.px()-.25*2/u)>1e-12 || !pg.smooth())throw new AssertionError("simple layout "+pg);
-        var img=PanelData.decode(pg.png(),1024);
-        // рамка белая, фон #102030 непрозрачный; первая строка &a — зелёная (55FF55), есть тень (цвет/4)
-        if(img.getRGB(1,1)!=0xffffffff || img.getRGB(pg.w()/2,(int)(.1*u)+2)!=0xff102030)throw new AssertionError("simple bg");
-        boolean green=false,shadow=false,red=false,blue=false;
-        for(int x=0;x<img.getWidth();x++)for(int y=0;y<img.getHeight();y++){
-            int c=img.getRGB(x,y)&0xffffff;
-            green|=c==0x55FF55;shadow|=c==0x153F15;
-            red|=(c>>16&255)>200 && (c>>8&255)<60 && (c&255)<60;blue|=(c&255)>200 && (c>>16&255)<60 && (c>>8&255)<60;
-        }
-        if(!green || !shadow || !red || !blue)throw new AssertionError("simple text colors "+green+shadow+red+blue);
-        // вторая страница уже первой: размер у каждой свой (Holo.draw считает W по странице)
-        if(l.pages()[1].w()>=pg.w())throw new AssertionError("page size");
-        // старый вид PANELS.md: padding 8 — в точках (8/40 строки); lines без pages; по умолчанию bottom, full, фон 25 %
-        var old=PanelData.panel("{\"id\":6,\"style\":{\"lines\":[\"a\"],\"bg\":{\"padding\":8}}}".getBytes(StandardCharsets.UTF_8));
-        var op=old.look().pages()[0];
-        if(old.look().pages().length!=1 || !old.look().billboard().equals("full") || old.look().through() || old.look().pageTime()!=4
-            || Math.abs(op.top()-(1+.2)*u)>1e-9 || Math.abs((PanelData.decode(op.png(),1024).getRGB(1,1)>>>24)-64)>1)throw new AssertionError("simple defaults "+op);
+            || p.center() || p.size()!=2 || l.opacity()!=.5)throw new AssertionError("simple style "+l);
+        var old=PanelData.panel("{\"id\":6,\"style\":{\"lines\":[\"a\"]}}".getBytes(StandardCharsets.UTF_8));
+        if(old.look().pages()!=1 || !old.look().billboard().equals("full") || old.look().through() || old.look().pageTime()!=4 || old.look().opacity()!=1)
+            throw new AssertionError("simple defaults");
         // страницы и анимации — Holo.draw
         var sp=PanelData.simplePage(3,4,8.15);
         if(sp[0]!=2 || Math.abs(sp[1]-.5)>1e-9 || PanelData.simplePage(1,4,9)[1]!=1)throw new AssertionError("simple page");
@@ -134,7 +81,7 @@ final class PanelCheck {
             new PanelData.Anim("pulse",1,1),new PanelData.Anim("fade",1,1),new PanelData.Anim("sway",1,1)},.5,new java.util.Random(1));
         if(Math.abs(an[0]-.12)>1e-9 || Math.abs(an[1]-(45+20*Math.sin(Math.PI/4)))>1e-9 || Math.abs(an[2]-1.06)>1e-9 || Math.abs(an[3]-1)>1e-9)
             throw new AssertionError("simple anims");
-        System.out.println("Simple panel: pages, billboard, anim, see_through, padding, border, shadow, gradient, atlas font 1.8.9 OK");
+        System.out.println("Simple panel: pages, billboard, anim, see_through, opacity OK");
     }
 
     // ---------- поза: сверка с GL-вызовами World.one / Holo.draw 1.8.9 ----------
@@ -166,7 +113,7 @@ final class PanelCheck {
             double yaw=rnd.nextInt(720)-360,pitch=rnd.nextInt(180)-90,roll=i%3==0?0:rnd.nextInt(360),spin=i%4==0?0:rnd.nextInt(400)-200;
             double dx=rnd.nextGaussian()*5,dy=rnd.nextGaussian()*3,dz=rnd.nextGaussian()*5,k=(1+rnd.nextDouble())/100;
             float cy=rnd.nextInt(720)-360,cp=rnd.nextInt(180)-90;
-            var b=new PanelData.Board(new byte[1][],new boolean[1],3,1.6,100,-10,-5,310,170,look,yaw,pitch,roll,1,false,back,64,5,"fade","none",1,1);
+            var b=new PanelData.Board(1,3,1.6,100,look,yaw,pitch,roll,1,false,back,64,5,"fade","none",1,1);
             var m=PanelData.boardPose(b,center,dx,dy,dz,spin,k,cy,cp);
             // World.one 1.8.9 дословно
             var g=tr(gl(),dx,dy,dz);
@@ -191,7 +138,7 @@ final class PanelCheck {
             double yaw=rnd.nextInt(720)-360,pitch=rnd.nextInt(180)-90,extra=i%2==0?0:rnd.nextInt(360);
             double dx=rnd.nextGaussian()*5,dy=rnd.nextGaussian()*3,dz=rnd.nextGaussian()*5,k=.25*(1+rnd.nextDouble())/36;
             float cy=rnd.nextInt(720)-360,cp=rnd.nextInt(180)-90;
-            var l=new PanelData.Look(new PanelData.Page[0],bb,yaw,pitch,false,new PanelData.Anim[0],4);
+            var l=new PanelData.Look(1,bb,yaw,pitch,false,new PanelData.Anim[0],4,1);
             var m=PanelData.simplePose(l,dx,dy,dz,extra,k,cy,cp);
             // Holo.draw 1.8.9 дословно
             var g=tr(gl(),dx,dy,dz);
@@ -204,23 +151,24 @@ final class PanelCheck {
             n++;
         }
         // смысл: full при yaw 0 (взгляд на +z) — левый край холста слева (+x), верх — вверху; лицом к камере
-        var b=new PanelData.Board(new byte[1][],new boolean[1],3,1.6,100,0,0,300,160,"full",0,0,0,1,false,"read",64,5,"fade","none",1,1);
+        var b=new PanelData.Board(1,3,1.6,100,"full",0,0,0,1,false,"read",64,5,"fade","none",1,1);
         var m=PanelData.boardPose(b,true,0,0,5,0,.01,0,0);
         var lt=m.transformPosition(new org.joml.Vector3f(0,0,0));
         var rb=m.transformPosition(new org.joml.Vector3f(300,160,0));
         if(!(lt.x>rb.x && lt.y>rb.y && Math.abs(lt.z-5)<1e-4 && Math.abs(lt.x-1.5)<1e-4))throw new AssertionError("board facing "+lt+" "+rb);
         // страницы холста (Render.board): fade и slide
-        var pb=new PanelData.Board(new byte[3][],new boolean[3],3,1.6,100,0,0,300,160,"fixed",0,0,0,1,false,"read",64,2,"slide","none",1,1);
+        var pb=new PanelData.Board(3,3,1.6,100,"fixed",0,0,0,1,false,"read",64,2,"slide","none",1,1);
         var pg=PanelData.boardPage(pb,4.1);
         double fk=.1/.35;
         if(pg[0]!=2 || Math.abs(pg[1]-fk)>1e-9 || Math.abs(pg[2]-(1-fk)*(1-fk)*300*.25)>1e-9)throw new AssertionError("board page "+java.util.Arrays.toString(pg));
-        var mv=PanelData.move(new PanelData.Board(new byte[1][],new boolean[1],3,1.6,100,0,0,300,160,"fixed",0,0,0,1,false,"read",64,5,"fade","sway",1,2),1);
+        var mv=PanelData.move(new PanelData.Board(1,3,1.6,100,"fixed",0,0,0,1,false,"read",64,5,"fade","sway",1,2),1);
         if(Math.abs(mv[1]-40)>1e-9 || mv[0]!=0 || mv[2]!=1)throw new AssertionError("board move");
         // правка panelsWorld зовёт Panels.world(PoseStack, LevelRenderState, SubmitNodeCollector)
         try(var in=PanelCheck.class.getResourceAsStream("/honoka/loader26/Panels.class")){
             String cls=new String(in.readAllBytes(),StandardCharsets.ISO_8859_1);
             if(!cls.contains("(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V")
-                || !cls.contains("textPolygonOffset") || !cls.contains("textSeeThrough") || cls.contains("GuiPipeline"))
+                || !cls.contains("textPolygonOffset") || !cls.contains("textSeeThrough") || cls.contains("GuiPipeline")
+                || !cls.contains("core/position_tex_color") || !cls.contains("nonOitBuilder"))
                 throw new AssertionError("Panels.world");
         }
         System.out.println("World pose: "+n+" поз холстов и панелей = GL 1.8.9 (look, back, anchor, roll, spin, billboard), страницы, движение OK");

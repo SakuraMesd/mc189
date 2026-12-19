@@ -4,7 +4,7 @@
 Пункты пройдены по одному: эталон 1.8.9 (файл из описи), что в 26 (файл, пути от `port26/`, загрузчик — `loader26/`),
 чем проверено без клиента, что смотреть глазами. Minecraft и лаунчер с окном на этом ПК не запускались.
 
-**Итог:** сделано 118, не 1:1 — 9, исключено юзером — 54, не сделано — 5 (всего 186).
+**Итог:** сделано 120, не 1:1 — 8, исключено юзером — 54, не сделано — 4 (всего 186). Голограммы как 1.8.9 — 20 дек (п. 52, 103, 162).
 
 ## Прогоны (20 дек)
 | Что | Итог |
@@ -15,6 +15,7 @@
 | `cargo +nightly test --workspace` (server26, bot26, auth26) | server26 71, auth26 1, bot26 0 тестов — все прошли |
 | `cargo +stable test` launcher26 / upd26 | 45 прошли (3 ignored) / 6 прошли |
 | `tools/check26.sh` (порты 25696/25697, свежая сборка release) | да 41, нет 0: чистый мир (стройка, выживание, сундук, редактор, вторая рука F, предметы), модули клиента с подписью, общий профиль с 1.8.9, SAO с 15 модулями (регионы, стойки fit, головы), раунд «Хамелеона» тремя ботами (поза, раскраска 8 пакетами), переход SAO → «Хамелеон» → /hub по аккаунту, недоступная цель, метка выпуска |
+| Голограммы как 1.8.9 (20 дек) | build.ps1 верно, в т.ч. новая HoloTextCheck (снимки `port26-ext/holo-shots`); `cargo +nightly test -p server26` 73 (assets: куски, ссылки); `tools/check26.sh` да 41, нет 0 |
 | `publish_client26.py --dry` (временный ключ, без заливки) | выпуск 1 собран и подписан, `upd26-sign check` верно: loader26 2001 КБ, Cadance26 22 528 КБ, asm ×4; метка загрузчика 9bcba1d-202612192251. Настоящий выпуск не делался — только по слову юзера |
 
 ## Опись: сделано, не 1:1, не сделано
@@ -62,7 +63,7 @@
 | 46 | Уже идёт отдельно (только упоминание) | Holo/HoloText/Assets (панели, шрифты, видео), Canvas/HudLayer/Expr (холсты и свой HUD, по умолчанию скрыты health и xp), ModeSelect (меню режимов по… | сделано | влито: b9c7fc9 (голограммы, окна, меню), 5914509/c2e4c84 (C12), PANELS.md | PanelCheck, Check | см. пункты 103, 154, 162, 163, 185 |
 | 47 | Доставка клиентских модулей с сервера на ходу (основа всех modules189) | modules189/*/module.json + Kit/ClientModule загрузчика 1.8.9: модуль приходит с сервера (подпись), включается без перезапуска; before/after правят… | сделано | ClientMods.java, server26/src/climods.rs | ModsCheck, бот BOT_MODS/BOT_MODS_PUB | модуль приходит при входе |
 | 48 | check — проверка правок на ходу | modules189/check/.../Check.java: before на mc189/loader/Look.panel дописывает «•» к названиям панелей, after на Minecraft.runTick (ave.s); в журнал… | сделано | modules26c/check | ModsCheck (check 1.0.0 → 1.0.1 на ходу) | — |
-| 52 | speed: видео голограмм распаковывает отдельный поток (Clips) | modules189/speed/.../Clips.java: перехват Holo.frame — кадры ролика декодирует свой ExecutorService, игре остаётся загрузить готовый кадр в текстуру | не сделано | — | — | — — видео голограмм в 26 не рисуется (PANELS.md), значит и поток Clips не нужен пока |
+| 52 | speed: видео голограмм распаковывает отдельный поток (Clips) | modules189/speed/.../Clips.java: перехват Holo.frame — кадры ролика декодирует свой ExecutorService, игре остаётся загрузить готовый кадр в текстуру | сделано | mods/holo/Media.java (Video: свой поток «holograms-video» раскодирует JPEG, уменьшает до 2048 и переводит в RGBA; игре — только glTexSubImage2D), им пользуются и простые голограммы (Simple), и слои video холстов | HoloTextCheck (видео: кадр 1 красный, кадр 2 синий из своего потока) | видео на голограмме лобби: идёт без рывков |
 | 54 | speed: сравнение FPS в первую минуту и выключатель | Speed.java: первые 60 с чередует 3 с с ускорением / 3 с без, пишет в журнал «кадров в секунду: без … с …; заморожено N»; -Dmc189.speed=0 выключает;… | сделано | PerfFlags.java (-Dhonoka.ab), honoka-perf.json | Check ([ab] edgeFog) | строка [ab] в журнале |
 | 89 | npc: зона нажатия «auto» по модели | Npcs.java + Size.java: рамка по всем точкам модели Blockbench за весь круг анимации, поворот вместе с телом (180°−yaw, 16 точек в блоке), не тоньше… | сделано | NpcBox.java | Check (NPC ray), ModelCheck | зона нажатия auto по модели |
 | 90 | npc: механизм нажатия по зоне | HokaNpc.java: вокруг НПС невидимая сущность с номером самого НПС — серверу уходит обычный клик/удар | сделано | NpcBox.java | Check (NPC ray) | нажатие на НПС |
@@ -78,7 +79,7 @@
 | 100 | regions/roles: приём кусками и сообщения | Regions.java/Roles.java: JSON кусками (номер, всего); op=msg при закрытом меню — тост «Регионы»/«Роли»; модуль после обновления шлёт map/open | сделано | Channels.java | ChannelCheck (Regions, Roles) | — |
 | 101 | regions: окно /rg (Menu, Gui) | modules189/regions/.../Menu.java, Gui.java | сделано | mods/regions (C12) | PanelCheck (regions 2) | /rg — окно |
 | 102 | roles: окно /lp (Menu, Gui) | modules189/roles/.../Menu.java, Gui.java | сделано | mods/roles (C12) | PanelCheck (roles 6) | /lp — окно |
-| 103 | holograms: холсты, слои, текст, фигуры, видео, шрифты TTF, старые голограммы, редактор… | modules189/holograms/* (Board, Layer, Render, World, Text, Fonts, Shapes, Media, Paint, Old, Presets, Editor, Stage, Panels, TextBox, Clip, Icons) | не 1:1 | Panels.java, PanelData.java, mods/holo (C12) | PanelCheck (holograms 10, кадры) | голограммы, /holo edit — не рисуются: теги <img>, <font>, rainbow, wave, shake, obf, video, typewriter; слои text, shape, video; TTF |
+| 103 | holograms: холсты, слои, текст, фигуры, видео, шрифты TTF, старые голограммы, редактор… | modules189/holograms/* (Board, Layer, Render, World, Text, Fonts, Shapes, Media, Paint, Old, Presets, Editor, Stage, Panels, TextBox, Clip, Icons) | не 1:1 | mods/holo/InWorld.java + Render/Text/Fonts/Media 1.8.9 (тот же код в мире: kit.GL11.beginCapture → Panels.submit), Panels.java, PanelData.java, server26 assets.rs | PanelCheck (поза), HoloTextCheck (слои shape/image/text/video, TTF, страницы; снимки port26-ext/holo-shots) | рисуется всё: слои text, shape, image, paint, video, теги, TTF; не 1:1 — правка в /holo edit видна в мире после сохранения (0,3 с), а не сразу; «голограмма в прицеле» редактора нет |
 | 104 | Что считать эталоном и что сравнивалось | Боевой Cadance.exe собирается из ветки pc/launcher-tauri (рабочая копия D:\HOKARIA-Project\mc189-cadrel; в pc/port26 и main папки launcher-tauri… | сделано | port26/launcher26 (egui) — эталон Cadance 1.8.9 (pc/launcher-tauri) | cargo test launcher26 (снимки окон ui/shot.rs) | см. 105–145 |
 | 105 | Окно и оформление Cadance (рамка, фон, логотип, шрифт, страницы) | launcher-tauri/tauri.conf.json: окно без рамки, прозрачное, 1180×664, без растягивания; ui/index.html: фон bg.png, логотип, свои кнопки… | сделано | launcher26/src/ui/*, assets/ui | cargo test launcher26 (снимки страниц) | окно 1180×664 без рамки, страницы |
 | 106 | 3D-модель игрока в окне (главная и витрина в профиле) | ui/hero3d.js (221 стр.): на главной персонаж смотрит на курсор, в профиле медленно вращается; скин и плащ игрока (skin_png/cape_png,… | сделано | launcher26/src/hero.rs | cargo test launcher26 | герой смотрит на курсор, в профиле вращается |
@@ -133,7 +134,7 @@
 | 159 | Зона нажатия НПС (своя рамка и «auto» по размеру модели) | modules189/npc: HokaNpc (своя сущность-рамка с номером НПС), Size.java (рамка модели по всем кадрам её анимации); docs/NPC-HITBOX.md; канал… | сделано | NpcBox.java | Check (NPC ray) | зона нажатия |
 | 160 | Подписи НПС и скин НПС (файл или ник) | server/src/lobby.rs: строки голограммами над головой, скин из файла module/npc/*.png или по нику (/npc skin <id> <ник>), slim; НПС на мгновение в Tab… | не 1:1 | server26/src/lobby.rs, Panels.java (honoka:skin) | бот (модули SAO) | подписи и скин НПС — скин НПС по нику не проверен |
 | 161 | Стойки для брони в лобби | modules/stands + server/src/lobby.rs (флаги small/arms/base/marker, позы 6 частей, имя и show_name, снаряжение: кожа с цветом, блеск, головы по хэшу,… | сделано | server26/src/lobby.rs | бот BOT_STANDS | — |
-| 162 | Голограммы и панели в мире | Holo.java, HoloText.java, Assets (шрифты, видео), modules189/holograms | не 1:1 | Panels.java, PanelData.java | PanelCheck | голограммы — как п. 103: видео, TTF, часть тегов и слоёв не рисуются |
+| 162 | Голограммы и панели в мире | Holo.java, HoloText.java, Assets (шрифты, видео), modules189/holograms | сделано | Panels.java (свой конвейер: position_tex_color, без тумана, порог альфы 0 как glAlphaFunc 0,004, без отсечения граней), mods/holo/Simple.java (Holo.draw), Assets (докачка honoka:assetc/asset), kit.GL11 (мип-уровни как GL_GENERATE_MIPMAP, MAX_LEVEL 4) | PanelCheck, HoloTextCheck (<img>, <font>, rainbow, wave, shake, obf, typewriter, video, докачка, мип-уровни) | голограммы лобби: картинки в строках, TTF, радуга, волна, видео; вдали не рябят, в тумане не тают |
 | 163 | Меню режимов, окна Ui/Canvas, «Хамелеон» 4/8/16 в меню | ModeSelect.java (атлас modes_atlas.png, MC189/Modes/ModesC), Screens/ListWindow/ServerWindow (MC189/Ui), Canvas.java | сделано | CanvasView.java, ModesView.java, Ui.java, Win.java, ListView.java | Check (frames), InputCheck (Esc и «закрыть») | меню режимов, Esc закрывает |
 | 164 | Кредиты игрока (баланс, траты, показ в меню и HUD) | modules/credits (bank.rs, файл credits.json в папке сервера); показ — в меню режимов и HUD canvas | сделано | server26/src/profile.rs (одна база с 1.8.9, W2-server-inv) | cargo test server26 | баланс в меню и HUD — одновременная запись credits.json двумя серверами — см. server26/README |
 | 165 | Роли в чате, Tab и над головой; регионы и эффекты зон в лобби; вечный полдень | modules/roles, modules/regions, ядро (admin.rs tod, zone) | сделано | server26 (roles, regions) | бот (регионы, модули SAO) | — |
@@ -213,22 +214,20 @@
 - 171. Клавиши H (ангар) и K (навыки) в лобби — H — космос; K отложена до переноса навыков
 - 181. Охотник: оружие и поимка — оружие и поимка ударом — не нужно
 
-## Сделано не 1:1 (9)
+## Сделано не 1:1 (8)
 - 11. Свои предметы с сервера (Items v1, 5000–5999): нет во вкладках творческого; spd клиент не знает; редкость x не переживает перезаход
 - 31. Клавиши загрузчика: K (навыки) отложен до переноса навыков; H/M — космос (исключён); F — ванильная вторая рука
 - 34. Защита клиента: чужих модов нет вовсе; обновление — подписанный upd26; ключ студии только на 127.0.0.1
-- 103. holograms: холсты, слои, текст, фигуры, видео, шрифты TTF, старые голограммы, редактор /holo edit: не рисуются: теги <img>, <font>, rainbow, wave, shake, obf, video, typewriter; слои text, shape, video; TTF
+- 103. holograms: правка в /holo edit видна в мире после сохранения (0,3 с), а не сразу; «голограммы в прицеле» у редактора нет (всё остальное — теги, TTF, видео, слои — как 1.8.9 с 20 дек)
 - 118. Настройки: «Папка игры», журнал в «Дополнительно», скрытые поля (JFR, vrd, renderer): JFR, vrd, renderer не переносятся (vrd/renderer исключены)
 - 160. Подписи НПС и скин НПС (файл или ник): скин НПС по нику не проверен
-- 162. Голограммы и панели в мире: как п. 103: видео, TTF, часть тегов и слоёв не рисуются
 - 172. Свои предметы с сервера и положение предметов в руке: как п. 11; /hand исключён
 - 184. Оформление и скорость клиента 1.8.9: мягкий край мира, автонастройка качества, модуль speed, замер F6/F7: speed (HokaFreeze/HokaText/Hud) — этап 7
 - Ещё из CHANNELS.md: свои предметы не во вкладках творческого, скорость копания (spd) клиент не знает, редкость инструмента (x)
   не переживает перезаход. Из server26/README: два сервера, пишущие один credits.json, могут терять изменения друг друга.
 
-## Не сделано (5)
+## Не сделано (4)
 - 35. Возможности OptiFine у игрока: зум и динамический свет вместо OptiFine — вопрос юзеру
-- 52. speed: видео голограмм распаковывает отдельный поток (Clips): видео голограмм в 26 не рисуется (PANELS.md), значит и поток Clips не нужен пока
 - 137. Mac-версия (Cadance.jar): Mac-версия ждёт решения юзера (Apple ID для подписи)
 - 138. Linux: Linux — по решению юзера
 - 142. Новости в лаунчере и сайт для скачивания: новости — юзер отказался 16 дек; кнопки скачивания Cadance26 на сайте не сделаны (сайт не трогаем)

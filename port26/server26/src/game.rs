@@ -1077,6 +1077,12 @@ pub async fn play(
                                 send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: crate::lobby::MODEL.parse().unwrap(), data: b.into() }).await?;
                             }
                         }
+                        // ресурсы голограмм (assets.rs): 1 GET sha смещение → кусок
+                        ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::assets::CH_C => {
+                            if let Some(b) = crate::assets::request(&c.data) {
+                                send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: crate::assets::CH.parse().unwrap(), data: b.into() }).await?;
+                            }
+                        }
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::skins::CHANNEL => {
                             if let Some(b) = crate::skins::own(eid, &c.data) {
                                 world.payload_all(crate::skins::CHANNEL, &b);

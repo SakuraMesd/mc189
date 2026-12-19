@@ -22,7 +22,7 @@ import net.minecraft.world.phys.*;
 
 public final class Channels {
     static final Set<String> IN=Set.of("hobuild","horeset","regions","roles","npced","standed","holoed","headl","ed","editsel","asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint","transfer","switchno","tpsoon");
-    static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","editsel","modesc","uic","canvasc","posec","paintc","modelc");
+    static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","editsel","modesc","uic","canvasc","posec","paintc","modelc","assetc");
     static final Map<String,AABB> boxes=new HashMap<>();
     static final Map<String,Float> scales=new ConcurrentHashMap<>();
     static final Map<String,Integer> poses=new ConcurrentHashMap<>();
@@ -134,7 +134,7 @@ public final class Channels {
         if(Admin.handle(tag,b))return;
         if(Transfer.handle(tag,b))return; // переход между режимами, плавная смена мира
         if(tag.equals("ed") || tag.equals("editsel")){Editor.update(tag,b);return;}
-        if(tag.equals("asset")){CanvasImages.part(b);return;}
+        if(tag.equals("asset")){if(!honoka.loader26.mods.holo.Assets.part(b))CanvasImages.part(b);return;} // ресурсы голограмм (шрифты, видео, картинки) или картинка меню
         if(tag.equals("arena")){arena=b.length>0 && b[0]==1;Arena.set(arena);return;}
         if(tag.equals("modesopen") && b.length==0){if(modes!=null)ModuleScreen.showModes(modes);return;}
         if(tag.equals("canvas") || tag.equals("ui")){
