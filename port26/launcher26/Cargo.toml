@@ -25,4 +25,6 @@ rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # отчёт (report.rs) и проверка агента (install.rs)
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# подписанные обновления и самообновление (docs/CLIENT-UPDATES26.md)
+upd26 = { path = "../upd26" }
 [workspace]

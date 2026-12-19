@@ -364,6 +364,12 @@ impl Hero {
         self.last = None;
     }
 
+    /// Снимок окна (--shot): замереть в момент t, как HeroView.shotT в 1.8.9.
+    pub fn freeze(&mut self, t: f64) {
+        self.t = t;
+        self.pause(true);
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, size: Vec2) -> egui::Response {
         let ctx = ui.ctx().clone();
         if self.skin.is_none() && self.want.is_none() {

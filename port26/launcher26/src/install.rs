@@ -651,6 +651,7 @@ fn download_all(p: &Shared, what: &str, jobs: Vec<Job>) -> Res<()> {
 }
 
 /// Папка данных (docs: README «Папка данных»): game/ — своё у игрока, system/ — всё, чем управляет лаунчер (home.rs).
+#[derive(Clone)]
 pub struct Paths {
     pub root: PathBuf,
 }

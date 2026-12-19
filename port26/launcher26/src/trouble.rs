@@ -31,7 +31,7 @@ impl Trouble {
     }
 }
 
-fn find(kind: &str, s: &str) -> Option<Trouble> {
+pub(crate) fn find(kind: &str, s: &str) -> Option<Trouble> {
     let l = s.to_lowercase();
     TABLE.lines().filter(|r| !r.starts_with('#') && !r.is_empty()).find_map(|r| {
         let c: Vec<&str> = r.split('\t').collect();
