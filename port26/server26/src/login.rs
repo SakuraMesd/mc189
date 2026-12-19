@@ -160,7 +160,7 @@ async fn configure(conn: &mut Connection<ServerboundConfigPacket, ClientboundCon
     conn.write(
         crate::registries::ctx(),
         azalea_protocol::packets::config::c_update_tags::ClientboundUpdateTags {
-            tags: azalea_registry::holder::default::VANILLA_TAGS.clone(),
+            tags: network_tags(),
         },
     )
     .await?;
@@ -176,6 +176,70 @@ async fn configure(conn: &mut Connection<ServerboundConfigPacket, ClientboundCon
             _ => {}
         }
     }
+}
+
+/// Реестры с тегами в данных azalea, которые клиенту не присылаются (их нет ни во встроенных, ни в SYNCED):
+/// клиент на их тегах падает «Missing registry: villager_trade» (первый живой вход 19 дек).
+const NOT_ON_CLIENT: [&str; 5] = [
+    "minecraft:villager_trade",
+    "minecraft:worldgen/structure",
+    "minecraft:worldgen/flat_level_generator_preset",
+    "minecraft:worldgen/world_preset",
+    "minecraft:worldgen/feature",
+];
+
+/// Ванильные теги без реестров, которых нет у клиента: пишем в байты, вырезаем такие реестры, читаем обратно.
+pub fn network_tags() -> azalea_registry::holder::tags::TagContents {
+    use azalea_buf::AzBuf;
+    fn varint(c: &mut &[u8]) -> u32 {
+        let (mut v, mut s) = (0u32, 0);
+        loop {
+            let b = c[0];
+            *c = &c[1..];
+            v |= ((b & 0x7f) as u32) << s;
+            if b & 0x80 == 0 {
+                return v;
+            }
+            s += 7;
+        }
+    }
+    fn put(b: &mut Vec<u8>, mut v: u32) {
+        while v & !0x7f != 0 {
+            b.push((v as u8 & 0x7f) | 0x80);
+            v >>= 7;
+        }
+        b.push(v as u8);
+    }
+    let ctx = crate::registries::ctx();
+    let mut all = Vec::new();
+    azalea_registry::holder::default::VANILLA_TAGS.azalea_write(ctx, &mut all).expect("запись тегов");
+    let mut c = &all[..];
+    let n = varint(&mut c);
+    let mut kept = Vec::new();
+    let mut body = Vec::new();
+    for _ in 0..n {
+        let start = c;
+        let len = varint(&mut c) as usize;
+        let name = std::str::from_utf8(&c[..len]).unwrap_or("").to_string();
+        c = &c[len..];
+        for _ in 0..varint(&mut c) {
+            let l = varint(&mut c) as usize;
+            c = &c[l..];
+            for _ in 0..varint(&mut c) {
+                varint(&mut c);
+            }
+        }
+        let used = start.len() - c.len();
+        let full = if name.contains(':') { name.clone() } else { format!("minecraft:{name}") };
+        if !NOT_ON_CLIENT.contains(&full.as_str()) {
+            kept.push(name);
+            body.extend_from_slice(&start[..used]);
+        }
+    }
+    let mut out = Vec::new();
+    put(&mut out, kept.len() as u32);
+    out.extend(body);
+    azalea_registry::holder::tags::TagContents::azalea_read(ctx, &mut std::io::Cursor::new(&out[..])).expect("чтение тегов")
 }
 
 fn rand_u32() -> u32 {
@@ -204,5 +268,18 @@ mod tests {
     fn offline_uuid_like_vanilla() {
         // Notch без лицензии: известное значение OfflinePlayer UUID
         assert_eq!(super::offline_uuid("Notch").to_string(), "b50ad385-829d-3141-a216-7e7d7539ba7f");
+    }
+}
+
+#[cfg(test)]
+mod tags_tests {
+    #[test]
+    fn no_registries_missing_on_client() {
+        use azalea_buf::AzBuf;
+        let mut b = Vec::new();
+        super::network_tags().azalea_write(crate::registries::ctx(), &mut b).unwrap();
+        let s = String::from_utf8_lossy(&b);
+        assert!(!s.contains("villager_trade") && !s.contains("worldgen/structure"));
+        assert!(s.contains("worldgen/biome") && s.contains("mineable/pickaxe"));
     }
 }
