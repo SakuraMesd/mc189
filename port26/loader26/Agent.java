@@ -130,6 +130,7 @@ public final class Agent implements ClassFileTransformer {
         PatchesCham.install(inst, agent.off); // «Хамелеон»: арена, рост, позы, движение (W2-cham-world)
         PatchesChamUi.install(inst, agent.off); // окна «Хамелеона»: камера раскраски, мышь меню поз (W2-cham-ui)
         PatchesBlocks.install(inst, agent.off); // свои блоки: модели в полный размер, вкладка «Cadance» и страницы (W2-blocks)
+        PatchesBench.install(inst, agent.off); // замер кадра, экран показателей F7, туман края (W2-perf)
     }
 
     public static String title(String original) { return "Honoka 26.4.1"; }

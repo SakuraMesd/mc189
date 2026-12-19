@@ -23,6 +23,8 @@ public final class Bench {
     static volatile Run active;
     static volatile int pending=Integer.getInteger("honoka.bench",0);
     static long serial;
+    /** F10 и F6 (синоним, как в 1.8.9) — замер на столько секунд */
+    static final int KEY_SECONDS=60;
     static final class Run {
         final long id=++serial;
         final LongAdder[] calls=new LongAdder[NAMES.length],nanos=new LongAdder[NAMES.length];
@@ -30,6 +32,9 @@ public final class Bench {
         final JsonObject meta;
         final Path directory;
         long last,elapsed;
+        // вызовы отрисовки, смены состояния, память и GC (Perf.report 1.8.9) — от начала записи
+        final long draws0=Overlay.totalDraws,states0=Overlay.totalStates,frames0=Overlay.totalFrames,alloc0=Overlay.alloc();
+        final long[] gc0=Overlay.gc();
         int frames,unfocused,menus;
         long[] intervals=new long[8192];
         boolean firstGpu=true;
@@ -83,6 +88,19 @@ public final class Bench {
                 timings.add(NAMES[i],stat);
             }
             out.add("timings",timings);
+            long counted=Overlay.totalFrames-frames0;
+            var gpu=new JsonObject();
+            gpu.addProperty("frames",counted);
+            if(counted>0){
+                gpu.addProperty("drawsPerFrame",(Overlay.totalDraws-draws0)/(double)counted);
+                gpu.addProperty("stateChangesPerFrame",(Overlay.totalStates-states0)/(double)counted);
+            }
+            out.add("calls",gpu);
+            long[] g=Overlay.gc();
+            double secs=Math.max(1e-9,elapsed/1e9);
+            out.addProperty("allocMBps",(Overlay.alloc()-alloc0)/secs/(1<<20));
+            out.addProperty("gcCount",g[0]-gc0[0]);
+            out.addProperty("gcMs",g[1]-gc0[1]);
             return out;
         }
         Path write(JsonObject report)throws IOException{
@@ -116,9 +134,11 @@ public final class Bench {
         if(nanos>0)r.sample(GPU,nanos);
     }
     public static void key(int action,KeyEvent key){
-        if(action!=1 || key.key()!=299 || active!=null || !PerfFlags.enabled("benchFrame"))return;
+        if(action!=1)return;
+        if(key.key()==296){Overlay.toggle();return;} // F7 — экран показателей на ходу
+        if((key.key()!=299 && key.key()!=295) || active!=null || !PerfFlags.enabled("benchFrame"))return; // F10, F6
         var mc=Minecraft.getInstance();
-        if(mc.player!=null && mc.gui.screen()==null)pending=60;
+        if(mc.player!=null && mc.gui.screen()==null)pending=KEY_SECONDS;
     }
     static JsonObject hardware(Minecraft mc){
         var o=new JsonObject();
@@ -170,12 +190,116 @@ public final class Bench {
                 active=null;
                 var report=r.report();
                 var path=r.write(report);
+                Overlay.lastReport="honoka-bench/"+path.getFileName();
                 System.out.printf(Locale.ROOT,"[honoka] замер %.2f с, FPS %.2f, 1%% %.2f, 0.1%% %.2f, %s%n",
                     r.elapsed/1e9,report.get("fps").getAsDouble(),r.low(100),r.low(1000),path);
             }
         }catch(Exception | LinkageError error){
-            pending=0;active=null;
+            pending=0;active=null;Overlay.lastReport="oshibka";
             System.err.println("[honoka] замер прерван "+error);
+        }
+    }
+    /**
+     * Прогон без человека (docs/PILOT.md; Bench 26.3 и AutoBench 1.8.9): -Dhonoka.pilot="settle=20,still=90,turn=60,fly=0,speed=10".
+     * В мире: прогрев, стою (взгляд неподвижен), круг (ровный поворот за 30 с), полёт по прямой (fly &gt; 0, speed блоков/с,
+     * направление — куда смотрел в начале). Итог — строки «[pilot] итог …» в журнале игры и загрузчика, снимок экрана, выход.
+     * Взглядом и местом управляет изнутри: мышь и клавиатура не участвуют. Автонастройка на время прогона молчит.
+     */
+    static final class Pilot {
+        static final String CONF=System.getProperty("honoka.pilot");
+        static final boolean ON=CONF!=null;
+        static final String[] NAMES={"прогрев","стою","круг","полёт"};
+        static final Pilot run=ON?new Pilot():null;
+        final long[] len={sec("settle",20),sec("still",90),sec("turn",60),sec("fly",0)};
+        final double speed=sec("speed",10);
+        int phase=-1,frames;
+        long phaseAt,last,inputAt,doneAt;
+        float yaw0;
+        double x0,y0,z0;
+        long[] ns=new long[1<<16];
+        boolean early,finished,stopped;
+
+        static long sec(String k,long def){
+            if(CONF!=null)for(String s:CONF.split(","))if(s.trim().startsWith(k+"="))return Long.parseLong(s.trim().substring(k.length()+1));
+            return def;
+        }
+
+        /** Каждый кадр (Overlay.frame). */
+        static void frame(long now){
+            if(run==null || run.stopped)return;
+            try{run.tick(Minecraft.getInstance(),now/1_000_000,now);}
+            catch(Exception | LinkageError e){
+                run.stopped=true;
+                say("[pilot] ОШИБКА: "+e);
+                say("[pilot] конец");
+            }
+        }
+
+        void tick(Minecraft mc,long ms,long nanos){
+            if(!early && mc.options!=null){early=true;mc.options.pauseOnLostFocus=false;} // окно могло открыться под другим
+            if(phase>=0 && !finished){
+                if(last!=0){
+                    if(frames==ns.length)ns=Arrays.copyOf(ns,frames*2);
+                    ns[frames++]=nanos-last;
+                }
+                last=nanos;
+            }
+            if(finished){
+                if(ms-doneAt>2500){stopped=true;say("[pilot] конец");mc.stop();} // снимок пишется в фоне
+                return;
+            }
+            var player=mc.player;
+            if(mc.level==null || player==null)return;
+            if(ms-inputAt>5000){inputAt=ms;mc.getFramerateLimitTracker().onInputReceived();} // без ввода игра снижает кадры
+            if(player.isDeadOrDying()){
+                say("[pilot] игрок погиб — возрождаю (место другое, замер сравнивать нельзя)");
+                player.respawn();
+                return;
+            }
+            if(mc.gui.screen()!=null)mc.gui.setScreen(null);
+            if(phase<0){
+                yaw0=player.getYRot();x0=player.getX();y0=player.getY();z0=player.getZ();
+                start(0,ms,nanos);
+                say(String.format(Locale.ROOT,"[pilot] в мире: место %.1f %.1f %.1f, существ %d",x0,y0,z0,mc.level.getEntityCount()));
+            }
+            long t=ms-phaseAt;
+            while(phase<len.length && t>=len[phase]*1000){
+                if(len[phase]>0)say(result(NAMES[phase],Arrays.copyOf(ns,frames))+", существ "+mc.level.getEntityCount());
+                if(phase+1==len.length){
+                    finished=true;doneAt=ms;
+                    net.minecraft.client.Screenshot.grab(mc,false);
+                    return;
+                }
+                start(phase+1,ms,nanos);
+                t=0;
+            }
+            float yaw=phase==2?yaw0+t*360f/30000f:yaw0;
+            player.setYRot(yaw);player.setXRot(5);
+            player.yRotO=yaw;player.xRotO=5;
+            if(phase==3){ // полёт по прямой: место задаём сами, как при управлении
+                if(player.getAbilities().mayfly)player.getAbilities().flying=true;
+                double d=t/1000.0*speed,rad=Math.toRadians(yaw0);
+                player.setDeltaMovement(0,0,0);
+                player.setPos(x0-Math.sin(rad)*d,y0,z0+Math.cos(rad)*d);
+            }
+        }
+
+        void start(int p,long ms,long nanos){phase=p;phaseAt=ms;frames=0;last=0;}
+
+        static void say(String s){System.out.println(s);Log.line(s);}
+
+        /** «[pilot] итог стою: fps 48.2, худший 1% 30.1, …» (Bench.result 26.3). */
+        static String result(String name,long[] ns){
+            if(ns.length==0)return "[pilot] итог "+name+": кадров нет";
+            long sum=0;int slow=0;
+            for(long n:ns){sum+=n;if(n>33_000_000L)slow++;}
+            long[] s=ns.clone();
+            Arrays.sort(s);
+            int k=Math.max(1,s.length/100);
+            long bad=0;
+            for(int i=s.length-k;i<s.length;i++)bad+=s[i];
+            return String.format(Locale.ROOT,"[pilot] итог %s: fps %.1f, худший 1%% %.1f, обычный кадр %.1f мс, самый долгий %.0f мс, дольше 33 мс: %d из %d",
+                name,s.length*1e9/sum,k*1e9/bad,s[s.length/2]/1e6,s[s.length-1]/1e6,slow,s.length);
         }
     }
 }

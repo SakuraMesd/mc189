@@ -7,6 +7,8 @@ import org.objectweb.asm.util.CheckClassAdapter;
 public final class Check {
     public static void main(String[] args) throws Exception {
         Agent agent = new Agent();
+        var perf = new PatchesBench(java.util.concurrent.ConcurrentHashMap.newKeySet(), false); // правки W2-perf — следом, как в игре
+        perf.off.addAll(agent.off);
         var disabled = java.util.Set.copyOf(agent.off);
         int count = 0, changed = 0;
         try (JarFile jar = new JarFile(args[0])) {
@@ -19,6 +21,8 @@ public final class Check {
                 byte[] bytes;
                 try (var stream = jar.getInputStream(entry)) { bytes = stream.readAllBytes(); }
                 byte[] output = agent.transform(null, name, null, null, bytes);
+                byte[] perfOut = perf.transform(null, name, null, null, output == null ? bytes : output);
+                if (perfOut != null) output = perfOut;
                 if (output == null) continue;
                 changed++;
                 // Structural and data-flow checks without resolving client dependencies.
@@ -35,6 +39,11 @@ public final class Check {
                 throw new AssertionError("Missing or incompatible target: " + p.id());
             } else System.out.println("правка " + p.id() + ": класс найден, метод найден, применена");
         }
+        for (var p : PatchesBench.PATCHES) {
+            if (perf.off.contains(p.id())) System.out.println(p.id() + " disabled");
+            else if (!perf.applied.contains(p.id())) throw new AssertionError("Missing or incompatible target: " + p.id());
+        }
+        System.out.println("правки замера W2-perf: " + perf.applied);
         if (!Agent.title("test").equals("Honoka 26.4.1")) throw new AssertionError();
     }
 }
