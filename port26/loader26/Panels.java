@@ -27,7 +27,6 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.textures.FilterMode;
 
 public final class Panels {
-    static final Map<String,PlayerSkin> skins = new ConcurrentHashMap<>();
     /** PNG скинов по имени (строчными) — холст раскраски «Хамелеона» берёт свой (Paint.ensureCanvas) */
     static final Map<String,byte[]> pngs = new ConcurrentHashMap<>();
     static final Map<Long,PanelData.Panel> panels = new LinkedHashMap<>();
@@ -45,14 +44,13 @@ public final class Panels {
         // свой сервер (Auth.trusted): тот же хост на любом порту, список лаунчера, цели Transfer — иначе после перехода скин пропадал
         if(listener==null || !Auth.trusted(listener.getConnection().getRemoteAddress(),System.getenv()))return;
         var dir=mc.gameDirectory.toPath().resolve("mc189");
-        var file=dir.resolve("skin.png");
-        if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))return;
-        try(var in=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)){
-            var body=PanelData.uploadBody(in.readNBytes(31996),Files.isRegularFile(dir.resolve("skin_slim")));
+        try{
+            var body=Skins.mine(dir); // скин и плащ из лаунчера (W2-cape)
+            if(body==null)return;
             Channels.send("skin",body);
-            Log.line("свой скин отправлен: "+body.length+" байт");
+            Log.line("свой скин и плащ отправлены: "+body.length+" байт");
         }catch(IOException|RuntimeException ex){
-            Log.error("свой скин "+file,ex);
+            Log.error("свой скин "+dir,ex);
         }
     }
 
@@ -69,7 +67,7 @@ public final class Panels {
         buf.getBytes(buf.readerIndex(),data);
         decoder.execute(()->{
             try {
-                Object result=skin?PanelData.skin(data):PanelData.panel(data);
+                Object result=skin?Skins.parse(data):PanelData.panel(data);
                 synchronized(ready){if(gen==generation)ready.offer(result);}
             } catch(Throwable e){ Log.error("разбор "+channel+" ("+n+" байт: "+Channels.preview(data)+")",e); }
         });
@@ -90,7 +88,7 @@ public final class Panels {
             NpcModels.reset();
             panels.clear();
             born.clear();
-            skins.clear();pngs.clear();
+            Skins.clear();pngs.clear();
             for(var id:List.copyOf(textures.keySet()))release(id);
         });
     }
@@ -126,14 +124,8 @@ public final class Panels {
     /** когда панель пришла — от этого считаются движение и смена страниц */
     static final Map<Long,Long> born=new HashMap<>();
     static void accept(Object event) throws IOException {
-        if(event instanceof PanelData.Skin s){
-            if(skins.size()>=256 && !skins.containsKey(s.name()))return;
-            var id=Identifier.parse("honoka:skin/"+s.name().toLowerCase(Locale.ROOT));
-            upload(id,s.png());
-            pngs.put(s.name().toLowerCase(Locale.ROOT),s.png());
-            Log.line("скин "+s.name()+(s.slim()?" (slim)":"")+" загружен");
-            skins.put(s.name(),PlayerSkin.insecure(new ClientAsset.ResourceTexture(id,id),null,null,
-                s.slim()?PlayerModelType.SLIM:PlayerModelType.WIDE));
+        if(event instanceof Skins.Entry s){
+            Skins.accept(s);
         }else if(event instanceof PanelData.Panel p){
             if(p.png()==null){releasePanel(p.id());born.remove(p.id());Log.line("панель "+p.id()+" скрыта");return;}
             if(panels.size()>=32 && !panels.containsKey(p.id())){Log.line("панель "+p.id()+" не показана: уже 32");return;}
@@ -153,7 +145,7 @@ public final class Panels {
     }
 
     public static PlayerSkin skin(PlayerSkin fallback,PlayerInfo info){
-        PlayerSkin s=skins.getOrDefault(info.getProfile().name(),fallback);
+        PlayerSkin s=Skins.apply(fallback,info.getProfile().name());
         PlayerSkin live=Paint.liveSkin(info,s); // раскраска «Хамелеона»: себя видно сразу (W2-cham-ui)
         return live!=null?live:s;
     }

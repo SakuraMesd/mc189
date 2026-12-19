@@ -14,7 +14,7 @@ try {
     $libs=(Get-ChildItem (Join-Path (Split-Path $Client) "gen/libraries") -Filter *.jar -Recurse).FullName -join ";"
     # окна администрирования 1.8.9 (kit — рисование, mods — окна регионов, ролей, стоек, НПС, голограмм)
     $editors=(Get-ChildItem -Recurse kit,mods -Filter *.java).FullName
-    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes $editors Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java RegionMap.java RegionCheck.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java Log.java Expr.java HudCanvas.java Gfx.java Mono.java Ui.java Win.java CanvasView.java ModesView.java UiModel.java ListView.java Toasts.java Look.java Rig.java NpcModels.java NpcTurner.java NpcBox.java Fonts.java Splash.java PatchesLook.java LookCheck.java PatchesNet.java Transfer.java Fade.java Join.java ChamWorld.java Arena.java Move.java Scale.java Pose.java PatchesCham.java ChamCheck.java ChamUi.java PatchesChamUi.java PatchesBlocks.java Placing.java Paint.java PaintCam.java PoseWheel.java ChamUiCheck.java
+    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes $editors Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Skins.java SkinCheck.java Channels.java Admin.java RegionMap.java RegionCheck.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java Log.java Expr.java HudCanvas.java Gfx.java Mono.java Ui.java Win.java CanvasView.java ModesView.java UiModel.java ListView.java Toasts.java Look.java Rig.java NpcModels.java NpcTurner.java NpcBox.java Fonts.java Splash.java PatchesLook.java LookCheck.java PatchesNet.java Transfer.java Fade.java Join.java ChamWorld.java Arena.java Move.java Scale.java Pose.java PatchesCham.java ChamCheck.java ChamUi.java PatchesChamUi.java PatchesBlocks.java Placing.java Paint.java PaintCam.java PoseWheel.java ChamUiCheck.java
     if ($LASTEXITCODE) {throw "javac failed"}
     # «Хамелеон»: затенение игрока как блоков (Arena.include) — в jar как /cham/*
     Copy-Item -Recurse -Force res26/cham dist/resources/
@@ -27,6 +27,9 @@ try {
     if ($LASTEXITCODE) {throw "disabled check failed"}
     java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-panels.log" -cp "dist/loader26.jar;$libs" honoka.loader26.PanelCheck
     if ($LASTEXITCODE) {throw "panel checks failed"}
+    # плащ (W2-cape): тело для сервера со скином и плащом и без, разбор ответа сервера обеих версий, PlayerSkin
+    java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-skins.log" -cp "dist/loader26.jar;$Client;$libs" honoka.loader26.SkinCheck
+    if ($LASTEXITCODE) {throw "skin checks failed"}
     # границы регионов (W2-regions): сетка и куски стен для образца регионов сервера, снимок кадра — dist/regions-shot.png
     java "-Djava.awt.headless=true" -cp "dist/loader26.jar;$Client;$libs" honoka.loader26.RegionCheck "D:/HOKARIA-Project/port26-ext/sao-test/module/regions/regions.json" dist/regions-shot.png
     if ($LASTEXITCODE) {throw "region checks failed"}

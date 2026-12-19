@@ -50,6 +50,14 @@ echo "== чистый мир"
 T=$(mktemp -d); echo '{"ops":["bote","botr","boto"]}' > "$T/perms.json"
 start "$T" "$LOG/server-flat.txt" MC26_WORLD="$T/w" MC189_PERMS="$T/perms.json"; sleep 8
 run вход_мир_чат _=1 BotA
+# плащ (W2-cape): BotCapeR ждёт, BotCapeS шлёт скин с плащом — сервер должен разослать плащ (honoka:skin версии 2)
+BOT_CAPE_FROM=BotCapeS "$B" $ADDR BotCapeR > "$LOG/cape-recv.txt" 2>&1 &
+CR=$!; sleep 5
+run плащ_отправлен BOT_SKIN=cape BotCapeS
+wait $CR
+if grep -q "ГОТОВО" "$LOG/cape-recv.txt" && grep -q "плащ от BotCapeS получен" "$LOG/cape-recv.txt"; then
+  PASS=$((PASS+1)); echo "  да   плащ_получен вторым ботом"
+else FAIL=$((FAIL+1)); echo "  НЕТ  плащ_получен — $(grep -E 'ПРОВАЛ' "$LOG/cape-recv.txt" | tail -1)"; fi
 run стройка BOT_CMD="gm 1|Режим" BOT_EDIT=1 BotE
 run выпадение_подбор BOT_DROP=1 BotC
 run падение_смерть BOT_FALL=1 BotF

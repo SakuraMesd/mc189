@@ -182,7 +182,7 @@ final class Paint implements Win {
         if (!allowed || p.canvas == null || tex == null || info == null) return null;
         String me = Pose.localName();
         if (me == null || !me.equalsIgnoreCase(info.getProfile().name())) return null;
-        return PlayerSkin.insecure(new ClientAsset.ResourceTexture(TEX_ID, TEX_ID), null, null, was == null ? null : was.model());
+        return PlayerSkin.insecure(new ClientAsset.ResourceTexture(TEX_ID, TEX_ID), was == null ? null : was.cape(), was == null ? null : was.elytra(), was == null ? null : was.model());
     }
 
     // ---------- холст ----------

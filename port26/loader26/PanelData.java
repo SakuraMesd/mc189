@@ -50,15 +50,6 @@ final class PanelData {
         return stream.toByteArray();
     }
 
-    static byte[] uploadBody(byte[] png,boolean slim) throws IOException {
-        if(png.length>31995)throw new IOException("skin too large");
-        BufferedImage image=decode(png,64);
-        if(image.getWidth()!=64 || image.getHeight()!=64)throw new IOException("skin dimensions");
-        // The server currently discards capes. Always include a zero-length cape field.
-        return ByteBuffer.allocate(5+png.length).put((byte)(slim?1:0)).putShort((short)png.length)
-            .put(png).putShort((short)0).array();
-    }
-
     static Skin skin(byte[] data) throws IOException {
         var in=new DataInputStream(new ByteArrayInputStream(data));
         int n=in.readUnsignedShort();

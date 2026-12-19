@@ -685,6 +685,50 @@ async fn zone_wait(
     zone_wait_secs(conn, vanilla, 4).await
 }
 
+static CAPE_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// honoka:skin версии 2 (W2-cape): ник, длина PNG скина, длина PNG плаща; None — прежнее тело (без плаща) или плохое.
+fn skin_cape(d: &[u8]) -> Option<(String, usize, usize)> {
+    let n = u16::from_be_bytes([*d.first()?, *d.get(1)?]) as usize;
+    let who = String::from_utf8_lossy(d.get(2..2 + n)?).to_string();
+    let kind = *d.get(2 + n)?;
+    if kind < 2 {
+        return None;
+    }
+    let s = u16::from_be_bytes([*d.get(3 + n)?, *d.get(4 + n)?]) as usize;
+    let cape = d.get(5 + n + s..)?;
+    cape.starts_with(&[0x89, 0x50, 0x4E, 0x47]).then_some((who, s, cape.len()))
+}
+
+async fn wait_cape(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    from: &str,
+    secs: u64,
+) -> Result<(), Err> {
+    let end = tokio::time::Instant::now() + Duration::from_secs(secs);
+    while !CAPE_SEEN.load(std::sync::atomic::Ordering::Relaxed) {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("плащ от {from} не пришёл").into()),
+        };
+        match p {
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:skin" => {
+                if let Some((who, skin, cape)) = skin_cape(&c.data) {
+                    println!("скин игрока: {who} ({skin} байт PNG скина, плащ {cape} байт)");
+                    if who == from {
+                        CAPE_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    println!("плащ от {from} получен");
+    Ok(())
+}
+
 async fn zone_wait_secs(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     vanilla: &azalea_registry::holder::Registries,
@@ -1069,7 +1113,15 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                 let id = c.identifier.to_string();
                 if id == "honoka:skin" && c.data.len() > 2 {
                     let n = u16::from_be_bytes([c.data[0], c.data[1]]) as usize;
-                    println!("скин игрока/НПС: {} ({} байт PNG)", String::from_utf8_lossy(&c.data[2..2 + n]), c.data.len() - 3 - n);
+                    match skin_cape(&c.data) {
+                        Some((who, skin, cape)) => {
+                            println!("скин игрока: {who} ({skin} байт PNG скина, плащ {cape} байт)");
+                            if std::env::var("BOT_CAPE_FROM").is_ok_and(|f| f == who) {
+                                CAPE_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                        None => println!("скин игрока/НПС: {} ({} байт PNG)", String::from_utf8_lossy(&c.data[2..2 + n]), c.data.len() - 3 - n),
+                    }
                 }
                 // модели НПС (loader26 NpcModels): op 1 DEF sha, op 3 BIND eid sha …
                 if id == "honoka:model" && c.data.len() > 2 && matches!(c.data[0], 1 | 3) {
@@ -1114,15 +1166,22 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         println!("сущности: {ents:?}");
                     }
                     // BOT_SKIN=1: прислать свой скин (тело 1.8.9) и постоять 6 с — другие должны получить honoka:skin с моим ником
-                    if std::env::var("BOT_SKIN").is_ok() {
+                    // BOT_SKIN=cape — со скином и плащом (W2-cape): второй бот с BOT_CAPE_FROM=<мой ник> должен получить плащ
+                    if let Ok(how) = std::env::var("BOT_SKIN") {
                         let png = [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+                        let cape: &[u8] = if how == "cape" { &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xCA, 0xFE] } else { &[] };
                         let mut d = vec![0u8];
                         d.extend_from_slice(&(png.len() as u16).to_be_bytes());
                         d.extend_from_slice(&png);
-                        d.extend_from_slice(&0u16.to_be_bytes());
+                        d.extend_from_slice(&(cape.len() as u16).to_be_bytes());
+                        d.extend_from_slice(cape);
                         conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:skin".parse().unwrap(), data: d.into() }).await?;
                         println!("скин отправлен");
                         let _ = zone_wait_secs(&mut conn, vanilla, 6).await;
+                    }
+                    // BOT_CAPE_FROM=<ник>: ждать (до 15 с) honoka:skin этого игрока с плащом
+                    if let Ok(from) = std::env::var("BOT_CAPE_FROM") {
+                        wait_cape(&mut conn, vanilla, &from, 15).await?;
                     }
                     // BOT_NPC=<сколько>: модели НПС — DEF и BIND не меньше стольких, оснастка по GET, клик → op 5 PLAY
                     if let Ok(want) = std::env::var("BOT_NPC") {
