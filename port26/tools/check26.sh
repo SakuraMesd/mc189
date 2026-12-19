@@ -116,6 +116,8 @@ deny sao_бочка_открылась_свободному "камней нет
 run sao_строитель BOT_SEND="honoka:hohello=01" BOT_CMD="gm 1|Режим;;hobuild|включён;;hobuild off|выключен;;gm 2|Режим" BotA
 run sao_карта_w12 BOT_WORLD="12 -119.5 67 -184.5" BotA
 run sao_F_на_компасе BOT_OFF=lock BotH
+# стойки (W3-stands-fit): у 6 вещей стоек SAO есть fit — приходит строкой «hoka» в custom_data (рука и голова), левой руке — нет
+run sao_стойки_fit BOT_STANDS=6 BotStand
 # границы регионов (W2-regions, свежий ник — BotA уже в мире 12): /rg show on — до ответа приходит honoka:regions op map со списком регионов мира
 run sao_rg_show BOT_CMD="rg show on|Границы регионов видны;;rg show off|Границы скрыты" BotS
 if grep 'канал honoka:regions кусок 0/' "$LOG/sao_rg_show.txt" | grep '"op":"map"' | grep '"on":true' | grep -q '\["spawn"'; then
@@ -185,7 +187,13 @@ T6=$(mktemp -d); printf 'new-1' > "$T6/client_build26.txt"
 hex() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
 start "$T6" "$LOG/server-build.txt" MC26_WORLD="$T6/w" MC26_CLIENT_BUILD="$T6/client_build26.txt"
 sleep 8
-deny выпуск_старый "перезапусти лаунчер" BOT_SEND="honoka:hohello=01$(hex old-1)" BOT_KICK_WAIT=1 BotOld
+# старый выпуск: сервер шлёт отказ с текстом и рвёт соединение; на Windows разрыв (10053) иногда опережает чтение
+# текста ботом — тогда текст отказа сверяем по журналу сервера (сам текст — тест login.rs build_refusal), бот должен вылететь
+BOT_SEND="honoka:hohello=01$(hex old-1)" BOT_KICK_WAIT=1 "$B" $ADDR BotOld > "$LOG/выпуск_старый.txt" 2>&1
+if grep -q "BotOld: старый клиент old-1 — отказ" "$LOG/server-build.txt" && ! grep -q "не выкинул" "$LOG/выпуск_старый.txt" \
+   && grep -qE "ПРОВАЛ.*(перезапусти лаунчер|оборвал соединение)" "$LOG/выпуск_старый.txt"; then
+  PASS=$((PASS+1)); echo "  да   выпуск_старый (запрещено, как надо: $(grep -q 'перезапусти лаунчер' "$LOG/выпуск_старый.txt" && echo 'текст отказа прочитан' || echo 'отказ в журнале сервера, соединение оборвано'))"
+else FAIL=$((FAIL+1)); echo "  НЕТ  выпуск_старый — ждали отказ: $(tail -1 "$LOG/выпуск_старый.txt")"; fi
 run выпуск_тот_же BOT_SEND="honoka:hohello=01$(hex new-1)" BOT_KICK_WAIT=1 BotNew
 stop
 echo "итог: да $PASS, нет $FAIL (журналы: $LOG)"

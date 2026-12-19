@@ -133,6 +133,7 @@ public final class Agent implements ClassFileTransformer {
         PatchesBench.install(inst, agent.off); // замер кадра, экран показателей F7, туман края (W2-perf)
         PatchesMods.install(inst, agent.off); // модули клиента с сервера, правки методов на ходу (W2-mods)
         PatchesItems.install(inst, agent.off); // свои предметы 5000–5999: модели на ходу, анимация, рамка, ItemsHave (W3-items-hands)
+        PatchesStands.install(inst, agent.off); // положение вещи на стойке (fit) как HokaStand 1.8.9 (W3-stands-fit)
     }
 
     public static String title(String original) { return "Honoka 26.4.1"; }

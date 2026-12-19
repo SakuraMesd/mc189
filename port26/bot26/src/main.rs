@@ -738,6 +738,51 @@ async fn items(
     }
 }
 
+/// Вещи стоек с fit: (eid, ячейка, строка «hoka» из custom_data) — как их получит loader26 Stands.
+fn fits_of(e: &azalea_protocol::packets::game::c_set_equipment::ClientboundSetEquipment) -> Vec<(i32, String, String)> {
+    use azalea_registry::item::components::CustomData;
+    e.slots
+        .slots
+        .iter()
+        .filter_map(|(slot, it)| {
+            let f = it.as_present()?.component_patch.get::<CustomData>()?.0.string("hoka")?.to_str().into_owned();
+            Some((e.entity_id.0, format!("{slot:?}"), f))
+        })
+        .collect()
+}
+
+/// BOT_STANDS: стойки пришли с fit; мало — ещё 5 с ждать SetEquipment. Каждый fit — 7 или 10 чисел.
+async fn stands_fit(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    want: usize,
+    mut got: Vec<(i32, String, String)>,
+) -> Result<(), Err> {
+    let end = tokio::time::Instant::now() + Duration::from_secs(5);
+    while got.len() < want {
+        match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(pk) => match pk? {
+                ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+                ClientboundGamePacket::SetEquipment(e) => got.extend(fits_of(&e)),
+                _ => {}
+            },
+            Err(_) => break,
+        }
+    }
+    for (eid, slot, f) in &got {
+        let n = f.split(' ').filter(|x| x.parse::<f32>().is_ok_and(f32::is_finite)).count();
+        if n != f.split(' ').count() || !(n == 7 || n == 10) {
+            return Err(format!("стойка {eid} {slot}: fit «{f}» — не 7/10 чисел").into());
+        }
+        println!("стойка {eid}: {slot} fit «{f}»");
+    }
+    if got.len() < want {
+        return Err(format!("стойки: вещей с fit {} из {want}", got.len()).into());
+    }
+    println!("стойки: вещей с fit {} (ждали ≥ {want})", got.len());
+    Ok(())
+}
+
 /// SHA-256 строкой — тем же, чем loader26 сверяет оснастку.
 fn sha2_hex(d: &[u8]) -> String {
     use sha2::Digest;
@@ -1273,6 +1318,8 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     let mut ents: std::collections::BTreeMap<String, u32> = Default::default();
     let mut model_defs: std::collections::BTreeSet<String> = Default::default();
     let mut model_binds: Vec<(i32, String)> = Vec::new();
+    // вещи стоек с положением (W3-stands-fit): (eid, ячейка, fit из custom_data «hoka»)
+    let mut stand_fits: Vec<(i32, String, String)> = Vec::new();
     loop {
         match conn.read(vanilla.into()).await? {
             ClientboundGamePacket::Login(p) => println!("игра: сущность {}, мир {}", p.entity_id.0, p.common.dimension),
@@ -1381,6 +1428,7 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                 }
                 *ents.entry(format!("канал {id}")).or_default() += 1
             }
+            ClientboundGamePacket::SetEquipment(e) => stand_fits.extend(fits_of(&e)),
             ClientboundGamePacket::ContainerSetSlot(c) if c.container_id == 0 && !c.item_stack.is_empty() => {
                 *ents.entry(format!("ячейка {}: {}", c.slot, c.item_stack.kind())).or_default() += 1
             }
@@ -1426,6 +1474,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     if let Ok(want) = std::env::var("BOT_NPC") {
                         npc_models(&mut conn, vanilla, want.parse().unwrap_or(10), &model_defs, &model_binds).await?;
                     }
+                    // BOT_STANDS=<сколько>: стоек с fit вещи (custom_data «hoka», 7 или 10 чисел) не меньше стольких
+                    if let Ok(want) = std::env::var("BOT_STANDS") {
+                        stands_fit(&mut conn, vanilla, want.parse().unwrap_or(1), stand_fits.clone()).await?;
+                    }
                     // BOT_ED=1 (право edit): редактор — привет, правка 3 блоков у ног, отмена
                     if std::env::var("BOT_ED").is_ok() {
                         editor(&mut conn, pos.unwrap(), vanilla).await?;
@@ -1458,12 +1510,15 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         let (ch, hex) = v.split_once('=').unwrap_or((v.as_str(), ""));
                         let body: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect();
                         conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: ch.parse().unwrap(), data: body.into() }).await?;
-                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        // при BOT_KICK_WAIT читать сразу: отказ приходит следом, и Windows после разрыва (10053) теряет непрочитанное
+                        if std::env::var("BOT_KICK_WAIT").is_err() {
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                        }
                         // BOT_KICK_WAIT=1: 2 с ждать, не выкинет ли сервер (сверка метки выпуска в honoka:hohello)
                         if std::env::var("BOT_KICK_WAIT").is_ok() {
                             let end = tokio::time::Instant::now() + Duration::from_secs(2);
                             while let Ok(p) = tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
-                                match p? {
+                                match p.map_err(|e| format!("сервер оборвал соединение (текст отказа не дочитан): {e}"))? {
                                     ClientboundGamePacket::Disconnect(d) => return Err(format!("сервер выкинул: {}", d.reason).into()),
                                     ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
                                     _ => {}

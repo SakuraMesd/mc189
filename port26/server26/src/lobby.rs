@@ -4,7 +4,8 @@
 //! - hologram — одна текстовая сущность (TextDisplay) со строками через перевод строки, всегда лицом к игроку;
 //! - npc — сущность игрока: в Tab не видна, ник скрыт командой `honoka_npc`, строки — текстом над головой; свой скин
 //!   (PNG из папки модуля) уходит клиенту каналом `honoka:skin` — рисует загрузчик loader26 (задание C7);
-//! - display — предмет (ItemDisplay); stand — стойка для брони: флаги, позы, имя, снаряжение.
+//! - display — предмет (ItemDisplay); stand — стойка для брони: флаги, позы, имя, снаряжение; положение вещи на стойке
+//!   (поле fit вещи, как server/src/lobby.rs 1.8.9) — строкой «hoka» в custom_data предмета, рисует loader26 Stands.
 //! - npc с моделью Blockbench (поле model): тело игрока невидимо (зона нажатия остаётся), модель — каналом
 //!   `honoka:model` в теле MC189|Model 1.8.9 (op 1 есть такая, op 3 привязка к eid; op 4 — снять привязку);
 //!   клиент просит оснастку `honoka:modelc` (op 1 sha) → `model_request`. Рисует загрузчик (loader26 NpcModels);
@@ -100,6 +101,34 @@ fn item(v: &Value) -> Option<azalea_inventory::ItemStack> {
     crate::legacy::item_ext(id as i32, dmg as i32, count, &x)
 }
 use crate::legacy::b64;
+
+/// Положение вещи на стойке, как wear_of 1.8.9: fit — 7 или 10 конечных чисел (сдвиг x y z, поворот x y z, размер и,
+/// если отвязана от руки, ещё 3 угла руки) → строка через пробел (f64 to_string, как NBT «hoka» 1.8.9); иначе None.
+fn fit_of(w: &Value) -> Option<String> {
+    let a = w.get("fit")?.as_array().filter(|a| a.len() == 7 || a.len() == 10)?;
+    a.iter().map(|x| x.as_f64().filter(|x| x.is_finite()).map(|x| x.to_string())).collect::<Option<Vec<_>>>().map(|a| a.join(" "))
+}
+
+/// Предмет с fit: строка «hoka» в custom_data (к тому, что там уже есть — mc189 своих предметов 5000–5999).
+fn with_fit(it: azalea_inventory::ItemStack, w: &Value) -> azalea_inventory::ItemStack {
+    use azalea_registry::item::components::CustomData;
+    use simdnbt::owned::{NbtCompound, NbtTag};
+    let Some(fit) = fit_of(w) else { return it };
+    let mut vals: Vec<(simdnbt::Mutf8String, NbtTag)> = it
+        .as_present()
+        .and_then(|d| d.component_patch.get::<CustomData>())
+        .map(|c| c.0.iter().filter(|(k, _)| k.to_str() != "hoka").map(|(k, v)| (k.to_owned(), v.clone())).collect())
+        .unwrap_or_default();
+    vals.push(("hoka".into(), NbtTag::String(fit.as_str().into())));
+    it.with_component(CustomData(NbtCompound::from_values(vals)))
+}
+
+/// fit из custom_data предмета (то, что получит клиент); None — нет.
+#[cfg(test)]
+fn fit_in(it: &azalea_inventory::ItemStack) -> Option<String> {
+    use azalea_registry::item::components::CustomData;
+    Some(it.as_present()?.component_patch.get::<CustomData>()?.0.string("hoka")?.to_str().into_owned())
+}
 
 /// Канал моделей НПС (MC189|Model 1.8.9) и запросов клиента (MC189|ModelC).
 pub const MODEL: &str = "honoka:model";
@@ -402,8 +431,11 @@ fn build(handle: u32, owner: &str, v: &Value, eid: &mut dyn FnMut() -> i32) -> R
             use azalea_inventory::components::EquipmentSlot as S;
             let mut slots = Vec::new();
             for (k, s) in [("hand", S::Mainhand), ("off", S::Offhand), ("boots", S::Feet), ("legs", S::Legs), ("chest", S::Chest), ("helmet", S::Head)] {
-                if let Some(it) = v.pointer(&format!("/wear/{k}")).and_then(item) {
-                    slots.push((s, it));
+                if let Some(w) = v.pointer(&format!("/wear/{k}")) {
+                    if let Some(it) = item(w) {
+                        // левая рука 1.8.9 — невидимая стойка-помощник, её вещь без fit (wear_of → OFF)
+                        slots.push((s, if k == "off" { it } else { with_fit(it, w) }));
+                    }
                 }
             }
             if !slots.is_empty() {
@@ -650,6 +682,40 @@ mod tests {
         assert!(extra2.iter().any(|(c, b)| c == super::MODEL && *b == want));
         assert!(!extra.iter().any(|(c, _)| c == super::MODEL)); // перевода моделей нет — модель не шлётся
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Стойка: fit вещи в custom_data «hoka» строкой как NBT 1.8.9 (тест server/src/lobby.rs), у левой руки — нет;
+    /// плохой fit (не 7/10 чисел) не шлётся; свой предмет 5000+ сохраняет mc189 рядом с hoka.
+    #[test]
+    fn stand_fit_in_equipment() {
+        let hash = "a".repeat(64);
+        let spec = serde_json::json!({"type": "stand", "x": 0, "y": 0, "z": 0, "wear": {
+            "hand": {"id": 397, "damage": 3, "head": hash, "fit": [0.5, 0, -1, 0, 90, 0, 2]},
+            "off": {"id": 1, "fit": [1, 0, 0, 0, 0, 0, 1]},
+            "helmet": {"id": 1, "fit": [0, 0.25, 0, 10, 20, 30, 1.6, -90, 0, 15]},
+            "chest": {"id": 299, "fit": [1, 2]}}});
+        let mut n = 0;
+        let (_, out, _) = super::build(1, "stands", &spec, &mut || { n += 1; n }).unwrap();
+        let eq = out.iter().find_map(|p| match p {
+            azalea_protocol::packets::game::ClientboundGamePacket::SetEquipment(e) => Some(e.slots.slots.clone()),
+            _ => None,
+        });
+        let Some(eq) = eq else { return }; // таблицы предметов нет (чистая копия) — проверять нечего
+        use azalea_inventory::components::EquipmentSlot as S;
+        let fit = |s: S| eq.iter().find(|(k, _)| *k == s).and_then(|(_, it)| super::fit_in(it));
+        assert_eq!(fit(S::Mainhand).as_deref(), Some("0.5 0 -1 0 90 0 2"));
+        assert_eq!(fit(S::Head).as_deref(), Some("0 0.25 0 10 20 30 1.6 -90 0 15"));
+        assert_eq!(fit(S::Offhand), None);
+        assert_eq!(fit(S::Chest), None);
+        // свой предмет: mc189 остаётся
+        if let Some(it) = crate::legacy::item(5100, 0, 1) {
+            let it = super::with_fit(it, &serde_json::json!({"fit": [0, 0, 0, 0, 0, 0, 3]}));
+            let cd = it.as_present().unwrap().component_patch.get::<azalea_registry::item::components::CustomData>().unwrap();
+            assert!(cd.0.compound("mc189").is_some());
+            assert_eq!(super::fit_in(&it).as_deref(), Some("0 0 0 0 0 0 3"));
+            println!("fit своего предмета 5100 проверен");
+        }
+        println!("fit стойки проверен: рука, голова; левая рука и плохой fit — без hoka");
     }
 
     #[test]
