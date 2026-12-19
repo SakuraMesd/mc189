@@ -1022,9 +1022,11 @@ pub async fn play(
     let result: Result<(), Err> = async {
         loop {
             tokio::select! {
-                p = rd.read(crate::registries::ctx()) => {
+                p = rd.raw.read() => {
+                    let raw = p?;
+                    let Some(p) = decode_serverbound(&name, &raw) else { continue };
                     let mut moved = None;
-                    match p? {
+                    match p {
                         ServerboundGamePacket::Chat(c) => {
                             if !crate::modules::chat(eid, &c.message) {
                                 let _ = world.chat.send(world.chat_line(&name, &c.message));
@@ -1578,6 +1580,68 @@ pub async fn play(
 
 /// PlayerInfoUpdate (номер 72 в 26.4.1, data26/packets.json) только с порядком: старшие роли выше (порядок по убыванию
 /// у клиента — поэтому со знаком минус, как было в style_packets).
+/// Пакет от клиента. Непонятный пакет не рвёт соединение (как раньше `p?`), а пишется в консоль и пропускается.
+/// set_creative_mode_slot azalea (d8efbb8) читает в старом виде: в 26.x каждый компонент предмета идёт со своей длиной
+/// (DataComponentPatch.DELIMITED_STREAM_CODEC), а azalea ждёт длину перед всем набором — любой предмет из творческого
+/// инвентаря кикал игрока (первый живой вход 19 дек). Его разбираем сами: `creative_slot`.
+pub fn decode_serverbound(name: &str, raw: &[u8]) -> Option<ServerboundGamePacket> {
+    let ctx = crate::registries::ctx();
+    match azalea_protocol::read::deserialize_packet::<ServerboundGamePacket>(ctx, &mut std::io::Cursor::new(raw)) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            if let azalea_protocol::read::ReadPacketError::Parse { packet_name, .. } = &*e
+                && packet_name == "set_creative_mode_slot"
+                && let Some(p) = creative_slot(raw)
+            {
+                return Some(ServerboundGamePacket::SetCreativeModeSlot(p));
+            }
+            println!("{name}: пропущен непонятный пакет: {e}");
+            None
+        }
+    }
+}
+
+/// set_creative_mode_slot формата 26.x: id, слот (short), число (varint); если >0 — предмет, число компонентов с данными
+/// и без, каждый с данными: тип + длина + значение. Длины снимаем и отдаём azalea обычный набор компонентов;
+/// не прочёлся набор — предмет без компонентов (лучше, чем кик).
+pub fn creative_slot(raw: &[u8]) -> Option<azalea_protocol::packets::game::s_set_creative_mode_slot::ServerboundSetCreativeModeSlot> {
+    use azalea_buf::{AzBuf, AzBufVar};
+    use azalea_protocol::packets::game::s_set_creative_mode_slot::{ServerboundSetCreativeModeSlot, UntrustedItemStack};
+    let ctx = crate::registries::ctx();
+    let mut c = std::io::Cursor::new(raw);
+    let _id = u32::azalea_read_var(ctx, &mut c).ok()?;
+    let slot_num = u16::azalea_read(ctx, &mut c).ok()?;
+    let count = i32::azalea_read_var(ctx, &mut c).ok()?;
+    if count <= 0 {
+        return Some(ServerboundSetCreativeModeSlot { slot_num, item_stack: UntrustedItemStack::Empty });
+    }
+    let kind = azalea_registry::builtin::ItemKind::azalea_read(ctx, &mut c).ok()?;
+    let with = u32::azalea_read_var(ctx, &mut c).ok()?;
+    let without = u32::azalea_read_var(ctx, &mut c).ok()?;
+    let mut plain = Vec::new();
+    with.azalea_write_var(ctx, &mut plain).ok()?;
+    without.azalea_write_var(ctx, &mut plain).ok()?;
+    for _ in 0..with {
+        let k = u32::azalea_read_var(ctx, &mut c).ok()?;
+        let len = u32::azalea_read_var(ctx, &mut c).ok()? as usize;
+        let p = c.position() as usize;
+        let v = raw.get(p..p + len)?;
+        c.set_position((p + len) as u64);
+        k.azalea_write_var(ctx, &mut plain).ok()?;
+        plain.extend_from_slice(v);
+    }
+    for _ in 0..without {
+        let k = u32::azalea_read_var(ctx, &mut c).ok()?;
+        k.azalea_write_var(ctx, &mut plain).ok()?;
+    }
+    let component_patch = azalea_registry::item::components::patch::DataComponentPatch::azalea_read(ctx, &mut std::io::Cursor::new(&plain[..]))
+        .unwrap_or_default();
+    Some(ServerboundSetCreativeModeSlot {
+        slot_num,
+        item_stack: UntrustedItemStack::Present(azalea_registry::item::ItemStackData { count, kind, component_patch }),
+    })
+}
+
 pub fn list_order_packet(uuid: Uuid, order: i32) -> Vec<u8> {
     fn varint(b: &mut Vec<u8>, v: i32) {
         let mut v = v as u32;
@@ -1630,4 +1694,42 @@ fn save_profile(world: &World, eid: i32, name: &str, profile: &mut crate::profil
         .collect();
     profile.set_inventory(&items);
     profile.save(name);
+}
+
+#[cfg(test)]
+mod creative_tests {
+    use azalea_buf::{AzBuf, AzBufVar};
+    use azalea_protocol::packets::game::{ServerboundGamePacket, s_set_creative_mode_slot::UntrustedItemStack};
+    use azalea_registry::builtin::{DataComponentKind, ItemKind};
+
+    fn packet(components: &[(DataComponentKind, Vec<u8>)]) -> Vec<u8> {
+        let ctx = crate::registries::ctx();
+        let mut b = Vec::new();
+        57u32.azalea_write_var(ctx, &mut b).unwrap();
+        36u16.azalea_write(ctx, &mut b).unwrap();
+        1i32.azalea_write_var(ctx, &mut b).unwrap();
+        ItemKind::Stone.azalea_write(ctx, &mut b).unwrap();
+        (components.len() as u32).azalea_write_var(ctx, &mut b).unwrap();
+        0u32.azalea_write_var(ctx, &mut b).unwrap();
+        for (k, v) in components {
+            k.azalea_write(ctx, &mut b).unwrap();
+            (v.len() as u32).azalea_write_var(ctx, &mut b).unwrap();
+            b.extend_from_slice(v);
+        }
+        b
+    }
+
+    #[test]
+    fn vanilla_26_format() {
+        for comps in [vec![], vec![(DataComponentKind::MaxStackSize, vec![16u8])]] {
+            let raw = packet(&comps);
+            let p = super::decode_serverbound("t", &raw).expect("пакет разобран");
+            let ServerboundGamePacket::SetCreativeModeSlot(p) = p else { panic!("не тот пакет") };
+            assert_eq!(p.slot_num, 36);
+            let UntrustedItemStack::Present(d) = p.item_stack else { panic!("пусто") };
+            assert_eq!(d.kind, ItemKind::Stone);
+            assert_eq!(d.count, 1);
+            assert_eq!(d.component_patch.has_kind(DataComponentKind::MaxStackSize), !comps.is_empty());
+        }
+    }
 }
