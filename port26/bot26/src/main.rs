@@ -360,6 +360,70 @@ async fn editor(
     }
 }
 
+async fn npc_models(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    want: usize,
+    defs: &std::collections::BTreeSet<String>,
+    binds: &[(i32, String)],
+) -> Result<(), Err> {
+    use azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload;
+    use azalea_protocol::packets::game::s_interact::{InteractionHand, ServerboundInteract};
+    println!("модели НПС: DEF {} разных, BIND {}", defs.len(), binds.len());
+    if binds.len() < want || binds.iter().any(|(_, s)| !defs.contains(s)) {
+        return Err(format!("модели НПС: BIND {} из {want} или без DEF", binds.len()).into());
+    }
+    let mut asked: Vec<String> = defs.iter().cloned().collect();
+    for sha in &asked {
+        let mut b = vec![1u8, sha.len() as u8];
+        b.extend_from_slice(sha.as_bytes());
+        conn.write(Default::default(), ServerboundCustomPayload { identifier: "honoka:modelc".parse().unwrap(), data: b.into() }).await?;
+    }
+    for (eid, _) in binds {
+        conn.write(Default::default(), ServerboundInteract { entity_id: azalea_core::entity_id::MinecraftEntityId(*eid), hand: InteractionHand::MainHand, location: Default::default(), using_secondary_action: false }).await?;
+    }
+    let mut played = None;
+    let end = tokio::time::Instant::now() + Duration::from_secs(8);
+    while !asked.is_empty() || played.is_none() {
+        let pk = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(pk) => pk?,
+            Err(_) => return Err(format!("модели НПС: не пришли DATA {} шт. или op 5 ({played:?})", asked.len()).into()),
+        };
+        match pk {
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:model" && !c.data.is_empty() => match c.data[0] {
+                2 => {
+                    let n = c.data[1] as usize;
+                    let sha = String::from_utf8_lossy(&c.data[2..2 + n]).to_string();
+                    let mut json = Vec::new();
+                    std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(&c.data[2 + n..]), &mut json)?;
+                    let got: String = sha2_hex(&json);
+                    if got != sha {
+                        return Err(format!("оснастка {sha}: хэш {got}").into());
+                    }
+                    println!("оснастка {}: {} КБ JSON", &sha[..12], json.len() / 1024);
+                    asked.retain(|s| *s != sha);
+                }
+                5 => {
+                    let eid = i32::from_be_bytes([c.data[1], c.data[2], c.data[3], c.data[4]]);
+                    let anim = String::from_utf8_lossy(&c.data[6..]).to_string();
+                    println!("op 5 PLAY: НПС {eid}, анимация {anim}");
+                    played = Some((eid, anim));
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// SHA-256 строкой — тем же, чем loader26 сверяет оснастку.
+fn sha2_hex(d: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(d).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 async fn stay(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     vanilla: &azalea_registry::holder::Registries,
@@ -754,6 +818,8 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
     let mut fluids = 0u64;
     let (mut bedrock, mut kinds) = (0, std::collections::HashSet::new());
     let mut ents: std::collections::BTreeMap<String, u32> = Default::default();
+    let mut model_defs: std::collections::BTreeSet<String> = Default::default();
+    let mut model_binds: Vec<(i32, String)> = Vec::new();
     loop {
         match conn.read(vanilla.into()).await? {
             ClientboundGamePacket::Login(p) => println!("игра: сущность {}, мир {}", p.entity_id.0, p.common.dimension),
@@ -835,6 +901,17 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     let n = u16::from_be_bytes([c.data[0], c.data[1]]) as usize;
                     println!("скин игрока/НПС: {} ({} байт PNG)", String::from_utf8_lossy(&c.data[2..2 + n]), c.data.len() - 3 - n);
                 }
+                // модели НПС (loader26 NpcModels): op 1 DEF sha, op 3 BIND eid sha …
+                if id == "honoka:model" && c.data.len() > 2 && matches!(c.data[0], 1 | 3) {
+                    let at = if c.data[0] == 3 { 5 } else { 1 };
+                    let n = c.data[at] as usize;
+                    let sha = String::from_utf8_lossy(c.data.get(at + 1..at + 1 + n).unwrap_or_default()).to_string();
+                    if c.data[0] == 1 {
+                        model_defs.insert(sha);
+                    } else {
+                        model_binds.push((i32::from_be_bytes([c.data[1], c.data[2], c.data[3], c.data[4]]), sha));
+                    }
+                }
                 if id == "honoka:panel" {
                     let j: serde_json::Value = serde_json::from_slice(&c.data).map_err(|e| format!("панель не JSON: {e}"))?;
                     if j["op"] != "show" || j["style"].as_object().is_none() {
@@ -876,6 +953,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:skin".parse().unwrap(), data: d.into() }).await?;
                         println!("скин отправлен");
                         let _ = zone_wait_secs(&mut conn, vanilla, 6).await;
+                    }
+                    // BOT_NPC=<сколько>: модели НПС — DEF и BIND не меньше стольких, оснастка по GET, клик → op 5 PLAY
+                    if let Ok(want) = std::env::var("BOT_NPC") {
+                        npc_models(&mut conn, vanilla, want.parse().unwrap_or(10), &model_defs, &model_binds).await?;
                     }
                     // BOT_ED=1 (право edit): редактор — привет, правка 3 блоков у ног, отмена
                     if std::env::var("BOT_ED").is_ok() {
