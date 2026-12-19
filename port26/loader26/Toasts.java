@@ -172,6 +172,25 @@ public final class Toasts {
         return o.has(k) ? o.get(k).getAsInt() : 0;
     }
 
+    /**
+     * Тексты панели раунда по фазе и роли (по-русски, как Notices 1.8.9): лобби/ожидание — {заголовок, строка},
+     * иначе — {заголовок, вид оформления: hunter | hider | info}.
+     */
+    static String[] texts(JsonObject o) {
+        String st = ModesView.str(o, "state", ""), role = ModesView.str(o, "role", "");
+        if (st.equals("lobby") || st.equals("wait") || st.equals("busy")) {
+            int n = num(o, "n"), need = num(o, "need");
+            String t = st.equals("lobby") ? "Выбери режим: компас, ПКМ" : st.equals("busy") ? "Карта занята, ждём" : "Ждём игроков: " + n + " из " + need;
+            String head = st.equals("lobby") ? "Хамелеон" : ModesView.str(o, "mode", "");
+            return new String[] {head, t};
+        }
+        boolean huntersWon = "hunters".equals(ModesView.str(o, "won", ""));
+        String kind = st.equals("hunt") ? "hunter" : st.equals("prep") ? "hider" : st.equals("end") ? huntersWon ? "hunter" : "hider" : "info";
+        String head = st.equals("start") ? "До начала" : st.equals("prep") ? (role.equals("hunter") ? "Прячущиеся маскируются" : "Прячься и маскируйся")
+                : st.equals("hunt") ? (role.equals("hider") ? "Охота: не шевелись" : "Охота") : huntersWon ? "Охотники победили" : "Прячущиеся победили";
+        return new String[] {head, kind};
+    }
+
     static void drawRound(Object fr, double W0, long now) throws Exception {
         JsonObject o = round;
         if (o == null || now - roundAt > 4000) return;
@@ -186,8 +205,8 @@ public final class Toasts {
         String role = ModesView.str(o, "role", "");
         if (st.equals("lobby") || st.equals("wait") || st.equals("busy")) {
             int n = num(o, "n"), need = num(o, "need");
-            String t = st.equals("lobby") ? "Выбери режим: компас, ПКМ" : st.equals("busy") ? "Карта занята, ждём" : "Ждём игроков: " + n + " из " + need;
-            String head = st.equals("lobby") ? "Хамелеон" : ModesView.str(o, "mode", "");
+            String[] tx = texts(o);
+            String t = tx[1], head = tx[0];
             w = Math.max(120, Ui.width(fr, t) + 24);
             Look.box(cx - w / 2, y, w, 29, Look.TOP, Look.BOT, Look.EDGE, 0.9 * in);
             Look.center(fr, head, cx, y + 5, Look.GOLD, in);
@@ -198,10 +217,8 @@ public final class Toasts {
             }
             return;
         }
-        boolean huntersWon = "hunters".equals(ModesView.str(o, "won", ""));
-        String kind = st.equals("hunt") ? "hunter" : st.equals("prep") ? "hider" : st.equals("end") ? huntersWon ? "hunter" : "hider" : "info";
-        String head = st.equals("start") ? "До начала" : st.equals("prep") ? (role.equals("hunter") ? "Прячущиеся маскируются" : "Прячься и маскируйся")
-                : st.equals("hunt") ? (role.equals("hider") ? "Охота: не шевелись" : "Охота") : huntersWon ? "Охотники победили" : "Прячущиеся победили";
+        String[] tx = texts(o);
+        String kind = tx[1], head = tx[0];
         int c = Look.color(kind);
         boolean dots = st.equals("prep") || st.equals("hunt") || st.equals("end");
         int hiders = num(o, "hiders"), caught = num(o, "caught"), all = Math.min(16, hiders + caught);

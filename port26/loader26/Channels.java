@@ -29,35 +29,9 @@ public final class Channels {
     static final Map<String,Float> angles=new ConcurrentHashMap<>();
     static final AtomicInteger pending=new AtomicInteger();
     static String toast="";
-    static long toastEnd,paintEnd;
+    static long toastEnd;
     static boolean arena;
     static JsonObject modes,canvasHud;
-    static final int[] pixels=new int[4096];
-
-    // Match modules/chameleon/src/paint.rs exactly, including the unpaintable outer layer.
-    static void resetPaint(){
-        Arrays.fill(pixels,0);
-        for(int[] part:new int[][]{{0,0,8,8,8},{16,16,8,12,4},{40,16,4,12,4},
-                {0,16,4,12,4},{16,48,4,12,4},{32,48,4,12,4}}){
-            int u=part[0],v=part[1],w=part[2],h=part[3],d=part[4];
-            for(int[] f:new int[][]{{u+d,v,w,d},{u+d+w,v,w,d},{u,v+d,d,h},
-                    {u+d,v+d,w,h},{u+d+w,v+d,d,h},{u+2*d+w,v+d,w,h}}){
-                for(int y=0;y<f[3];y++)for(int x=0;x<f[2];x++){
-                    boolean edge=x==0 || y==0 || x==f[2]-1 || y==f[3]-1;
-                    pixels[(f[1]+y)*64+f[0]+x]=edge?0xffd6d6d6:0xfff6f6f6;
-                }
-            }
-        }
-        pixels[12*64+10]=pixels[12*64+13]=0xffbcbcbc;
-    }
-    static byte[] stroke(int index,int rgb){
-        int value=0xff000000|rgb;
-        if(index<0 || index>=pixels.length || pixels[index]==0 || pixels[index]==value)return null;
-        pixels[index]=value;
-        return ByteBuffer.allocate(8).put((byte)1).putShort((short)1).putShort((short)index)
-            .put((byte)(rgb>>16)).put((byte)(rgb>>8)).put((byte)rgb).array();
-    }
-
     /** Привет загрузчика серверу: [1] (Admin.hello, строитель) + метка выпуска build26.txt — сервер сверяет её с
      *  client_build26.txt и старому клиенту отвечает «перезапусти лаунчер» (docs/CLIENT-UPDATES.md «Версия у сервера»). */
     static byte[] helloBody(){
@@ -149,8 +123,9 @@ public final class Channels {
     static JsonObject json(String s){return JsonParser.parseString(s).getAsJsonObject();}
     static void clear(){
         Admin.reset();Editor.reset();
-        CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=paintEnd=0;
-        arena=false;modes=canvasHud=null;HudCanvas.set(null);Toasts.reset();resetPaint();
+        CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=0;
+        arena=false;modes=canvasHud=null;HudCanvas.set(null);Toasts.reset();
+        Paint.reset();PoseWheel.close();PaintCam.end(); // раскраска и меню поз (W2-cham-ui)
         Arena.reset();Pose.reset();Scale.reset();Move.hider=false; // «Хамелеон» (W2-cham-world)
     }
     static void handle(String tag,byte[] b){
@@ -191,9 +166,8 @@ public final class Channels {
                 else {modes=o;ModuleScreen.showModes(o);}
             }
             case "paint" -> {
-                if("open".equals(get(o,"op",""))){
-                    paintEnd=now+1000L*(long)num(o,"secs",60); resetPaint(); Move.hider=true; // прячется (Paint.allowed 1.8.9)
-                }else{paintEnd=0;ModuleScreen.close("paint");Move.hider=false;}
+                Paint.onPayload(o); // раскраска как в 1.8.9 (W2-cham-ui)
+                Move.hider=Paint.allowed; // прячется (Paint.allowed 1.8.9)
             }
             case "scale" -> {
                 float s=(float)num(o,"scale",1);
@@ -262,8 +236,8 @@ public final class Channels {
         var mc=Minecraft.getInstance();
         if(mc.player==null || mc.gui.screen()!=null)return;
         if(Editor.open(e.key()))return;
-        if(e.key()==90 && System.currentTimeMillis()<paintEnd)ModuleScreen.show("paint");
-        if(e.key()==88 && arena)ModuleScreen.show("pose");
+        if(e.key()==90)Paint.openByKey(); // Z — раскраска, пока можно
+        if(e.key()==88)PoseWheel.openByKey(); // X — круглое меню поз (бегать можно)
     }
     public static float scale(float original,LivingEntity entity){
         if(scales.isEmpty() || !(entity instanceof Player p) || p.getGameProfile()==null)return original;
@@ -273,7 +247,7 @@ public final class Channels {
         if(arena && state instanceof AvatarRenderState){state.shadowPieces.clear();state.shadowRadius=0;}
     }
     public static void yaw(AvatarRenderState state){Pose.yaw(state);} // тело стоит по углу позы (Mc189Pose.start)
-    public static void pose(PlayerModel model,AvatarRenderState state){Pose.angles(model,state);} // точные углы частей (Mc189Pose.angles)
+    public static void pose(PlayerModel model,AvatarRenderState state){Pose.angles(model,state);PaintCam.parts(model,state);} // точные углы частей (Mc189Pose.angles)
     static void hud(GuiGraphicsExtractor gui){
         long now=System.currentTimeMillis();
         if(Minecraft.getInstance().gui.screen()==null || Minecraft.getInstance().gui.screen() instanceof honoka.loader26.kit.WindowScreen)RegionMap.draw(gui); // границы видны и под окнами 1.8.9 (/rg)
@@ -282,7 +256,7 @@ public final class Channels {
         try{HudCanvas.draw(gui);}catch(RuntimeException e){Log.error("HUD canvas",e);HudCanvas.set(null);}
         // сообщение модулей Admin (toast/toastEnd) — тем же оповещением
         if(toastEnd!=0){if(now<toastEnd && !toast.isBlank())Toasts.add("info",toast,"");toastEnd=0;}
-        var open=ModuleScreen.current();
-        Toasts.draw(gui,open!=null && open.kind.equals("paint"),arena);
+        PoseWheel.draw(gui);
+        Toasts.draw(gui,ModuleScreen.currentWin() instanceof Paint,arena);
     }
 }

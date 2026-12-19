@@ -166,12 +166,17 @@ public final class PatchesCham implements ClassFileTransformer {
     }
 
     static InsnList call(Patch p, MethodNode m) {
+        return call(p, m, HOOK);
+    }
+
+    /** hook — класс вставок (ChamWorld; у PatchesChamUi — ChamUi). */
+    static InsnList call(Patch p, MethodNode m, String hook) {
         var c = new InsnList();
         for (int a : p.args) {
             int[] s = slot(m, a);
             c.add(new VarInsnNode(load(s[1]), s[0]));
         }
-        c.add(new MethodInsnNode(INVOKESTATIC, HOOK, p.hook, p.hookDesc, false));
+        c.add(new MethodInsnNode(INVOKESTATIC, hook, p.hook, p.hookDesc, false));
         return c;
     }
 
@@ -196,10 +201,14 @@ public final class PatchesCham implements ClassFileTransformer {
 
     /** Вставить правку p в метод m; вернуть число вставок. */
     static int apply(Patch p, MethodNode m) {
+        return apply(p, m, HOOK);
+    }
+
+    static int apply(Patch p, MethodNode m, String hook) {
         int n = 0;
         switch (p.kind) {
             case ENTRY -> {
-                m.instructions.insert(call(p, m));
+                m.instructions.insert(call(p, m, hook));
                 n = 1;
             }
             case GUARD -> {
@@ -207,7 +216,7 @@ public final class PatchesCham implements ClassFileTransformer {
                 // if (hook(args)) return; — кадр F_SAME у метки (локальные — как на входе), за ним NOP: у исходного
                 // первого кадра своё смещение
                 var go = new LabelNode();
-                var c = call(p, m);
+                var c = call(p, m, hook);
                 c.add(new JumpInsnNode(IFEQ, go));
                 c.add(new InsnNode(RETURN));
                 c.add(go);
@@ -220,7 +229,7 @@ public final class PatchesCham implements ClassFileTransformer {
                 for (var in : m.instructions.toArray()) {
                     int op = in.getOpcode();
                     if (p.kind == Kind.RESULT ? op < IRETURN || op > ARETURN : op != RETURN) continue;
-                    m.instructions.insertBefore(in, call(p, m));
+                    m.instructions.insertBefore(in, call(p, m, hook));
                     n++;
                 }
             }
@@ -240,13 +249,13 @@ public final class PatchesCham implements ClassFileTransformer {
                         }
                         c.insertBefore(c.getLast(), withEntry);
                         c.add(new LdcInsnNode(Integer.parseInt(f[1])));
-                        c.add(new MethodInsnNode(INVOKESTATIC, HOOK, p.hook, p.hookDesc, false));
+                        c.add(new MethodInsnNode(INVOKESTATIC, hook, p.hook, p.hookDesc, false));
                     } else {
                         for (int a : p.args) {
                             int[] e = slot(m, a);
                             c.add(new VarInsnNode(load(e[1]), e[0]));
                         }
-                        c.add(new MethodInsnNode(INVOKESTATIC, HOOK, p.hook, p.hookDesc, false));
+                        c.add(new MethodInsnNode(INVOKESTATIC, hook, p.hook, p.hookDesc, false));
                     }
                     c.add(new VarInsnNode(load(s[1]) - ILOAD + ISTORE, s[0]));
                     n++;
@@ -262,7 +271,7 @@ public final class PatchesCham implements ClassFileTransformer {
                         int[] e = slot(m, a);
                         c.add(new VarInsnNode(load(e[1]), e[0]));
                     }
-                    c.add(new MethodInsnNode(INVOKESTATIC, HOOK, p.hook, p.hookDesc, false));
+                    c.add(new MethodInsnNode(INVOKESTATIC, hook, p.hook, p.hookDesc, false));
                     if (before) m.instructions.insertBefore(in, c);
                     else m.instructions.insert(in, c);
                     n++;

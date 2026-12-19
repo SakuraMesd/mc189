@@ -28,6 +28,8 @@ import com.mojang.renderpearl.api.textures.FilterMode;
 
 public final class Panels {
     static final Map<String,PlayerSkin> skins = new ConcurrentHashMap<>();
+    /** PNG скинов по имени (строчными) — холст раскраски «Хамелеона» берёт свой (Paint.ensureCanvas) */
+    static final Map<String,byte[]> pngs = new ConcurrentHashMap<>();
     static final Map<Long,PanelData.Panel> panels = new LinkedHashMap<>();
     static final Map<Identifier,TextureResources> textures = new HashMap<>();
     static final ThreadPoolExecutor decoder = new ThreadPoolExecutor(1,1,15,TimeUnit.SECONDS,
@@ -88,7 +90,7 @@ public final class Panels {
             NpcModels.reset();
             panels.clear();
             born.clear();
-            skins.clear();
+            skins.clear();pngs.clear();
             for(var id:List.copyOf(textures.keySet()))release(id);
         });
     }
@@ -128,6 +130,7 @@ public final class Panels {
             if(skins.size()>=256 && !skins.containsKey(s.name()))return;
             var id=Identifier.parse("honoka:skin/"+s.name().toLowerCase(Locale.ROOT));
             upload(id,s.png());
+            pngs.put(s.name().toLowerCase(Locale.ROOT),s.png());
             Log.line("скин "+s.name()+(s.slim()?" (slim)":"")+" загружен");
             skins.put(s.name(),PlayerSkin.insecure(new ClientAsset.ResourceTexture(id,id),null,null,
                 s.slim()?PlayerModelType.SLIM:PlayerModelType.WIDE));
@@ -150,7 +153,9 @@ public final class Panels {
     }
 
     public static PlayerSkin skin(PlayerSkin fallback,PlayerInfo info){
-        return skins.getOrDefault(info.getProfile().name(),fallback);
+        PlayerSkin s=skins.getOrDefault(info.getProfile().name(),fallback);
+        PlayerSkin live=Paint.liveSkin(info,s); // раскраска «Хамелеона»: себя видно сразу (W2-cham-ui)
+        return live!=null?live:s;
     }
 
     /** Очередь картинок и HUD canvas — в слое интерфейса; сами голограммы — в мире ({@link #world}). */

@@ -15,26 +15,17 @@ import static honoka.loader26.Channels.*;
  * Экран игры для окон загрузчика — как Mc189Screen + Screens.Host 1.8.9: показывает одно окно {@link Win}
  * (холст, меню режимов, окно сервера) в ПИКСЕЛЯХ окна игры; под окнами, кроме холста, — затемнение 0x66060810,
  * без размытия 26.4.1. Закрытие экрана (Esc, другой экран, смерть) — win.close() (CLOSED серверу).
- * Раскраска «Хамелеона» и позы (paint, pose) — свои простые экраны.
+ * Раскраска «Хамелеона» — тоже окно Win (Paint); клавиши ей — коды GLFW и набранные знаки (поле HEX).
  */
 final class ModuleScreen extends Screen {
-    private static final int LIGHT=0xfff1f5ff, MUTED=0xffa4afc8, ACTIVE=0xff215c67;
-    private static final int[] COLORS={0xffffff,0x151515,0x9e9e9e,0x754d31,0xcfa373,0x42762c,0x95c163,0x2789ab,0x495597,0x8c4eb4,0xc74438,0xe29d37};
     final String kind;
     final Win win;
     private boolean closed;
-    int color=0x42762c;
-    record Button(int x,int y,int w,int h,Runnable run){}
-    final List<Button> targets=new ArrayList<>();
 
     ModuleScreen(Win win){
         super(Component.literal("Honoka"));
         this.win=win;
-        kind=win instanceof CanvasView?"canvas":win instanceof ModesView?"modes":"ui";
-    }
-    ModuleScreen(String kind){
-        super(Component.literal("Honoka"));
-        this.kind=kind;win=null;
+        kind=win instanceof CanvasView?"canvas":win instanceof ModesView?"modes":win instanceof Paint?"paint":"ui";
     }
 
     // ---------- открыть / закрыть (Screens 1.8.9) ----------
@@ -136,17 +127,6 @@ final class ModuleScreen extends Screen {
         m.opened();
         open(m);
     }
-    /** Раскраска и позы (без окна Win). */
-    static void show(String kind){
-        var gui=Minecraft.getInstance().gui;
-        if(gui.screen() instanceof ModuleScreen old && old.kind.equals(kind))return;
-        if(gui.screen()==null || gui.screen() instanceof ModuleScreen)gui.setScreen(new ModuleScreen(kind));
-    }
-    static void close(String kind){
-        var gui=Minecraft.getInstance().gui;
-        if(gui.screen() instanceof ModuleScreen m && m.kind.equals(kind))gui.setScreen(null);
-    }
-
     // ---------- ввод: в пиксели окна, клавиши — коды LWJGL 2 ----------
     @Override public boolean isPauseScreen(){return false;}
     static double px(double guiX){
@@ -173,12 +153,6 @@ final class ModuleScreen extends Screen {
             catch(RuntimeException x){Log.often("win-click","окно "+win.id()+": "+x);}
             return true;
         }
-        if(e.button()!=0)return false;
-        if(kind.equals("paint") && paint(e.x(),e.y()))return true;
-        for(int i=targets.size()-1;i>=0;i--){
-            Button b=targets.get(i);
-            if(e.x()>=b.x && e.x()<b.x+b.w && e.y()>=b.y && e.y()<b.y+b.h){b.run.run();return true;}
-        }
         return false;
     }
     @Override public boolean mouseDragged(MouseButtonEvent e,double dx,double dy){
@@ -186,7 +160,7 @@ final class ModuleScreen extends Screen {
             try{sized();win.drag((int)px(e.x()),(int)py(e.y()));}catch(RuntimeException x){Log.often("win-drag","окно "+win.id()+": "+x);}
             return true;
         }
-        return kind.equals("paint") && e.button()==0 && paint(e.x(),e.y());
+        return false;
     }
     @Override public boolean mouseReleased(MouseButtonEvent e){
         if(win!=null){
@@ -203,9 +177,18 @@ final class ModuleScreen extends Screen {
     }
     @Override public boolean keyPressed(KeyEvent e){
         if(win==null)return super.keyPressed(e);
+        if(win instanceof Paint p){ // раскраска: Z, Ctrl+Z, Ctrl+V, 1–3, B F E I, поле HEX
+            try{p.key26(e.key(),e.hasControlDown());}catch(RuntimeException x){Log.often("win-key","окно paint: "+x);}
+            return true;
+        }
         int code=lwjgl(e.key());
         if(code!=0)try{win.key('\0',code);}catch(RuntimeException x){Log.often("win-key","окно "+win.id()+": "+x);}
         return true;
+    }
+
+    @Override public boolean charTyped(net.minecraft.client.input.CharacterEvent e){
+        if(win instanceof Paint p && Character.isBmpCodePoint(e.codepoint()))p.typed((char)e.codepoint());
+        return win!=null || super.charTyped(e);
     }
 
     // ---------- кадр ----------
@@ -214,7 +197,7 @@ final class ModuleScreen extends Screen {
         if(win==null)super.extractBackground(g);
     }
     @Override public void extractRenderState(GuiGraphicsExtractor g){
-        if(win==null){plain(g);return;}
+        if(win==null)return;
         var mc=Minecraft.getInstance();
         var w=mc.getWindow();
         int dw=w.getWidth(),dh=w.getHeight();
@@ -227,52 +210,5 @@ final class ModuleScreen extends Screen {
         }catch(RuntimeException e){
             Log.often("win-draw","окно "+win.id()+": "+e);
         }finally{gx.end();}
-    }
-
-    // ---------- раскраска и позы ----------
-    void button(GuiGraphicsExtractor g,int x,int y,int w,String label,boolean active,Runnable click){
-        if(w<6)return;
-        g.fill(x,y,x+w,y+17,active?ACTIVE:0xff27324a);
-        g.text(font,font.plainSubstrByWidth(label,w-6),x+3,y+4,click==null?MUTED:LIGHT);
-        if(click!=null)targets.add(new Button(x,y,w,17,click));
-    }
-    int cell(){return Math.max(1,Math.min(width-16,height-64)/64);}
-    boolean paint(double mx,double my){
-        if(System.currentTimeMillis()>=paintEnd)return false;
-        int cell=cell(),x=(int)Math.floor((mx-(width/2-32*cell))/cell),y=(int)Math.floor((my-22)/cell);
-        if(x<0 || y<0 || x>=64 || y>=64)return false;
-        byte[] stroke=Channels.stroke(x+y*64,color);
-        if(stroke!=null)send("paintc",stroke);
-        return true;
-    }
-    void paintScreen(GuiGraphicsExtractor g){
-        int c=cell(),x=width/2-32*c;
-        g.centeredText(font,"Хамелеон   "+Math.max(0,(paintEnd-System.currentTimeMillis())/1000)+" с",width/2,6,LIGHT);
-        for(int y=0;y<64;y++)for(int i=0;i<64;){
-            int end=i+1;
-            while(end<64 && pixels[y*64+i]==pixels[y*64+end])end++;
-            if(pixels[y*64+i]!=0)g.fill(x+i*c,22+y*c,x+end*c,22+(y+1)*c,pixels[y*64+i]);
-            i=end;
-        }
-        int sw=Math.min(16,(width-65)/COLORS.length);
-        for(int i=0;i<COLORS.length;i++){
-            int ink=COLORS[i],xx=6+i*sw;
-            if(ink==color)g.fill(xx-1,height-27,xx+sw,height-9,0xff55eeee);
-            g.fill(xx,height-26,xx+sw-1,height-10,0xff000000|ink);
-            targets.add(new Button(xx,height-26,sw,16,()->color=ink));
-        }
-        button(g,width-55,height-27,50,"Сброс",false,()->{resetPaint();send("paintc",new byte[]{2});});
-    }
-    void plain(GuiGraphicsExtractor g){
-        targets.clear();g.fill(0,0,width,height,0xa0081020);
-        if(kind.equals("paint")){paintScreen(g);return;}
-        String[] labels={"Встать","Стойка","Звезда","Лечь","Куб"};
-        for(int i=0;i<labels.length;i++){
-            int p=i;
-            button(g,width/2-70,height/2-50+20*i,140,labels[i],false,()->{
-                Pose.choose(p); // свою позу знает Pose (вплотную к стене, точное место — Pose.settle)
-                onClose();
-            });
-        }
     }
 }

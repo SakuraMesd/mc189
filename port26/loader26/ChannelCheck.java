@@ -2,6 +2,7 @@ package honoka.loader26;
 
 import io.netty.buffer.Unpooled;
 import java.util.Arrays;
+import java.util.ArrayList;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.protocol.common.ServerboundCustomPayloadPacket;
 import net.minecraft.resources.Identifier;
@@ -282,13 +283,17 @@ final class ChannelCheck {
         Channels.handle("round",Channels.utf("{\"left\":75,\"state\":\"hide\"}"));
         Channels.handle("paint",Channels.utf("{\"op\":\"open\",\"secs\":10}"));
         if(!Channels.arena || Channels.poses.get("bob")!=2 || Channels.scales.get("bob")!=.5f ||
-           Toasts.round==null || Toasts.round.get("left").getAsInt()!=75 || Channels.paintEnd==0) throw new AssertionError("round");
-        if(Arrays.stream(Channels.pixels).filter(v->v!=0).count()!=1632)throw new AssertionError("skin UV");
-        if(Channels.stroke(0,0)!=null || !Arrays.equals(Channels.stroke(8,0x123456),
-                new byte[]{1,0,1,0,8,0x12,0x34,0x56}) || Channels.stroke(8,0x123456)!=null)
-            throw new AssertionError("paint packet");
-        Channels.resetPaint();
-        if(Channels.pixels[8]!=0xffd6d6d6)throw new AssertionError("paint reset");
+           Toasts.round==null || Toasts.round.get("left").getAsInt()!=75 || !Paint.allowed || !Move.hider) throw new AssertionError("round");
+        // раскраска (W2-cham-ui, подробно — ChamUiCheck): маска как paint.rs, пачка «1 n (пиксель r g b)…»
+        if(Arrays.stream(Paint.white()).filter(v->v!=0).count()!=1632)throw new AssertionError("skin UV");
+        var sent=new ArrayList<byte[]>();var was=Paint.out;Paint.out=sent::add;
+        try{
+            var pt=Paint.INSTANCE;pt.ensureCanvas();pt.set(0,0xff123456);pt.set(8,0x123456);pt.set(8,0x123456);pt.flushNow();
+            if(sent.size()!=1 || !Arrays.equals(sent.get(0),new byte[]{1,0,1,0,8,0x12,0x34,0x56}))throw new AssertionError("paint packet");
+        }finally{Paint.out=was;}
+        Channels.handle("paint",Channels.utf("{\"op\":\"close\"}"));
+        if(Paint.allowed || Move.hider)throw new AssertionError("paint close");
+        Paint.reset();
         var buf=new FriendlyByteBuf(Unpooled.buffer());
         try{
             for(String ch:Channels.OUT){

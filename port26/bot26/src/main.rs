@@ -466,6 +466,11 @@ async fn stay(
     let pose: Option<u8> = std::env::var("BOT_POSE").ok().and_then(|v| v.parse().ok());
     let mut posed = false;
     let mut mypos = Vec3::new(0.0, 0.0, 0.0);
+    // BOT_PAINT=1: прячущийся красит себя как Paint 1.8.9 — 200 пикселей пачками (honoka:paintc «1 n (пиксель r g b)…»,
+    // не чаще 8 пакетов в секунду) и ждёт свой скин honoka:skin от сервера с теми же пикселями
+    let paint = std::env::var("BOT_PAINT").is_ok();
+    let mut painted: Vec<(u16, [u8; 3])> = Vec::new();
+    let mut paint_ok = false;
     loop {
         let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
             Ok(p) => p?,
@@ -539,6 +544,32 @@ async fn stay(
                             println!("[{me}] ударил игрока {e} ×3");
                         }
                     }
+                } else if id == "honoka:paint" && paint && painted.is_empty() && String::from_utf8_lossy(&c.data).contains("\"open\"") {
+                    painted = paint_mask().into_iter().take(200).enumerate().map(|(k, i)| (i, [0x20 + k as u8, 0x60, 0xa0 - (k as u8 / 2)])).collect();
+                    let mut sent = 0;
+                    for part in painted.chunks(25) {
+                        let mut d = vec![1u8];
+                        d.extend((part.len() as u16).to_be_bytes());
+                        for (i, rgb) in part {
+                            d.extend(i.to_be_bytes());
+                            d.extend(rgb);
+                        }
+                        conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:paintc".parse().unwrap(), data: d.into() }).await?;
+                        sent += 1;
+                        tokio::time::sleep(Duration::from_millis(130)).await; // 8 пакетов в секунду, как Paint.flush
+                    }
+                    println!("[{me}] раскраска: {} пикселей в {sent} пакетах", painted.len());
+                } else if id == "honoka:skin" && !painted.is_empty() && !paint_ok {
+                    // тело: u16 длина + имя, u8 тонкие руки, PNG 64×64
+                    let d = &c.data[..];
+                    let n = d.get(..2).map_or(0, |b| u16::from_be_bytes([b[0], b[1]]) as usize);
+                    if d.get(2..2 + n) == Some(me.as_bytes()) {
+                        if let Some(rgba) = d.get(3 + n..).and_then(png_rgba) {
+                            let same = painted.iter().filter(|(i, rgb)| rgba.get(*i as usize * 4..*i as usize * 4 + 3) == Some(&rgb[..])).count();
+                            println!("[{me}] раскраска: сервер разослал {same} из {} пикселей", painted.len());
+                            paint_ok = same == painted.len();
+                        }
+                    }
                 } else if matches!(id.as_str(), "honoka:transfer" | "honoka:switchno" | "honoka:toast" | "honoka:tpsoon" | "honoka:pose") {
                     println!("[{me}] канал {id}: {}", String::from_utf8_lossy(&c.data));
                 } else if id != "honoka:panel" && id != "honoka:npcbox" {
@@ -550,6 +581,41 @@ async fn stay(
         }
     }
     Ok(())
+}
+
+/// Места скина, которые красит «Хамелеон» (modules/chameleon paint.rs white: внутренний слой тела, без второго слоя).
+fn paint_mask() -> Vec<u16> {
+    let mut m = vec![false; 4096];
+    for (u, v, w, h, d) in [(0, 0, 8, 8, 8), (16, 16, 8, 12, 4), (40, 16, 4, 12, 4), (0, 16, 4, 12, 4), (16, 48, 4, 12, 4), (32, 48, 4, 12, 4)] {
+        for (fu, fv, fw, fh) in [(u + d, v, w, d), (u + d + w, v, w, d), (u, v + d, d, h), (u + d, v + d, w, h), (u + d + w, v + d, d, h), (u + 2 * d + w, v + d, w, h)] {
+            for y in 0..fh {
+                for x in 0..fw {
+                    m[(fv + y) * 64 + fu + x] = true;
+                }
+            }
+        }
+    }
+    (0..4096u16).filter(|&i| m[i as usize]).collect()
+}
+
+/// PNG 64×64 RGBA (фильтр строк 0, как paint::png) → пиксели RGBA.
+fn png_rgba(png: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut z = Vec::new();
+    let mut o = 8;
+    while o + 8 <= png.len() {
+        let n = u32::from_be_bytes(png[o..o + 4].try_into().ok()?) as usize;
+        if &png[o + 4..o + 8] == b"IDAT" {
+            z.extend_from_slice(png.get(o + 8..o + 8 + n)?);
+        }
+        o += 12 + n;
+    }
+    let mut raw = Vec::new();
+    flate2::read::ZlibDecoder::new(&z[..]).read_to_end(&mut raw).ok()?;
+    if raw.len() != 64 * 257 || raw.chunks(257).any(|r| r[0] != 0) {
+        return None;
+    }
+    Some(raw.chunks(257).flat_map(|r| r[1..].to_vec()).collect())
 }
 
 async fn zone_wait(

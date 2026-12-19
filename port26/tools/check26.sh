@@ -77,7 +77,7 @@ echo "== «Хамелеон»: раунд тремя ботами (коротк�
 cp -r "$EXT/cham-test" "$LOG/cham-test"; for w in "$EXT"/worlds/cham26 "$EXT"/worlds/cham26_map*; do cp -r "$w" "$LOG/"; done
 rm -f "$LOG"/cham-test/players/bot*.json
 start "$LOG/cham-test" "$LOG/server-cham.txt" MC26_WORLD="$LOG/cham26" MC26_MODULES="$LOG/cham-test/module" MC189_PERMS="$LOG/cham-test/perms.json"; sleep 16
-for n in BotP1 BotP2 BotP3; do (BOT_HUNT=1 BOT_POSE=3 BOT_MODE=cham:4 BOT_STAY=60 "$B" $ADDR $n > "$LOG/cham-$n.txt" 2>&1 &); sleep 1; done
+for n in BotP1 BotP2 BotP3; do (BOT_HUNT=1 BOT_POSE=3 BOT_PAINT=1 BOT_MODE=cham:4 BOT_STAY=60 "$B" $ADDR $n > "$LOG/cham-$n.txt" 2>&1 &); sleep 1; done
 sleep 75
 if grep -q 'won\\":\\"hunters' "$LOG"/cham-BotP*.txt && grep -q "ударил" "$LOG"/cham-BotP*.txt; then
   PASS=$((PASS+1)); echo "  да   cham_раунд (охотник поймал, победа охотников)"
@@ -91,6 +91,12 @@ if grep -q 'канал honoka:pose: {.*"pose":3.*"x":' "$LOG"/cham-BotP*.txt && 
   PASS=$((PASS+1)); echo "  да   cham_поза (лёг с местом, удар по рамке: $(grep -c 'по рамке' "$LOG/server-cham.txt"))"
 else
   FAIL=$((FAIL+1)); echo "  НЕТ  cham_поза — $(grep -c 'honoka:pose' "$LOG"/cham-BotP*.txt | tr '\n' ' ') рамка: $(grep -c 'по рамке' "$LOG/server-cham.txt")"
+fi
+# раскраска (W2-cham-ui): прячущийся шлёт 200 пикселей пачками honoka:paintc (≤8/с) — сервер разослал скин с теми же пикселями
+if grep -q "раскраска: сервер разослал 200 из 200" "$LOG"/cham-BotP*.txt; then
+  PASS=$((PASS+1)); echo "  да   cham_раскраска ($(grep -h 'раскраска: 200 пикселей' "$LOG"/cham-BotP*.txt | head -1 | sed 's/.*раскраска: //'))"
+else
+  FAIL=$((FAIL+1)); echo "  НЕТ  cham_раскраска — $(grep -h 'раскраска' "$LOG"/cham-BotP*.txt | tail -2 | tr '\n' ' ')"
 fi
 stop
 echo "== переход между режимами (Transfer)"
