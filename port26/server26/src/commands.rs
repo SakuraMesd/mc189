@@ -251,11 +251,6 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
             }
             true
         }
-        // режим на настоящей 1.21.11 («одно окно» 26.3, MC189|Dual) — на 26.4.1 пока нет
-        "dual" => {
-            reply("§7Режим «Призон» на 26.4.1 пока недоступен — скоро откроем".into());
-            true
-        }
         // команды ядра 1.8.9 (server/src/admin.rs): те же имена прав, та же система ролей
         "gm" | "gamemode" | "tp" | "tphere" | "kick" | "say" | "bc" | "broadcast" | "clear" | "spawn" | "hub" | "heal" | "kill" | "falldamage"
         | "weather" | "ban" | "unban" | "pardon" | "banlist" => admin(world, p, cmd, args, &reply),
@@ -435,7 +430,7 @@ fn transfer(world: &World, p: i32, id: &str, reply: &dyn Fn(String)) {
 pub const BUILTIN: &[&str] = &[
     "modules", "help", "list", "goworld", "gm", "gamemode", "tp", "tphere", "kick", "say", "bc", "broadcast", "clear", "spawn", "hub",
     "heal", "kill", "falldamage", "weather", "ban", "unban", "pardon", "banlist", "time", "day", "night", "noon", "midnight", "server",
-    "/pos1", "/pos2", "stop", "modes", "menu", "dual",
+    "/pos1", "/pos2", "stop", "modes", "menu",
 ];
 
 /// Дерево команд (пакет Commands): корень → имя команды (можно выполнить) → необязательный хвост «args» (вся строка).
@@ -480,7 +475,7 @@ mod tests {
         let c = crate::modes::parse(&t).unwrap();
         assert_eq!(crate::modes::action(&c, "sao", "Bob", |_| true).unwrap(), Some((false, "hub".into())));
         assert_eq!(crate::modes::action(&c, "cham", "Bob", |_| true).unwrap(), Some((false, "server cham".into())));
-        assert_eq!(crate::modes::action(&c, "paper", "Bob", |_| true).unwrap(), Some((false, "dual paper".into())));
+        assert!(crate::modes::action(&c, "paper", "Bob", |_| true).is_err()); // «Призон» на 26 убран
         assert_eq!(crate::modes::action(&c, "bedwars", "Bob", |_| true).unwrap(), None);
         let body = String::from_utf8(crate::modes::payload(&c, |_| true, None, 2, |_| 0)).unwrap();
         assert!(body.contains("\"modes\"") && !body.contains("\"command\"") && !body.contains("\"console\""));

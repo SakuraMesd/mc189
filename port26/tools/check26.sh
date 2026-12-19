@@ -47,7 +47,7 @@ deny() { # имя, ожидаемый текст, переменные…, ни�
 }
 stop
 echo "== чистый мир"
-T=$(mktemp -d); echo '{"ops":["bote","botr"]}' > "$T/perms.json"
+T=$(mktemp -d); echo '{"ops":["bote","botr","boto"]}' > "$T/perms.json"
 start "$T" "$LOG/server-flat.txt" MC26_WORLD="$T/w" MC189_PERMS="$T/perms.json"; sleep 8
 run вход_мир_чат _=1 BotA
 run стройка BOT_CMD="gm 1|Режим" BOT_EDIT=1 BotE
@@ -58,6 +58,20 @@ run редактор BOT_ED=1 BotE
 run редактор_65536 BOT_ED=big BotE
 run выделение BOT_CMD="/pos1|Точка 1;;/pos2|Точка 2" BotR
 run пустота_в_хаб BOT_VOID=1 BotV
+# вторая рука (W2-server-inv): F — камни уходят во вторую руку (45) и после перезахода приходят из профиля
+run вторая_рука_F BOT_CMD="gm 1|Режим" BOT_OFF=put BotO
+run вторая_рука_перезаход BOT_OFF=check BotO
+stop
+echo "== общая папка профилей с 1.8.9 (тестовая копия): кредиты, начисленные «1.8.9» во время игры на 26, не теряются"
+P=$(mktemp -d); mkdir -p "$P/players"; echo '{"name":"BotK","world":0,"gamemode":0,"credits":77,"skills":{"mining":2},"inventory":[]}' > "$P/players/botk.json"
+start "$T" "$LOG/server-shared.txt" MC26_WORLD="$T/w" MC189_PERMS="$T/perms.json" MC26_PLAYERS="$P/players"; sleep 8
+BOT_STAY=6 "$B" $ADDR BotK > "$LOG/shared.txt" 2>&1 &
+sleep 4; sed -i 's/"credits": *77/"credits": 150/' "$P/players/botk.json"   # «сервер 1.8.9» начислил кредиты в тот же файл
+wait $!; sleep 1
+if grep -q "ГОТОВО" "$LOG/shared.txt" && grep -q '"credits": *150' "$P/players/botk.json" && grep -q '"x":' "$P/players/botk.json" \
+   && grep -q '"mining": *2' "$P/players/botk.json" && ! ls "$P/players" | grep -q 'lock\|tmp'; then
+  PASS=$((PASS+1)); echo "  да   общий профиль: кредиты 150 от «1.8.9» на месте, место от 26 записано"
+else FAIL=$((FAIL+1)); echo "  НЕТ  общий профиль — $(tr -d '\n ' < "$P/players/botk.json" | head -c 300)"; fi
 stop
 echo "== мир SAO + 15 модулей"
 # настройки и мир — копии (живой сервер держит те же папки и файлы); профили ботов — с чистого листа
@@ -72,6 +86,7 @@ deny sao_бочка_регион_нельзя "открыт false" BOT_CHEST="ch
 deny sao_бочка_открылась_свободному "камней нет" BOT_CHEST="check 1070 11 -195" BotA
 run sao_строитель BOT_SEND="honoka:hohello=01" BOT_CMD="gm 1|Режим;;hobuild|включён;;hobuild off|выключен;;gm 2|Режим" BotA
 run sao_карта_w12 BOT_WORLD="12 -119.5 67 -184.5" BotA
+run sao_F_на_компасе BOT_OFF=lock BotH
 stop
 echo "== «Хамелеон»: раунд тремя ботами (короткие раунды в cham-test)"
 cp -r "$EXT/cham-test" "$LOG/cham-test"; for w in "$EXT"/worlds/cham26 "$EXT"/worlds/cham26_map*; do cp -r "$w" "$LOG/"; done

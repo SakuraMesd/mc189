@@ -12,6 +12,8 @@ use azalea_protocol::packets::{
 
 pub const SLOTS: usize = 46;
 pub const HOTBAR: usize = 36;
+/// вторая рука: ячейка окна 26 и элемент 45 профиля (как ветка второй руки 1.8.9, docs/OFFHAND-WIP.md)
+pub const OFFHAND: usize = 45;
 
 #[derive(Clone)]
 pub struct Inv {
@@ -245,6 +247,26 @@ impl Invs {
     pub fn all_stacks(&self, p: i32) -> Vec<ItemStack> {
         self.0.lock().unwrap().get(&p).map(|i| i.stacks.clone()).unwrap_or_else(|| vec![ItemStack::Empty; SLOTS])
     }
+    /// F (PlayerAction SwapItemWithOffhand): ячейка хотбара `held` ↔ вторая рука (45), предметы целиком, как
+    /// swap_offhand 1.8.9 и ванильный 26. Закреплённые предметы лобби не уезжают: None — отказ (переслать окно).
+    pub fn swap_offhand(&self, p: i32, held: usize) -> Option<Vec<ClientboundGamePacket>> {
+        let mut m = self.0.lock().unwrap();
+        let inv = m.get_mut(&p)?;
+        let s = HOTBAR + held;
+        if held >= 9 || inv.locked.contains(&s) || inv.locked.contains(&OFFHAND) {
+            return None;
+        }
+        inv.stacks.swap(s, OFFHAND);
+        inv.old.swap(s, OFFHAND);
+        let (a, b) = (inv.heads.remove(&s), inv.heads.remove(&OFFHAND));
+        if let Some(h) = a {
+            inv.heads.insert(OFFHAND, h);
+        }
+        if let Some(h) = b {
+            inv.heads.insert(s, h);
+        }
+        Some(vec![set_packet(s, &inv.stacks[s]), set_packet(OFFHAND, &inv.stacks[OFFHAND])])
+    }
     pub fn is_locked(&self, p: i32, slot: usize) -> bool {
         self.0.lock().unwrap().get(&p).is_some_and(|i| i.locked.contains(&slot))
     }
@@ -282,5 +304,30 @@ mod lock_tests {
         assert_eq!(invs.locked_index(7, 4), None); // номер ячейки хотбара — не ячейка окна
         assert_eq!(invs.locked_index(7, 37), None);
         assert_eq!(invs.locked_index(8, 36), None);
+    }
+
+    /// F: закреплённый компас (36) не уезжает; обычная вещь меняется со второй рукой и обратно, клик по 45 разбирается
+    #[test]
+    fn swap_offhand_respects_locks() {
+        use super::*;
+        let invs = Invs::default();
+        invs.join(7);
+        {
+            let mut m = invs.0.lock().unwrap();
+            let i = m.get_mut(&7).unwrap();
+            i.locked = vec![HOTBAR];
+            i.old[HOTBAR] = Some((345, 1, 0));
+            i.old[HOTBAR + 2] = Some((1, 5, 0));
+        }
+        assert!(invs.swap_offhand(7, 0).is_none());
+        assert_eq!(invs.get(7, HOTBAR), Some(Some((345, 1, 0))));
+        assert_eq!(invs.get(7, OFFHAND), Some(None));
+        assert_eq!(invs.swap_offhand(7, 2).map(|v| v.len()), Some(2));
+        assert_eq!(invs.get(7, OFFHAND), Some(Some((1, 5, 0))));
+        assert_eq!(invs.get(7, HOTBAR + 2), Some(None));
+        assert!(invs.set_from_click(7, OFFHAND, None));
+        assert_eq!(invs.get(7, OFFHAND), Some(None));
+        assert!(!invs.set_from_click(7, HOTBAR, None)); // закреплённое кликом не взять
+        assert!(invs.swap_offhand(7, 9).is_none());
     }
 }

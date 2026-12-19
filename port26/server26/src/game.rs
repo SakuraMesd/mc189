@@ -1210,6 +1210,24 @@ pub async fn play(
                         ServerboundGamePacket::PlayerAction(a) => {
                             // творческий режим: удар — сразу ломает (как в ванили), коренную породу на y=0 — нет (как SAO)
                             use azalea_protocol::packets::game::s_player_action::Action as A;
+                            // F — обмен со второй рукой (клиент 26 сам не меняет, ждёт ячейки от сервера); закреплённое
+                            // (компас, «Кейсы» lobbyitems) и наблюдатель — отказ: переслать окно, чтобы хотбар был как на сервере
+                            if a.action == A::SwapItemWithOffhand {
+                                match if gm == 3 { None } else { world.invs.swap_offhand(eid, held) } {
+                                    Some(pk) => {
+                                        for p in pk {
+                                            wr.write(crate::registries::ctx(), p).await?;
+                                        }
+                                        let s = crate::inv::HOTBAR + held;
+                                        hotbar[held] = world.invs.stack(eid, s).as_present().map(|d| d.kind.to_string());
+                                    }
+                                    None => {
+                                        if let Some(pk) = world.invs.content(eid) {
+                                            wr.write(crate::registries::ctx(), pk).await?;
+                                        }
+                                    }
+                                }
+                            }
                             if matches!(a.action, A::DropItem | A::DropAllItems) && (gm == 3 || {
                                 let held_id = world.invs.get(eid, crate::inv::HOTBAR + held).flatten().map_or(0, |i| i.0 as i32);
                                 crate::modules::guard(eid, mc189_module_api::guard::DROP, wid, [pos.x, pos.y, pos.z], held_id)
@@ -1261,8 +1279,8 @@ pub async fn play(
                             send!(wr, ClientboundBlockChangedAck { seq: a.seq }).await?;
                         }
                         ServerboundGamePacket::UseItem(u) => {
-                            // ПКМ в воздух — модулю (компас лобби и т.п.)
-                            let slot = crate::inv::HOTBAR + held;
+                            // ПКМ в воздух — модулю (компас лобби и т.п.); вторая рука — её ячейка (45)
+                            let slot = hand_slot(&u.hand, held);
                             if let Some(Some(it)) = world.invs.get(eid, slot) {
                                 crate::modules::use_item(eid, slot, it);
                             }
@@ -1353,14 +1371,15 @@ pub async fn play(
                             }
                         }
                         ServerboundGamePacket::UseItemOn(u) => {
-                            let slot = crate::inv::HOTBAR + held;
+                            // клиент 26 шлёт и за вторую руку, если основная ничего не сделала: ставим из её ячейки
+                            let slot = hand_slot(&u.hand, held);
                             let taken = match world.invs.get(eid, slot) {
                                 Some(Some(it)) => crate::modules::use_item(eid, slot, it) || world.invs.is_locked(eid, slot),
                                 _ => false,
                             };
                             if taken {
                                 // модуль забрал действие (или предмет закреплён) — ничего не ставим
-                            } else if let Some(item) = world.invs.stack(eid, crate::inv::HOTBAR + held).as_present().map(|d| d.kind.to_string()) {
+                            } else if let Some(item) = world.invs.stack(eid, slot).as_present().map(|d| d.kind.to_string()) {
                                 let h = &u.block_hit;
                                 let clicked = world.name_at(wid, (h.block_pos.x, h.block_pos.y, h.block_pos.z));
                                 let hit = (h.location.x - h.block_pos.x as f64, h.location.y - h.block_pos.y as f64, h.location.z - h.block_pos.z as f64);
@@ -1374,7 +1393,7 @@ pub async fn play(
                                             if allowed {
                                                 world.set_block(wid, (b.x, b.y, b.z), &n);
                                                 if gm == 0 && i == 0 {
-                                                    if let Some((_, pk)) = world.invs.take(eid, crate::inv::HOTBAR + held, 1) {
+                                                    if let Some((_, pk)) = world.invs.take(eid, slot, 1) {
                                                         wr.write(crate::registries::ctx(), pk).await?;
                                                     }
                                                 }
@@ -1779,6 +1798,14 @@ mod order_tests {
         let p = azalea_protocol::packets::game::c_player_info_update::ClientboundPlayerInfoUpdate::azalea_read(crate::registries::ctx(), &mut c).unwrap();
         assert!(p.actions.update_list_order && !p.actions.add_player);
         assert_eq!((p.entries[0].profile.uuid, p.entries[0].list_order), (u, -5));
+    }
+}
+
+/// Ячейка окна руки из UseItem/UseItemOn: основная — выбранная ячейка хотбара, вторая — 45.
+fn hand_slot(h: &azalea_protocol::packets::game::s_interact::InteractionHand, held: usize) -> usize {
+    match h {
+        azalea_protocol::packets::game::s_interact::InteractionHand::OffHand => crate::inv::OFFHAND,
+        _ => crate::inv::HOTBAR + held,
     }
 }
 

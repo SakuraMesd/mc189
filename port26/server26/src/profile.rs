@@ -1,7 +1,8 @@
 //! Профиль игрока — ТОТ ЖЕ файл, что у сервера 1.8.9 (`players/<ник>.json`, server/src/accounts.rs load/save_profile):
 //! мир, место, поворот, режим игры, инвентарь (номерами 1.8.9), здоровье, кредиты, навыки… При переезде профили просто
 //! копируются. server26 меняет только то, что знает (место, мир, режим, инвентарь); прочие поля сохраняет как были.
-//! Папка — $MC26_PLAYERS, иначе `players` рядом с сервером.
+//! Папка — $MC26_PLAYERS, иначе `players` рядом с сервером. Общая с 1.8.9: MC26_PLAYERS = папка players сервера 1.8.9
+//! (server26/README.md); запись — под замком и только своих полей, чужие (кредиты, навыки) берутся с диска.
 
 use std::path::PathBuf;
 
@@ -59,13 +60,57 @@ impl Profile {
         let a: Vec<Value> = items.iter().map(|(s, id, c, d)| json!([s, id, c, d, "0"])).collect();
         self.raw.as_object_mut().unwrap().insert("inventory".into(), Value::Array(a));
     }
-    /// Запись целиком: во временный файл и переименование (оборванная запись не оставит половину профиля).
-    pub fn save(&self, name: &str) {
+    /// Запись: под замком `<ник>.json.lock` перечитать файл с диска (его мог поменять сервер 1.8.9 — кредиты, навыки,
+    /// посещённое) и заменить в нём только свои поля (OWN); дальше — во временный файл этого процесса и переименование
+    /// (оборванная запись не оставит половину профиля, два процесса не пишут в один временный файл).
+    pub fn save(&mut self, name: &str) {
         let p = path(name);
         let _ = std::fs::create_dir_all(dir());
-        let tmp = p.with_extension("tmp");
-        if std::fs::write(&tmp, serde_json::to_vec_pretty(&self.raw).unwrap_or_default()).is_ok() {
-            let _ = std::fs::rename(&tmp, &p);
+        let _lock = Lock::take(&p);
+        if let Some(Value::Object(mut disk)) = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+            for k in OWN {
+                if let Some(v) = self.raw.get(k) {
+                    disk.insert(k.into(), v.clone());
+                }
+            }
+            self.raw = Value::Object(disk);
+        }
+        let tmp = p.with_extension(format!("json.tmp-{}", std::process::id()));
+        if std::fs::write(&tmp, serde_json::to_vec_pretty(&self.raw).unwrap_or_default()).is_ok() && std::fs::rename(&tmp, &p).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// Поля профиля, которыми владеет server26; остальные при записи берутся из файла на диске.
+const OWN: [&str; 9] = ["world", "x", "y", "z", "yaw", "pitch", "gamemode", "health", "inventory"];
+
+/// Замок записи профиля между процессами (server26 и другие экземпляры): файл `.lock`, создаётся только если его нет.
+/// Брошенный (старше 10 с — процесс упал) снимается; не дождались за 2 с — пишем без замка (сохранить важнее).
+struct Lock(Option<PathBuf>);
+
+impl Lock {
+    fn take(p: &std::path::Path) -> Lock {
+        let l = p.with_extension("json.lock");
+        for _ in 0..50 {
+            if std::fs::OpenOptions::new().write(true).create_new(true).open(&l).is_ok() {
+                return Lock(Some(l));
+            }
+            let old = std::fs::metadata(&l).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if old.is_some_and(|d| d.as_secs() >= 10) {
+                let _ = std::fs::remove_file(&l);
+                continue;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        Lock(None)
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        if let Some(l) = &self.0 {
+            let _ = std::fs::remove_file(l);
         }
     }
 }
@@ -84,5 +129,48 @@ mod tests {
         assert_eq!(p.raw["credits"], 77);
         assert_eq!(p.raw["skills"]["mining"], 5);
         assert_eq!(p.place().unwrap().0, 12);
+    }
+
+    /// Общая папка с 1.8.9: пока игрок на 26, другой процесс поменял кредиты в файле — запись 26 их не затирает;
+    /// два процесса пишут один профиль одновременно — файл всегда целый JSON, свои поля каждого на месте.
+    #[test]
+    fn save_keeps_other_writers_fields() {
+        let d = std::env::temp_dir().join(format!("profile26-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        // SAFETY: другие тесты MC26_PLAYERS не читают
+        unsafe { std::env::set_var("MC26_PLAYERS", &d) };
+        let mut p = Profile::new("BotK");
+        p.set_place(0, 1.0, 9.0, 2.0, 0.0, 0.0);
+        p.save("BotK");
+        // «сервер 1.8.9» начислил кредиты в файл
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(path("BotK")).unwrap()).unwrap();
+        v["credits"] = json!(150);
+        v["skills"] = json!({"mining": 3});
+        std::fs::write(path("BotK"), v.to_string()).unwrap();
+        p.set_place(0, 5.0, 9.0, 5.0, 0.0, 0.0);
+        p.set_inventory(&[(45, 1, 5, 0)]);
+        p.save("BotK");
+        let q = Profile::load("BotK").unwrap();
+        assert_eq!(q.raw["credits"], 150);
+        assert_eq!(q.raw["skills"]["mining"], 3);
+        assert_eq!(q.place().unwrap().1, 5.0);
+        assert_eq!(q.inventory(), vec![(45, 1, 5, 0)]);
+        assert_eq!(p.raw["credits"], 150); // и в памяти — свежие
+        // одновременная запись из потоков: каждый раз целый JSON, замок снят
+        let hs: Vec<_> = (0..8)
+            .map(|i| {
+                std::thread::spawn(move || {
+                    let mut p = Profile::load("BotK").unwrap();
+                    p.set_gamemode(i % 3);
+                    p.save("BotK");
+                })
+            })
+            .collect();
+        hs.into_iter().for_each(|h| h.join().unwrap());
+        let q = Profile::load("BotK").unwrap();
+        assert_eq!(q.raw["credits"], 150);
+        assert!(!path("BotK").with_extension("json.lock").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

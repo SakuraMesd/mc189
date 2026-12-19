@@ -251,6 +251,59 @@ async fn drop_pick(
     }
 }
 
+/// F (PlayerAction 6, SwapItemWithOffhand). `lock`: в руке закреплённый компас lobbyitems — сервер отказывает и
+/// пересылает окно (ячейка 36 на месте, 45 пусто). `put` (творческий): положить 5 камней в хотбар 0 и нажать F —
+/// камни во второй руке (45), хотбар 0 пуст; после выхода профиль сохраняет вторую руку (проверка — `check` при входе).
+async fn offhand(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    mode: &str,
+) -> Result<(), Err> {
+    use azalea_core::{direction::Direction, position::BlockPos};
+    use azalea_protocol::packets::game::{
+        s_player_action::{Action, ServerboundPlayerAction},
+        s_set_creative_mode_slot::{ServerboundSetCreativeModeSlot, UntrustedItemStack},
+    };
+    if mode == "put" {
+        let st = azalea_registry::item::ItemStackData { kind: azalea_registry::builtin::ItemKind::Stone, count: 5, component_patch: Default::default() };
+        conn.write(Default::default(), ServerboundSetCreativeModeSlot { slot_num: 36, item_stack: UntrustedItemStack::Present(st) }).await?;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    conn.write(Default::default(), ServerboundPlayerAction { action: Action::SwapItemWithOffhand, pos: BlockPos::new(0, 0, 0), direction: Direction::Down, seq: 0 }).await?;
+    let (mut s36, mut s45): (Option<String>, Option<String>) = (None, None);
+    let end = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(p) => p?,
+            Err(_) => return Err(format!("вторая рука ({mode}): ответа нет — 36 {s36:?}, 45 {s45:?}").into()),
+        };
+        let show = |st: &azalea_inventory::ItemStack| if st.is_empty() { "пусто".to_string() } else { format!("{} ×{}", st.kind(), st.count()) };
+        match p {
+            ClientboundGamePacket::ContainerSetContent(c) if c.container_id == 0 && c.items.len() > 45 => {
+                s36 = Some(show(&c.items[36]));
+                s45 = Some(show(&c.items[45]));
+            }
+            ClientboundGamePacket::ContainerSetSlot(c) if c.container_id == 0 && (c.slot == 36 || c.slot == 45) => {
+                *(if c.slot == 36 { &mut s36 } else { &mut s45 }) = Some(show(&c.item_stack));
+            }
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            _ => {}
+        }
+        let (Some(a), Some(b)) = (&s36, &s45) else { continue };
+        let ok = match mode {
+            "lock" => a != "пусто" && b == "пусто",
+            _ => a == "пусто" && b.contains("stone") && b.contains("×5"),
+        };
+        if !ok {
+            return Err(format!("вторая рука ({mode}): 36 {a}, 45 {b}").into());
+        }
+        println!("вторая рука ({mode}): хотбар 0 — {a}, вторая рука — {b}{}", if mode == "lock" { " (F на закреплённом: хотбар возвращён)" } else { "" });
+        // выйти не сразу: сервер успеет записать
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        return Ok(());
+    }
+}
+
 async fn editor(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     at: Vec3,
@@ -1131,6 +1184,18 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         for spec in all.split(";;") {
                             let (cmd, want) = spec.split_once('|').unwrap_or((spec, ""));
                             command(&mut conn, cmd, want, vanilla).await?;
+                        }
+                    }
+                    // BOT_OFF=lock|put|check: вторая рука (F). check — после перезахода камни во второй руке (45) пришли при входе
+                    if let Ok(m) = std::env::var("BOT_OFF") {
+                        if m == "check" {
+                            let got: Vec<&String> = ents.keys().filter(|k| k.starts_with("ячейка 45:")).collect();
+                            if !got.iter().any(|k| k.contains("stone")) {
+                                return Err(format!("вторая рука после перезахода: {got:?}").into());
+                            }
+                            println!("вторая рука после перезахода: {got:?}");
+                        } else {
+                            offhand(&mut conn, vanilla, &m).await?;
                         }
                     }
                     // BOT_MENU="heads": команда должна открыть меню-сундук — заголовок и заполненные ячейки

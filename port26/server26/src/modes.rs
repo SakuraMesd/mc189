@@ -97,6 +97,11 @@ pub fn parse(text: &str) -> Result<Cfg, String> {
         };
         let opt = |k: &str| Some(s(m, k)).filter(|t| !t.is_empty());
         let (command, console) = (opt("command").map(|c| c.trim_start_matches('/').to_string()), opt("console").map(|c| c.trim_start_matches('/').to_string()));
+        // «Призон» (Paper-режим «одно окно» 26.3, команда `dual …`) на 26.4.1 не делаем: плитку клиенту 26 не показываем
+        // и по клику не запускаем; общий modes.json с 1.8.9 при этом не меняется
+        if [&command, &console].into_iter().flatten().any(|c| is_dual(c)) {
+            continue;
+        }
         modes.push(Mode {
             name: match s(m, "name") {
                 n if n.is_empty() => id.clone(),
@@ -116,6 +121,11 @@ pub fn parse(text: &str) -> Result<Cfg, String> {
         });
     }
     Ok(Cfg { title, modes })
+}
+
+/// Команда режима «одно окно» 1.8.9 (MC189|Dual): `dual`, `dual paper`…
+fn is_dual(cmd: &str) -> bool {
+    cmd.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("dual"))
 }
 
 static CFG: RwLock<Option<Arc<Cfg>>> = RwLock::new(None);
@@ -212,6 +222,11 @@ mod tests {
         assert_eq!(action(&c, "cham", "Bob", |_| true).unwrap(), Some((false, "server cham".into())));
         assert_eq!(action(&c, "bedwars", "Bob", |_| true).unwrap(), None); // закрыт
         assert!(action(&c, "nope", "Bob", |_| true).is_err());
+        // «Призон» (dual paper) в примере 1.8.9 есть, клиенту 26 — нет
+        assert!(EXAMPLE.contains("dual paper"));
+        assert!(c.modes.iter().all(|m| m.id != "paper"));
+        assert!(action(&c, "paper", "Bob", |_| true).is_err());
+        assert!(!String::from_utf8(payload(&c, |_| true, None, 1, |_| 0)).unwrap().contains("Призон"));
     }
 
     #[test]
