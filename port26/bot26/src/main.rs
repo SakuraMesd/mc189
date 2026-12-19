@@ -90,12 +90,19 @@ async fn command(
             Ok(p) => p?,
             Err(_) => return Err(format!("/{cmd}: не пришло «{want}»").into()),
         };
-        if let ClientboundGamePacket::SystemChat(c) = p {
-            let t = c.content.to_string();
-            if t.contains(want) {
-                println!("/{cmd} → {t}");
-                return Ok(());
+        match p {
+            ClientboundGamePacket::SystemChat(c) => {
+                let t = c.content.to_string();
+                if t.contains(want) {
+                    println!("/{cmd} → {t}");
+                    return Ok(());
+                }
             }
+            // ответы модулей своим каналом до сообщения (/rg show → honoka:regions op map): кусок 0 из N — JSON с 3-го байта
+            ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:regions" && c.data.len() > 2 => {
+                println!("/{cmd}: канал honoka:regions кусок {}/{}: {}", c.data[0], c.data[1], String::from_utf8_lossy(&c.data[2..c.data.len().min(300)]));
+            }
+            _ => {}
         }
     }
 }

@@ -87,6 +87,11 @@ deny sao_бочка_открылась_свободному "камней нет
 run sao_строитель BOT_SEND="honoka:hohello=01" BOT_CMD="gm 1|Режим;;hobuild|включён;;hobuild off|выключен;;gm 2|Режим" BotA
 run sao_карта_w12 BOT_WORLD="12 -119.5 67 -184.5" BotA
 run sao_F_на_компасе BOT_OFF=lock BotH
+# границы регионов (W2-regions, свежий ник — BotA уже в мире 12): /rg show on — до ответа приходит honoka:regions op map со списком регионов мира
+run sao_rg_show BOT_CMD="rg show on|Границы регионов видны;;rg show off|Границы скрыты" BotS
+if grep 'канал honoka:regions кусок 0/' "$LOG/sao_rg_show.txt" | grep '"op":"map"' | grep '"on":true' | grep -q '\["spawn"'; then
+  PASS=$((PASS+1)); echo "  да   sao_rg_пакет_границ (op map, spawn в списке)"
+else FAIL=$((FAIL+1)); echo "  НЕТ  sao_rg_пакет_границ — $(grep -c 'honoka:regions' "$LOG/sao_rg_show.txt") кусков"; fi
 stop
 echo "== «Хамелеон»: раунд тремя ботами (короткие раунды в cham-test)"
 cp -r "$EXT/cham-test" "$LOG/cham-test"; for w in "$EXT"/worlds/cham26 "$EXT"/worlds/cham26_map*; do cp -r "$w" "$LOG/"; done

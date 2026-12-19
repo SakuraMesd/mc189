@@ -181,6 +181,7 @@ public final class Panels {
      *  Holo.render и World.draw 1.8.9 в конце renderEntities: глубина проверяется (стены закрывают), руку игра рисует
      *  позже поверх очищенной глубины. Поза — от камеры, поворот вида добавляет конвейер. */
     public static void world(PoseStack pose,LevelRenderState level,SubmitNodeCollector out){
+        try{RegionMap.world(pose,level,out);}catch(RuntimeException e){Log.often("regions","границы регионов: "+e);} // Borders 1.8.9 — тот же проход
         if(panels.isEmpty())return;
         var cam=level.cameraRenderState;
         if(cam==null || cam.pos==null)return;
