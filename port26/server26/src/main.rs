@@ -9,6 +9,7 @@ mod bridge;
 mod commands;
 mod chests;
 mod chunk;
+mod climods;
 mod editor;
 mod game;
 mod ground;
@@ -92,6 +93,14 @@ async fn main() -> std::io::Result<()> {
                     azalea_protocol::packets::game::c_remove_entities::ClientboundRemoveEntities { entity_ids: vec![azalea_core::entity_id::MinecraftEntityId(e)] },
                 )]);
             }
+        });
+    }
+    // модули клиента 26 (climods.rs): папка client-mods26/ поменялась — новый список тем, кто умеет
+    {
+        let w = world.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            climods::tick(&w);
         });
     }
     std::thread::spawn(|| loop {

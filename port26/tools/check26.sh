@@ -70,6 +70,22 @@ run пустота_в_хаб BOT_VOID=1 BotV
 run вторая_рука_F BOT_CMD="gm 1|Режим" BOT_OFF=put BotO
 run вторая_рука_перезаход BOT_OFF=check BotO
 stop
+echo "== модули клиента 26 (W2-mods): список с подписью (временный ключ проверки), куски файла, обновление на ходу"
+M=$(mktemp -d); MP=$("$B" --mods-fixture "$M/client-mods26")
+start "$T" "$LOG/server-mods.txt" MC26_WORLD="$T/w" MC189_PERMS="$T/perms.json" MC26_CLIENT_MODS="$M/client-mods26"; sleep 8
+run модули_список BOT_MODS=1 BOT_MODS_PUB="$MP" BOT_MODS_WANT=1 BotModsA
+if grep -q "модуль check 1.0.0: подпись верна, файл 70000 байт кусками 3, sha сходится" "$LOG/модули_список.txt" \
+   && grep -q "модуль bad 1.0.0: подпись НЕВЕРНА — отклонён" "$LOG/модули_список.txt"; then
+  PASS=$((PASS+1)); echo "  да   модули_подпись (check скачан 3 кусками, bad с чужой подписью отклонён)"
+else FAIL=$((FAIL+1)); echo "  НЕТ  модули_подпись — $(grep 'модуль' "$LOG/модули_список.txt" | tr '\n' ' ')"; fi
+# ключ обновлений (как в игре) временную подпись не принимает
+run модули_чужой_ключ BOT_MODS=1 BOT_MODS_WANT=0 BotModsK
+BOT_MODS=again BOT_MODS_PUB="$MP" BOT_MODS_WANT=1 "$B" $ADDR BotModsU > "$LOG/mods-again.txt" 2>&1 &
+MA=$!; sleep 6; "$B" --mods-fixture "$M/client-mods26" v2 > /dev/null; wait $MA
+if grep -q "ГОТОВО" "$LOG/mods-again.txt" && grep -q "список обновлён на ходу" "$LOG/mods-again.txt" && grep -q "модуль check 1.0.1: подпись верна" "$LOG/mods-again.txt"; then
+  PASS=$((PASS+1)); echo "  да   модули_на_ходу (файл заменили — новый список, check 1.0.1)"
+else FAIL=$((FAIL+1)); echo "  НЕТ  модули_на_ходу — $(grep -E 'ПРОВАЛ|модул' "$LOG/mods-again.txt" | tail -2 | tr '\n' ' ')"; fi
+stop
 echo "== общая папка профилей с 1.8.9 (тестовая копия): кредиты, начисленные «1.8.9» во время игры на 26, не теряются"
 P=$(mktemp -d); mkdir -p "$P/players"; echo '{"name":"BotK","world":0,"gamemode":0,"credits":77,"skills":{"mining":2},"inventory":[]}' > "$P/players/botk.json"
 start "$T" "$LOG/server-shared.txt" MC26_WORLD="$T/w" MC189_PERMS="$T/perms.json" MC26_PLAYERS="$P/players"; sleep 8

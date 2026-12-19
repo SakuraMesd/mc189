@@ -1066,6 +1066,8 @@ pub async fn play(
                             }
                         }
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::editor::CH => crate::editor::packet(&world, eid, wid, &c.data),
+                        // модули клиента 26 (climods.rs): «умею» → список, запрос куска файла → кусок
+                        ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::climods::CH_C => crate::climods::packet(&world, eid, &c.data),
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:editsel" => crate::selection::from_client(&world, eid, &c.data),
                         // модель НПС по хэшу (loader26 NpcModels: op 1 GET) → op 2 DATA
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::lobby::MODEL_C => {

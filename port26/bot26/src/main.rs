@@ -36,6 +36,10 @@ static INTENT_TRANSFER: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // bot26 --mods-fixture <папка> [v2] — папка client-mods26 для проверки (check26.sh): ВРЕМЕННЫЙ ключ, не ключ обновлений
+    if args.get(1).map(String::as_str) == Some("--mods-fixture") {
+        return mods_fixture(args.get(2).expect("bot26 --mods-fixture <папка> [v2]"), args.get(3).is_some_and(|v| v == "v2"));
+    }
     let addr = args.get(1).cloned().unwrap_or_else(|| "127.0.0.1:25699".into());
     let name = args.get(2).cloned().unwrap_or_else(|| "BotA".into());
     // общий срок: 30 с + сколько бот должен простоять (BOT_STAY)
@@ -497,6 +501,154 @@ async fn npc_models(
         }
     }
     Ok(())
+}
+
+/// Открытый ключ обновлений (upd26 PUBKEY) — им подписаны модули клиента; проверка — BOT_MODS_PUB (временный ключ).
+const MODS_PUB: &str = "15579be6886c3dd438413a23baa1b2f1cd37402d30d7434b09a269b76372a8e6";
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2).filter_map(|i| u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()).collect()
+}
+
+fn hexs(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Строка подписи модуля — как ClientMods.trusted.
+fn mods_text(id: &str, ver: &str, sha: &str) -> String {
+    format!("honoka-mods26\n{id}\n{ver}\n{sha}\n")
+}
+
+fn mods_verify(pubhex: &str, id: &str, ver: &str, sha: &str, sig: &str) -> bool {
+    use ed25519_dalek::Verifier;
+    let (Ok(k), Ok(s)) = (<[u8; 32]>::try_from(unhex(pubhex)), <[u8; 64]>::try_from(unhex(sig))) else { return false };
+    let Ok(k) = ed25519_dalek::VerifyingKey::from_bytes(&k) else { return false };
+    k.verify(mods_text(id, ver, sha).as_bytes(), &ed25519_dalek::Signature::from_bytes(&s)).is_ok()
+}
+
+/// Папка client-mods26 для check26.sh: check.jar (70 КБ — несколько кусков) с верной подписью временным ключом, bad — с чужой;
+/// v2 — check 1.0.1 тем же ключом (обновление на ходу). Ключ — рядом с папкой (<папка>.key), открытый — в stdout.
+fn mods_fixture(dir: &str, v2: bool) {
+    use ed25519_dalek::Signer;
+    let kf = format!("{}.key", dir.trim_end_matches(['/', '\\']));
+    let seed = |salt: &str| -> [u8; 32] {
+        use sha2::Digest;
+        sha2::Sha256::digest(format!("{salt}{:?}{}", std::time::SystemTime::now(), std::process::id())).into()
+    };
+    let key = match std::fs::read_to_string(&kf).ok().and_then(|h| <[u8; 32]>::try_from(unhex(h.trim())).ok()) {
+        Some(k) if v2 => k,
+        _ => {
+            let k = seed("mods");
+            std::fs::write(&kf, hexs(&k)).unwrap();
+            k
+        }
+    };
+    let sk = ed25519_dalek::SigningKey::from_bytes(&key);
+    std::fs::create_dir_all(dir).unwrap();
+    let ver = if v2 { "1.0.1" } else { "1.0.0" };
+    let jar: Vec<u8> = (0..70000u32).map(|i| (i.wrapping_mul(31) ^ if v2 { 0x55 } else { 0 }) as u8).collect();
+    let sha = sha2_hex(&jar);
+    std::fs::write(format!("{dir}/check.jar"), &jar).unwrap();
+    let sig = hexs(&sk.sign(mods_text("check", ver, &sha).as_bytes()).to_bytes());
+    std::fs::write(format!("{dir}/check.json"), format!(r#"{{"id":"check","version":"{ver}","sig":"{sig}"}}"#)).unwrap();
+    if !v2 {
+        let other = ed25519_dalek::SigningKey::from_bytes(&seed("other"));
+        let bad = b"not ours".to_vec();
+        let bsig = hexs(&other.sign(mods_text("bad", "1.0.0", &sha2_hex(&bad)).as_bytes()).to_bytes());
+        std::fs::write(format!("{dir}/bad.jar"), &bad).unwrap();
+        std::fs::write(format!("{dir}/bad.json"), format!(r#"{{"id":"bad","version":"1.0.0","sig":"{bsig}"}}"#)).unwrap();
+    }
+    println!("{}", hexs(sk.verifying_key().as_bytes()));
+}
+
+/// Модули клиента (W2-mods), как loader26 ClientMods: «умею» → список; подпись каждого; верные — скачать кусками и сверить sha.
+/// how=again — после этого ждать (до 12 с) новый список (файлы на сервере заменили).
+async fn mods(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    how: &str,
+) -> Result<(), Err> {
+    use azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload;
+    let pubhex = std::env::var("BOT_MODS_PUB").unwrap_or_else(|_| MODS_PUB.into());
+    let modsc = |b: Vec<u8>| ServerboundCustomPayload { identifier: "honoka:modsc".parse().unwrap(), data: b.into() };
+    conn.write(Default::default(), modsc(vec![1])).await?;
+    let mut first: Option<String> = None;
+    let end = tokio::time::Instant::now() + Duration::from_secs(if how == "again" { 20 } else { 8 });
+    loop {
+        // ждём список (первый или, для again, другой)
+        let list = loop {
+            let pk = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+                Ok(pk) => pk?,
+                Err(_) => return Err(if first.is_some() { "модули: новый список не пришёл".into() } else { "модули: список honoka:mods не пришёл".into() }),
+            };
+            match pk {
+                ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+                ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:mods" && c.data.first() == Some(&1) => {
+                    let l = String::from_utf8_lossy(&c.data[1..]).to_string();
+                    if first.as_deref() != Some(l.as_str()) {
+                        break l;
+                    }
+                }
+                _ => {}
+            }
+        };
+        let v: serde_json::Value = serde_json::from_str(&list)?;
+        let arr = v.as_array().ok_or("модули: список не массив")?;
+        println!("модули: список {} шт.{}", arr.len(), if first.is_some() { " — список обновлён на ходу" } else { "" });
+        let mut good = 0;
+        for m in arr {
+            let g = |k: &str| m[k].as_str().unwrap_or("").to_string();
+            let (id, ver, sha, sig) = (g("id"), g("version"), g("sha"), g("sig"));
+            if !mods_verify(&pubhex, &id, &ver, &sha, &sig) {
+                println!("модуль {id} {ver}: подпись НЕВЕРНА — отклонён");
+                continue;
+            }
+            // файл кусками, как ClientMods.ask/piece
+            let mut got: Vec<u8> = Vec::new();
+            let (mut pieces, mut total) = (0, usize::MAX);
+            while got.len() < total {
+                let mut q = vec![2u8, 64];
+                q.extend_from_slice(sha.as_bytes());
+                q.extend_from_slice(&(got.len() as u32).to_be_bytes());
+                conn.write(Default::default(), modsc(q)).await?;
+                loop {
+                    let pk = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+                        Ok(pk) => pk?,
+                        Err(_) => return Err(format!("модуль {id}: кусок {} не пришёл", got.len()).into()),
+                    };
+                    match pk {
+                        ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+                        ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:mods" && c.data.len() > 74 && c.data[0] == 2 && c.data[2..66] == *sha.as_bytes() => {
+                            let off = u32::from_be_bytes(c.data[66..70].try_into().unwrap()) as usize;
+                            total = u32::from_be_bytes(c.data[70..74].try_into().unwrap()) as usize;
+                            if off != got.len() {
+                                return Err(format!("модуль {id}: кусок {off}, ждали {}", got.len()).into());
+                            }
+                            got.extend_from_slice(&c.data[74..]);
+                            pieces += 1;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if sha2_hex(&got) != sha {
+                return Err(format!("модуль {id}: sha файла не сходится").into());
+            }
+            println!("модуль {id} {ver}: подпись верна, файл {} байт кусками {pieces}, sha сходится", got.len());
+            good += 1;
+        }
+        if let Ok(want) = std::env::var("BOT_MODS_WANT") {
+            if want.parse::<usize>().ok() != Some(good) {
+                return Err(format!("модули: верных {good}, ждали {want}").into());
+            }
+        }
+        if how != "again" || first.is_some() {
+            return Ok(());
+        }
+        println!("модули: жду новый список (файлы на сервере заменят)");
+        first = Some(list);
+    }
 }
 
 /// SHA-256 строкой — тем же, чем loader26 сверяет оснастку.
@@ -1232,6 +1384,10 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                             }
                             println!("не выкинул за 2 с");
                         }
+                    }
+                    // BOT_MODS=1|again (W2-mods): модули клиента — honoka:modsc «умею», список, подпись, файлы кусками, sha
+                    if let Ok(how) = std::env::var("BOT_MODS") {
+                        mods(&mut conn, vanilla, &how).await?;
                     }
                     // BOT_MODE="cham:4": выбрать режим, как кнопка меню режимов (канал honoka:modesc)
                     if let Ok(m) = std::env::var("BOT_MODE") {

@@ -18,6 +18,7 @@ serde_json.workspace = true
 serde = "1" # перевод .bbmodel (lobby/bbmesh.rs)
 md-5.workspace = true
 flate2 = "1"
+sha2 = "0.10" # модули клиента 26: sha256 файлов (climods.rs)
 libloading = "0.8"
 indexmap = "2"
 simdnbt = { version = "0.11.0", git = "https://github.com/azalea-rs/simdnbt" }

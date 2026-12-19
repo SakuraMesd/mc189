@@ -47,6 +47,20 @@ RegionMap контурами (свои — зелёные, чужие — ора
 в руке стойки (HokaStand) в мире не виден. Проверка без игры — kit/KitCheck (из ChannelCheck): сценарии
 modules189/*/test.txt (click/drag/wheel/key/type/shot), как VerifyModule 1.8.9; вид окон в игре — ручная проверка.
 
+## Модули клиента с сервера (W2-mods)
+
+Как MC189|Mods/ModsC 1.8.9 (ClientMods, сервер — server26/src/climods.rs, папка `client-mods26/` или `MC26_CLIENT_MODS`).
+
+| Канал | Тело |
+|---|---|
+| honoka:modsc (клиент) | `1` — умею модули (сразу после входа, рядом с hohello); `2, 64, sha (64 знака), место u32` — кусок файла |
+| honoka:mods (сервер) | `1` + JSON `[{id, version, sha, size, sig}]` — список (и снова, когда файлы заменили); `2, 64, sha, место u32, всего u32, байты` (до 30000) — кусок |
+
+Подпись — ed25519 ключом обновлений (PUBKEY upd26, 15579be6…) над `honoka-mods26\n<id>\n<version>\n<sha256>\n`. Без верной
+подписи и совпавшего sha256 модуль не грузится. Кэш — `<игра>/mc189/mods26/<sha256>`. Свои каналы модулей — `honoka:<имя>`
+(ModKit.listen/send, «MC189|Hello» → honoka:hello); их приём и отправку загрузчик пропускает сам (PatchesMods modsIn/modsOut),
+регистрировать в Channels не нужно. ModKit.take забирает канал у встроенного разбора (Channels.handle молчит, правка modsSkip).
+
 ## Остальные семейства из 1.8.9
 
 | Каналы | Что потребуется |
@@ -59,4 +73,4 @@ modules189/*/test.txt (click/drag/wheel/key/type/shot), как VerifyModule 1.8.
 | Ship, ShipC, Planet, PlanetC, Rocks | навигация, управление и визуализация полёта |
 | Zone, Col, World, Shift, Unl | сравнить старые изменения мира, регионов и коллизий с пакетами 26.x |
 | Win, Tp, TpSoon, Go, Transfer, Switch, SwitchNo | сверить роли, окна, команды и переходы с server26 |
-| Ack, Auth, Caps, Hello, Hi, Dual, Sec, Mods, ModsC | согласовать совместимость с auth26 и встроенным агентом. Старый загрузчик кода по сети не включён |
+| Ack, Auth, Caps, Hello, Hi, Dual, Sec | согласовать совместимость с auth26 и встроенным агентом |

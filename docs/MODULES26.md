@@ -48,3 +48,22 @@
 ## Проверка
 `mc189.dual.Check` (docs/DUAL.md) запускает вход мода с настоящим Fabric API. 16 дек с ботом на локальном Paper 26.3-273: первый вход,
 кэш, обновление на ходу, битый и неподписанный файл, удаление, 5 МБ за ~1 с; рядом работал LuckPerms. В живой игре не проверено.
+
+# Модули клиента 26.4.1 (loader26, server26) — `port26/modules26c/`
+
+Перенос «модулей клиента» 1.8.9 (docs/CLIENT-MODULES.md) на свой клиент 26.4.1 без Fabric. Прежние `modules26/` (Fabric, «Призон»)
+не трогаем; hello и menu переписаны на ModKit в `port26/modules26c/`.
+
+- Модуль: `port26/modules26c/<id>/module.json` `{"id","version","client"}` и `client/` — Java, `implements honoka.loader26.kit.ClientModule`,
+  всё через `honoka.loader26.kit.ModKit` (API Kit 1.8.9 v2: listen/send/take, окна open/close (`kit.Window`), every, hud, key, рисование,
+  предметы, `before`/`after` в любой метод загрузчика или игры — имена 26.4.1 настоящие: `net/minecraft/client/Minecraft`). Классы игры
+  видны напрямую. Методы ModKit не менять, только дописывать.
+- Сборка и подпись: `python tools/module26c.py build <id> [--out <client-mods26 сервера>]` (или `all`) → `dist/modules26c/<id>.jar` и `.json`.
+  Подпись — ключом обновлений ~/.mc189-sign.key, только по просьбе юзера, как выпуск.
+- Сервер: положить `<id>.jar` и `<id>.json` в `client-mods26/` у server26 — через 2–4 с новый список уйдёт всем в игре; у игрока
+  прежняя версия работает, пока новая не скачалась; `save()`/`restore()` — окно остаётся открытым, тост «<id> обновлён». Убрать файлы —
+  модуль снимется сам. Вышел с сервера — модули сняты. Упавший модуль снимается один, его правки методов — тоже (метод прежний).
+- Проверка: `loader26/build.ps1` → ModsCheck (временный ключ проверки: check/hello/menu, Hot на Minecraft.tick без окна, отказ подписи,
+  байткод после снятия прежний); бот — `check26.sh` «модули клиента 26» (список, подпись, куски, обновление на ходу).
+- `modules26c/check` — как modules189/check: before на заголовок панели (`kit/Look.panel`), after на `Minecraft.tick`, в журнал
+  «правка загрузчика/игры сработала». Положить, посмотреть журнал, убрать.
