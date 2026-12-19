@@ -27,6 +27,11 @@ static BLOCKS: OnceLock<Blocks> = OnceLock::new();
 /// Наши блоки (`honoka:`): договор сервера и загрузчика `loader26` — тот же файл, тот же порядок (docs/PORT26-CODEX.md C3).
 const OWN: &str = include_str!("../../tools/blocks26/own26.json");
 
+/// Вид блоков с состояниями в 1.8.9 (`make_table.py` → look189.json, из STATIC/MP_STATIC генератора моделей 1.8.9):
+/// мир пишет их без этих свойств, а по умолчанию 26.x выглядит иначе — лишайник без граней рисуется кубом из 6 граней,
+/// у лепестков 1 цветок вместо 4, куст без ягод, точило на стене.
+const LOOK_189: &str = include_str!("../../tools/blocks26/look189.json");
+
 /// Папка данных: $MC26_DATA, иначе `data26/` рядом с текущей папкой или выше (запуск из port26/ или из target/).
 pub fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("MC26_DATA") {
@@ -95,7 +100,21 @@ impl Blocks {
                 }
             }
         }
+        b.look_189(LOOK_189);
         b
+    }
+
+    /// Состояние по умолчанию — как модель 1.8.9: свойства из look189.json поверх умолчаний 26.x.
+    fn look_189(&mut self, json: &str) {
+        let v: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_str(json).expect("look189.json");
+        for (name, kv) in v {
+            let Some((id, props)) = self.defaults.get_mut(&name) else { continue };
+            let mut p = props.clone();
+            p.extend(kv);
+            if let Some(&d) = self.by_name.get(&canon(&name, &p)) {
+                (*id, *props) = (d, p);
+            }
+        }
     }
 
     /// Дописать наши блоки: номера с `first_state`; состояния — как у игры: свойства по имени, последнее меняется быстрее.
@@ -242,5 +261,22 @@ mod tests {
         assert_eq!(b.id("honoka:mc189_hydrant[facing=south]"), Some(37858));
         assert_eq!(b.id("minecraft:bedrock"), Some(88));
         assert_eq!(b.id("minecraft:grass_block"), Some(9));
+        // вид 1.8.9 (look189.json): лишайник на полу, а не куб из 6 граней; 4 лепестка; куст с ягодами; точило на полу
+        let lichen = "minecraft:glow_lichen[down=true,east=false,north=false,south=false,up=false,waterlogged=false,west=false]";
+        assert_eq!(b.name(b.id("minecraft:glow_lichen").unwrap()), Some(lichen));
+        assert_eq!(b.name(b.id("minecraft:pink_petals[facing=east]").unwrap()), Some("minecraft:pink_petals[facing=east,flower_amount=4]"));
+        assert_eq!(b.name(b.id("minecraft:sweet_berry_bush").unwrap()), Some("minecraft:sweet_berry_bush[age=3]"));
+        assert!(b.name(b.id("minecraft:grindstone[facing=west]").unwrap()).unwrap().contains("face=floor"));
+        assert!(b.name(b.id("minecraft:sculk_vein").unwrap()).unwrap().contains("down=true,east=false"));
+        // явное состояние мира не трогаем
+        assert_eq!(b.name(b.id("minecraft:sweet_berry_bush[age=0]").unwrap()), Some("minecraft:sweet_berry_bush[age=0]"));
+        // все записи look189.json применимы к 26.x (иначе генератор и отчёт разошлись)
+        let look: BTreeMap<String, BTreeMap<String, String>> = serde_json::from_str(LOOK_189).unwrap();
+        for (name, kv) in look {
+            let full = b.name(b.id(&name).unwrap()).unwrap().to_string();
+            for (k, v) in kv {
+                assert!(full.contains(&format!("{k}={v}")), "{full}: {k}={v}");
+            }
+        }
     }
 }

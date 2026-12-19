@@ -14,11 +14,14 @@ import net.minecraft.resources.*;
 import net.minecraft.server.packs.*;
 import net.minecraft.world.item.*;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.level.block.state.*;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 public final class Own {
     record Entry(String name, String kind, int first_state, Map<String,List<String>> properties) {}
+    /** Свойства блока в 1.8.9 (mc189_blocks.txt → resources.py → own_look26.json): свечение, слой, материал. */
+    record Look(int light, String layer, String mat, boolean old) {}
     static final class Facing extends Block {
         final Map<Direction,VoxelShape> shapes;
         Facing(Properties p,double[] box) {
@@ -34,6 +37,37 @@ public final class Own {
         @Override protected void createBlockStateDefinition(StateDefinition.Builder<Block,BlockState> b) {
             b.add(BlockStateProperties.HORIZONTAL_FACING);
         }
+        // 1.8.9 Mc189Model: lightOpacity 0 — свет и небо проходят и сквозь модель во весь блок
+        @Override protected boolean propagatesSkylightDown(BlockState s) { return true; }
+    }
+    /** Растение (1.8.9 Mc189Plant): рамка 0.15..0.85, высота 0.8, насквозь, свет не гасит. */
+    static final class Plant extends Block {
+        static final VoxelShape SHAPE=Shapes.box(0.15,0,0.15,0.85,0.8,0.85);
+        Plant(Properties p) { super(p); }
+        @Override protected VoxelShape getShape(BlockState s,BlockGetter w,BlockPos p,CollisionContext c) { return SHAPE; }
+    }
+    /** Полупрозрачный куб (1.8.9 слой translucent, криолёд): соседей не закрывает, свет и небо проходят
+     *  (lightOpacity 0), но остаётся полным блоком — душит и закрывает обзор, как в 1.8.9. */
+    static final class Clear extends Block {
+        Clear(Properties p) { super(p); }
+        @Override protected boolean propagatesSkylightDown(BlockState s) { return true; }
+    }
+
+    static Map<String,Look> looks() {
+        try (var in = Own.class.getResourceAsStream("/own_look26.json")) {
+            return new Gson().fromJson(new InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8),
+                new com.google.gson.reflect.TypeToken<Map<String,Look>>(){}.getType());
+        } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
+    /** Твёрдость и стойкость как в 1.8.9 (loader Blocks.java MATS): старые космические — 3/металл 5, стойкость 10;
+     *  новые — по материалу, стойкость max(1, твёрдость×5). Стойкость 1.8.9 setResistance(r) = взрыву r×3/5. */
+    static float hardness(Look l) {
+        if (l.old()) return l.mat().equals("metal") ? 5f : 3f;
+        return switch (l.mat()) { case "metal" -> 5f; case "plant" -> 0f; case "wood" -> 2f; case "glass" -> 0.3f; default -> 1.5f; };
+    }
+    static float resistance(Look l) {
+        return (l.old() ? 10f : Math.max(1f, hardness(l) * 5f)) * 3f / 5f;
     }
 
     static Entry[] entries() {
@@ -54,13 +88,22 @@ public final class Own {
         try(var in=Own.class.getResourceAsStream("/model_boxes.json")) {
             boxes=gson.fromJson(new InputStreamReader(in,java.nio.charset.StandardCharsets.UTF_8),com.google.gson.JsonObject.class);
         } catch(IOException e){throw new UncheckedIOException(e);}
+        var looks=looks();
         for (var entry : entries()) {
             var id = Identifier.parse(entry.name());
             var key = ResourceKey.create(Registries.BLOCK, id);
-            var props = BlockBehaviour.Properties.of().setId(key);
-            if (entry.kind().equals("plant")) props.noCollision().noOcclusion();
-            Block b = entry.kind().equals("model") ? new Facing(props.noOcclusion(),
-                gson.fromJson(boxes.get(id.getPath()),double[].class)) : new Block(props);
+            var look = looks.get(entry.name());
+            var props = BlockBehaviour.Properties.of().setId(key)
+                .strength(hardness(look), resistance(look))
+                .sound(switch (look.mat()) { case "metal" -> BlockSoundSets.METAL; case "plant" -> BlockSoundSets.GRASS; default -> BlockSoundSets.STONE; });
+            int light = look.light();
+            if (light > 0) props.lightLevel(s -> light);
+            boolean clear = entry.kind().equals("cube") && look.layer().equals("translucent");
+            Block b = switch (entry.kind()) {
+                case "model" -> new Facing(props.noOcclusion(), gson.fromJson(boxes.get(id.getPath()),double[].class));
+                case "plant" -> new Plant(props.noCollision().noOcclusion());
+                default -> clear ? new Clear(props.noOcclusion()) : new Block(props);
+            };
             Registry.register(BuiltInRegistries.BLOCK, key, b);
             for (var state : b.getStateDefinition().getPossibleStates()) {
                 Block.BLOCK_STATE_REGISTRY.add(state);

@@ -6,14 +6,29 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
+import honoka.loader26.kit.Kit;
+import honoka.loader26.mods.holo.Holograms;
+import honoka.loader26.mods.npc.Npcs;
+import honoka.loader26.mods.regions.Regions;
+import honoka.loader26.mods.roles.Roles;
+import honoka.loader26.mods.stands.Stands;
 import static honoka.loader26.Channels.*;
 
+/**
+ * Каналы администрирования: окна 1.8.9 (регионы /rg, роли /lp, стойки, НПС, голограммы, поиск голов), перенесённые
+ * дословно в honoka.loader26.mods.* поверх kit.Kit. Здесь — только склейка кусков и раздача пакетов окнам.
+ */
 public final class Admin {
     static boolean building;
     static final Map<String,Parts> parts=new HashMap<>();
-    static final Map<String,JsonObject> catalogs=new HashMap<>();
+    static {
+        Kit.out=Channels::send;
+        Kit.logOut=Log::line;
+        Kit.errOut=Log::error;
+        Kit.notice=(title,text)->{toast=title+"   "+text;toastEnd=System.currentTimeMillis()+4500;};
+    }
     static byte[] hello(){return new byte[]{1};}
-    static void reset(){building=false;RegionMap.clear();parts.clear();catalogs.clear();}
+    static void reset(){building=false;RegionMap.clear();parts.clear();}
     static boolean local(Player p){return building && p!=null && p==Minecraft.getInstance().player && p.isCreative();}
     public static double reach(double original,Player p){return local(p)?100:original;}
     public static int delay(int original){return building && local(Minecraft.getInstance().player)?0:original;}
@@ -50,9 +65,11 @@ public final class Admin {
         }
         return o;
     }
+    /** запрос голов, как Editor.heads стоек 1.8.9 (проверки каналов) */
     static JsonObject heads(String key,String q,int page){
         return obj("r",key,"q",q.trim(),"page",page,"n",45);
     }
+    /** правка одного поля (прежний вид пакетов; сервер их понимает — проверка каналов) */
     static JsonObject change(String tag,String id,String key,JsonElement value){
         return switch(tag){
             case "standed" -> obj("op","set","id",Integer.parseInt(id),"g",0,"stand",obj(key,value));
@@ -69,17 +86,22 @@ public final class Admin {
             case "roles","regions","npced","holoed","standed","headl" -> {}
             default -> {return false;}
         }
-        var o=decode(tag,b);
-        if(o==null)return true;
-        String op=get(o,"op","");
-        if(tag.equals("regions") && op.equals("map")){RegionMap.update(o);return true;}
-        if(op.equals("defs") || op.equals("catalog")){catalogs.put(tag,o);return true;}
-        var gui=Minecraft.getInstance().gui;
-        if(gui.screen() instanceof AdminScreen a && (a.tag.equals(tag) || tag.equals("headl") && a.stand()))
-            a.update(tag,o);
-        else if(op.equals("open") && !tag.equals("headl") && (gui.screen()==null || gui.screen() instanceof AdminScreen))
-            gui.setScreen(new AdminScreen(tag,o));
-        else if(o.has("msg")){toast=get(o,"msg","");toastEnd=System.currentTimeMillis()+4500;}
+        try{
+            switch(tag){
+                case "regions" -> {
+                    var o=decode(tag,b);
+                    if(o==null)return true;
+                    if(get(o,"op","").equals("map"))RegionMap.update(o);
+                    else Regions.got(o);
+                }
+                case "roles" -> {var o=decode(tag,b);if(o!=null)Roles.got(o);}
+                case "npced" -> Npcs.got(b);
+                case "standed" -> Stands.got(json(new String(b,StandardCharsets.UTF_8)));
+                case "headl" -> Stands.heads(json(new String(b,StandardCharsets.UTF_8)));
+                case "holoed" -> Holograms.got(json(new String(b,StandardCharsets.UTF_8)));
+                default -> {}
+            }
+        }catch(RuntimeException e){Log.error("окно "+tag+": пакет "+preview(b),e);}
         return true;
     }
 }

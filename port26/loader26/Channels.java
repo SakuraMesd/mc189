@@ -28,8 +28,8 @@ public final class Channels {
     static final Map<String,Integer> poses=new ConcurrentHashMap<>();
     static final Map<String,Float> angles=new ConcurrentHashMap<>();
     static final AtomicInteger pending=new AtomicInteger();
-    static String toast="",round="";
-    static long toastEnd,roundEnd,paintEnd;
+    static String toast="";
+    static long toastEnd,paintEnd;
     static boolean arena;
     static JsonObject modes,canvasHud;
     static final int[] pixels=new int[4096];
@@ -130,8 +130,8 @@ public final class Channels {
     static JsonObject json(String s){return JsonParser.parseString(s).getAsJsonObject();}
     static void clear(){
         Admin.reset();Editor.reset();
-        CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=roundEnd=paintEnd=0;
-        arena=false;modes=canvasHud=null;HudCanvas.set(null);resetPaint();
+        CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=paintEnd=0;
+        arena=false;modes=canvasHud=null;HudCanvas.set(null);Toasts.reset();resetPaint();
     }
     static void handle(String tag,byte[] b){
         long now=System.currentTimeMillis();
@@ -139,7 +139,7 @@ public final class Channels {
         if(tag.equals("ed") || tag.equals("editsel")){Editor.update(tag,b);return;}
         if(tag.equals("asset")){CanvasImages.part(b);return;}
         if(tag.equals("arena")){arena=b.length>0 && b[0]==1;return;}
-        if(tag.equals("modesopen") && b.length==0){if(modes!=null)ModuleScreen.show("modes",modes);return;}
+        if(tag.equals("modesopen") && b.length==0){if(modes!=null)ModuleScreen.showModes(modes);return;}
         if(tag.equals("canvas") || tag.equals("ui")){
             if(b.length==0)return;
             int op=b[0]&255;
@@ -153,29 +153,26 @@ public final class Channels {
                 if(op==5)hello();
                 if(op==6){canvasHud=value.isBlank()?null:json(value);HudCanvas.set(canvasHud);}
             }
-            if(op==1)ModuleScreen.show(tag,json(value));
-            if(op==2)ModuleScreen.close(tag,value);
+            // окна как в 1.8.9: холст — CanvasView, окно сервера — ListView (ModuleScreen их показывает)
+            if(op==1){if(tag.equals("ui"))ModuleScreen.showUi(value);else ModuleScreen.showCanvas(value);}
+            if(op==2){if(tag.equals("ui"))ModuleScreen.closeUi(value);else ModuleScreen.closeCanvas(value);}
             return;
         }
+        // оповещения и раунд — как Notices 1.8.9 (Toasts)
+        if(tag.equals("toast")){Toasts.onPayload(b);return;}
+        if(tag.equals("round")){Toasts.onRound(b);return;}
         var o=json(new String(b,StandardCharsets.UTF_8));
         String name=get(o,"name","").toLowerCase(Locale.ROOT);
         switch(tag){
             case "npcbox" -> updateBoxes(o);
             case "modes","modesopen" -> {
-                if(o.has("close")){modes=null;ModuleScreen.close("modes","");}
-                else {modes=o;ModuleScreen.show("modes",o);}
-            }
-            case "toast" -> {toast=get(o,"title","")+"   "+get(o,"text","");toastEnd=now+4500;}
-            case "round" -> {
-                int time=Math.max(0,(int)num(o,"left",0));
-                round=get(o,"state","")+"  "+String.format(Locale.ROOT,"%02d:%02d",time/60,time%60)
-                    +"   "+get(o,"role","")+"  "+get(o,"hiders",get(o,"n",""));
-                roundEnd=now+3500;
+                if(o.has("close")){modes=null;ModuleScreen.closeWin(ModesView.INSTANCE);}
+                else {modes=o;ModuleScreen.showModes(o);}
             }
             case "paint" -> {
                 if("open".equals(get(o,"op",""))){
                     paintEnd=now+1000L*(long)num(o,"secs",60); resetPaint();
-                }else{paintEnd=0;ModuleScreen.close("paint","");}
+                }else{paintEnd=0;ModuleScreen.close("paint");}
             }
             case "scale" -> {
                 float s=(float)num(o,"scale",1);
@@ -234,8 +231,8 @@ public final class Channels {
         var mc=Minecraft.getInstance();
         if(mc.player==null || mc.gui.screen()!=null)return;
         if(Editor.open(e.key()))return;
-        if(e.key()==90 && System.currentTimeMillis()<paintEnd)ModuleScreen.show("paint",new JsonObject());
-        if(e.key()==88 && arena)ModuleScreen.show("pose",new JsonObject());
+        if(e.key()==90 && System.currentTimeMillis()<paintEnd)ModuleScreen.show("paint");
+        if(e.key()==88 && arena)ModuleScreen.show("pose");
     }
     public static float scale(float original,LivingEntity entity){
         if(scales.isEmpty() || !(entity instanceof Player p) || p.getGameProfile()==null)return original;
@@ -269,20 +266,13 @@ public final class Channels {
     }
     static void hud(GuiGraphicsExtractor gui){
         long now=System.currentTimeMillis();
-        var f=Minecraft.getInstance().font;
-        int w=gui.guiWidth();
-        if(Minecraft.getInstance().gui.screen()==null)RegionMap.draw(gui);
+        if(Minecraft.getInstance().gui.screen()==null || Minecraft.getInstance().gui.screen() instanceof honoka.loader26.kit.WindowScreen)RegionMap.draw(gui); // границы видны и под окнами 1.8.9 (/rg)
         if(Editor.allowed && (Editor.a!=null || Editor.b!=null) && Minecraft.getInstance().gui.screen()==null)new EditView(gui).selection();
         // свой HUD: ошибка рисования не роняет игру — в журнал, HUD выключается до следующего от сервера
         try{HudCanvas.draw(gui);}catch(RuntimeException e){Log.error("HUD canvas",e);HudCanvas.set(null);}
-        if(now<toastEnd){
-            String text=f.plainSubstrByWidth(toast,Math.min(w-20,260));
-            int x=w-f.width(text)-12;
-            gui.fill(x-5,24,w-5,43,0xe01a2133);gui.text(f,text,x,29,0xffffffff);
-        }
-        if(now<roundEnd){
-            int x=(w-f.width(round))/2;
-            gui.fill(x-6,4,w-x+6,21,0xdc101629);gui.text(f,round,x,8,0xff85eddf);
-        }
+        // сообщение модулей Admin (toast/toastEnd) — тем же оповещением
+        if(toastEnd!=0){if(now<toastEnd && !toast.isBlank())Toasts.add("info",toast,"");toastEnd=0;}
+        var open=ModuleScreen.current();
+        Toasts.draw(gui,open!=null && open.kind.equals("paint"),arena);
     }
 }

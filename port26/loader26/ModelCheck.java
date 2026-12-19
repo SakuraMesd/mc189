@@ -138,5 +138,51 @@ final class ModelCheck {
         }
         if(count!=17 || variants!=68 || smaller!=64)throw new AssertionError(count+" "+variants+" "+smaller);
         System.out.println("Blockbench models="+count+" elements="+total+" variants="+variants+" reduced shapes="+smaller);
+        look();
+    }
+
+    /** Свойства своих блоков — как в 1.8.9 (loader Blocks.java, Mc189Block/Plant/Model): свечение, гашение света,
+     *  закрытие соседей, форма растений, твёрдость и звук по материалу. */
+    static void look(){
+        var looks=Own.looks();
+        int lit=0,clear=0,plants=0;
+        if(looks.size()!=Own.entries().length)throw new AssertionError("own_look26.json "+looks.size());
+        for(var e:Own.entries()){
+            var l=looks.get(e.name());
+            var block=BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.name()));
+            var sound=switch(l.mat()){case "metal"->"metal";case "plant"->"grass";default->"stone";};
+            for(var s:block.getStateDefinition().getPossibleStates()){
+                String n=e.name()+" "+s;
+                if(s.getLightEmission()!=l.light())throw new AssertionError(n+" light "+s.getLightEmission()+" want "+l.light());
+                if(s.getSounds().isEmpty() || !s.getSounds().get().identifier().getPath().equals(sound))throw new AssertionError(n+" sound "+s.getSounds());
+                if(s.getDestroySpeed(EmptyBlockGetter.INSTANCE,BlockPos.ZERO)!=Own.hardness(l))throw new AssertionError(n+" hardness");
+                boolean translucent=e.kind().equals("cube") && l.layer().equals("translucent");
+                if(e.kind().equals("cube") && !translucent){
+                    // сплошной куб 1.8.9: isOpaqueCube, lightOpacity 255
+                    if(!s.canOcclude() || !s.isSolidRender() || s.getLightDampening()!=15 || s.propagatesSkylightDown())throw new AssertionError(n+" cube");
+                }else{
+                    // модель, растение, полупрозрачный куб: соседей не закрывает, lightOpacity 0
+                    if(s.canOcclude() || s.isSolidRender() || s.getLightDampening()!=0 || !s.propagatesSkylightDown())throw new AssertionError(n+" clear");
+                }
+                if(translucent){
+                    // удушье в 26.x — по тегу causes_suffocation с сервера, здесь только форма
+                    if(!Block.isShapeFullBlock(s.getShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO)) || s.getCollisionShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO).isEmpty())
+                        throw new AssertionError(n+" translucent cube must stay a full block");
+                    clear++;
+                }
+                if(e.kind().equals("plant")){
+                    same(s.getShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO).bounds(),new Vector3f(.15f,0,.15f),new Vector3f(.85f,.8f,.85f),n);
+                    if(!s.getCollisionShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO).isEmpty())throw new AssertionError(n+" plant collision");
+                    plants++;
+                }
+                if(l.light()>0)lit++;
+            }
+        }
+        // сверка с mc189_blocks.txt 1.8.9 независимо от генератора: ядро ИИ светит 12, криолёд полупрозрачный
+        var core=looks.get("honoka:mc189_ai_core");var ice=looks.get("honoka:mc189_cryo_ice");
+        if(core.light()!=12 || !ice.layer().equals("translucent") || !looks.get("honoka:mc189_build_iron").mat().equals("metal"))
+            throw new AssertionError("own_look26.json values");
+        if(lit!=8 || clear!=1 || plants!=3)throw new AssertionError("lit="+lit+" clear="+clear+" plants="+plants);
+        System.out.println("own blocks look as 1.8.9: lit="+lit+" translucent="+clear+" plants="+plants);
     }
 }

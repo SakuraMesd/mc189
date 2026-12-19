@@ -6,43 +6,173 @@ import java.nio.ByteBuffer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import static honoka.loader26.Channels.*;
 
+/**
+ * Экран игры для окон загрузчика — как Mc189Screen + Screens.Host 1.8.9: показывает одно окно {@link Win}
+ * (холст, меню режимов, окно сервера) в ПИКСЕЛЯХ окна игры; под окнами, кроме холста, — затемнение 0x66060810,
+ * без размытия 26.4.1. Закрытие экрана (Esc, другой экран, смерть) — win.close() (CLOSED серверу).
+ * Раскраска «Хамелеона» и позы (paint, pose) — свои простые экраны.
+ */
 final class ModuleScreen extends Screen {
-    private static final int LIGHT=0xfff1f5ff, MUTED=0xffa4afc8, ACTIVE=0xff215c67, BG=0xff121929;
+    private static final int LIGHT=0xfff1f5ff, MUTED=0xffa4afc8, ACTIVE=0xff215c67;
     private static final int[] COLORS={0xffffff,0x151515,0x9e9e9e,0x754d31,0xcfa373,0x42762c,0x95c163,0x2789ab,0x495597,0x8c4eb4,0xc74438,0xe29d37};
-    final String kind,id;
-    JsonObject data;
-    String selected,tab;
-    int offset,color=0x42762c;
+    final String kind;
+    final Win win;
+    private boolean closed;
+    int color=0x42762c;
     record Button(int x,int y,int w,int h,Runnable run){}
     final List<Button> targets=new ArrayList<>();
 
-    ModuleScreen(String kind,JsonObject data){
-        super(Component.literal(get(data,"title","Honoka")));
-        this.kind=kind;this.data=data;id=get(data,"id",kind.equals("canvas")?"menu":kind);
-        tab=get(data,"tab","");selected=get(data,"selected","");
+    ModuleScreen(Win win){
+        super(Component.literal("Honoka"));
+        this.win=win;
+        kind=win instanceof CanvasView?"canvas":win instanceof ModesView?"modes":"ui";
     }
-    static void show(String kind,JsonObject data){
+    ModuleScreen(String kind){
+        super(Component.literal("Honoka"));
+        this.kind=kind;win=null;
+    }
+
+    // ---------- открыть / закрыть (Screens 1.8.9) ----------
+    static ModuleScreen current(){
+        if(Gfx.headless)return null;
+        var mc=Minecraft.getInstance();
+        return mc!=null && mc.gui.screen() instanceof ModuleScreen m?m:null;
+    }
+    static Win currentWin(){
+        var m=current();
+        return m==null?null:m.win;
+    }
+    /** Открыт чужой экран игры (чат, инвентарь, смерть, загрузка…), не наш. */
+    static boolean otherScreen(){
+        if(Gfx.headless)return false;
+        var mc=Minecraft.getInstance();
+        return mc!=null && mc.gui.screen()!=null && !(mc.gui.screen() instanceof ModuleScreen);
+    }
+    /** Показать окно (прошлое закрывается — серверному уходит CLOSED). */
+    static void open(Win w){
+        if(Gfx.headless)return;
+        var mc=Minecraft.getInstance();
+        if(mc==null)return;
+        if(currentWin()==w)return;
+        mc.gui.setScreen(new ModuleScreen(w));
+    }
+    /** Закрыть окно w, если оно открыто. */
+    static void closeWin(Win w){
+        if(Gfx.headless){w.close();return;} // проверка без окна
+        var m=current();
+        if(m!=null && m.win==w)Minecraft.getInstance().gui.setScreen(null);
+    }
+    @Override public void removed(){
+        if(win!=null && !closed){closed=true;win.close();}
+        super.removed();
+    }
+
+    // ---------- окна с сервера ----------
+    /** honoka:canvas SHOW (Canvas.onPayload op 1, 1.8.9). */
+    static void showCanvas(String json){
+        CanvasView c;
+        try{
+            c=CanvasView.parse(json,false);
+            c.draft=JsonParser.parseString(json).getAsJsonObject().has("draft");
+        }catch(RuntimeException e){
+            Log.line("холст не разобрался: "+e);
+            return;
+        }
+        Win w=currentWin();
+        if(c.draft){
+            if(w instanceof CanvasView old && !old.draft)closeWin(old);
+            showCanvas(c);
+            return;
+        }
+        if(otherScreen()){
+            CanvasView.send(3,c.id);
+            return;
+        }
+        showCanvas(c);
+    }
+    /** Холст уже открыт — обновить на месте. */
+    static void showCanvas(CanvasView c){
+        if(currentWin() instanceof CanvasView old)old.update(c);
+        else open(c);
+    }
+    /** honoka:canvas CLOSE id (пусто — любой). */
+    static void closeCanvas(String id){
+        if(currentWin() instanceof CanvasView c && !c.draft && (id.isEmpty() || c.id.equals(id))){
+            c.silent=true;
+            closeWin(c);
+        }
+    }
+    /** honoka:ui SHOW: то же окно — обновить, иначе открыть новое (Screens.show 1.8.9). */
+    static void showUi(String json){
+        UiModel m;
+        try{m=UiModel.parse(json);}
+        catch(RuntimeException e){Log.line("окно сервера: JSON не разобрался: "+e);return;}
+        if(!"list".equals(m.type)){Log.line("окно сервера: тип «"+m.type+"» не знаю");return;}
+        Win c=currentWin();
+        if(c instanceof ListView l && l.id().equals(m.id)){l.setModel(m);return;}
+        if(otherScreen() || ListView.late(m.id)){
+            ListView.send(ListView.C_CLOSED,m.id);
+            return;
+        }
+        open(new ListView(m));
+    }
+    static void closeUi(String id){
+        Win w=currentWin();
+        if(w!=null && w.id().equals(id)){
+            if(w instanceof ListView l)l.silent=true;
+            closeWin(w);
+        }
+    }
+    /** honoka:modes (ModeSelect.onPayload 1.8.9): обновить, открыть, если не перебивает чужой экран. */
+    static void showModes(JsonObject o){
+        var m=ModesView.INSTANCE;
+        try{m.load(o);}catch(RuntimeException e){Log.line("меню режимов не разобралось: "+e);return;}
+        if(currentWin()==m || otherScreen())return;
+        m.opened();
+        open(m);
+    }
+    /** Раскраска и позы (без окна Win). */
+    static void show(String kind){
         var gui=Minecraft.getInstance().gui;
-        if(gui.screen() instanceof ModuleScreen old && old.kind.equals(kind) && old.id.equals(get(data,"id",kind.equals("canvas")?"menu":kind))){
-            old.data=data;old.selected=get(data,"selected",old.selected);
-            if(get(data,"force_tab","false").equals("true"))old.tab=get(data,"tab","");
-        }else if(gui.screen()==null || gui.screen() instanceof ModuleScreen)gui.setScreen(new ModuleScreen(kind,data));
+        if(gui.screen() instanceof ModuleScreen old && old.kind.equals(kind))return;
+        if(gui.screen()==null || gui.screen() instanceof ModuleScreen)gui.setScreen(new ModuleScreen(kind));
     }
-    static void close(String kind,String id){
+    static void close(String kind){
         var gui=Minecraft.getInstance().gui;
-        if(gui.screen() instanceof ModuleScreen m && m.kind.equals(kind) && (id.isEmpty() || id.equals(m.id)))gui.setScreen(null);
+        if(gui.screen() instanceof ModuleScreen m && m.kind.equals(kind))gui.setScreen(null);
     }
+
+    // ---------- ввод: в пиксели окна, клавиши — коды LWJGL 2 ----------
     @Override public boolean isPauseScreen(){return false;}
-    @Override public void onClose(){
-        if(kind.equals("ui"))send("uic",ui(4,id));
-        if(kind.equals("canvas"))send("canvasc",Channels.canvas(3,id));
-        super.onClose();
+    static double px(double guiX){
+        var w=Minecraft.getInstance().getWindow();
+        return guiX*w.getWidth()/Math.max(1,w.getGuiScaledWidth());
+    }
+    static double py(double guiY){
+        var w=Minecraft.getInstance().getWindow();
+        return guiY*w.getHeight()/Math.max(1,w.getGuiScaledHeight());
+    }
+    void sized(){var w=Minecraft.getInstance().getWindow();win.size(w.getWidth(),w.getHeight());}
+    /** GLFW → LWJGL 2 (коды клавиш окон 1.8.9). */
+    static int lwjgl(int glfw){
+        return switch(glfw){
+            case 256 -> 1; case 265 -> 200; case 264 -> 208; case 266 -> 201; case 267 -> 209;
+            case 268 -> 199; case 269 -> 207; case 257 -> 28; case 335 -> 156; case 258 -> 15;
+            case 72 -> 35; case 75 -> 37;
+            default -> 0;
+        };
     }
     @Override public boolean mouseClicked(MouseButtonEvent e,boolean twice){
+        if(win!=null){
+            try{sized();win.click((int)px(e.x()),(int)py(e.y()),e.button());}
+            catch(RuntimeException x){Log.often("win-click","окно "+win.id()+": "+x);}
+            return true;
+        }
         if(e.button()!=0)return false;
         if(kind.equals("paint") && paint(e.x(),e.y()))return true;
         for(int i=targets.size()-1;i>=0;i--){
@@ -52,172 +182,59 @@ final class ModuleScreen extends Screen {
         return false;
     }
     @Override public boolean mouseDragged(MouseButtonEvent e,double dx,double dy){
+        if(win!=null){
+            try{sized();win.drag((int)px(e.x()),(int)py(e.y()));}catch(RuntimeException x){Log.often("win-drag","окно "+win.id()+": "+x);}
+            return true;
+        }
         return kind.equals("paint") && e.button()==0 && paint(e.x(),e.y());
     }
-    @Override public boolean mouseScrolled(double x,double y,double dx,double dy){
-        offset=Math.max(0,offset-(int)Math.signum(dy));return true;
-    }
-    static int argb(String hex,int fallback){
-        try{
-            String s=hex.replace("#","");
-            return (int)Long.parseLong(s,16) | (s.length()==6?0xff000000:0);
-        }catch(NumberFormatException e){return fallback;}
-    }
-    static List<JsonObject> objects(JsonObject o,String key){
-        List<JsonObject> list=new ArrayList<>();
-        if(o.has(key) && o.get(key).isJsonArray())for(var e:o.getAsJsonArray(key)){
-            if(e.isJsonObject())list.add(e.getAsJsonObject());
-            if(list.size()==500)break;
+    @Override public boolean mouseReleased(MouseButtonEvent e){
+        if(win!=null){
+            try{sized();win.release((int)px(e.x()),(int)py(e.y()));}catch(RuntimeException x){Log.often("win-up","окно "+win.id()+": "+x);}
+            return true;
         }
-        return list;
+        return super.mouseReleased(e);
     }
+    @Override public boolean mouseScrolled(double x,double y,double dx,double dy){
+        if(win!=null && dy!=0){
+            try{sized();win.wheel((int)px(x),(int)py(y),(int)Math.signum(dy)*120);}catch(RuntimeException e){Log.often("win-wheel","окно "+win.id()+": "+e);}
+        }
+        return true;
+    }
+    @Override public boolean keyPressed(KeyEvent e){
+        if(win==null)return super.keyPressed(e);
+        int code=lwjgl(e.key());
+        if(code!=0)try{win.key('\0',code);}catch(RuntimeException x){Log.often("win-key","окно "+win.id()+": "+x);}
+        return true;
+    }
+
+    // ---------- кадр ----------
+    /** Окнам — без размытия и фона меню 26.4.1 (в 1.8.9 их не было). */
+    @Override public void extractBackground(GuiGraphicsExtractor g){
+        if(win==null)super.extractBackground(g);
+    }
+    @Override public void extractRenderState(GuiGraphicsExtractor g){
+        if(win==null){plain(g);return;}
+        var mc=Minecraft.getInstance();
+        var w=mc.getWindow();
+        int dw=w.getWidth(),dh=w.getHeight();
+        int mx=(int)px(mc.mouseHandler.getScaledXPos(w)),my=(int)py(mc.mouseHandler.getScaledYPos(w));
+        var gx=new Gfx(g,true);
+        try{
+            if(win.dims())Ui.rect(0,0,dw,dh,0x66060810);
+            win.size(dw,dh);
+            win.draw(mx,my,g.partialTicks());
+        }catch(RuntimeException e){
+            Log.often("win-draw","окно "+win.id()+": "+e);
+        }finally{gx.end();}
+    }
+
+    // ---------- раскраска и позы ----------
     void button(GuiGraphicsExtractor g,int x,int y,int w,String label,boolean active,Runnable click){
         if(w<6)return;
         g.fill(x,y,x+w,y+17,active?ACTIVE:0xff27324a);
         g.text(font,font.plainSubstrByWidth(label,w-6),x+3,y+4,click==null?MUTED:LIGHT);
         if(click!=null)targets.add(new Button(x,y,w,17,click));
-    }
-    void list(GuiGraphicsExtractor g){
-        boolean mode=kind.equals("modes");
-        int w=Math.min(width-20,450),x=(width-w)/2,y=15;
-        g.fill(x-5,8,x+w+5,height-8,BG);
-        g.text(font,get(data,"title",mode?"Режимы":"Honoka"),x,y,LIGHT);
-        String meta=get(data,"subtitle","");
-        if(mode)meta="В сети  "+get(data,"online","—")+(data.has("currency")?"      Баланс  "+get(data,"currency",""):"");
-        g.text(font,font.plainSubstrByWidth(meta,w),x,y+12,MUTED);
-        y+=27;
-        var tabs=objects(data,"tabs");
-        if(!tabs.isEmpty()){
-            int tw=w/tabs.size(),tx=x;
-            for(var t:tabs){
-                button(g,tx,y,tw-2,get(t,"label",""),flag(t,"active",false),()->send("uic",ui(3,id,"tab:"+get(t,"id",""),selected)));
-                tx+=tw;
-            }
-            y+=20;
-        }
-        var rows=objects(data,mode?"modes":"items");
-        int step=mode?32:20;
-        int visible=Math.max(1,(height-38-y)/step);
-        offset=Math.clamp(offset,0,Math.max(0,rows.size()-visible));
-        int rw=mode?w:w/2;
-        if(rows.isEmpty())g.text(font,get(data,"empty","—"),x,y,MUTED);
-        for(int i=offset;i<Math.min(rows.size(),offset+visible);i++){
-            var r=rows.get(i);
-            String key=get(r,mode?"id":"key","");
-            int top=y+step*(i-offset);
-            if(mode){
-                boolean locked=flag(r,"locked",false);
-                int accent=locked?MUTED:argb(get(r,"color",""),0xff71ddcd);
-                String badge=get(r,"badge_text",get(r,"badge",""));
-                String right=(locked?"Закрыто  ":"")+badge+"  "+get(r,"online","");
-                right=font.plainSubstrByWidth(right,w/2);
-                int rightX=x+w-7-font.width(right);
-                g.fill(x,top,x+w,top+29,locked?0xff1a2030:0xff23314a);
-                g.fill(x,top,x+2,top+29,accent);
-                g.text(font,font.plainSubstrByWidth(get(r,"name",key),Math.max(1,rightX-x-12)),x+7,top+4,locked?MUTED:LIGHT);
-                g.text(font,right,rightX,top+4,accent);
-                g.text(font,font.plainSubstrByWidth(get(r,"desc",""),w-14),x+7,top+16,MUTED);
-                if(!locked && !key.isBlank())targets.add(new Button(x,top,w,29,()->{send("modesc",utf(key));close(kind,id);}));
-            }else{
-                String label=get(r,"title",key)+"  "+get(r,"right","")+" "+get(r,"sub","");
-                button(g,x,top,rw-2,label,selected.equals(key),()->{selected=key;send("uic",ui(2,id,key));});
-            }
-        }
-        if(!mode && data.has("detail") && data.get("detail").isJsonObject()){
-            var d=data.getAsJsonObject("detail");
-            List<String> info=new ArrayList<>(List.of(get(d,"title",""),get(d,"subtitle","")));
-            if(d.has("rows") && d.get("rows").isJsonArray())for(var e:d.getAsJsonArray("rows")){
-                if(!e.isJsonArray())continue;
-                var r=e.getAsJsonArray();
-                if(r.size()>=2 && r.get(0).isJsonPrimitive() && r.get(1).isJsonPrimitive())
-                    info.add(r.get(0).getAsString()+"  "+r.get(1).getAsString());
-            }
-            for(var b:objects(d,"bars"))info.add(get(b,"label","")+" "+get(b,"value","")+"/"+get(b,"max",""));
-            for(var s:objects(d,"slots"))info.add(get(s,"label","")+" "+get(s,"value",""));
-            info.add(get(d,"text",""));
-            for(String line:info){
-                if(y>height-50)break;
-                g.text(font,font.plainSubstrByWidth(line,rw-8),x+rw+4,y,LIGHT);y+=12;
-            }
-        }
-        var actions=objects(data,"buttons");
-        for(var a:actions){
-            String key=get(a,"id","");
-            int bw=w/actions.size();
-            button(g,x,height-31,bw-2,get(a,"label",key),get(a,"style","").equals("primary"),
-                !flag(a,"enabled",true)?null:()->{if(key.equals("close"))onClose();else send("uic",ui(3,id,key,selected));});
-            x+=bw;
-        }
-    }
-    static boolean flag(JsonObject o,String key,boolean def){return Boolean.parseBoolean(get(o,key,""+def));}
-    static void pixelArt(GuiGraphicsExtractor g,JsonObject e,int x,int y,int width){
-        if(!e.has("rows") || !e.get("rows").isJsonArray() || !e.has("pal") || !e.get("pal").isJsonObject())return;
-        var pal=e.getAsJsonObject("pal");
-        var rows=e.getAsJsonArray("rows");
-        int cols=1;
-        for(int i=0;i<Math.min(64,rows.size());i++)if(rows.get(i).isJsonPrimitive())
-            cols=Math.max(cols,Math.min(64,rows.get(i).getAsString().length()));
-        float pitch=width>0?(float)width/cols:1;
-        for(int i=0;i<Math.min(64,rows.size());i++){
-            if(!rows.get(i).isJsonPrimitive())continue;
-            String row=rows.get(i).getAsString();
-            for(int a=0;a<Math.min(64,row.length());){
-                int b=a+1;
-                while(b<Math.min(64,row.length()) && row.charAt(a)==row.charAt(b))b++;
-                int color=argb(get(pal,String.valueOf(row.charAt(a)),""),0);
-                if(color!=0)g.fill(x+Math.round(pitch*a),y+Math.round(pitch*i),
-                    x+Math.round(pitch*b),y+Math.round(pitch*(i+1)),color);
-                a=b;
-            }
-        }
-    }
-    static void canvas(GuiGraphicsExtractor g,JsonObject o,String tab,ModuleScreen screen){
-        var font=Minecraft.getInstance().font;
-        double w=Math.max(40,num(o,"w",640)),h=Math.max(40,num(o,"h",360));
-        double k=Math.min(g.guiWidth()/w,g.guiHeight()/h);
-        int left=(int)((g.guiWidth()-w*k)/2),top=(int)((g.guiHeight()-h*k)/2);
-        int index=0,artCount=0;
-        for(var e:objects(o,"els")){
-            String el=get(e,"id","el"+index++),group=get(e,"tab","");
-            if(!group.isEmpty() && !group.equals(tab))continue;
-            int x=left+(int)(num(e,"x",0)*k),y=top+(int)(num(e,"y",0)*k);
-            int a=(int)(num(e,"w",0)*k),b=(int)(num(e,"h",0)*k);
-            int color=argb(get(e,"color",""),0xff304566);
-            String type=get(e,"type","rect"),action=get(e,"action",""),text=get(e,"text","");
-            if(type.equals("pixels")){
-                if(artCount++<16)pixelArt(g,e,x,y,a);
-                continue;
-            }
-            if(type.equals("image"))CanvasImages.draw(g,get(e,"img",""),x,y,a,b);
-            else if(type.equals("line")){
-                float dx=(float)((num(e,"x2",0)-num(e,"x",0))*k),dy=(float)((num(e,"y2",0)-num(e,"y",0))*k);
-                g.pose().pushMatrix().translate(x,y).rotate((float)Math.atan2(dy,dx));
-                g.fill(0,0,(int)Math.hypot(dx,dy),Math.max(1,(int)(num(e,"border",1)*k)),color);
-                g.pose().popMatrix();
-            }else if(!type.equals("text") && a>0 && b>0)g.fill(x,y,x+a,y+b,type.equals("bar")?0xff10131a:color);
-            if(type.equals("bar")){
-                double ratio=Math.clamp(num(e,"value",0)/Math.max(1,num(e,"max",1)),0,1);
-                g.fill(x,y,x+(int)(ratio*a),y+b,color);
-            }
-            if(!text.isEmpty()){
-                float scale=(float)Math.clamp(num(e,"size",9)*k/9,.4,6);
-                int textWidth=(int)(font.width(text)*scale);
-                int tx=switch(get(e,"align",type.equals("button")?"center":"left")){
-                    case "center"->x+(a-textWidth)/2;case "right"->x+a-textWidth;default->x;};
-                g.pose().pushMatrix().translate(tx,y+Math.max(0,(b-9*scale)/2)).scale(scale);
-                g.text(font,text,0,0,argb(get(e,"text_color",""),type.equals("text")?argb(get(e,"color",""),LIGHT):LIGHT));
-                g.pose().popMatrix();
-            }
-            if(screen!=null && !action.isEmpty() && flag(e,"enabled",true))
-                screen.targets.add(new Button(x,y,a,b,()->{
-                    if(action.startsWith("tab:"))screen.tab=action.substring(4);
-                    else if(action.equals("close"))screen.onClose();
-                    else{
-                        JsonObject click=new JsonObject();click.addProperty("menu",screen.id);click.addProperty("el",el);
-                        send("canvasc",Channels.canvas(2,click.toString()));
-                    }
-                }));
-        }
     }
     int cell(){return Math.max(1,Math.min(width-16,height-64)/64);}
     boolean paint(double mx,double my){
@@ -246,28 +263,22 @@ final class ModuleScreen extends Screen {
         }
         button(g,width-55,height-27,50,"Сброс",false,()->{resetPaint();send("paintc",new byte[]{2});});
     }
-    @Override public void extractRenderState(GuiGraphicsExtractor g){
+    void plain(GuiGraphicsExtractor g){
         targets.clear();g.fill(0,0,width,height,0xa0081020);
-        switch(kind){
-            case "canvas"->canvas(g,data,tab,this);
-            case "paint"->paintScreen(g);
-            case "pose"->{
-                String[] labels={"Встать","Стойка","Звезда","Лечь","Куб"};
-                for(int i=0;i<labels.length;i++){
-                    int p=i;
-                    button(g,width/2-70,height/2-50+20*i,140,labels[i],false,()->{
-                        var player=Minecraft.getInstance().player;
-                        if(player!=null){
-                            send("posec",ByteBuffer.allocate(5).put((byte)p).putFloat(player.getYRot()).array());
-                            String name=player.getGameProfile().name().toLowerCase(Locale.ROOT);
-                            if(p==0){poses.remove(name);angles.remove(name);}
-                            else {poses.put(name,p);angles.put(name,player.getYRot());}
-                        }
-                        onClose();
-                    });
+        if(kind.equals("paint")){paintScreen(g);return;}
+        String[] labels={"Встать","Стойка","Звезда","Лечь","Куб"};
+        for(int i=0;i<labels.length;i++){
+            int p=i;
+            button(g,width/2-70,height/2-50+20*i,140,labels[i],false,()->{
+                var player=Minecraft.getInstance().player;
+                if(player!=null){
+                    send("posec",ByteBuffer.allocate(5).put((byte)p).putFloat(player.getYRot()).array());
+                    String name=player.getGameProfile().name().toLowerCase(Locale.ROOT);
+                    if(p==0){poses.remove(name);angles.remove(name);}
+                    else {poses.put(name,p);angles.put(name,player.getYRot());}
                 }
-            }
-            default->list(g);
+                onClose();
+            });
         }
     }
 }

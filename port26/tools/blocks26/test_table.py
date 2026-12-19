@@ -1,6 +1,6 @@
 import json
 import unittest
-from make_table import REPORT, build, parse, custom
+from make_table import HERE, REPORT, build, parse, custom, look
 
 
 class TableTest(unittest.TestCase):
@@ -24,6 +24,19 @@ class TableTest(unittest.TestCase):
         self.assertIn("hanging=false", self.table["961:3"])
         self.assertEqual(self.table["839:15"], self.table["839:0"])
         self.assertIn("minecraft:furnace", self.table["61:0"])
+        # вид 1.8.9: лишайник на полу (а не куб из 6 граней), 4 лепестка, куст с ягодами, точило на полу
+        lichen = next(k for k, v in self.table.items() if v.startswith("minecraft:glow_lichen"))
+        self.assertEqual(parse(self.table[lichen])[1], dict(down="true", up="false", north="false", south="false",
+                                                            west="false", east="false"))
+        petals = next(k for k, v in self.table.items() if v.startswith("minecraft:pink_petals"))
+        self.assertEqual(parse(self.table[petals])[1]["flower_amount"], "4")
+        self.assertIn("age=3", next(v for v in self.table.values() if v.startswith("minecraft:sweet_berry_bush")))
+        self.assertIn("face=floor", next(v for v in self.table.values() if v.startswith("minecraft:grindstone")))
+
+    def test_look_file(self):
+        # look189.json (его берёт сервер) совпадает с генератором — после правки STATIC пересобрать: python make_table.py
+        self.assertEqual(json.loads((HERE / "look189.json").read_text(encoding="utf8")), look(self.report))
+        self.assertEqual(look(self.report)["minecraft:glow_lichen"], {"down": "true"})
 
     def test_coverage(self):
         self.assertFalse(self.errors.keys() & self.table.keys())

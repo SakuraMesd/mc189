@@ -1,0 +1,73 @@
+{
+ "minecraft:bamboo": {
+  "leaves": "small"
+ },
+ "minecraft:beetroots": {
+  "age": "3"
+ },
+ "minecraft:cave_vines": {
+  "berries": "true"
+ },
+ "minecraft:cave_vines_plant": {
+  "berries": "true"
+ },
+ "minecraft:chiseled_bookshelf": {
+  "slot_0_occupied": "true",
+  "slot_1_occupied": "true",
+  "slot_2_occupied": "true",
+  "slot_3_occupied": "true",
+  "slot_4_occupied": "true",
+  "slot_5_occupied": "true"
+ },
+ "minecraft:chorus_flower": {
+  "age": "5"
+ },
+ "minecraft:copper_bulb": {
+  "lit": "true"
+ },
+ "minecraft:exposed_copper_bulb": {
+  "lit": "true"
+ },
+ "minecraft:glow_lichen": {
+  "down": "true"
+ },
+ "minecraft:grindstone": {
+  "face": "floor"
+ },
+ "minecraft:leaf_litter": {
+  "segment_amount": "4"
+ },
+ "minecraft:mangrove_propagule": {
+  "age": "4"
+ },
+ "minecraft:oxidized_copper_bulb": {
+  "lit": "true"
+ },
+ "minecraft:pink_petals": {
+  "flower_amount": "4"
+ },
+ "minecraft:pitcher_crop": {
+  "age": "4"
+ },
+ "minecraft:resin_clump": {
+  "down": "true"
+ },
+ "minecraft:respawn_anchor": {
+  "charges": "4"
+ },
+ "minecraft:sculk_vein": {
+  "down": "true"
+ },
+ "minecraft:sweet_berry_bush": {
+  "age": "3"
+ },
+ "minecraft:torchflower_crop": {
+  "age": "1"
+ },
+ "minecraft:weathered_copper_bulb": {
+  "lit": "true"
+ },
+ "minecraft:wildflowers": {
+  "flower_amount": "4"
+ }
+}

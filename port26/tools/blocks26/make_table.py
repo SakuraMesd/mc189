@@ -8,6 +8,11 @@ HERE = Path(__file__).resolve().parent
 # отчёт Mojang делает port26/tools/gen_data26.py
 REPORT = HERE.parents[1] / "data26" / "blocks.json"
 SOURCE = HERE.parents[2] / "loader/res/mc189_blocks.txt"
+# вид блоков с состояниями в 1.8.9 — у генератора её моделей (STATIC, MP_STATIC): лишайник на полу, 4 лепестка, куст с ягодами…
+sys.path.insert(0, str(HERE.parents[2] / "loader/tools"))
+import make_modern_blocks as mmb  # noqa: E402
+
+LOOK = {"minecraft:" + n: dict(v[1]) for t in (mmb.STATIC, mmb.MP_STATIC) for n, v in t.items()}
 URL = "https://raw.githubusercontent.com/PrismarineJS/minecraft-data/master/data/pc/common/legacy.json"
 HORIZONTAL = "south west north east".split()
 FACE = "down up north south west east".split()
@@ -96,6 +101,32 @@ def custom(name, kind, m):
     return "minecraft:" + name, p
 
 
+def with_look(name, p, report):
+    """Остальные свойства — как у модели 1.8.9 (иначе 26.x возьмёт своё «по умолчанию»: лишайник кубом из 6 граней).
+    Свойства, которых у блока 26.x нет, пропускаются."""
+    have = report.get(name, {}).get("properties", {})
+    p = dict(p)
+    for k, v in LOOK.get(name, {}).items():
+        if v in have.get(k, []):
+            p.setdefault(k, v)
+    return name, p
+
+
+def look(report):
+    """Вид 1.8.9 для сервера (look189.json): блок → свойства, которыми модель 1.8.9 отличается от состояния
+    по умолчанию 26.x. Сервер дополняет ими неполные имена мира («minecraft:glow_lichen» → down=true)."""
+    out = {}
+    for name, want in sorted(LOOK.items()):
+        block = report.get(name)
+        if not block:
+            continue
+        default = next((s.get("properties", {}) for s in block["states"] if s.get("default")), {})
+        diff = {k: v for k, v in want.items() if k in default and default[k] != v and v in block["properties"][k]}
+        if diff:
+            out[name] = diff
+    return out
+
+
 def build(report):
     cache = HERE / "legacy.json"
     if not cache.exists():
@@ -129,7 +160,7 @@ def build(report):
                 own[key] = table[key] = "honoka:" + name
                 continue
             try:
-                table[key] = convert(*custom(name, kind, m), report)
+                table[key] = convert(*with_look(*custom(name, kind, m), report), report)
             except (KeyError, ValueError) as e:
                 errors[key] = str(e)
     # Подстановки (их список — fallback.txt): у видов без значимого meta (куб, декор, растения, заборы, стены, плиты-
@@ -160,7 +191,9 @@ def build(report):
 
 
 if __name__ == "__main__":
-    table, own, errors, fallback = build(json.loads((Path(sys.argv[1]) if len(sys.argv)>1 else REPORT).read_bytes()))
+    report = json.loads((Path(sys.argv[1]) if len(sys.argv)>1 else REPORT).read_bytes())
+    table, own, errors, fallback = build(report)
+    (HERE / "look189.json").write_text(json.dumps(look(report), indent=1, sort_keys=True), encoding="utf8")
     for name, result in [("blocks26", table), ("own_blocks", own)]:
         (HERE / (name + ".json")).write_text(json.dumps(result, indent=2), encoding="utf8")
     (HERE / "fallback.txt").write_text("".join(f"{k} {v}\n" for k, v in sorted(fallback.items())), encoding="utf8")

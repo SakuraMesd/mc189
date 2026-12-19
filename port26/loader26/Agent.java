@@ -72,6 +72,11 @@ public final class Agent implements ClassFileTransformer {
             "(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;ZLnet/minecraft/client/renderer/state/level/CameraRenderState;Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V",Point.TIME,"0","(I)V"),
         new Patch("benchChunks","net/minecraft/client/renderer/chunk/ChunkSectionsToRender","renderGroup",
             "(Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;Lcom/mojang/renderpearl/api/commands/RenderPass;Lcom/mojang/renderpearl/api/textures/GpuSampler;Lcom/mojang/renderpearl/api/textures/GpuTextureView;Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender$ImprovedFogTextures;ZZ)V",Point.TIME,"1","(I)V"),
+        // голограммы и холсты — в проходе мира после сущностей (World.one/Holo.draw 1.8.9): поза от камеры, глубина, рука поверх;
+        // до benchEntities — их время входит в замер «2»
+        new Patch("panelsWorld","net/minecraft/client/renderer/LevelRenderer","submitEntities",
+            "(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V",
+            Point.RETURN,"world","(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V"),
         new Patch("benchEntities","net/minecraft/client/renderer/LevelRenderer","submitEntities",
             "(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V",Point.TIME,"2","(I)V"),
         new Patch("benchParticles","net/minecraft/client/renderer/state/level/ParticlesRenderState","submit",
@@ -227,6 +232,7 @@ public final class Agent implements ClassFileTransformer {
                             case "benchKey","moduleKey" -> new int[]{4};
                             case "hoReach","moduleCodec","moduleScale","npcSkin" -> new int[]{0};
                             case "panels" -> new int[]{1};
+                            case "panelsWorld" -> new int[]{1,2,3};
                             case "creativeTab" -> new int[]{0};
                             default -> new int[]{};
                         };

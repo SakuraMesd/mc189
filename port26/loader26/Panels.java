@@ -15,7 +15,16 @@ import net.minecraft.core.ClientAsset;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.player.*;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.util.LightCoordsUtil;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.renderpearl.api.textures.FilterMode;
 
 public final class Panels {
     static final Map<String,PlayerSkin> skins = new ConcurrentHashMap<>();
@@ -92,12 +101,23 @@ public final class Panels {
         }
     }
 
+    /** smooth — LINEAR (сглаженные слои и шрифт, как в 1.8.9), иначе NEAREST; край — по краю, без повтора */
+    static void upload(Identifier id,byte[] png,boolean smooth) throws IOException {
+        release(id);
+        try(var img=NativeImage.read(png)){
+            var tex=TextureResources.from2dImage(id::toString,img,
+                RenderSystem.getSamplerCache().getClampToEdge(smooth?FilterMode.LINEAR:FilterMode.NEAREST));
+            textures.put(id,tex);
+            Minecraft.getInstance().getTextureManager().registerProvider(id,new ExternalTextureProvider(tex));
+        }
+    }
+
     static Identifier panelId(long id){return Identifier.parse("honoka:panel/"+Long.toUnsignedString(id));}
     /** страница холста: 0 — тот же id, что у обычной панели */
     static Identifier panelId(long id,int page){return page==0?panelId(id):Identifier.parse("honoka:panel/"+Long.toUnsignedString(id)+"/"+page);}
     static void releasePanel(long id){
         var old=panels.remove(id);
-        int n=old!=null && old.board()!=null?old.board().pages().length:1;
+        int n=old==null?1:old.board()!=null?old.board().pages().length:old.look()!=null?old.look().pages().length:1;
         for(int i=0;i<n;i++)release(panelId(id,i));
     }
     /** когда панель пришла — от этого считаются движение и смена страниц */
@@ -114,11 +134,16 @@ public final class Panels {
             if(p.png()==null){releasePanel(p.id());born.remove(p.id());Log.line("панель "+p.id()+" скрыта");return;}
             if(panels.size()>=32 && !panels.containsKey(p.id())){Log.line("панель "+p.id()+" не показана: уже 32");return;}
             releasePanel(p.id());
-            if(p.board()!=null)for(int i=0;i<p.board().pages().length;i++)upload(panelId(p.id(),i),p.board().pages()[i]);
-            else upload(panelId(p.id()),p.png());
+            try{
+                if(p.board()!=null)for(int i=0;i<p.board().pages().length;i++)upload(panelId(p.id(),i),p.board().pages()[i],p.board().smooth()[i]);
+                else for(int i=0;i<p.look().pages().length;i++)upload(panelId(p.id(),i),p.look().pages()[i].png(),p.look().pages()[i].smooth());
+            }catch(IOException|RuntimeException e){
+                for(int i=0;i<PanelData.BOARD_PAGES;i++)release(panelId(p.id(),i)); // недогруженные страницы не копятся
+                throw e;
+            }
             panels.put(p.id(),p);
             born.putIfAbsent(p.id(),System.currentTimeMillis());
-            Log.line("панель "+p.id()+(p.board()!=null?" (холст, страниц "+p.board().pages().length+")":"")
+            Log.line("панель "+p.id()+(p.board()!=null?" (холст, страниц "+p.board().pages().length+")":" (страниц "+p.look().pages().length+")")
                 +" "+p.width()+"×"+p.height()+" в "+Math.round(p.x())+" "+Math.round(p.y())+" "+Math.round(p.z()));
         }
     }
@@ -127,131 +152,93 @@ public final class Panels {
         return skins.getOrDefault(info.getProfile().name(),fallback);
     }
 
+    /** Очередь картинок и HUD canvas — в слое интерфейса; сами голограммы — в мире ({@link #world}). */
     public static void draw(GuiGraphicsExtractor gui){
         for(int i=0;i<4;i++){
             Object event=ready.poll();
             if(event==null)break;
             try{accept(event);}catch(Throwable e){Log.error("текстура "+event.getClass().getSimpleName(),e);}
         }
-        // F1: очередь выше разбираем всегда (скины грузятся), а сами панели и HUD не рисуем
-        var mc=Minecraft.getInstance();
-        if(mc.gui.hud.isHidden())return;
+        // F1: очередь выше разбираем всегда (скины грузятся), HUD не рисуем; голограммы в мире видны, как в 1.8.9
+        if(Minecraft.getInstance().gui.hud.isHidden())return;
         Channels.hud(gui);
+    }
+
+    /** свой порядок подачи на каждую голограмму (у ванили заняты 0 и 1): дальние раньше ближних — внутри одного
+     *  порядка прозрачные подачи группируются по текстуре и порядок теряется */
+    static final int ORDER=100;
+    /** светятся сами — как с выключенной картой освещения в 1.8.9 */
+    static final int LIGHT=LightCoordsUtil.FULL_BRIGHT;
+    static final Random rnd=new Random();
+
+    /** Голограммы в проходе мира, после сущностей (правка panelsWorld, LevelRenderer.submitEntities) — как
+     *  Holo.render и World.draw 1.8.9 в конце renderEntities: глубина проверяется (стены закрывают), руку игра рисует
+     *  позже поверх очищенной глубины. Поза — от камеры, поворот вида добавляет конвейер. */
+    public static void world(PoseStack pose,LevelRenderState level,SubmitNodeCollector out){
         if(panels.isEmpty())return;
-        var renderer=mc.gameRenderer;
-        var camera=renderer.mainCamera();
-        var projection=camera.getViewRotationProjectionMatrix(new org.joml.Matrix4f());
-        // дальние раньше ближних: ближняя панель ложится сверху
+        var cam=level.cameraRenderState;
+        if(cam==null || cam.pos==null)return;
+        var at=cam.pos;
         var order=new ArrayList<>(panels.values());
-        var cam=camera.position();
-        order.sort(Comparator.comparingDouble(p->-cam.distanceToSqr(p.x(),p.y(),p.z())));
-        for(var p:order){
-            if(p.board()!=null){
-                try{board(gui,p,camera,projection);}catch(RuntimeException e){Log.often("board:"+p.id(),"холст "+p.id()+": "+e);}
-                continue;
-            }
-            Vec3 delta=new Vec3(p.x(),p.y(),p.z()).subtract(camera.position());
-            if(delta.lengthSqr()>128*128)continue;
-            var point=projection.transform(new org.joml.Vector4f(delta.toVector3f(),1));
-            if(point.w<.15f)continue;
-            double pixels=gui.guiHeight()*projection.getRow(1,new org.joml.Vector4f()).length()*.5/point.w*p.size()/160;
-            int w=(int)Math.round(p.width()*pixels), h=(int)Math.round(p.height()*pixels);
-            if(w<1 || h<1)continue;
-            int x=(int)((1+point.x/point.w)*gui.guiWidth()/2)-w/2;
-            int y=(int)((1-point.y/point.w)*gui.guiHeight()/2)-(p.center()?h/2:h);
-            gui.blit(GuiPipeline.TEXTURED,panelId(p.id()),x,y,0,0,w,h,p.width(),p.height(),p.width(),p.height());
+        order.sort(Comparator.comparingDouble(p->-at.distanceToSqr(p.x(),p.y(),p.z())));
+        long now=System.currentTimeMillis();
+        for(int i=0;i<order.size();i++){
+            var p=order.get(i);
+            pose.pushPose();
+            try{
+                var to=out.order(ORDER+i);
+                if(p.board()!=null)board(pose,to,p,cam,now);
+                else if(p.look()!=null)simple(pose,to,p,cam,now);
+            }catch(RuntimeException e){Log.often("panel:"+p.id(),"панель "+p.id()+": "+e);}
+            finally{pose.popPose();} // перекос стека уронит игру в checkPoseStack
         }
     }
 
-    /** Холст в мире: углы проецируются на экран, картинка рисуется кусками (сетка до 8×8) с аффинным
-     *  переносом каждого — так перспектива почти верна. Как World.one 1.8.9: yaw/pitch/roll, look, back, move, range. */
-    static void board(GuiGraphicsExtractor gui,PanelData.Panel p,net.minecraft.client.Camera camera,org.joml.Matrix4f projection){
+    /** Простая панель — Holo.draw 1.8.9: дальше 160 блоков нет, анимации, страницы, billboard full/y/fixed. */
+    static void simple(PoseStack pose,OrderedSubmitNodeCollector out,PanelData.Panel p,CameraRenderState cam,long now){
+        var l=p.look();
+        double dx=p.x()-cam.pos.x,dy=p.y()-cam.pos.y,dz=p.z()-cam.pos.z;
+        if(dx*dx+dy*dy+dz*dz>160*160)return;
+        double t=(now-born.getOrDefault(p.id(),now))/1000.0;
+        double[] an=PanelData.anims(l.anims(),t,rnd),pg=PanelData.simplePage(l.pages().length,l.pageTime(),t);
+        double a=an[3]*pg[1]; // opacity уже в картинке
+        if(a<=.004)return;
+        int at=(int)pg[0];
+        var page=l.pages()[at];
+        pose.mulPose(PanelData.simplePose(l,dx,dy+an[0],dz,an[1],page.px()*an[2],cam.yRot,cam.xRot));
+        quad(out,pose,panelId(p.id(),at),(float)-page.left(),(float)-page.top(),(float)(page.w()-page.left()),
+            (float)(page.h()-page.top()),a,l.through());
+    }
+
+    /** Холст — World.one 1.8.9: дальность и таяние за последние 20 %, движение, страницы, look, back, roll. */
+    static void board(PoseStack pose,OrderedSubmitNodeCollector out,PanelData.Panel p,CameraRenderState cam,long now){
         var b=p.board();
-        var cam=camera.position();
-        double dx=p.x()-cam.x,dy=p.y()-cam.y,dz=p.z()-cam.z,d=Math.sqrt(dx*dx+dy*dy+dz*dz);
+        double dx=p.x()-cam.pos.x,dy=p.y()-cam.pos.y,dz=p.z()-cam.pos.z,d=Math.sqrt(dx*dx+dy*dy+dz*dz);
         if(d>b.range())return;
         double a=b.alpha()*Math.min(1,(b.range()-d)/(b.range()*.2));
-        double t=(System.currentTimeMillis()-born.getOrDefault(p.id(),0L))/1000.0,q=t*b.moveSpeed(),spin=0,k=1;
-        switch(b.move()){
-            case "bob" -> dy+=Math.sin(q*Math.PI)*.12*b.moveAmount();
-            case "spin" -> spin=q*90;
-            case "sway" -> spin=Math.sin(q*Math.PI*.5)*20*b.moveAmount();
-            case "pulse" -> k=1+Math.sin(q*Math.PI)*.06*b.moveAmount();
-            default -> {}
-        }
-        // страницы: по pageTime, со смягчением на стыке (fade)
-        int n=b.pages().length,page=0;
-        if(n>1){
-            double c=t/b.pageTime(),f=(c-Math.floor(c))*b.pageTime();
-            page=(int)Math.floorMod((long)Math.floor(c),n);
-            a*=Math.min(1,Math.min(f,b.pageTime()-f)/Math.min(.35,b.pageTime()/4));
-        }
+        double t=(now-born.getOrDefault(p.id(),now))/1000.0;
+        double[] mv=PanelData.move(b,t),pg=PanelData.boardPage(b,t);
+        a*=pg[1];
         if(a<=.004)return;
-        double yaw,pitch;
-        boolean behind;
-        if(b.look().equals("fixed")){
-            yaw=b.yaw()+spin;pitch=b.pitch();
-            double y=Math.toRadians(yaw),pr=Math.toRadians(pitch);
-            behind=-(dx*Math.cos(pr)*Math.sin(y)+dy*Math.sin(pr)-dz*Math.cos(pr)*Math.cos(y))<0;
-        }else{
-            yaw=camera.yRot()-spin;pitch=b.look().equals("full")?camera.xRot():0;
-            behind=Math.cos(Math.toRadians(spin))<0;
-        }
-        if(behind && b.back().equals("none"))return;
-        double y=Math.toRadians(yaw),pr=Math.toRadians(pitch),roll=Math.toRadians(-b.roll());
-        // оси холста в мире: вправо (x) и вверх (y), как glRotated(-yaw,Y)·glRotated(pitch,X) в 1.8.9
-        double rx=Math.cos(y),rz=Math.sin(y);
-        double ux=-Math.sin(y)*Math.sin(pr),uy=Math.cos(pr),uz=Math.cos(y)*Math.sin(pr);
-        double sx=(behind && b.back().equals("read")?1:-1)*k,sy=k;
-        // точка голограммы — середина холста по x, по y — середина или низ (anchor)
-        double cx=b.bw()/2,cy=p.center()?b.bh()/2:b.bh(),ppb=b.ppb();
-        // узел картинки (доли 0..1) → точка на экране {x, y, w}; w — глубина (до камеры по взгляду)
-        final double fsx=sx,fsy=sy,fdx=dx,fdy=dy,fdz=dz,fcx=cx,fcy=cy;
-        java.util.function.BiFunction<Double,Double,float[]> at=(fu,fv)->{
-            double cu=b.left()+(b.right()-b.left())*fu,cv=b.top()+(b.bottom()-b.top())*fv;
-            double lx=(cu/ppb-fcx)*fsx,ly=(fcy-cv/ppb)*fsy;
-            double px=lx*Math.cos(roll)-ly*Math.sin(roll),py=lx*Math.sin(roll)+ly*Math.cos(roll);
-            var v=projection.transform(new org.joml.Vector4f((float)(fdx+px*rx+py*ux),(float)(fdy+py*uy),(float)(fdz+px*rz+py*uz),1));
-            return new float[]{(1+v.x/v.w)*gui.guiWidth()/2f,(1-v.y/v.w)*gui.guiHeight()/2f,v.w};
-        };
-        int grid=d<3?8:d<8?6:d<20?4:2;
-        int tw=p.width(),th=p.height(),color=((int)Math.round(a*255)<<24)|0xffffff;
-        var id=panelId(p.id(),page);
-        for(int j=0;j<grid;j++)for(int i=0;i<grid;i++)
-            piece(gui,id,at,tw,th,color,(double)i/grid,(double)(i+1)/grid,(double)j/grid,(double)(j+1)/grid,0);
+        var m=PanelData.boardPose(b,p.center(),dx,dy+mv[0],dz,mv[1],mv[2]/b.ppb(),cam.yRot,cam.xRot);
+        if(m==null)return; // сзади при back none
+        pose.mulPose(m);
+        // картинка страницы покрывает точки холста left…right × top…bottom — один квадрат, без нарезки
+        float s=(float)pg[2];
+        quad(out,pose,panelId(p.id(),(int)pg[0]),(float)b.left()+s,(float)b.top(),(float)b.right()+s,(float)b.bottom(),a,b.through());
     }
 
-    /** Ближе к камере, чем NEAR (по взгляду), кусок не рисуется: его проекция уходит в бесконечность. */
-    static final float NEAR=.1f;
-
-    /** Кусок холста [u0,u1]×[v0,v1] (доли картинки): плоский параллелограмм верен, только пока углы на близкой глубине —
-     *  иначе (край панели у самой камеры) он вытягивается в полосу через весь экран. Тогда — делим на 4, до 5 раз. */
-    static void piece(GuiGraphicsExtractor gui,net.minecraft.resources.Identifier id,java.util.function.BiFunction<Double,Double,float[]> at,
-                      int tw,int th,int color,double u0,double u1,double v0,double v1,int depth){
-        float[] tl=at.apply(u0,v0),tr=at.apply(u1,v0),bl=at.apply(u0,v1),br=at.apply(u1,v1);
-        float wmin=Math.min(Math.min(tl[2],tr[2]),Math.min(bl[2],br[2])),wmax=Math.max(Math.max(tl[2],tr[2]),Math.max(bl[2],br[2]));
-        if(wmax<NEAR)return; // весь позади камеры
-        int pu0=(int)Math.round(tw*u0),pu1=(int)Math.round(tw*u1),pv0=(int)Math.round(th*v0),pv1=(int)Math.round(th*v1);
-        boolean split=wmin<NEAR || wmax>wmin*1.25f;
-        if(split && depth<5 && (pu1-pu0>=2 || pv1-pv0>=2)){
-            double um=(u0+u1)/2,vm=(v0+v1)/2;
-            piece(gui,id,at,tw,th,color,u0,um,v0,vm,depth+1);piece(gui,id,at,tw,th,color,um,u1,v0,vm,depth+1);
-            piece(gui,id,at,tw,th,color,u0,um,vm,v1,depth+1);piece(gui,id,at,tw,th,color,um,u1,vm,v1,depth+1);
-            return;
-        }
-        if(wmin<NEAR)return; // мелкий кусок, пересекающий плоскость камеры, — не рисовать
-        // страховка: кусок, раздутый далеко за экран, — не рисовать (полоса хуже дырки)
-        float lim=4f*Math.max(gui.guiWidth(),gui.guiHeight());
-        for(float[] c:new float[][]{tl,tr,bl,br})if(Math.abs(c[0])>lim || Math.abs(c[1])>lim)return;
-        int cw=pu1-pu0,ch=pv1-pv0;
-        if(cw<1 || ch<1)return;
-        // оси куска — средние противоположных рёбер, середина — средняя четырёх углов: швы между кусками меньше
-        float ax=(tr[0]-tl[0]+br[0]-bl[0])/2/cw,ay=(tr[1]-tl[1]+br[1]-bl[1])/2/cw;
-        float bx=(bl[0]-tl[0]+br[0]-tr[0])/2/ch,by=(bl[1]-tl[1]+br[1]-tr[1])/2/ch;
-        float ox=(tl[0]+tr[0]+bl[0]+br[0])/4-(ax*cw+bx*ch)/2,oy=(tl[1]+tr[1]+bl[1]+br[1])/4-(ay*cw+by*ch)/2;
-        gui.pose().pushMatrix();
-        gui.pose().mul(new org.joml.Matrix3x2f(ax,ay,bx,by,ox,oy));
-        gui.blit(GuiPipeline.TEXTURED,id,0,0,pu0,pv0,cw,ch,cw,ch,tw,th,color);
-        gui.pose().popMatrix();
+    /** Квадрат с картинкой: текстовый конвейер ванили (как карта в рамке) — с глубиной и сдвигом к камере
+     *  (glPolygonOffset 1.8.9), through — без глубины. Две обмотки: отсечение граней оставит ту, что к камере
+     *  (в 1.8.9 GL_CULL_FACE выключен — обратная сторона видна). */
+    static void quad(OrderedSubmitNodeCollector out,PoseStack pose,Identifier tex,float x0,float y0,float x1,float y1,double a,boolean through){
+        int c=(int)Math.round(Math.clamp(a,0,1)*255)<<24|0xFFFFFF;
+        out.submitCustomGeometry(pose,through?RenderTypes.textSeeThrough(tex):RenderTypes.textPolygonOffset(tex),(pp,v)->{
+            vertex(v,pp,x0,y0,0,0,c);vertex(v,pp,x0,y1,0,1,c);vertex(v,pp,x1,y1,1,1,c);vertex(v,pp,x1,y0,1,0,c);
+            vertex(v,pp,x1,y0,1,0,c);vertex(v,pp,x1,y1,1,1,c);vertex(v,pp,x0,y1,0,1,c);vertex(v,pp,x0,y0,0,0,c);
+        });
+    }
+    static void vertex(VertexConsumer v,PoseStack.Pose pp,float x,float y,float u,float w,int c){
+        v.addVertex(pp,x,y,0).setColor(c).setUv(u,w).setLight(LIGHT);
     }
 }
