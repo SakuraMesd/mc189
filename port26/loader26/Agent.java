@@ -8,7 +8,7 @@ import org.objectweb.asm.tree.*;
 import static org.objectweb.asm.Opcodes.*;
 
 public final class Agent implements ClassFileTransformer {
-    enum Point { ENTRY, RETURN, FIELD, QUERY, ANSWER, TIME, SURFACE, GPU_GATE, GPU_RESULT, SKIP, GATE }
+    enum Point { ENTRY, RETURN, FIELD, QUERY, ANSWER, TIME, SURFACE, GPU_GATE, GPU_RESULT, SKIP, GATE, LOOK }
     record Patch(String id, String owner, String method, String desc, Point point,
                  String hook, String signature) {}
     static final String BUILDER = "Lnet/minecraft/server/packs/VanillaPackResourcesBuilder;";
@@ -21,7 +21,7 @@ public final class Agent implements ClassFileTransformer {
     static final String CODEC="Lnet/minecraft/network/codec/StreamCodec;";
     static final String KEY="Lnet/minecraft/client/input/KeyEvent;";
     static final String AVATAR="Lnet/minecraft/client/renderer/entity/state/AvatarRenderState;";
-    static final List<Patch> patches = List.of(
+    static final List<Patch> patches = java.util.stream.Stream.concat(List.of(
         new Patch("ownblocks", "net/minecraft/core/registries/BuiltinRegistryBuilder", "freeze", "()V",
                   Point.ENTRY, "register", "()V"),
         // свои блоки — в конец вкладки «Строительные блоки» (новую вкладку нельзя: все 14 мест заняты, validate уронит игру)
@@ -106,7 +106,7 @@ public final class Agent implements ClassFileTransformer {
             "net/minecraft/client/gui/contextualbar/ContextualBar:extractBackground,extractRenderState,extractExperienceLevel","xp"),
         new Patch("title", "net/minecraft/client/Minecraft", "createTitle", "()Ljava/lang/String;",
                   Point.RETURN, "title", "(Ljava/lang/String;)Ljava/lang/String;")
-    );
+    ).stream(), PatchesLook.patches().stream()).toList(); // вид как 1.8.9 (W2-look): шрифт, кнопки, экран загрузки
     // transform зовут из разных потоков, а журнал при выходе читает оба набора
     final Set<String> off = java.util.concurrent.ConcurrentHashMap.newKeySet();
     { off.addAll(Arrays.asList(System.getProperty("hoka26.off","").split(","))); }
@@ -155,6 +155,7 @@ public final class Agent implements ClassFileTransformer {
                     .filter(m -> m.name.equals(p.method) && m.desc.equals(p.desc))
                     .findFirst().orElseThrow(() -> new IllegalStateException("missing " + p.method + p.desc));
                 int inserted = 0;
+                if(p.point==Point.LOOK)inserted=PatchesLook.apply(p,target);
                 if(p.point==Point.TIME)target.instructions.insert(stamp("begin",Integer.parseInt(p.hook)));
                 if(p.point==Point.SKIP){
                     // if(!HudCanvas.shown(part)) return;  — кадр F_SAME у метки: локальные те же, что на входе
@@ -172,7 +173,7 @@ public final class Agent implements ClassFileTransformer {
                 }
                 for (AbstractInsnNode insn : target.instructions.toArray()) {
                     int op = insn.getOpcode();
-                    if(p.point==Point.SKIP)break;
+                    if(p.point==Point.SKIP || p.point==Point.LOOK)break;
                     if(p.point==Point.GATE){
                         String[] gate=p.hook.split(":");
                         if(!(insn instanceof MethodInsnNode m) || !m.owner.equals(gate[0])

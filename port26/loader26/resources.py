@@ -70,7 +70,8 @@ def generate():
 def gui():
     """Окна как в 1.8.9: шрифт Monocraft (атлас tools/make_font.py, OFL) и атлас меню режимов — в honoka26/ jar."""
     for src in ("mc189_font.txt", "mc189_font-OFL.txt", "assets/minecraft/textures/font/mc189_font.png",
-                "mc189_gui/modes_atlas.png", "mc189_gui/modes_atlas.txt"):
+                "mc189_gui/modes_atlas.png", "mc189_gui/modes_atlas.txt",
+                "mc189_gui/splash.png", "mc189_gui/splash_bg.jpg", "mc189_gui/splash.txt"):  # экран загрузки (Splash)
         target = OUT/"honoka26"/Path(src).name
         target.parent.mkdir(parents=True, exist_ok=True)
         copyfile(RES/src, target)
@@ -84,7 +85,48 @@ def editors():
         copyfile(src, target)
 
 
+def png(path, w, h, px):
+    """RGBA PNG без сторонних библиотек; px[y][x] = ARGB."""
+    import struct, zlib
+    raw = b"".join(b"\0" + b"".join(struct.pack(">I", ((c << 8) | (c >> 24)) & 0xffffffff) for c in row) for row in px)
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def hotbar():
+    """Хотбар 1.8.9 (loader/src-mc/Mc189Hud.hotbar, свой рисунок): спрайты honoka:hud/hotbar 182×22 и hotbar_selection 24×23
+    (в 26 рамка на строку выше, нижняя строка пустая). Подменяет их HudCanvas.blitSprite (PatchesLook.Hotbar)."""
+    bar = [[0] * 182 for _ in range(22)]
+    for y in range(22):
+        for x in range(182):
+            u = (x + 19) % 20
+            dx, dy = min(u, 18 - u), min(y - 1, 20 - y)
+            c = 0
+            if dx >= 0 and dy >= 0 and dx + dy >= 2:
+                c = 0x68171717 if y < 18 else 0x84111111
+                if dx == 0 or dy == 0 or dx + dy == 2:
+                    c = 0xbf606060 if dy == 0 and y > 10 else 0x96d6d6d6
+            bar[y][x] = c
+    sel = [[0] * 24 for _ in range(23)]
+    for y in range(22):
+        for x in range(24):
+            dx, dy = min(x - 1, 22 - x), min(y, 21 - y)
+            edge, corner = min(dx, dy), dx + dy
+            c = 0
+            if edge >= 0 and corner >= 3:
+                if edge == 0 or corner == 3: c = 0xf51a1a1a
+                elif edge == 1 or corner == 4: c = 0xffffffff
+                elif edge == 2: c = 0xffeeeeee if corner <= 7 else 0xff969696
+                else: c = 0x30ffffff
+            sel[y][x] = c
+    png(PACK/"textures/gui/sprites/hud/hotbar.png", 182, 22, bar)
+    png(PACK/"textures/gui/sprites/hud/hotbar_selection.png", 24, 23, sel)
+
+
 if __name__ == "__main__":
     generate()
     gui()
     editors()
+    hotbar()

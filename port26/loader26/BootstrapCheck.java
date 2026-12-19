@@ -61,6 +61,33 @@ public class BootstrapCheck {
         if(calls<5+6+3)throw new AssertionError("hud calls "+calls);
         System.out.println("HUD patches: Hud loaded and verified by JVM, hud* applied, "+calls+" HudCanvas calls resolve");
     }
+    /** Вид как 1.8.9 (W2-look): правленые классы шрифта, кнопки и Gui проходят проверку JVM, вызовы Fonts/Splash находятся. */
+    static void lookLinks() throws Exception {
+        var agent=Agent.installed;
+        String[] names={"net/minecraft/client/gui/font/FontManager","net/minecraft/client/gui/font/FontTexture",
+            "net/minecraft/client/gui/components/AbstractWidget","net/minecraft/client/gui/Gui"};
+        for(String name:names){
+            try{Class.forName(name.replace('/','.'),true,BootstrapCheck.class.getClassLoader());}
+            catch(VerifyError|ClassFormatError e){throw e;}
+            catch(ExceptionInInitializerError|NoClassDefFoundError e){System.out.println(name+": init without window: "+e);}
+        }
+        for(var p:PatchesLook.patches())if(!agent.applied.contains(p.id()))throw new AssertionError("not applied "+p.id());
+        var lookup=java.lang.invoke.MethodHandles.lookup();
+        int calls=0;
+        for(String name:names){
+            byte[] raw;
+            try(var in=ClassLoader.getSystemResourceAsStream(name+".class")){raw=in.readAllBytes();}
+            var node=new org.objectweb.asm.tree.ClassNode();
+            new org.objectweb.asm.ClassReader(new Agent().transform(null,name,null,null,raw)).accept(node,0);
+            for(var m:node.methods)for(var insn:m.instructions)
+                if(insn instanceof org.objectweb.asm.tree.MethodInsnNode call && (call.owner.equals(PatchesLook.FONTS) || call.owner.equals("honoka/loader26/Splash"))){
+                    lookup.findStatic(call.owner.endsWith("Splash")?Splash.class:Fonts.class,call.name,java.lang.invoke.MethodType.fromMethodDescriptorString(call.desc,null));
+                    calls++;
+                }
+        }
+        if(calls!=4)throw new AssertionError("look calls "+calls);
+        System.out.println("look patches: FontManager, FontTexture, AbstractWidget, Gui verified by JVM, "+calls+" Fonts/Splash calls resolve");
+    }
     public static void main(String[] args) throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
@@ -71,6 +98,7 @@ public class BootstrapCheck {
         System.out.println("second freeze OK (own blocks registered once)");
         creative();
         hudLinks();
+        lookLinks();
         BenchCheck.run();
         AuthCheck.run();
         ChannelCheck.run(); EditorCheck.run();

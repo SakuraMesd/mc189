@@ -46,7 +46,7 @@ public final class HudCanvas {
     }
     // вызовы в Hud.extractItemHotbar (фон хотбара, выделение, индикатор удара; сами предметы остаются)
     public static void blitSprite(GuiGraphicsExtractor g,GuiPipeline p,Identifier id,int x,int y,int w,int h,String part){
-        if(shown(part))g.blitSprite(p,id,x,y,w,h);
+        if(shown(part))g.blitSprite(p,PatchesLook.Hotbar.sprite(id),x,y,w,h); // хотбар 1.8.9 (W2-look)
     }
     public static void blitSprite(GuiGraphicsExtractor g,GuiPipeline p,Identifier id,int tw,int th,int u,int v,int x,int y,int w,int h,String part){
         if(shown(part))g.blitSprite(p,id,tw,th,u,v,x,y,w,h);
