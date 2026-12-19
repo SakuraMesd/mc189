@@ -296,6 +296,10 @@ impl World {
 }
 
 impl World {
+    /// Очередь игрока — отправить позже из своей задачи (bridge::go после проверки цели).
+    pub fn sender(&self, p: i32) -> Option<tokio::sync::mpsc::UnboundedSender<Out>> {
+        self.outbox.lock().unwrap().get(&p).cloned()
+    }
     pub fn send_to(&self, p: i32, o: Out) -> bool {
         self.outbox.lock().unwrap().get(&p).is_some_and(|tx| tx.send(o).is_ok())
     }
@@ -1072,6 +1076,18 @@ pub async fn play(
                                 world.payload_all(crate::skins::CHANNEL, &b);
                             }
                         }
+                        // привет загрузчика с меткой выпуска: [1] + метка UTF-8 (build26.txt) — сверка с client_build26.txt
+                        // (docs/CLIENT-UPDATES.md «Версия у сервера»); модулям (hobuild) — прежний [1]
+                        ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:hohello" && c.data.len() > 1 => {
+                            let label = String::from_utf8_lossy(&c.data[1..]).trim().to_string();
+                            println!("{name}: загрузчик {label}");
+                            if let Some(why) = crate::login::build_refusal(&label) {
+                                println!("{name}: старый клиент {label} — отказ");
+                                send!(wr, azalea_protocol::packets::game::c_disconnect::ClientboundDisconnect { reason: why.into() }).await?;
+                                return Err("старый клиент".into());
+                            }
+                            crate::modules::plugin_message(eid, "MC189|HoHello", &c.data[..1]);
+                        }
                         ServerboundGamePacket::CustomPayload(c) => {
                             let ch = legacy_channel(&c.identifier.to_string());
                             // клик в меню режимов: «cham:…» и прочее своё — модулям, остальное — меню ядра (modes.rs), как 1.8.9
@@ -1499,6 +1515,9 @@ pub async fn play(
                                 send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: ch.parse().unwrap(), data: data.into() }).await?;
                             }
                             wid = nw;
+                            // плавная смена мира (MC189|TpSoon 1.8.9): загрузчик снимает кадр и растворяет его в новом мире
+                            // вместо экрана «Загрузка местности»
+                            send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: "honoka:tpsoon".parse().unwrap(), data: Vec::new().into() }).await?;
                             send!(wr, ClientboundRespawn {
                                 common: CommonPlayerSpawnInfo {
                                     dimension_type: azalea_registry::data::DimensionKind::Overworld,

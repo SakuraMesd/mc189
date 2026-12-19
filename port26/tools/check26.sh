@@ -7,7 +7,8 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 EXT=${PORT26_EXT:-$ROOT/../../port26-ext}
-S=$ROOT/target/release/server26; B=$ROOT/target/release/bot26
+BIN=${PORT26_BIN:-$ROOT/target/release}   # другая папка сборки: PORT26_BIN=<target-dir>/release
+S=$BIN/server26; B=$BIN/bot26
 [ -x "$S.exe" ] && S=$S.exe; [ -x "$B.exe" ] && B=$B.exe
 PASS=0; FAIL=0; LOG=$(mktemp -d)
 PORT=${PORT26_PORT:-25696}; PORT2=$((PORT+1)); ADDR=127.0.0.1:$PORT
@@ -94,6 +95,37 @@ sleep 8
 if BOT_GO=cham BOT_STAY=5 "$B" $ADDR BotT > "$LOG/transfer.txt" 2>&1 && grep -q "после переноса" "$LOG/transfer.txt"; then
   PASS=$((PASS+1)); echo "  да   переход sao → cham"
 else FAIL=$((FAIL+1)); echo "  НЕТ  переход sao → cham — $(tail -1 "$LOG/transfer.txt")"; fi
+stop
+echo "== вход по аккаунту на всех серверах: SAO → «Хамелеон» → /hub (MC26_ACCOUNTS; бот отвечает HMAC, как loader26)"
+# свой ключ только на эту проверку (не аккаунты игроков)
+KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n'); A=$(mktemp -d); echo "{\"botauth\":{\"key\":\"$KEY\"}}" > "$A/accounts.json"
+T3=$(mktemp -d); T4=$(mktemp -d)
+start "$T3" "$LOG/server-a1.txt" MC26_SERVER_ID=sao MC26_SERVERS=$L MC26_WORLD="$T3/w" MC26_ACCOUNTS="$A/accounts.json"
+MC26_BIND_OVERRIDE=127.0.0.1:$PORT2 start "$T4" "$LOG/server-a2.txt" MC26_SERVER_ID=cham MC26_SERVERS=$L MC26_WORLD="$T4/w" MC26_ACCOUNTS="$A/accounts.json"
+sleep 8
+if BOT_KEY=$KEY BOT_GO=cham BOT_GO_NEXT=hub BOT_STAY=5 "$B" $ADDR BotAuth > "$LOG/auth-hops.txt" 2>&1 && grep -q "переходов 2" "$LOG/auth-hops.txt" \
+   && grep -q "канал honoka:transfer" "$LOG/auth-hops.txt"; then
+  PASS=$((PASS+1)); echo "  да   аккаунт: sao → cham → hub (заставка honoka:transfer, вход по ключу на обоих)"
+else FAIL=$((FAIL+1)); echo "  НЕТ  аккаунт: sao → cham → hub — $(grep -E 'ПРОВАЛ' "$LOG/auth-hops.txt" | tail -1)"; fi
+deny аккаунт_без_ключа "Не удалось проверить аккаунт" _=1 BotAuth
+stop
+echo "== цель лежит: игрок остаётся в лобби, тост «Сейчас недоступно»"
+T5=$(mktemp -d)
+start "$T5" "$LOG/server-down.txt" MC26_SERVER_ID=sao MC26_SERVERS=$L MC26_WORLD="$T5/w"
+sleep 8
+BOT_GO=cham BOT_STAY=4 "$B" $ADDR BotDown > "$LOG/down.txt" 2>&1
+if grep -q "ГОТОВО" "$LOG/down.txt" && grep -q "канал honoka:switchno" "$LOG/down.txt" && grep -q "Сейчас недоступно" "$LOG/down.txt" \
+   && ! grep -q "перенос" "$LOG/down.txt"; then
+  PASS=$((PASS+1)); echo "  да   цель лежит (switchno, тост, остался)"
+else FAIL=$((FAIL+1)); echo "  НЕТ  цель лежит — $(tail -1 "$LOG/down.txt")"; fi
+stop
+echo "== метка выпуска загрузчика (honoka:hohello) против client_build26.txt"
+T6=$(mktemp -d); printf 'new-1' > "$T6/client_build26.txt"
+hex() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
+start "$T6" "$LOG/server-build.txt" MC26_WORLD="$T6/w" MC26_CLIENT_BUILD="$T6/client_build26.txt"
+sleep 8
+deny выпуск_старый "перезапусти лаунчер" BOT_SEND="honoka:hohello=01$(hex old-1)" BOT_KICK_WAIT=1 BotOld
+run выпуск_тот_же BOT_SEND="honoka:hohello=01$(hex new-1)" BOT_KICK_WAIT=1 BotNew
 stop
 echo "итог: да $PASS, нет $FAIL (журналы: $LOG)"
 [ "$FAIL" = 0 ]

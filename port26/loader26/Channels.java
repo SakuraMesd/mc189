@@ -21,7 +21,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.*;
 
 public final class Channels {
-    static final Set<String> IN=Set.of("hobuild","horeset","regions","roles","npced","standed","holoed","headl","ed","editsel","asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint");
+    static final Set<String> IN=Set.of("hobuild","horeset","regions","roles","npced","standed","holoed","headl","ed","editsel","asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint","transfer","switchno","tpsoon");
     static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","editsel","modesc","uic","canvasc","posec","paintc","modelc");
     static final Map<String,AABB> boxes=new HashMap<>();
     static final Map<String,Float> scales=new ConcurrentHashMap<>();
@@ -58,6 +58,25 @@ public final class Channels {
             .put((byte)(rgb>>16)).put((byte)(rgb>>8)).put((byte)rgb).array();
     }
 
+    /** Привет загрузчика серверу: [1] (Admin.hello, строитель) + метка выпуска build26.txt — сервер сверяет её с
+     *  client_build26.txt и старому клиенту отвечает «перезапусти лаунчер» (docs/CLIENT-UPDATES.md «Версия у сервера»). */
+    static byte[] helloBody(){
+        byte[] a=Admin.hello(), l=utf(build());
+        byte[] r=Arrays.copyOf(a,a.length+l.length);
+        System.arraycopy(l,0,r,a.length,l.length);
+        return r;
+    }
+    static String build;
+    /** Метка выпуска этого загрузчика (/build26.txt в jar, кладёт resources.py); нет — пусто. */
+    static String build(){
+        if(build==null){
+            try(var in=Channels.class.getResourceAsStream("/build26.txt")){
+                build=in==null?"":new String(in.readAllBytes(),StandardCharsets.UTF_8).trim();
+            }catch(java.io.IOException e){build="";}
+            if(build.length()>64)build=build.substring(0,64);
+        }
+        return build;
+    }
     static boolean outgoing(String channel){return channel.equals("skin") || OUT.contains(channel);}
     record Raw(Identifier id,byte[] body) implements CustomPacketPayload {
         public Type<Raw> type(){return new Type<>(id);}
@@ -136,6 +155,7 @@ public final class Channels {
     static void handle(String tag,byte[] b){
         long now=System.currentTimeMillis();
         if(Admin.handle(tag,b))return;
+        if(Transfer.handle(tag,b))return; // переход между режимами, плавная смена мира
         if(tag.equals("ed") || tag.equals("editsel")){Editor.update(tag,b);return;}
         if(tag.equals("asset")){CanvasImages.part(b);return;}
         if(tag.equals("arena")){arena=b.length>0 && b[0]==1;return;}
@@ -234,7 +254,7 @@ public final class Channels {
             mc.crosshairPickEntity=npc;
         }
     }
-    public static void hello(){Admin.reset();Editor.reset();send("hohello",Admin.hello());send("ed",new byte[]{0});send("canvasc",new byte[]{0,1});}
+    public static void hello(){Admin.reset();Editor.reset();send("hohello",helloBody());send("ed",new byte[]{0});send("canvasc",new byte[]{0,1});}
     public static void key(int action,KeyEvent e){
         if(action!=1)return;
         var mc=Minecraft.getInstance();

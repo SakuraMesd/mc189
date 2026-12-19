@@ -298,3 +298,29 @@ mod tags_tests {
         assert!(s.contains("worldgen/biome") && s.contains("mineable/pickaxe"));
     }
 }
+
+/// Метка выпуска загрузчика против опубликованной (client_build26.txt в папке сервера или MC26_CLIENT_BUILD — путь):
+/// не совпала — текст отказа. Файла нет — не сверяем (разработка).
+pub fn build_refusal(label: &str) -> Option<String> {
+    let path = std::env::var("MC26_CLIENT_BUILD").unwrap_or_else(|_| "client_build26.txt".into());
+    let want = std::fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?;
+    (label.trim() != want).then(|| "Обнови клиент: перезапусти лаунчер Cadance".to_string())
+}
+
+#[cfg(test)]
+mod build_tests {
+    #[test]
+    fn build_label() {
+        let dir = std::env::temp_dir().join(format!("build26-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("client_build26.txt");
+        std::fs::write(&f, "abc-202612190000\n").unwrap();
+        unsafe { std::env::set_var("MC26_CLIENT_BUILD", &f) };
+        assert_eq!(super::build_refusal("abc-202612190000"), None);
+        assert!(super::build_refusal("old-1").unwrap().contains("перезапусти лаунчер"));
+        unsafe { std::env::set_var("MC26_CLIENT_BUILD", dir.join("нет.txt")) };
+        assert_eq!(super::build_refusal("old-1"), None);
+        unsafe { std::env::remove_var("MC26_CLIENT_BUILD") };
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

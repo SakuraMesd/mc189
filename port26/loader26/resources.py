@@ -125,7 +125,25 @@ def hotbar():
     png(PACK/"textures/gui/sprites/hud/hotbar_selection.png", 24, 23, sel)
 
 
+def build_label():
+    """Метка выпуска загрузчика → /build26.txt в jar (Channels.build, привет серверу в honoka:hohello).
+    Выпуск кладёт её в res26/net/build26.txt; нет файла — «коммит-время», как build-loader 1.8.9."""
+    import subprocess, datetime
+    src = BASE / "res26/net/build26.txt"
+    if src.is_file():
+        label = src.read_text(encoding="utf-8").strip()
+    else:
+        try:
+            rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=BASE, capture_output=True, text=True).stdout.strip() or "dev"
+        except OSError:
+            rev = "dev"
+        label = rev + "-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d%H%M")
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT/"build26.txt").write_text(label, encoding="utf-8")
+
+
 if __name__ == "__main__":
+    build_label()
     generate()
     gui()
     editors()

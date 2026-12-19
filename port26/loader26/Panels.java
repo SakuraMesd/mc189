@@ -40,9 +40,8 @@ public final class Panels {
     public static void sendSkin(){
         var mc=Minecraft.getInstance();
         var listener=mc.getConnection();
-        if(listener==null || !(listener.getConnection().getRemoteAddress() instanceof InetSocketAddress peer)
-            || peer.isUnresolved() || !peer.getAddress().getHostAddress().equals(System.getenv("HOKA26_IP"))
-            || !Integer.toString(peer.getPort()).equals(System.getenv("HOKA26_PORT")))return;
+        // свой сервер (Auth.trusted): тот же хост на любом порту, список лаунчера, цели Transfer — иначе после перехода скин пропадал
+        if(listener==null || !Auth.trusted(listener.getConnection().getRemoteAddress(),System.getenv()))return;
         var dir=mc.gameDirectory.toPath().resolve("mc189");
         var file=dir.resolve("skin.png");
         if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS))return;

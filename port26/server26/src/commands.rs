@@ -418,13 +418,14 @@ fn may_tp(world: &World, p: i32, to_w: u32, to: (f64, f64, f64), why: &str) -> b
     !crate::modules::guard_full(p, mc189_module_api::guard::TELEPORT, to_w, [to.0, to.1, to.2], [me.pos.x, me.pos.y, me.pos.z], me.wid as i32, why)
 }
 
-/// Перенести игрока на сервер режима id (пакет Transfer 26.x): клиент сам переподключается.
+/// Перенести игрока на сервер режима id (bridge::go: заставка, проверка цели, пакет Transfer 26.x или «Сейчас недоступно»).
 fn transfer(world: &World, p: i32, id: &str, reply: &dyn Fn(String)) {
     match crate::bridge::addr(id) {
         Some((host, port)) => {
-            world.send_to(p, Out::Packets(vec![azalea_protocol::packets::Packet::<azalea_protocol::packets::game::ClientboundGamePacket>::into_variant(
-                azalea_protocol::packets::common::c_transfer::ClientboundTransfer { host, port, properties: Default::default() },
-            )]));
+            if let Some(tx) = world.sender(p) {
+                let who = world.seen(p).map(|s| s.name).unwrap_or_default();
+                crate::bridge::go(tx, who, id, host, port);
+            }
         }
         None => reply(format!("§cНет режима «{id}»§7 — есть: {}", crate::bridge::known().join(", "))),
     }

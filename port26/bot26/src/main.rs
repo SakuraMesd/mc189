@@ -41,19 +41,33 @@ async fn main() {
     // общий срок: 30 с + сколько бот должен простоять (BOT_STAY)
     let limit = 30 + std::env::var("BOT_STAY").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     let r = tokio::time::timeout(Duration::from_secs(limit), run(&addr, &name)).await;
-    // сервер перенёс (пакет Transfer): войти на новый адрес как «перенос», без прежних заданий
-    let moved = TRANSFER.lock().unwrap().take();
-    if let (Ok(Ok(())), Some(to)) = (&r, moved) {
-        println!("перенос → {to}: вхожу заново");
-        INTENT_TRANSFER.store(true, std::sync::atomic::Ordering::Relaxed);
-        for k in ["BOT_CMD", "BOT_STAY", "BOT_MODE", "BOT_HUNT", "BOT_GO"] {
-            unsafe { std::env::remove_var(k) };
+    // сервер перенёс (пакет Transfer): войти на новый адрес как «перенос», без прежних заданий.
+    // BOT_GO_NEXT="hub": на новом сервере — снова переход (цепочка SAO → «Хамелеон» → /hub)
+    let mut moved = TRANSFER.lock().unwrap().take();
+    if let (Ok(Ok(())), Some(_)) = (&r, &moved) {
+        let mut hops = 0;
+        while let Some(to) = moved.take() {
+            hops += 1;
+            println!("перенос {hops} → {to}: вхожу заново");
+            INTENT_TRANSFER.store(true, std::sync::atomic::Ordering::Relaxed);
+            for k in ["BOT_CMD", "BOT_STAY", "BOT_MODE", "BOT_HUNT", "BOT_GO"] {
+                unsafe { std::env::remove_var(k) };
+            }
+            if let Ok(next) = std::env::var("BOT_GO_NEXT") {
+                unsafe {
+                    std::env::remove_var("BOT_GO_NEXT");
+                    std::env::set_var("BOT_GO", next);
+                    std::env::set_var("BOT_STAY", "5");
+                }
+            }
+            match tokio::time::timeout(Duration::from_secs(30), run(&to, &name)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => fail(format!("после переноса {hops}: {e}")),
+                Err(_) => fail(format!("после переноса {hops} не уложился в 30 с")),
+            }
+            moved = TRANSFER.lock().unwrap().take();
         }
-        match tokio::time::timeout(Duration::from_secs(30), run(&to, &name)).await {
-            Ok(Ok(())) => println!("ГОТОВО: всё прошло (после переноса)"),
-            Ok(Err(e)) => fail(format!("после переноса: {e}")),
-            Err(_) => fail("после переноса не уложился в 30 с".into()),
-        }
+        println!("ГОТОВО: всё прошло (после переноса, переходов {hops})");
         return;
     }
     match r {
@@ -119,14 +133,21 @@ async fn go_world(
 ) -> Result<(), Err> {
     conn.write(Default::default(), azalea_protocol::packets::game::s_chat_command::ServerboundChatCommand { command: format!("goworld {spec}") }).await?;
     let end = tokio::time::Instant::now() + Duration::from_secs(15);
-    let (mut dim, mut chunks, mut kinds) = (None, 0, std::collections::HashSet::new());
+    let (mut dim, mut chunks, mut kinds, mut soon) = (None, 0, std::collections::HashSet::new(), false);
     loop {
         let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
             Ok(p) => p?,
             Err(_) => return Err(format!("мир: измерение {dim:?}, чанков {chunks}").into()),
         };
         match p {
-            ClientboundGamePacket::Respawn(r) => dim = Some(r.common.dimension.to_string()),
+            // плавная смена мира: honoka:tpsoon — до возрождения (загрузчик снимет кадр)
+            ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:tpsoon" && dim.is_none() => soon = true,
+            ClientboundGamePacket::Respawn(r) => {
+                if !soon {
+                    return Err("смена мира без honoka:tpsoon".into());
+                }
+                dim = Some(r.common.dimension.to_string())
+            }
             ClientboundGamePacket::LevelChunkWithLight(c) if dim.is_some() => {
                 chunks += 1;
                 let mut cur = Cursor::new(&c.chunk_data.buffer[..]);
@@ -141,7 +162,7 @@ async fn go_world(
             }
             ClientboundGamePacket::ChunkBatchFinished(_) if dim.is_some() => {
                 conn.write(Default::default(), ServerboundChunkBatchReceived { desired_chunks_per_tick: 20.0 }).await?;
-                println!("мир: {}, чанков {chunks}, видов блоков в срезах {}", dim.unwrap(), kinds.len());
+                println!("мир: {} (после honoka:tpsoon), чанков {chunks}, видов блоков в срезах {}", dim.unwrap(), kinds.len());
                 return if kinds.len() > 5 { Ok(()) } else { Err("в новом мире пусто".into()) };
             }
             ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
@@ -497,6 +518,8 @@ async fn stay(
                             println!("[{me}] ударил игрока {e} ×3");
                         }
                     }
+                } else if matches!(id.as_str(), "honoka:transfer" | "honoka:switchno" | "honoka:toast" | "honoka:tpsoon") {
+                    println!("[{me}] канал {id}: {}", String::from_utf8_lossy(&c.data));
                 } else if id != "honoka:panel" && id != "honoka:npcbox" {
                     println!("[{me}] канал {id} ({} байт)", c.data.len());
                 }
@@ -991,6 +1014,18 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                         let body: Vec<u8> = (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect();
                         conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: ch.parse().unwrap(), data: body.into() }).await?;
                         tokio::time::sleep(Duration::from_millis(300)).await;
+                        // BOT_KICK_WAIT=1: 2 с ждать, не выкинет ли сервер (сверка метки выпуска в honoka:hohello)
+                        if std::env::var("BOT_KICK_WAIT").is_ok() {
+                            let end = tokio::time::Instant::now() + Duration::from_secs(2);
+                            while let Ok(p) = tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+                                match p? {
+                                    ClientboundGamePacket::Disconnect(d) => return Err(format!("сервер выкинул: {}", d.reason).into()),
+                                    ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+                                    _ => {}
+                                }
+                            }
+                            println!("не выкинул за 2 с");
+                        }
                     }
                     // BOT_MODE="cham:4": выбрать режим, как кнопка меню режимов (канал honoka:modesc)
                     if let Ok(m) = std::env::var("BOT_MODE") {

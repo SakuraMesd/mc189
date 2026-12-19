@@ -8,7 +8,7 @@ import org.objectweb.asm.tree.*;
 import static org.objectweb.asm.Opcodes.*;
 
 public final class Agent implements ClassFileTransformer {
-    enum Point { ENTRY, RETURN, FIELD, QUERY, ANSWER, TIME, SURFACE, GPU_GATE, GPU_RESULT, SKIP, GATE, LOOK }
+    enum Point { ENTRY, RETURN, FIELD, QUERY, ANSWER, TIME, SURFACE, GPU_GATE, GPU_RESULT, SKIP, GATE, LOOK, NET }
     record Patch(String id, String owner, String method, String desc, Point point,
                  String hook, String signature) {}
     static final String BUILDER = "Lnet/minecraft/server/packs/VanillaPackResourcesBuilder;";
@@ -106,7 +106,8 @@ public final class Agent implements ClassFileTransformer {
             "net/minecraft/client/gui/contextualbar/ContextualBar:extractBackground,extractRenderState,extractExperienceLevel","xp"),
         new Patch("title", "net/minecraft/client/Minecraft", "createTitle", "()Ljava/lang/String;",
                   Point.RETURN, "title", "(Ljava/lang/String;)Ljava/lang/String;")
-    ).stream(), PatchesLook.patches().stream()).toList(); // вид как 1.8.9 (W2-look): шрифт, кнопки, экран загрузки
+    ).stream(), java.util.stream.Stream.concat(PatchesLook.patches().stream(), // вид как 1.8.9 (W2-look): шрифт, кнопки, экран загрузки
+        PatchesNet.patches().stream())).toList(); // переход между режимами, вход, отметки (W2-auth-transfer)
     // transform зовут из разных потоков, а журнал при выходе читает оба набора
     final Set<String> off = java.util.concurrent.ConcurrentHashMap.newKeySet();
     { off.addAll(Arrays.asList(System.getProperty("hoka26.off","").split(","))); }
@@ -121,6 +122,7 @@ public final class Agent implements ClassFileTransformer {
         agent.off.remove("");
         PerfFlags.disabled=Set.copyOf(agent.off);
         installed=agent;
+        Join.boot("loader26 старт");
         Log.line("loader26 старт: java "+Runtime.version()+", папка "+Path.of("").toAbsolutePath()
             +", правок "+patches.size()+", выключены "+new TreeSet<>(agent.off));
         Runtime.getRuntime().addShutdownHook(new Thread(()->{
@@ -156,6 +158,7 @@ public final class Agent implements ClassFileTransformer {
                     .findFirst().orElseThrow(() -> new IllegalStateException("missing " + p.method + p.desc));
                 int inserted = 0;
                 if(p.point==Point.LOOK)inserted=PatchesLook.apply(p,target);
+                if(p.point==Point.NET)inserted=PatchesNet.apply(p,target);
                 if(p.point==Point.TIME)target.instructions.insert(stamp("begin",Integer.parseInt(p.hook)));
                 if(p.point==Point.SKIP){
                     // if(!HudCanvas.shown(part)) return;  — кадр F_SAME у метки: локальные те же, что на входе
@@ -173,7 +176,7 @@ public final class Agent implements ClassFileTransformer {
                 }
                 for (AbstractInsnNode insn : target.instructions.toArray()) {
                     int op = insn.getOpcode();
-                    if(p.point==Point.SKIP || p.point==Point.LOOK)break;
+                    if(p.point==Point.SKIP || p.point==Point.LOOK || p.point==Point.NET)break;
                     if(p.point==Point.GATE){
                         String[] gate=p.hook.split(":");
                         if(!(insn instanceof MethodInsnNode m) || !m.owner.equals(gate[0])
