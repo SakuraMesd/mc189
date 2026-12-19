@@ -5,6 +5,8 @@ mod accounts;
 mod auth;
 #[allow(dead_code)]
 mod home;
+#[allow(dead_code)] // 3D-модель игрока: подключит окно W2-launcher-ui
+mod hero;
 #[allow(dead_code)] // API окна W2-launcher-ui (установка, починка, команда запуска)
 mod install;
 mod modes;
@@ -17,6 +19,7 @@ mod settings;
 mod trouble;
 #[allow(dead_code)]
 mod remember;
+#[allow(dead_code)]
 mod skin;
 use eframe::egui;
 use install::{Paths, Res, Shared};
