@@ -50,6 +50,7 @@ final class CanvasImages {
             var id=Identifier.parse("honoka:canvas/"+hash);
             Panels.upload(id,PanelData.encode(PanelData.decode(png,1024)));
             images.put(hash,id);
-        }catch(Exception e){failed.add(hash);}
+            Log.line("картинка canvas "+hash.substring(0,12)+"… загружена, "+png.length+" байт");
+        }catch(Exception e){failed.add(hash);Log.error("картинка canvas "+hash,e);}
     }
 }

@@ -46,6 +46,19 @@ pub fn world_clock() -> (u64, f32) {
     }
 }
 
+/// time freeze (консоль «Хамелеона», как 1.8.9): остановить солнце на t (без t — на текущем времени).
+pub fn freeze(t: Option<i64>) {
+    let t = t.map(|t| t.rem_euclid(24000)).unwrap_or(world_clock().0 as i64);
+    FROZEN.store(t, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// time run: пустить сутки с текущего времени.
+pub fn unfreeze() {
+    let now = world_clock().0 as i64;
+    OFFSET.store(now - ticks(), std::sync::atomic::Ordering::Relaxed);
+    FROZEN.store(-1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// /time set: стоящее солнце — переставить; идущие сутки — сдвинуть, чтобы сейчас было t.
 pub fn set_time(t: i64) {
     let t = t.rem_euclid(24000);

@@ -248,6 +248,10 @@ impl Invs {
     pub fn is_locked(&self, p: i32, slot: usize) -> bool {
         self.0.lock().unwrap().get(&p).is_some_and(|i| i.locked.contains(&slot))
     }
+    /// Какой по счёту закреплённый предмет (номер в описании lock_items) лежит в ячейке окна; None — обычный или пусто.
+    pub fn locked_index(&self, p: i32, slot: usize) -> Option<usize> {
+        self.0.lock().unwrap().get(&p).and_then(|i| i.locked.iter().position(|&s| s == slot))
+    }
 }
 
 /// Снаряжение 1.8.9 (инструменты, оружие, броня): не выпадает при смерти, в стопку по одному (inventory.rs 1.8.9).
@@ -262,5 +266,21 @@ pub fn max_stack(id: i16) -> u8 {
         326 | 327 | 335 | 282 | 355 | 358 | 373 | 386 | 387 | 403 | 329 | 342 | 343 | 333 | 407 | 408 | 417..=419 => 1,
         2256..=2267 | 5100..=5199 => 1,
         _ => 64,
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    /// lobbyitems: компас в ячейке 1, сундук в 5 (хотбар 0 и 4) → ячейки окна 36 и 40 → номера 0 и 1 в описании
+    #[test]
+    fn locked_index_is_position_in_spec() {
+        let invs = super::Invs::default();
+        invs.join(7);
+        invs.0.lock().unwrap().get_mut(&7).unwrap().locked = vec![super::HOTBAR, super::HOTBAR + 4];
+        assert_eq!(invs.locked_index(7, 36), Some(0));
+        assert_eq!(invs.locked_index(7, 40), Some(1));
+        assert_eq!(invs.locked_index(7, 4), None); // номер ячейки хотбара — не ячейка окна
+        assert_eq!(invs.locked_index(7, 37), None);
+        assert_eq!(invs.locked_index(8, 36), None);
     }
 }

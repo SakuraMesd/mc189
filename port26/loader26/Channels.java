@@ -72,8 +72,11 @@ public final class Channels {
     }
     static void send(String channel,byte[] body){
         var connection=Minecraft.getInstance().getConnection();
-        if(connection!=null && outgoing(channel) && body.length<=32767)
+        if(connection!=null && outgoing(channel) && body.length<=32767){
+            Log.often("out:"+channel,"-> honoka:"+channel+" "+body.length+" байт");
             connection.send(new ServerboundCustomPayloadPacket(new Raw(Identifier.parse("honoka:"+channel),body)));
+        }else Log.often("drop:"+channel,"-> honoka:"+channel+" НЕ отправлен ("+(connection==null?"нет соединения":
+            !outgoing(channel)?"канал не в списке OUT":"больше 32767 байт: "+body.length)+")");
     }
     static byte[] utf(String text){return text.getBytes(StandardCharsets.UTF_8);}
     static byte[] canvas(int op,String text){
@@ -95,15 +98,27 @@ public final class Channels {
         String tag=channel.getPath();
         if(!channel.getNamespace().equals("honoka") || !IN.contains(tag))return false;
         int n=buf.readableBytes();
-        if(n>262144 || pending.get()>=(Admin.multipart(tag)?256:64))return true;
+        if(n>262144 || pending.get()>=(Admin.multipart(tag)?256:64)){
+            Log.often("skip:"+tag,"<- honoka:"+tag+" "+n+" байт ПРОПУЩЕН ("+(n>262144?"больше 256 КиБ":"очередь полна: "+pending.get())+")");
+            return true;
+        }
         byte[] b=new byte[n];
         buf.getBytes(buf.readerIndex(),b);
+        Log.often("in:"+tag,"<- honoka:"+tag+" "+n+" байт");
         pending.incrementAndGet();
         Minecraft.getInstance().execute(()->{
-            try{handle(tag,b);}catch(RuntimeException ignored){/* Reject malformed module packets. */}
+            // битый пакет модуля отбрасываем, но не молча
+            try{handle(tag,b);}catch(Throwable e){Log.error("разбор honoka:"+tag+" ("+n+" байт: "+preview(b)+")",e);}
             finally{pending.decrementAndGet();}
         });
         return true;
+    }
+    /** Начало пакета для журнала: текст как есть, иначе hex. */
+    static String preview(byte[] b){
+        int n=Math.min(b.length,160);
+        String t=new String(b,0,n,StandardCharsets.UTF_8);
+        boolean text=t.chars().allMatch(c->c>=32 || c=='\n' || c=='\t');
+        return (text?t:HexFormat.of().formatHex(b,0,Math.min(n,48)))+(b.length>n?"…":"");
     }
     static String get(JsonObject o,String k,String d){
         return o!=null && o.has(k) && o.get(k).isJsonPrimitive()?o.get(k).getAsString():d;
@@ -116,7 +131,7 @@ public final class Channels {
     static void clear(){
         Admin.reset();Editor.reset();
         CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=roundEnd=paintEnd=0;
-        arena=false;modes=canvasHud=null;resetPaint();
+        arena=false;modes=canvasHud=null;HudCanvas.set(null);resetPaint();
     }
     static void handle(String tag,byte[] b){
         long now=System.currentTimeMillis();
@@ -136,7 +151,7 @@ public final class Channels {
             }else{
                 value=new String(b,1,b.length-1,StandardCharsets.UTF_8);
                 if(op==5)hello();
-                if(op==6)canvasHud=value.isBlank()?null:json(value);
+                if(op==6){canvasHud=value.isBlank()?null:json(value);HudCanvas.set(canvasHud);}
             }
             if(op==1)ModuleScreen.show(tag,json(value));
             if(op==2)ModuleScreen.close(tag,value);
@@ -258,7 +273,8 @@ public final class Channels {
         int w=gui.guiWidth();
         if(Minecraft.getInstance().gui.screen()==null)RegionMap.draw(gui);
         if(Editor.allowed && (Editor.a!=null || Editor.b!=null) && Minecraft.getInstance().gui.screen()==null)new EditView(gui).selection();
-        if(canvasHud!=null)ModuleScreen.canvas(gui,canvasHud,"",null);
+        // свой HUD: ошибка рисования не роняет игру — в журнал, HUD выключается до следующего от сервера
+        try{HudCanvas.draw(gui);}catch(RuntimeException e){Log.error("HUD canvas",e);HudCanvas.set(null);}
         if(now<toastEnd){
             String text=f.plainSubstrByWidth(toast,Math.min(w-20,260));
             int x=w-f.width(text)-12;

@@ -81,6 +81,8 @@ pub struct World {
     base_dir: std::path::PathBuf,
     /// точка появления: `spawn.json` в папке мира (как у SAO) или (0.5, 4, 0.5)
     pub spawn: (f64, f64, f64, f32),
+    /// точка появления от модуля режима (консольная sethub — лобби «Хамелеона»); None — spawn
+    hub: Mutex<Option<(f64, f64, f64, f32)>>,
     /// имя состояния → номер (кэш справочника; неизвестные — в `unknown`)
     ids: Mutex<HashMap<String, chunk::State>>,
     unknown: Mutex<HashMap<String, u64>>,
@@ -159,6 +161,8 @@ pub enum Out {
     Zone(crate::zone::Fx),
     /// пакеты, собранные вручную (номер + тело): то, что azalea пишет неполно (порядок в Tab)
     Raw(Vec<Vec<u8>>),
+    /// команда от имени игрока (run_command модуля, клик в меню режимов) — как набранная им: ядро, потом модули
+    Command(String),
 }
 
 /// События между соединениями игроков.
@@ -193,6 +197,7 @@ impl World {
             levels: Mutex::new(HashMap::new()),
             base_dir: dir.clone(),
             spawn,
+            hub: Mutex::new(None),
             ids: Mutex::new(HashMap::new()),
             unknown: Mutex::new(HashMap::new()),
             players: Mutex::new(HashMap::new()),
@@ -343,7 +348,19 @@ impl World {
     pub fn find(&self, name: &str) -> Option<i32> {
         self.players.lock().unwrap().iter().find(|(_, s)| s.name.eq_ignore_ascii_case(name)).map(|(&k, _)| k)
     }
+    /// Точка появления сейчас: sethub модуля режима или spawn.json.
+    pub fn spawn_point(&self) -> (f64, f64, f64, f32) {
+        self.hub.lock().unwrap().unwrap_or(self.spawn)
+    }
+    /// sethub (консоль): новая точка появления до перезапуска (модуль режима ставит её сам при включении).
+    pub fn set_hub(&self, x: f64, y: f64, z: f64) {
+        *self.hub.lock().unwrap() = Some((x, y, z, self.spawn.3));
+    }
     pub fn has_perm(&self, p: i32, perm: &str) -> bool {
+        // консоль модулей (−1) — все права, как CONSOLE у 1.8.9
+        if p < 0 {
+            return true;
+        }
         let Some(name) = self.seen(p).map(|s| s.name) else { return false };
         self.perms.lock().unwrap().has(&name, perm)
     }
@@ -815,7 +832,7 @@ pub async fn play(
     let (start_wid, sx, sy, sz, syaw, spitch) = profile
         .place()
         .filter(|p| world.level(p.0).is_some() && p.2 >= -64.0 && p.2 < 320.0)
-        .unwrap_or((0, world.spawn.0, world.spawn.1, world.spawn.2, world.spawn.3, 0.0));
+        .unwrap_or((0, world.spawn_point().0, world.spawn_point().1, world.spawn_point().2, world.spawn_point().3, 0.0));
     let mut gm = profile.gamemode();
     let mut life = crate::survival::Life::new(profile.raw["health"].as_f64().unwrap_or(20.0) as f32);
     let game_mode = |g: u8| match g {
@@ -858,9 +875,9 @@ pub async fn play(
         ClientboundSetDefaultSpawnPosition {
             global_pos: GlobalPos {
                 dimension: dim.clone(),
-                pos: BlockPos::new(world.spawn.0.floor() as i32, world.spawn.1.floor() as i32, world.spawn.2.floor() as i32),
+                pos: BlockPos::new(world.spawn_point().0.floor() as i32, world.spawn_point().1.floor() as i32, world.spawn_point().2.floor() as i32),
             },
-            yaw: world.spawn.3,
+            yaw: world.spawn_point().3,
             pitch: 0.0,
         },
     )
@@ -999,13 +1016,21 @@ pub async fn play(
     }
     {
         let ps: Vec<(String, Uuid)> = world.players.lock().unwrap().values().map(|s| (s.name.clone(), s.uuid)).collect();
+        // новому клиенту команд ещё нет — без первого пакета (Method::Remove), иначе «unknown team …: REMOVE»
         for (n, u) in ps.iter().filter(|(n, _)| *n != name) {
-            for p in world.style_packets(n, *u) {
+            for p in world.style_packets(n, *u).into_iter().skip(1) {
                 wr.write(crate::registries::ctx(), p).await?;
             }
             wr.raw.write(crate::registries::ctx(), &world.order_raw(n, *u)).await?;
         }
-        world.to_all(world.style_packets(&name, uuid));
+        // свой вид всем без Remove: команда игрока убирается у всех при его выходе (см. конец play)
+        let sp: Vec<ClientboundGamePacket> = world.style_packets(&name, uuid).into_iter().skip(1).collect();
+        for (_, tx) in world.outbox.lock().unwrap().iter().filter(|(id, _)| **id != eid) {
+            let _ = tx.send(Out::Packets(sp.clone()));
+        }
+        for p in sp {
+            wr.write(crate::registries::ctx(), p).await?;
+        }
         world.to_all_raw(vec![world.order_raw(&name, uuid)]);
     }
     crate::modules::join(eid);
@@ -1040,7 +1065,11 @@ pub async fn play(
                             }
                         }
                         ServerboundGamePacket::CustomPayload(c) => {
-                            crate::modules::plugin_message(eid, &legacy_channel(&c.identifier.to_string()), &c.data);
+                            let ch = legacy_channel(&c.identifier.to_string());
+                            // клик в меню режимов: «cham:…» и прочее своё — модулям, остальное — меню ядра (modes.rs), как 1.8.9
+                            if !crate::modules::plugin_message(eid, &ch, &c.data) && ch == "MC189|ModesC" {
+                                crate::commands::modes_click(&world, eid, String::from_utf8_lossy(&c.data).trim());
+                            }
                         }
                         ServerboundGamePacket::MovePlayerPos(m) => moved = Some((m.pos, yaw, pitch, m.flags.on_ground)),
                         ServerboundGamePacket::MovePlayerPosRot(m) => moved = Some((m.pos, m.look_direction.y_rot(), m.look_direction.x_rot(), m.flags.on_ground)),
@@ -1060,7 +1089,7 @@ pub async fn play(
                                 // точка возрождения зоны (в том же мире) или хаб
                                 let (w0, s) = match fx.respawn {
                                     Some(r) => (wid, (r[0], r[1], r[2])),
-                                    None => (0, (world.spawn.0, world.spawn.1, world.spawn.2)),
+                                    None => (0, { let s = world.spawn_point(); (s.0, s.1, s.2) }),
                                 };
                                 wid = u32::MAX;
                                 world.send_to(eid, Out::MoveWorld(w0, s.0, s.1, s.2));
@@ -1325,7 +1354,7 @@ pub async fn play(
                         (pos, yaw, pitch) = (p2, y2, x2);
                         // ниже y −20 — пустота (под плоским миром SAO и под картами): в хаб, как go_hub у 1.8.9 (sao)
                         if pos.y < -20.0 && wid != u32::MAX {
-                            let s = world.spawn;
+                            let s = world.spawn_point();
                             wid = u32::MAX;
                             world.send_to(eid, Out::MoveWorld(0, s.0, s.1, s.2));
                         }
@@ -1508,6 +1537,14 @@ pub async fn play(
                             apply!(e);
                         }
                         Some(Out::Immortal(on)) => life.immortal = on,
+                        Some(Out::Command(line)) => {
+                            // как ChatCommand: регионы (guard COMMAND) → ядро → модули
+                            let (cmd, args) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+                            if crate::modules::guard_full(eid, mc189_module_api::guard::COMMAND, wid, [pos.x, pos.y, pos.z], [0.0; 3], 0, &line) {
+                            } else if !crate::commands::run(&world, eid, cmd, args) && !crate::modules::command(eid, cmd, args) {
+                                send!(wr, ClientboundSystemChat { content: format!("§cНеизвестная команда /{cmd}").into(), overlay: false }).await?;
+                            }
+                        }
                         Some(Out::Raw(list)) => {
                             for b in list {
                                 wr.raw.write(crate::registries::ctx(), &b).await?;
@@ -1558,6 +1595,9 @@ pub async fn play(
     }
     .await;
     world.outbox.lock().unwrap().remove(&eid);
+    // команду роли (приставка над головой) — убрать у всех, иначе при следующем входе пришлось бы слать Remove вслепую
+    world.to_all(world.style_packets(&name, uuid).into_iter().take(1).collect());
+    crate::commands::modes_forget(eid);
     save_profile(&world, eid, &name, &mut profile, wid, pos, yaw, pitch, gm, &life);
     world.invs.quit(eid);
     if let Some((owner, id)) = crate::menus::closed_by(eid) {

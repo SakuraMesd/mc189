@@ -12,7 +12,18 @@ import javax.imageio.ImageIO;
 
 final class PanelData {
     record Skin(String name,boolean slim,byte[] png) {}
-    record Panel(long id,double x,double y,double z,double size,boolean center,byte[] png,int width,int height) {}
+    record Panel(long id,double x,double y,double z,double size,boolean center,byte[] png,int width,int height,Board board) {
+        Panel(long id,double x,double y,double z,double size,boolean center,byte[] png,int width,int height){
+            this(id,x,y,z,size,center,png,width,height,null);
+        }
+    }
+    /** Холст голограммы (style.board, как Board 1.8.9 modules189/holograms): страницы уже собраны в PNG;
+     *  bw, bh — размер холста в блоках (w/ppb, h/ppb); картинка покрывает точки холста left…right × top…bottom
+     *  (без clip слои выходят за край — как в 1.8.9); width/height у Panel — размер картинки в пикселях. */
+    record Board(byte[][] pages,double bw,double bh,double ppb,double left,double top,double right,double bottom,
+                 String look,double yaw,double pitch,double roll,double alpha,
+                 String back,double range,double pageTime,String move,double moveSpeed,double moveAmount) {}
+    static final int BOARD_PAGES=12,BOARD_LAYERS=120,BOARD_MAX=1024;
     static final Pattern MARK = Pattern.compile("(?i)&#([0-9a-f]{6})|<(?:color:)?#([0-9a-f]{6})>|<gradient:#([0-9a-f]{6}):#([0-9a-f]{6})>|</gradient>|<reset>|&r");
 
     static BufferedImage decode(byte[] bytes,int max) throws IOException {
@@ -87,6 +98,7 @@ final class PanelData {
         long id=msg.get("id").getAsLong();
         if("hide".equals(str(msg,"op","show")))return new Panel(id,0,0,0,0,false,null,0,0);
         var style=msg.getAsJsonObject("style");
+        if(style.has("board") && style.get("board").isJsonObject())return board(id,msg,style.getAsJsonObject("board"));
         var lines=style.has("lines")?style.getAsJsonArray("lines"):new JsonArray();
         if(lines.size()>12) throw new IOException("too many lines");
         var bg=style.has("bg")?style.getAsJsonObject("bg"):new JsonObject();
@@ -133,6 +145,85 @@ final class PanelData {
         return new Panel(id,number(msg,"x",0,-30000000,30000000),number(msg,"y",0,-4096,4096),
             number(msg,"z",0,-30000000,30000000),number(style,"size",1,.1,10),
             "center".equals(str(style,"anchor","bottom")),encode(canvas),w,h);
+    }
+
+    static boolean flag(JsonObject o,String key,boolean def){
+        return o.has(key) && o.get(key).isJsonPrimitive()?o.get(key).getAsBoolean():def;
+    }
+    /** Холст: слои paint/image каждой страницы — в одну картинку (значения по умолчанию — как Board/Layer 1.8.9).
+     *  Рисунки берутся из msg.images по имени src — тем же путём, что bg.image у обычной панели. */
+    static Panel board(long id,JsonObject msg,JsonObject b) throws IOException {
+        double w=number(b,"w",300,8,4000),h=number(b,"h",160,8,4000),ppb=number(b,"ppb",100,5,2000);
+        var imgs=msg.has("images") && msg.get("images").isJsonObject()?msg.getAsJsonObject("images"):new JsonObject();
+        var cache=new java.util.HashMap<String,BufferedImage>();
+        var pages=b.has("pages") && b.get("pages").isJsonArray()?b.getAsJsonArray("pages"):new JsonArray();
+        int n=Math.max(1,Math.min(BOARD_PAGES,pages.size()));
+        // без clip слои могут выходить за холст (holo3: слой 438 при w 300) — картинка берёт и их, до 4000 точек
+        double left=0,top=0,right=w,bottom=h;
+        if(!flag(b,"clip",false))for(int i=0;i<n && i<pages.size();i++){
+            if(!pages.get(i).isJsonArray())continue;
+            for(var e:pages.get(i).getAsJsonArray()){
+                if(!e.isJsonObject())continue;
+                var l=e.getAsJsonObject();
+                String type=str(l,"type","shape");
+                if(flag(l,"hide",false) || !(type.equals("paint") || type.equals("image")))continue;
+                double x=number(l,"x",0,-8000,8000),y=number(l,"y",0,-8000,8000);
+                double lw=number(l,"w",100,-8000,8000),lh=number(l,"h",40,-8000,8000);
+                // повёрнутый слой — по описанной окружности
+                double r=number(l,"rot",0,-36000,36000)%360==0?0:Math.hypot(lw,lh)/2;
+                double cx=x+lw/2,cy=y+lh/2,hx=r>0?r:Math.abs(lw)/2,hy=r>0?r:Math.abs(lh)/2;
+                left=Math.min(left,cx-hx);right=Math.max(right,cx+hx);top=Math.min(top,cy-hy);bottom=Math.max(bottom,cy+hy);
+            }
+        }
+        left=Math.max(left,w/2-2000);right=Math.min(right,w/2+2000);top=Math.max(top,h/2-2000);bottom=Math.min(bottom,h/2+2000);
+        // больше 1024 пикселей — уменьшаем картинку, размер в мире прежний
+        double sc=Math.min(1,BOARD_MAX/Math.max(right-left,bottom-top));
+        int W=Math.max(1,(int)Math.round((right-left)*sc)),H=Math.max(1,(int)Math.round((bottom-top)*sc));
+        byte[][] out=new byte[n][];
+        for(int i=0;i<n;i++){
+            var canvas=new BufferedImage(W,H,BufferedImage.TYPE_INT_ARGB);
+            var g=canvas.createGraphics();
+            try{
+                g.scale(sc,sc);
+                g.translate(-left,-top);
+                var page=i<pages.size() && pages.get(i).isJsonArray()?pages.get(i).getAsJsonArray():new JsonArray();
+                int count=0;
+                for(var e:page){
+                    if(!e.isJsonObject() || count++>=BOARD_LAYERS)continue;
+                    var l=e.getAsJsonObject();
+                    String type=str(l,"type","shape"),src=str(l,"src","");
+                    if(flag(l,"hide",false) || !(type.equals("paint") || type.equals("image")))continue;
+                    if(src.isEmpty() || !imgs.has(src)){Log.line("панель "+id+": нет рисунка «"+src+"» в images");continue;}
+                    var img=cache.get(src);
+                    if(img==null){
+                        img=decode(Base64.getDecoder().decode(imgs.get(src).getAsString()),BOARD_MAX);
+                        cache.put(src,img);
+                    }
+                    double x=number(l,"x",0,-8000,8000),y=number(l,"y",0,-8000,8000);
+                    double lw=number(l,"w",100,-8000,8000),lh=number(l,"h",40,-8000,8000);
+                    var t=g.getTransform();
+                    var c=g.getComposite();
+                    g.setComposite(AlphaComposite.SrcOver.derive((float)number(l,"alpha",1,0,1)));
+                    g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,flag(l,"pixel",false)?
+                        RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR:RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                    // поворот вокруг середины слоя, отражение — как Layer 1.8.9
+                    g.translate(x+lw/2,y+lh/2);
+                    g.rotate(Math.toRadians(number(l,"rot",0,-36000,36000)));
+                    g.scale(flag(l,"flipX",false)?-1:1,flag(l,"flipY",false)?-1:1);
+                    g.drawImage(img,new java.awt.geom.AffineTransform(lw/img.getWidth(),0,0,lh/img.getHeight(),-lw/2,-lh/2),null);
+                    g.setTransform(t);
+                    g.setComposite(c);
+                }
+            }finally{g.dispose();}
+            out[i]=encode(canvas);
+        }
+        var board=new Board(out,w/ppb,h/ppb,ppb,left,top,right,bottom,str(b,"look","fixed"),number(b,"yaw",0,-36000,36000),
+            number(b,"pitch",0,-90,90),number(b,"roll",0,-36000,36000),number(b,"alpha",1,0,1),str(b,"back","read"),
+            number(b,"range",64,2,64),number(b,"pageTime",5,.5,600),str(b,"move","none"),
+            number(b,"moveSpeed",1,-100,100),number(b,"moveAmount",1,-100,100));
+        // opacity панели (модуль шлёт 0) к холсту не применяется
+        return new Panel(id,number(msg,"x",0,-30000000,30000000),number(msg,"y",0,-4096,4096),
+            number(msg,"z",0,-30000000,30000000),160/ppb,!"bottom".equals(str(b,"anchor","center")),out[0],W,H,board);
     }
 }
 

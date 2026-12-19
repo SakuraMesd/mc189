@@ -2,11 +2,137 @@
 
 use crate::{World, game::Out};
 
+/// Ответ игроку; консоли (p < 0) — в журнал без цветов.
+fn tell(world: &World, p: i32, m: String) {
+    if p < 0 {
+        println!("{}", plain(&m));
+    } else {
+        world.send_to(p, Out::System(m));
+    }
+}
+
+/// Текст без цветовых кодов «§x» (для журнала).
+pub fn plain(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        if c == '§' {
+            it.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Меню режимов открыто сервером (когда): клик honoka:modesc принимается 2 минуты (как modes_open у 1.8.9).
+static MODES_OPEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<i32, std::time::Instant>>> = std::sync::LazyLock::new(Default::default);
+/// Игрок вышел — открытое меню режимов забыть (номер сущности может достаться другому).
+pub fn modes_forget(p: i32) {
+    MODES_OPEN.lock().unwrap().remove(&p);
+}
+
+fn modes_open_take(p: i32) -> bool {
+    MODES_OPEN.lock().unwrap().remove(&p).is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(120))
+}
+
+/// /modes, /menu: своё меню из студии (модуль canvas, MC189|ModesOpen), если клиент умеет холст; иначе встроенное
+/// из modes.json (MC189|Modes → honoka:modes, loader26 рисует окно сам) — как main.rs 1.8.9.
+fn modes_open(world: &World, p: i32) {
+    if crate::modules::plugin_message(p, "MC189|ModesOpen", &[]) {
+        return;
+    }
+    let cfg = crate::modes::get();
+    let name = world.seen(p).map(|s| s.name).unwrap_or_default();
+    let ids = world.player_ids();
+    let total = ids.len();
+    let mut per_world = std::collections::HashMap::<usize, usize>::new();
+    for s in ids.iter().filter_map(|i| world.seen(*i)) {
+        *per_world.entry(s.wid as usize).or_default() += 1;
+    }
+    let body = {
+        let perms = world.perms.lock().unwrap();
+        crate::modes::payload(&cfg, |x| perms.has(&name, x), None, total, |w| per_world.get(&w).copied().unwrap_or(0))
+    };
+    MODES_OPEN.lock().unwrap().insert(p, std::time::Instant::now());
+    world.send_to(p, Out::Payload("MC189|Modes".into(), body));
+}
+
+/// Клик в меню режимов ядра (honoka:modesc, модули не взяли): только после modes_open; закрытый режим и режим без
+/// права — ничего; команда режима — от игрока (Out::Command) или консоли.
+pub fn modes_click(world: &World, p: i32, id: &str) {
+    if !modes_open_take(p) {
+        return;
+    }
+    let name = world.seen(p).map(|s| s.name).unwrap_or_default();
+    let cfg = crate::modes::get();
+    let res = {
+        let perms = world.perms.lock().unwrap();
+        crate::modes::action(&cfg, id, &name, |x| perms.has(&name, x))
+    };
+    match res {
+        Ok(Some((false, line))) => {
+            world.send_to(p, Out::Command(line));
+        }
+        Ok(Some((true, line))) => {
+            println!("[modes] {name} → консоль: {line}");
+            console(world, &line);
+        }
+        Ok(None) => {}
+        Err(e) => println!("[modes] {name}: {e}"),
+    }
+}
+
+/// Строка консоли (run_command(None, …) модулей, клик режима с console, stdin): все права, ответы — в журнал.
+/// Сначала то, что есть только у консоли 1.8.9 (sethub, time freeze/run, op/deop, stop), потом команды ядра, потом модули.
+pub fn console(world: &World, line: &str) {
+    let line = line.trim().trim_start_matches('/');
+    if line.is_empty() {
+        return;
+    }
+    let (cmd, args) = line.split_once(' ').unwrap_or((line, ""));
+    let a: Vec<&str> = args.split_whitespace().collect();
+    match (cmd, a.first().copied()) {
+        ("stop" | "end" | "exit", _) => crate::STOP.notify_one(),
+        // точка появления от модуля режима (лобби «Хамелеона»): x y z
+        ("sethub", _) => match a.iter().map(|s| s.parse::<f64>().ok().filter(|v| v.is_finite())).collect::<Option<Vec<_>>>().as_deref() {
+            Some(&[x, y, z]) => {
+                world.set_hub(x, y, z);
+                println!("точка появления: {x} {y} {z}");
+            }
+            _ => println!("sethub <x> <y> <z>"),
+        },
+        // остановить солнце / пустить (zone::FROZEN)
+        ("time", Some("freeze")) => {
+            crate::zone::freeze(a.get(1).and_then(|s| crate::zone::parse_time(s)));
+            world.to_all(vec![crate::zone::time_packet()]);
+            println!("time freeze: солнце стоит на {}", crate::zone::world_clock().0);
+        }
+        ("time", Some("run")) => {
+            crate::zone::unfreeze();
+            world.to_all(vec![crate::zone::time_packet()]);
+            println!("time run: сутки идут");
+        }
+        ("op" | "deop", Some(n)) => {
+            let on = cmd == "op";
+            let changed = world.perms.lock().unwrap().op(n, on);
+            println!("{n}: {}{}", if on { "оператор" } else { "не оператор" }, if changed { "" } else { " (уже)" });
+            if let Some(t) = world.find(n) {
+                world.send_to(t, Out::System(if on { "§aТы теперь оператор" } else { "§eТы больше не оператор" }.into()));
+            }
+        }
+        ("ops", _) => println!("операторы: {}", world.perms.lock().unwrap().ops().join(", ")),
+        _ => {
+            if !run(world, crate::modules::CONSOLE, cmd, args) && !crate::modules::command(crate::modules::CONSOLE, cmd, args) {
+                println!("консоль: неизвестная команда {cmd}");
+            }
+        }
+    }
+}
+
 /// true — команда наша и выполнена.
 pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
-    let reply = |m: String| {
-        world.send_to(p, Out::System(m));
-    };
+    let reply = |m: String| tell(world, p, m);
     match cmd {
         "modules" => {
             let l = crate::modules::list();
@@ -62,9 +188,7 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
         }
         // время суток (admin.rs 1.8.9): /time set|add, /day /night /noon /midnight — право time; всем сразу
         "time" | "day" | "night" | "noon" | "midnight" => {
-            let say = |t: String| {
-                world.send_to(p, Out::System(t));
-            };
+            let say = |t: String| tell(world, p, t);
             if !world.has_perm(p, "time") {
                 say("§cНет права time".into());
                 return true;
@@ -100,14 +224,36 @@ pub fn run(world: &World, p: i32, cmd: &str, args: &str) -> bool {
         }
         // переход на сервер режима (bridge.rs): /server cham; /hub — на главный
         "server" => {
-            let reply = |t: String| {
-                world.send_to(p, Out::System(t));
-            };
+            let reply = |t: String| tell(world, p, t);
             match args.split_whitespace().next().map(|s| s.to_lowercase()) {
                 Some(id) if crate::bridge::server_id().as_deref() == Some(id.as_str()) || (id == "hub" && crate::bridge::is_hub()) => reply("§7Ты уже здесь".into()),
                 Some(id) => transfer(world, p, &id, &reply),
                 None => reply(format!("§c/server <режим>§7 — есть: {}", crate::bridge::known().join(", "))),
             }
+            true
+        }
+        "modes" | "menu" if args.trim() == "reload" => {
+            if !world.has_perm(p, "modes.admin") {
+                reply("§cНет права modes.admin".into());
+            } else {
+                reply(match crate::modes::reload() {
+                    Ok(n) => format!("§aМеню режимов перечитано: режимов {n}"),
+                    Err(e) => format!("§cmodes.json не принят: {e} (осталось прежнее меню)"),
+                });
+            }
+            true
+        }
+        "modes" | "menu" => {
+            if p < 0 {
+                reply("§7/modes — только игроку; консоли: modes reload".into());
+            } else {
+                modes_open(world, p);
+            }
+            true
+        }
+        // режим на настоящей 1.21.11 («одно окно» 26.3, MC189|Dual) — на 26.4.1 пока нет
+        "dual" => {
+            reply("§7Режим «Призон» на 26.4.1 пока недоступен — скоро откроем".into());
             true
         }
         // команды ядра 1.8.9 (server/src/admin.rs): те же имена прав, та же система ролей
@@ -255,7 +401,7 @@ fn admin(world: &World, p: i32, cmd: &str, args: &str, reply: &dyn Fn(String)) -
         },
         "hub" if !crate::bridge::is_hub() => transfer(world, p, "hub", &reply),
         "spawn" | "hub" => {
-            let s = world.spawn;
+            let s = world.spawn_point();
             if !may_tp(world, p, 0, (s.0, s.1, s.2), "spawn") {
                 return true;
             }
@@ -288,7 +434,7 @@ fn transfer(world: &World, p: i32, id: &str, reply: &dyn Fn(String)) {
 pub const BUILTIN: &[&str] = &[
     "modules", "help", "list", "goworld", "gm", "gamemode", "tp", "tphere", "kick", "say", "bc", "broadcast", "clear", "spawn", "hub",
     "heal", "kill", "falldamage", "weather", "ban", "unban", "pardon", "banlist", "time", "day", "night", "noon", "midnight", "server",
-    "/pos1", "/pos2", "stop",
+    "/pos1", "/pos2", "stop", "modes", "menu", "dual",
 ];
 
 /// Дерево команд (пакет Commands): корень → имя команды (можно выполнить) → необязательный хвост «args» (вся строка).
@@ -314,4 +460,28 @@ pub fn tree() -> azalea_protocol::packets::game::ClientboundGamePacket {
         });
     }
     ClientboundCommands { entries, root_index: 0 }.into_variant()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn plain_strips_colors() {
+        assert_eq!(super::plain("§aВыдано §f5§r кредитов"), "Выдано 5 кредитов");
+        assert_eq!(super::plain("без цвета"), "без цвета");
+        assert_eq!(super::plain("хвост §"), "хвост ");
+    }
+
+    /// Меню режимов SAO (port26-ext/sao-test/modes.json, если есть): разбирается, «sao» ведёт в хаб, «cham» — на свой
+    /// сервер, закрытые — ничего; поля command/console клиенту не уходят.
+    #[test]
+    fn sao_modes_json() {
+        let Ok(t) = std::fs::read_to_string("../../../port26-ext/sao-test/modes.json") else { return };
+        let c = crate::modes::parse(&t).unwrap();
+        assert_eq!(crate::modes::action(&c, "sao", "Bob", |_| true).unwrap(), Some((false, "hub".into())));
+        assert_eq!(crate::modes::action(&c, "cham", "Bob", |_| true).unwrap(), Some((false, "server cham".into())));
+        assert_eq!(crate::modes::action(&c, "paper", "Bob", |_| true).unwrap(), Some((false, "dual paper".into())));
+        assert_eq!(crate::modes::action(&c, "bedwars", "Bob", |_| true).unwrap(), None);
+        let body = String::from_utf8(crate::modes::payload(&c, |_| true, None, 2, |_| 0)).unwrap();
+        assert!(body.contains("\"modes\"") && !body.contains("\"command\"") && !body.contains("\"console\""));
+    }
 }

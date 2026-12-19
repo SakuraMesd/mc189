@@ -12,7 +12,7 @@ try {
     python resources.py
     if ($LASTEXITCODE) {throw "resource generation failed"}
     $libs=(Get-ChildItem (Join-Path (Split-Path $Client) "gen/libraries") -Filter *.jar -Recurse).FullName -join ";"
-    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java AdminScreen.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java
+    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java AdminScreen.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java Log.java Expr.java HudCanvas.java
     if ($LASTEXITCODE) {throw "javac failed"}
     @("Premain-Class: honoka.loader26.Agent","Class-Path: lib/asm-9.8.jar lib/asm-tree-9.8.jar","") | Set-Content dist/manifest.txt -Encoding ascii
     jar cfm dist/loader26.jar dist/manifest.txt -C dist/classes . -C dist/resources .
@@ -21,11 +21,16 @@ try {
     if ($LASTEXITCODE) {throw "Check failed"}
     java "-Dhoka26.off=title,benchMesh,benchGpu" -cp "dist/loader26.jar;dist/lib/*" honoka.loader26.Check $Client
     if ($LASTEXITCODE) {throw "disabled check failed"}
-    java "-Djava.awt.headless=true" -cp "dist/loader26.jar;$libs" honoka.loader26.PanelCheck
+    java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-panels.log" -cp "dist/loader26.jar;$libs" honoka.loader26.PanelCheck
     if ($LASTEXITCODE) {throw "panel checks failed"}
     Push-Location dist
     try {
-        java "-javaagent:loader26.jar" -cp "loader26.jar;$Client;$libs" honoka.loader26.BootstrapCheck "../../tools/blocks26/own_shapes26.json" --generate
+        java "-javaagent:loader26.jar" "-Dhoka26.log=check-loader.log" -cp "loader26.jar;$Client;$libs" honoka.loader26.BootstrapCheck "../../tools/blocks26/own_shapes26.json" --generate
         if ($LASTEXITCODE) {throw "bootstrap failed"}
+        # agent log (honoka-loader.log): start line and patches applied at startup, written by the agent itself
+        foreach($line in "loader26 ","ownblocks ","creativeTab ","resources ") {
+            if (!(Select-String -Path check-loader.log -Pattern $line -SimpleMatch -Quiet -Encoding UTF8)) {throw "honoka-loader.log: missing $line"}
+        }
+        Write-Host "Log: honoka-loader.log OK (start, ownblocks, creativeTab, resources)"
     } finally { Pop-Location }
 } finally { Pop-Location }

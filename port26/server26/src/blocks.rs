@@ -85,6 +85,16 @@ impl Blocks {
                 }
             }
         }
+        // 1.8.9 не знала воды в блоках: неполное имя → waterlogged=false. У кораллов, вееров, морского огурца и
+        // проводника по умолчанию waterlogged=true — клиент рисовал вокруг них воду кубами (миры sao26, cham26)
+        for (name, (id, props)) in b.defaults.iter_mut() {
+            if props.get("waterlogged").map(String::as_str) == Some("true") {
+                props.insert("waterlogged".into(), "false".into());
+                if let Some(&d) = b.by_name.get(&canon(name, props)) {
+                    *id = d;
+                }
+            }
+        }
         b
     }
 
@@ -211,6 +221,13 @@ mod tests {
         assert_eq!(b.id("minecraft:oak_stairs[color=red]"), None);
         assert_eq!(b.name(102), Some("minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"));
         assert_eq!(b.block_name(100), Some("minecraft:oak_stairs"));
+        // по умолчанию с водой → без воды; с водой — только явно
+        let c = Blocks::parse(r#"{"minecraft:sea_pickle": {"states": [
+            {"id": 7, "default": true, "properties": {"pickles": "1", "waterlogged": "true"}},
+            {"id": 8, "properties": {"pickles": "1", "waterlogged": "false"}}]}}"#);
+        assert_eq!(c.id("minecraft:sea_pickle"), Some(8));
+        assert_eq!(c.id("minecraft:sea_pickle[pickles=1]"), Some(8));
+        assert_eq!(c.id("minecraft:sea_pickle[waterlogged=true]"), Some(7));
     }
 
     #[test]

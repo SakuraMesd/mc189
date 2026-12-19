@@ -19,6 +19,7 @@ mod light;
 mod lobby;
 mod login;
 mod menus;
+mod modes;
 mod modules;
 mod perms;
 mod neighbors;
@@ -63,6 +64,22 @@ async fn main() -> std::io::Result<()> {
     }
     zone::init_time();
     modules::init(world.clone());
+    // консоль (stdin, как у 1.8.9 и в панели): строки — commands::console; stdin закрыт — поток выходит
+    {
+        let w = world.clone();
+        std::thread::spawn(move || {
+            // байтами: кириллица в консоли Windows (866/1251) не UTF-8 — read_line вернул бы ошибку и консоль замолчала бы
+            let mut buf = Vec::new();
+            let mut sin = std::io::stdin().lock();
+            loop {
+                buf.clear();
+                match std::io::BufRead::read_until(&mut sin, b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => commands::console(&w, &String::from_utf8_lossy(&buf)),
+                }
+            }
+        });
+    }
     // тик модулей — 20 раз в секунду, как у сервера 1.8.9
     {
         // вещи на земле живут 5 минут

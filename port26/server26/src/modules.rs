@@ -205,10 +205,20 @@ extern "C" fn h_log(c: *mut c_void, m: Str) {
 extern "C" fn h_broadcast(_c: *mut c_void, m: Str) {
     w().broadcast(s(m));
 }
+/// Отправитель «консоль» у команд модулей (run_command(None, …)): ник CONSOLE, все права, ответы — в журнал (как 1.8.9).
+pub const CONSOLE: i32 = -1;
+
 extern "C" fn h_send_message(_c: *mut c_void, p: i32, m: Str) -> bool {
+    if p == CONSOLE {
+        println!("{}", crate::commands::plain(s(m)));
+        return true;
+    }
     w().send_to(p, Out::System(s(m).to_string()))
 }
 extern "C" fn h_player_name(_c: *mut c_void, p: i32, buf: *mut u8, cap: usize) -> usize {
+    if p == CONSOLE {
+        return put(buf, cap, "CONSOLE");
+    }
     w().seen(p).map(|x| put(buf, cap, &x.name)).unwrap_or(0)
 }
 extern "C" fn h_player_pos(_c: *mut c_void, p: i32, out: *mut Pos) -> bool {
@@ -254,6 +264,10 @@ extern "C" fn h_has_perm(_c: *mut c_void, p: i32, perm: Str) -> bool {
     w().has_perm(p, s(perm))
 }
 extern "C" fn h_action_bar(_c: *mut c_void, p: i32, m: Str) -> bool {
+    if p == CONSOLE {
+        println!("{}", crate::commands::plain(s(m)));
+        return true;
+    }
     w().send_to(p, Out::ActionBar(s(m).to_string()))
 }
 extern "C" fn h_title(_c: *mut c_void, p: i32, t: Str, sub: Str, stay: i32) -> bool {
@@ -263,10 +277,19 @@ extern "C" fn h_send_plugin(_c: *mut c_void, p: i32, ch: Str, d: *const u8, n: u
     let data = if d.is_null() { Vec::new() } else { unsafe { std::slice::from_raw_parts(d, n) }.to_vec() };
     w().send_to(p, Out::Payload(s(ch).to_string(), data))
 }
-extern "C" fn h_run_command(_c: *mut c_void, p: i32, line: Str) -> bool {
-    let line = s(line).trim_start_matches('/');
-    let (name, args) = line.split_once(' ').unwrap_or((line, ""));
-    command(p, name, args)
+/// Команда от имени игрока — в очередь его соединения (Out::Command: ядро, потом модули, как набранная в чате) —
+/// или консоли (p = −1): отдельным потоком, потому что модуль зовёт нас под MODS.read() (как 1.8.9 modules.rs).
+extern "C" fn h_run_command(c: *mut c_void, p: i32, line: Str) -> bool {
+    let line = s(line).trim().trim_start_matches('/').to_string();
+    if line.is_empty() || line.len() > 256 {
+        return false;
+    }
+    if p < 0 {
+        println!("[{}] консоль: {line}", ctx_id(c));
+        std::thread::spawn(move || crate::commands::console(w(), &line));
+        return true;
+    }
+    w().send_to(p, Out::Command(line))
 }
 extern "C" fn h_client_y_base(_c: *mut c_void, _p: i32, out: *mut i32) -> bool {
     // высоких чанков нет — сдвига нет
@@ -518,9 +541,8 @@ extern "C" fn n_lock_items(c: *mut c_void, p: i32, spec: Str) -> bool {
     }
 }
 extern "C" fn n_locked_at(_c: *mut c_void, p: i32, slot: i32) -> i32 {
-    // ячейка хотбара 0..8 → номер закреплённой ячейки окна или −1
-    let s = crate::inv::HOTBAR as i32 + slot;
-    if slot >= 0 && w().invs.is_locked(p, s as usize) { slot } else { -1 }
+    // как h_locked_at 1.8.9: slot — ячейка ОКНА (хотбар 36..44), ответ — номер в списке lock_items, иначе −1
+    usize::try_from(slot).ok().and_then(|s| w().invs.locked_index(p, s)).map_or(-1, |i| i as i32)
 }
 extern "C" fn n_head_at(_c: *mut c_void, p: i32, slot: i32, buf: *mut u8, cap: usize) -> usize {
     if slot < 0 {

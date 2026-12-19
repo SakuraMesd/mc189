@@ -70,6 +70,9 @@ impl Column {
     }
 }
 
+/// Бит на блок в прямой (глобальной) палитре клиента 26.4.1: 32 768 < 37 945 состояний ≤ 65 536.
+pub const GLOBAL_BITS: u32 = 16;
+
 /// Палитровый контейнер блоков: одно значение — 0 бит; иначе своя палитра (`min`…`max` бит), больше — прямые номера.
 /// С 1.21.5 длина массива long не пишется — клиент считает её сам.
 fn paletted(out: &mut Vec<u8>, values: &[State], min: u32, max: u32) {
@@ -85,7 +88,9 @@ fn paletted(out: &mut Vec<u8>, values: &[State], min: u32, max: u32) {
         return;
     }
     let need = (usize::BITS - (palette.len() - 1).leading_zeros()).max(min);
-    let (bits, direct) = if need <= max { (need, false) } else { (15, true) };
+    // прямые номера: клиент 26.4.1 сам берёт ceil(log2(размер реестра)) = 16 бит (37 840 ванильных + наши) — что бы
+    // ни прислали; 15 бит давали мусорные блоки в секции с >256 видами
+    let (bits, direct) = if need <= max { (need, false) } else { (GLOBAL_BITS, true) };
     out.push(bits as u8);
     if !direct {
         varint(out, palette.len() as i32);
@@ -156,6 +161,22 @@ mod tests {
     }
 
     #[test]
+    fn many_kinds_use_direct_16_bits() {
+        let mut c = Column::empty();
+        for i in 0..300u32 {
+            c.set((i % 16) as usize, -64 + (i / 256) as i32, ((i / 16) % 16) as usize, 1000 + i);
+        }
+        let s = c.sections(1);
+        assert_eq!(s[4], 16); // прямые номера, без палитры
+        let words = 4096 / 4; // 16 бит — 4 значения на long
+        assert_eq!(s.len(), 5 + words * 8 + 2 + (SECTIONS - 1) * 8);
+        // первое значение (x 0, z 0, y −64) — младшие 16 бит первого long
+        let w0 = u64::from_be_bytes(s[5..13].try_into().unwrap());
+        assert_eq!(w0 & 0xFFFF, 1000);
+        assert_eq!(w0 >> 16 & 0xFFFF, 1001);
+    }
+
+    #[test]
     fn heights_pack_into_37_longs() {
         assert_eq!(pack_heights(&[4; 256]).len(), 37);
     }
@@ -184,5 +205,14 @@ mod fluid_tests {
         assert!(super::has_fluid(b.id("minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=true]").unwrap()));
         assert!(!super::has_fluid(b.id("minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]").unwrap()));
         assert!(!super::has_fluid(b.id("minecraft:stone").unwrap()));
+        // кораллы и пр. в мирах 1.8.9 — сухие растения: неполное имя → без воды; с водой — только явно
+        assert!(!super::has_fluid(b.id("minecraft:bubble_coral").unwrap()));
+        assert!(!super::has_fluid(b.id("minecraft:horn_coral_wall_fan[facing=north]").unwrap()));
+        assert!(!super::has_fluid(b.id("minecraft:sea_pickle").unwrap()));
+        assert!(!super::has_fluid(b.id("minecraft:conduit").unwrap()));
+        assert!(super::has_fluid(b.id("minecraft:bubble_coral[waterlogged=true]").unwrap()));
+        // прямая палитра клиента: столько бит, сколько нужно на все состояния
+        let n = b.count() as u32;
+        assert_eq!(u32::BITS - (n - 1).leading_zeros(), super::GLOBAL_BITS);
     }
 }

@@ -70,6 +70,21 @@ public final class Own {
             var item = new BlockItem(b, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix());
             Registry.register(BuiltInRegistries.ITEM, itemKey, item);
             item.registerBlocks(Item.BY_BLOCK, item);
+            items.add(item);
+        }
+    }
+
+    /** Вкладка, куда кладём свои блоки (тот же порядок, что own26.json). */
+    static final Identifier TAB=Identifier.parse("minecraft:building_blocks");
+    static final List<Item> items=new ArrayList<>();
+    /** Конец CreativeModeTab.buildContents: дописать свои предметы в нужную вкладку и в её часть поиска
+     *  (Output у вкладки protected — пишем в те же наборы, что собрал ItemDisplayBuilder; они изменяемые). */
+    public static void tab(CreativeModeTab tab){
+        if(items.isEmpty() || !TAB.equals(BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab)))return;
+        for(var item:items){
+            var stack=new ItemStack(item);
+            if(!tab.getDisplayItems().contains(stack))tab.getDisplayItems().add(stack);
+            if(!tab.getSearchTabDisplayItems().contains(stack))tab.getSearchTabDisplayItems().add(new ItemStack(item));
         }
     }
 

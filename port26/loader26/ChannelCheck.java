@@ -64,8 +64,38 @@ final class ChannelCheck {
         if(!RegionMap.regions.isEmpty())throw new AssertionError("map reset");
         System.out.println("HoHello, HoBuild, HoReset, Regions, Roles, NpcEd, StandEd, HoloEd, HeadQ, HeadL OK");
     }
+    /** HUD canvas: hide, якорь, выражения {slot}/{i}, repeat, show_if — без окна (рисование не проверить). */
+    static void hud(){
+        String json="""
+            {"hide":["hotbar","crosshair"],"els":[
+              {"anchor":"bottom","id":"active_slot","type":"rect","w":20,"x":"-90+20*{slot}","y":-21},
+              {"anchor":"bottom","id":"sep","repeat":8,"type":"rect","w":1,"x":"-70+20*{i}","y":-20,"show_if":"{i} != 3"},
+              {"anchor":"top_right","id":"bad","x":"-(","y":0}]}
+            """;
+        Channels.handle("canvas",Channels.canvas(6,json));
+        var d=HudCanvas.doc;
+        if(d==null || d.els().size()!=2 || HudCanvas.shown("hotbar") || HudCanvas.shown("crosshair") || !HudCanvas.shown("health"))
+            throw new AssertionError("hud hide");
+        var a=HudCanvas.anchor("bottom",400,300);
+        var tr=HudCanvas.anchor("top_right",400,300);
+        var c=HudCanvas.anchor("center",400,300);
+        var bl=HudCanvas.anchor("bottom_left",400,300);
+        if(a[0]!=200 || a[1]!=300 || tr[0]!=400 || tr[1]!=0 || c[1]!=150 || bl[0]!=0 || bl[1]!=300)throw new AssertionError("hud anchor");
+        HudCanvas.vars.put("slot",3.0);
+        HudCanvas.vars.put("i",3.0);
+        var slot=d.els().get(0);var sep=d.els().get(1);
+        if(slot.ex()[0].eval(HudCanvas.vars)!=-30 || slot.num()[1]!=-21 || sep.repeat()!=8 || sep.ex()[0].eval(HudCanvas.vars)!=-10
+            || sep.showIf().eval(HudCanvas.vars)!=0 || slot.num()[8]!=1)throw new AssertionError("hud expr");
+        if(!Expr.fill("{level} ур.",java.util.Map.of("level",5.0)).equals("5 ур."))throw new AssertionError("hud text");
+        Channels.handle("canvas",Channels.canvas(6,"{\"els\":[]}"));
+        if(HudCanvas.shown("health") || HudCanvas.shown("xp") || !HudCanvas.shown("hotbar"))throw new AssertionError("hud default hide");
+        Channels.handle("canvas",Channels.canvas(6,""));
+        if(HudCanvas.doc!=null || !HudCanvas.shown("health"))throw new AssertionError("hud off");
+        System.out.println("HUD canvas: hide, anchors, {slot}/{i}, repeat, show_if, default hide, off OK");
+    }
     static void run(){
         Channels.clear();
+        hud();
         admin();
         byte[] request=CanvasImages.request("a".repeat(64),42);
         if(request.length!=70 || request[0]!=1 || request[1]!=64 || request[69]!=42)throw new AssertionError("GET");

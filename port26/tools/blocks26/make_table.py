@@ -22,6 +22,10 @@ def parse(value):
 def convert(name, props, report):
     block = report[name]
     values = {k: str(v).lower() for k, v in props.items()}
+    # в 1.8.9 воды в блоках не было: кораллам, вееру, морскому огурцу, проводнику (по умолчанию с водой) — без воды
+    default = next((s.get("properties", {}) for s in block["states"] if s.get("default")), {})
+    if default.get("waterlogged") == "true" and "waterlogged" not in values:
+        values["waterlogged"] = "false"
     for key, value in values.items():
         if value not in block.get("properties", {}).get(key, []):
             raise ValueError(f"{name}: {key}={value}")

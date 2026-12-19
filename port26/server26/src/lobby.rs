@@ -5,7 +5,10 @@
 //! - npc — сущность игрока: в Tab не видна, ник скрыт командой `honoka_npc`, строки — текстом над головой; свой скин
 //!   (PNG из папки модуля) уходит клиенту каналом `honoka:skin` — рисует загрузчик loader26 (задание C7);
 //! - display — предмет (ItemDisplay); stand — стойка для брони: флаги, позы, имя, снаряжение.
-//! - panel (голограммы-панели загрузчика 1.8.9) — ещё нет: нужен loader26.
+//! - npc с моделью Blockbench (поле model): тело игрока невидимо (зона нажатия остаётся), модель — каналом
+//!   `honoka:model` в теле MC189|Model 1.8.9 (op 1 есть такая, op 3 привязка к eid; op 4 — снять привязку);
+//!   клиент просит оснастку `honoka:modelc` (op 1 sha) → `model_request`. Рисует загрузчик (в loader26 пока нет);
+//! - panel — канал `honoka:panel` (loader26 PANELS.md); картинки фона и слоёв холста (board) — base64 в images.
 //! Видят все игроки мира (лобби небольшое); клик по сущности уходит модулю-владельцу.
 
 use std::{
@@ -63,22 +66,149 @@ fn f(v: &Value, k: &str) -> Option<f64> {
 fn lines_of(v: &Value) -> Vec<String> {
     v.get("lines").and_then(Value::as_array).map_or_else(Vec::new, |a| a.iter().take(16).map(|l| l.as_str().unwrap_or("").chars().take(256).collect()).collect())
 }
+/// Предмет описания: {id, damage, count} + как у модуля stands: color (кожа), glint, head (текстура головы 397:3).
 fn item(v: &Value) -> Option<azalea_inventory::ItemStack> {
     let id = v.get("id")?.as_i64()?;
     let dmg = v.get("damage").and_then(Value::as_i64).unwrap_or(0);
     let count = v.get("count").and_then(Value::as_i64).unwrap_or(1).clamp(1, 64) as i32;
-    crate::legacy::item(id as i32, dmg as i32, count)
+    let x = crate::legacy::Extra {
+        color: v.get("color").and_then(Value::as_u64).filter(|c| *c <= 0xFF_FFFF).map(|c| c as u32),
+        glint: v.get("glint").and_then(Value::as_bool).unwrap_or(false),
+        head: v.get("head").and_then(Value::as_str).filter(|_| id == 397 && dmg == 3),
+    };
+    crate::legacy::item_ext(id as i32, dmg as i32, count, &x)
 }
-fn b64(b: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::new();
-    for c in b.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            s.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+use crate::legacy::b64;
+
+/// Канал моделей НПС (MC189|Model 1.8.9) и запросов клиента (MC189|ModelC).
+pub const MODEL: &str = "honoka:model";
+pub const MODEL_C: &str = "honoka:modelc";
+
+/// Перевод .bbmodel → оснастка (JSON-строка) — `server/src/rig.rs`. Подключает main.rs (`set_rig`): без него модели
+/// не отправляются, тело НПС всё равно невидимо.
+static RIG: OnceLock<fn(&[u8]) -> Result<String, String>> = OnceLock::new();
+pub fn set_rig(f: fn(&[u8]) -> Result<String, String>) {
+    let _ = RIG.set(f);
+}
+
+/// Оснастки моделей: sha256(JSON) → zlib(JSON). Клиент просит по хэшу, хранит у себя (проверяет SHA-256).
+fn models() -> std::sync::MutexGuard<'static, HashMap<String, std::sync::Arc<Vec<u8>>>> {
+    static M: OnceLock<Mutex<HashMap<String, std::sync::Arc<Vec<u8>>>>> = OnceLock::new();
+    M.get_or_init(Default::default).lock().unwrap()
+}
+
+/// module/<владелец>/models/<id>.bbmodel → хэш оснастки (как model_of 1.8.9).
+fn model_of(owner: &str, id: &str) -> Result<String, String> {
+    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') {
+        return Err(format!("модель «{id}»: имя — буквы, цифры, _ - и пробел"));
+    }
+    let conv = RIG.get().ok_or("перевод моделей (rig) не подключён")?;
+    let p = crate::modules::dir().join(owner).join("models").join(format!("{id}.bbmodel"));
+    let src = std::fs::read(&p).map_err(|e| format!("модель {}: {e}", p.display()))?;
+    let json = conv(&src).map_err(|e| format!("модель {}: {e}", p.display()))?;
+    let sha: String = sha256(json.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let mut m = models();
+    if !m.contains_key(&sha) {
+        use std::io::Write;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        z.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+        let z = z.finish().map_err(|e| e.to_string())?;
+        if z.len() > 1_000_000 {
+            return Err(format!("модель {}: оснастка {} КБ — больше 1 МБ", p.display(), z.len() / 1024));
+        }
+        println!("[{owner}] модель {id}: {} КБ (zlib), хэш {}", z.len() / 1024, &sha[..12]);
+        m.insert(sha.clone(), std::sync::Arc::new(z));
+    }
+    Ok(sha)
+}
+
+fn put_str(b: &mut Vec<u8>, s: &str) {
+    crate::chunk::varint(b, s.len() as i32);
+    b.extend_from_slice(s.as_bytes());
+}
+
+/// honoka:modelc от игрока (op 1 GET sha) → тело honoka:model op 2 DATA sha, zlib(JSON). Тот же хэш одному игроку —
+/// не чаще раза в 30 с (как model_get 1.8.9). Подключает game.rs (ветка CustomPayload с MODEL_C).
+pub fn model_request(player: i32, data: &[u8]) -> Option<Vec<u8>> {
+    let (&op, rest) = data.split_first()?;
+    if op != 1 {
+        return None;
+    }
+    let mut c = std::io::Cursor::new(rest);
+    let n = azalea_buf::AzBufVar::azalea_read_var(crate::registries::ctx(), &mut c).ok().filter(|n: &u32| *n <= 64)? as usize;
+    let at = c.position() as usize;
+    let sha = std::str::from_utf8(rest.get(at..at + n)?).ok()?;
+    let z = models().get(sha)?.clone();
+    static SENT: OnceLock<Mutex<HashMap<(i32, String), std::time::Instant>>> = OnceLock::new();
+    let now = std::time::Instant::now();
+    {
+        let mut sent = SENT.get_or_init(Default::default).lock().unwrap();
+        if sent.get(&(player, sha.to_string())).is_some_and(|t| now.duration_since(*t).as_secs() < 30) {
+            return None;
+        }
+        sent.retain(|_, t| now.duration_since(*t).as_secs() < 30);
+        sent.insert((player, sha.to_string()), now);
+    }
+    println!("[модели] игрок {player}: модель {} отправлена", &sha[..sha.len().min(12)]);
+    let mut b = vec![2u8];
+    put_str(&mut b, sha);
+    b.extend_from_slice(&z);
+    Some(b)
+}
+
+/// SHA-256 (FIPS 180-4) — хэш оснастки, клиент 1.8.9 его сверяет.
+fn sha256(data: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    let mut m = data.to_vec();
+    m.push(0x80);
+    while m.len() % 64 != 56 {
+        m.push(0);
+    }
+    m.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+    for block in m.chunks(64) {
+        let mut w = [0u32; 64];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes(block[i * 4..i * 4 + 4].try_into().unwrap());
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ (!e & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *x = x.wrapping_add(y);
         }
     }
-    s
+    let mut out = [0u8; 32];
+    for (i, x) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&x.to_be_bytes());
+    }
+    out
 }
 
 fn md(index: u8, value: EntityDataValue) -> EntityDataItem {
@@ -164,6 +294,33 @@ fn build(handle: u32, owner: &str, v: &Value, eid: &mut dyn FnMut() -> i32) -> R
                 .into_variant(),
             );
             add(&mut out, id, EntityKind::Player, Vec3::new(x, y, z), uuid, yaw, pitch);
+            let model = v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty());
+            if model.is_some() && v.get("skin_file").is_none() {
+                // модель рисует загрузчик (honoka:model) — тело игрока невидимо (флаги сущности, индекс 0, 0x20);
+                // зона нажатия остаётся, предмет в руке виден
+                out.push(ClientboundSetEntityData { id: MinecraftEntityId(id), packed_items: EntityMetadataItems(vec![md(0, EntityDataValue::Byte(0x20))]) }.into_variant());
+            }
+            // модель Blockbench (как MC189|Model 1.8.9): op 1 есть такая (нет в кэше — клиент попросит), op 3 привязка;
+            // модели нет — op 4: клиент забывает прежнюю привязку этого eid
+            match model.map(|m| (m, model_of(owner, m))) {
+                Some((_, Ok(sha))) => {
+                    let mut b = vec![1u8];
+                    put_str(&mut b, &sha);
+                    extra.push((MODEL.to_string(), b));
+                    let mut b = vec![3u8];
+                    b.extend_from_slice(&id.to_be_bytes());
+                    put_str(&mut b, &sha);
+                    b.extend_from_slice(&(f(v, "model_scale").unwrap_or(1.0).clamp(0.05, 16.0) as f32).to_be_bytes());
+                    put_str(&mut b, &v.get("model_anim").and_then(Value::as_str).unwrap_or("").chars().take(64).collect::<String>());
+                    extra.push((MODEL.to_string(), b));
+                }
+                Some((m, Err(e))) => println!("[{owner}] НПС {handle}, модель {m}: {e}"),
+                None => {
+                    let mut b = vec![4u8];
+                    b.extend_from_slice(&id.to_be_bytes());
+                    extra.push((MODEL.to_string(), b));
+                }
+            }
             if let Some(h) = v.get("hand").and_then(item) {
                 out.push(ClientboundSetEquipment { entity_id: MinecraftEntityId(id), slots: EquipmentSlots { slots: vec![(azalea_inventory::components::EquipmentSlot::Mainhand, h)] } }.into_variant());
             }
@@ -232,12 +389,28 @@ fn build(handle: u32, owner: &str, v: &Value, eid: &mut dyn FnMut() -> i32) -> R
             // панель рисует loader26 (Codex C7, loader26/PANELS.md): канал honoka:panel, JSON show/hide; картинки — base64
             let style = v.get("panel").cloned().filter(Value::is_object).ok_or("у панели нет объекта panel")?;
             let mut images = serde_json::Map::new();
-            if let Some(name) = style.pointer("/bg/image").and_then(Value::as_str).filter(|n| !n.is_empty() && !n.contains("..")) {
+            // картинки: фон и рисунки слоёв холста (board.pages[*][*].src у слоёв paint/image) — из module/<владелец>/images
+            let mut names: Vec<String> = style.pointer("/bg/image").and_then(Value::as_str).map(str::to_string).into_iter().collect();
+            for l in style.pointer("/board/pages").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_array).flatten() {
+                if matches!(l["type"].as_str(), Some("paint" | "image")) {
+                    if let Some(src) = l["src"].as_str() {
+                        names.push(src.to_string());
+                    }
+                }
+            }
+            let mut total = 0usize;
+            for name in names.iter().filter(|n| !n.is_empty() && !n.contains("..") && n.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))) {
+                if images.contains_key(name.as_str()) {
+                    continue;
+                }
                 let p = crate::modules::dir().join(owner).join("images").join(name);
                 match std::fs::read(&p) {
-                    Ok(png) => {
-                        images.insert(name.to_string(), Value::String(b64(&png)));
+                    // всё вместе ≤ 480 КиБ в base64: пакет канала не больше 1 МБ, лишнее — в журнал
+                    Ok(png) if total + png.len() * 4 / 3 < 480 * 1024 => {
+                        total += png.len() * 4 / 3;
+                        images.insert(name.clone(), Value::String(b64(&png)));
                     }
+                    Ok(_) => println!("[{owner}] панель {handle}: картинки больше 480 КиБ, {name} пропущена"),
                     Err(e) => println!("[{owner}] панель: {}: {e}", p.display()),
                 }
             }
@@ -349,4 +522,61 @@ pub fn panel_hides(wid: u32) -> Vec<(String, Vec<u8>)> {
 /// Чья сущность с этим номером (для клика): (владелец, handle).
 pub fn owner_of(eid: i32) -> Option<(String, u32)> {
     st().ents.iter().find(|(_, e)| e.eids.contains(&eid)).map(|(&h, e)| (e.owner.clone(), h))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sha256_known() {
+        let hex = |b: [u8; 32]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        assert_eq!(hex(super::sha256(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(hex(super::sha256(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let long = vec![b'a'; 1000];
+        assert_eq!(hex(super::sha256(&long)), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+    }
+
+    /// Панель-холст: уходят и фон, и рисунки слоёв board; чужие пути — нет. НПС с моделью — тело невидимо, op 4 без модели.
+    #[test]
+    fn panel_images_and_npc_model() {
+        let d = std::env::temp_dir().join(format!("lobby-test-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("holo/images")).unwrap();
+        std::fs::write(d.join("holo/images/paint_1.png"), b"P1").unwrap();
+        std::fs::write(d.join("holo/images/bg.png"), b"BG").unwrap();
+        // SAFETY: другие тесты MC26_MODULES не читают
+        unsafe { std::env::set_var("MC26_MODULES", &d) };
+        let spec = serde_json::json!({"type": "panel", "x": 1, "y": 2, "z": 3, "panel": {"bg": {"image": "bg.png"},
+            "board": {"pages": [[{"type": "text"}], [{"type": "paint", "src": "paint_1.png"}, {"type": "paint", "src": "../x.png"}]]}}});
+        let mut n = 0;
+        let (_, _, extra) = super::build(1, "holo", &spec, &mut || { n += 1; n }).unwrap();
+        let j: serde_json::Value = serde_json::from_slice(&extra[0].1).unwrap();
+        let imgs = j["images"].as_object().unwrap();
+        assert_eq!(imgs.len(), 2);
+        assert_eq!(imgs["paint_1.png"], "UDE=");
+        let npc = serde_json::json!({"type": "npc", "x": 0, "y": 0, "z": 0, "model": "lika"});
+        let (eids, out, extra) = super::build(2, "npc", &npc, &mut || { n += 1; n }).unwrap();
+        let inv = out.iter().any(|p| matches!(p, azalea_protocol::packets::game::ClientboundGamePacket::SetEntityData(e)
+            if e.id.0 == eids[0] && e.packed_items.0.iter().any(|i| i.index == 0 && matches!(i.value, super::EntityDataValue::Byte(0x20)))));
+        assert!(inv, "тело НПС с моделью невидимо");
+        let plain = serde_json::json!({"type": "npc", "x": 0, "y": 0, "z": 0});
+        let (eids, _, extra2) = super::build(3, "npc", &plain, &mut || { n += 1; n }).unwrap();
+        let mut want = vec![4u8];
+        want.extend_from_slice(&eids[0].to_be_bytes());
+        assert!(extra2.iter().any(|(c, b)| c == super::MODEL && *b == want));
+        assert!(!extra.iter().any(|(c, _)| c == super::MODEL)); // перевода моделей нет — модель не шлётся
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn model_request_answers_once() {
+        let sha = "ab".repeat(32);
+        super::models().insert(sha.clone(), std::sync::Arc::new(vec![9, 9]));
+        let mut q = vec![1u8];
+        super::put_str(&mut q, &sha);
+        let a = super::model_request(77, &q).unwrap();
+        assert_eq!(a[0], 2);
+        assert_eq!(a[1] as usize, 64);
+        assert_eq!(&a[66..], &[9, 9]);
+        assert!(super::model_request(77, &q).is_none()); // повтор сразу — молча
+        assert!(super::model_request(77, &[1, 3, b'a', b'b', b'c']).is_none()); // нет такой
+    }
 }

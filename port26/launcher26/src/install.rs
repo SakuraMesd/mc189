@@ -363,8 +363,14 @@ pub fn offline_uuid(name: &str) -> String {
 }
 
 pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str) -> Res<Command> {
+    // порядок: CADANCE26_LOADER, loader26.jar рядом с exe (раздача игрокам), dist сборки на этом ПК
+    let near_exe = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|d| d.join("loader26.jar")))
+        .filter(|p| p.is_file());
     let loader = std::env::var_os("CADANCE26_LOADER")
         .map(PathBuf::from)
+        .or(near_exe)
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../loader26/dist/loader26.jar")
         });

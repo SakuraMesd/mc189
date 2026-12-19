@@ -154,3 +154,70 @@ pub fn item(id: i32, damage: i32, count: i32) -> Option<azalea_inventory::ItemSt
     let kind = azalea_registry::builtin::ItemKind::try_from(pid).ok()?;
     Some(azalea_inventory::ItemStack::Present(azalea_inventory::ItemStackData { count, kind, component_patch: Default::default() }))
 }
+
+/// Данные предмета 1.8.9, которых нет в (id, урон): цвет кожаной брони, блеск, голова с текстурой — как у модуля stands.
+#[derive(Default)]
+pub struct Extra<'a> {
+    /// 0xRRGGBB (кожаная броня 298…301 — dyed_color)
+    pub color: Option<u32>,
+    /// блеск зачарования (enchantment_glint_override)
+    pub glint: bool,
+    /// хэш текстуры Mojang (textures.minecraft.net/texture/<хэш>) — голова 397:3 (profile)
+    pub head: Option<&'a str>,
+}
+
+/// Предмет 26.x с компонентами (цвет, блеск, текстура головы) — для стоек, НПС, витрин.
+pub fn item_ext(id: i32, damage: i32, count: i32, x: &Extra) -> Option<azalea_inventory::ItemStack> {
+    use azalea_auth::game_profile::{GameProfileProperties, ProfilePropertyValue};
+    use azalea_registry::item::components::{DyedColor, EnchantmentGlintOverride, PartialOrFullProfile, PartialProfile, Profile};
+    let mut it = item(id, damage, count)?;
+    if let Some(c) = x.color.filter(|c| *c <= 0xFF_FFFF) {
+        it = it.with_component(DyedColor { rgb: c as i32 });
+    }
+    if x.glint {
+        it = it.with_component(EnchantmentGlintOverride { show_glint: true });
+    }
+    if let Some(h) = x.head.filter(|h| (1..=80).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit())) {
+        // неподписанное свойство textures, как у голов 1.8.9 (SkullOwner без подписи)
+        let tex = format!(r#"{{"textures":{{"SKIN":{{"url":"http://textures.minecraft.net/texture/{h}"}}}}}}"#);
+        let mut props = GameProfileProperties::default();
+        props.map.insert("textures".into(), ProfilePropertyValue { value: b64(tex.as_bytes()), signature: None });
+        let p = PartialProfile { name: None, id: None, properties: props };
+        it = it.with_component(Profile { unpack: Box::new(PartialOrFullProfile::Partial(p)), skin_patch: Default::default() });
+    }
+    Some(it)
+}
+
+pub fn b64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod item_tests {
+    use azalea_buf::AzBuf;
+
+    /// Компоненты пишутся в пакет (байты читаются обратно кодом azalea).
+    #[test]
+    fn components_roundtrip() {
+        let x = super::Extra { color: Some(0x2366AA), glint: true, head: Some("59da54ff") };
+        // таблицы предметов может не быть (чистая копия) — тогда проверять нечего
+        let Some(it) = super::item_ext(397, 3, 1, &x) else { return };
+        let ctx = crate::registries::ctx();
+        let mut buf = Vec::new();
+        it.azalea_write(ctx, &mut buf).unwrap();
+        let back = azalea_registry::item::ItemStack::azalea_read(ctx, &mut std::io::Cursor::new(&buf[..])).unwrap();
+        assert_eq!(back, it);
+        let p = it.component_patch();
+        assert!(p.has::<azalea_registry::item::components::Profile>());
+        assert!(p.has::<azalea_registry::item::components::DyedColor>());
+        assert!(p.has::<azalea_registry::item::components::EnchantmentGlintOverride>());
+    }
+}

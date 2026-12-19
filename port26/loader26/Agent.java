@@ -1,13 +1,14 @@
 package honoka.loader26;
 
 import java.lang.instrument.*;
+import java.nio.file.Path;
 import java.util.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 import static org.objectweb.asm.Opcodes.*;
 
 public final class Agent implements ClassFileTransformer {
-    enum Point { ENTRY, RETURN, FIELD, QUERY, ANSWER, TIME, SURFACE, GPU_GATE, GPU_RESULT }
+    enum Point { ENTRY, RETURN, FIELD, QUERY, ANSWER, TIME, SURFACE, GPU_GATE, GPU_RESULT, SKIP, GATE }
     record Patch(String id, String owner, String method, String desc, Point point,
                  String hook, String signature) {}
     static final String BUILDER = "Lnet/minecraft/server/packs/VanillaPackResourcesBuilder;";
@@ -23,6 +24,10 @@ public final class Agent implements ClassFileTransformer {
     static final List<Patch> patches = List.of(
         new Patch("ownblocks", "net/minecraft/core/registries/BuiltinRegistryBuilder", "freeze", "()V",
                   Point.ENTRY, "register", "()V"),
+        // свои блоки — в конец вкладки «Строительные блоки» (новую вкладку нельзя: все 14 мест заняты, validate уронит игру)
+        new Patch("creativeTab","net/minecraft/world/item/CreativeModeTab","buildContents",
+            "(Lnet/minecraft/world/item/CreativeModeTab$ItemDisplayParameters;)V",Point.RETURN,"tab",
+            "(Lnet/minecraft/world/item/CreativeModeTab;)V"),
         new Patch("resources", "net/minecraft/server/packs/VanillaPackResourcesBuilder", "pushJarResources",
                   "()"+BUILDER, Point.RETURN, "assets", "("+BUILDER+")"+BUILDER),
         new Patch("auth", LOGIN+"ClientboundCustomQueryPacket", "readPayload", READ, Point.QUERY, "read", READ),
@@ -75,11 +80,28 @@ public final class Agent implements ClassFileTransformer {
             "()V",Point.TIME,"4","(I)V"),
         new Patch("benchMesh","net/minecraft/client/renderer/chunk/SectionCompiler","compile",
             "(Lnet/minecraft/core/SectionPos;Lnet/minecraft/client/renderer/chunk/RenderSectionRegion;Lcom/mojang/blaze3d/vertex/VertexSorting;Lnet/minecraft/client/renderer/SectionBufferBuilderPack;)Lnet/minecraft/client/renderer/chunk/SectionCompiler$Results;",Point.TIME,"5","(I)V"),
+        // части HUD игры, которые прячет свой HUD (hud.json hide): SKIP — в начале метода «не показана → return»
+        // (signature — имя части); GATE — вызовы owner:name,… заменяются на HudCanvas.name(получатель, …, часть)
+        new Patch("hudCrosshair","net/minecraft/client/gui/Hud","extractCrosshair",HUD,Point.SKIP,"","crosshair"),
+        new Patch("hudHearts","net/minecraft/client/gui/Hud","extractHearts",
+            "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/world/entity/player/Player;IIIIFIIIZ)V",Point.SKIP,"","health"),
+        new Patch("hudArmor","net/minecraft/client/gui/Hud","extractArmor",
+            "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/world/entity/player/Player;IIII)V",Point.SKIP,"","armor"),
+        new Patch("hudFood","net/minecraft/client/gui/Hud","extractFood",
+            "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/world/entity/player/Player;II)V",Point.SKIP,"","food"),
+        new Patch("hudAir","net/minecraft/client/gui/Hud","extractAirBubbles",
+            "(Lnet/minecraft/client/gui/GuiGraphicsExtractor;Lnet/minecraft/world/entity/player/Player;III)V",Point.SKIP,"","air"),
+        new Patch("hudHotbar","net/minecraft/client/gui/Hud","extractItemHotbar",HUD,Point.GATE,
+            "net/minecraft/client/gui/GuiGraphicsExtractor:blitSprite","hotbar"),
+        new Patch("hudXp","net/minecraft/client/gui/Hud","extractHotbarAndDecorations",HUD,Point.GATE,
+            "net/minecraft/client/gui/contextualbar/ContextualBar:extractBackground,extractRenderState,extractExperienceLevel","xp"),
         new Patch("title", "net/minecraft/client/Minecraft", "createTitle", "()Ljava/lang/String;",
                   Point.RETURN, "title", "(Ljava/lang/String;)Ljava/lang/String;")
     );
-    final Set<String> off = new HashSet<>(Arrays.asList(System.getProperty("hoka26.off","").split(",")));
-    final Set<String> applied = new HashSet<>();
+    // transform зовут из разных потоков, а журнал при выходе читает оба набора
+    final Set<String> off = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    { off.addAll(Arrays.asList(System.getProperty("hoka26.off","").split(","))); }
+    final Set<String> applied = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     static Agent installed;
     public static void premain(String args, Instrumentation inst) {
@@ -90,12 +112,20 @@ public final class Agent implements ClassFileTransformer {
         agent.off.remove("");
         PerfFlags.disabled=Set.copyOf(agent.off);
         installed=agent;
+        Log.line("loader26 старт: java "+Runtime.version()+", папка "+Path.of("").toAbsolutePath()
+            +", правок "+patches.size()+", выключены "+new TreeSet<>(agent.off));
+        Runtime.getRuntime().addShutdownHook(new Thread(()->{
+            for(var p:patches)if(!agent.applied.contains(p.id) && !agent.off.contains(p.id))
+                Log.line("правка "+p.id+" НЕ применена: класс "+p.owner+" не загружался");
+            Log.line("игра закрывается: применено "+agent.applied.size()+" из "+patches.size());
+        },"Honoka log"));
         inst.addTransformer(agent);
     }
 
     public static String title(String original) { return "Honoka 26.4.1"; }
 
     static final String BENCH="honoka/loader26/Bench";
+    static final String HUDC="honoka/loader26/HudCanvas";
     private static InsnList stamp(String method,int slot){
         var code=new InsnList();
         code.add(new LdcInsnNode(slot));
@@ -117,8 +147,34 @@ public final class Agent implements ClassFileTransformer {
                     .findFirst().orElseThrow(() -> new IllegalStateException("missing " + p.method + p.desc));
                 int inserted = 0;
                 if(p.point==Point.TIME)target.instructions.insert(stamp("begin",Integer.parseInt(p.hook)));
+                if(p.point==Point.SKIP){
+                    // if(!HudCanvas.shown(part)) return;  — кадр F_SAME у метки: локальные те же, что на входе
+                    if(!target.desc.endsWith(")V"))throw new IllegalStateException("SKIP needs void");
+                    var go=new LabelNode();
+                    var code=new InsnList();
+                    code.add(new LdcInsnNode(p.signature));
+                    code.add(new MethodInsnNode(INVOKESTATIC,HUDC,"shown","(Ljava/lang/String;)Z",false));
+                    code.add(new JumpInsnNode(IFNE,go));
+                    code.add(new InsnNode(RETURN));
+                    code.add(go);
+                    code.add(new FrameNode(F_SAME,0,null,0,null));
+                    target.instructions.insert(code);
+                    inserted++;
+                }
                 for (AbstractInsnNode insn : target.instructions.toArray()) {
                     int op = insn.getOpcode();
+                    if(p.point==Point.SKIP)break;
+                    if(p.point==Point.GATE){
+                        String[] gate=p.hook.split(":");
+                        if(!(insn instanceof MethodInsnNode m) || !m.owner.equals(gate[0])
+                            || !Arrays.asList(gate[1].split(",")).contains(m.name))continue;
+                        String args=(op==INVOKESTATIC?"":"L"+m.owner+";")+m.desc.substring(1,m.desc.indexOf(')'));
+                        target.instructions.insertBefore(insn,new LdcInsnNode(p.signature));
+                        target.instructions.set(insn,new MethodInsnNode(INVOKESTATIC,HUDC,m.name,
+                            "("+args+"Ljava/lang/String;)"+m.desc.substring(m.desc.indexOf(')')+1),false));
+                        inserted++;
+                        continue;
+                    }
                     if(p.point==Point.TIME){
                         if(op<IRETURN || op>RETURN)continue;
                         target.instructions.insertBefore(insn,stamp("end",Integer.parseInt(p.hook)));
@@ -171,6 +227,7 @@ public final class Agent implements ClassFileTransformer {
                             case "benchKey","moduleKey" -> new int[]{4};
                             case "hoReach","moduleCodec","moduleScale","npcSkin" -> new int[]{0};
                             case "panels" -> new int[]{1};
+                            case "creativeTab" -> new int[]{0};
                             default -> new int[]{};
                         };
                         if(p.id.equals("npcBox"))target.instructions.insertBefore(insn,new VarInsnNode(FLOAD,1));
@@ -181,7 +238,7 @@ public final class Agent implements ClassFileTransformer {
                             case "benchFrame","benchKey" -> BENCH;
                             case "hoReach" -> "honoka/loader26/Admin";
                             case "title" -> Type.getInternalName(Agent.class);
-                            case "ownblocks","resources" -> "honoka/loader26/Own";
+                            case "ownblocks","resources","creativeTab" -> "honoka/loader26/Own";
                             default -> "honoka/loader26/Panels";
                         };
                         target.instructions.insertBefore(insn, new MethodInsnNode(INVOKESTATIC,
@@ -196,9 +253,12 @@ public final class Agent implements ClassFileTransformer {
                 node.accept(writer);
                 result = writer.toByteArray();
                 applied.add(p.id);
-            } catch (RuntimeException error) {
+                if(installed==this)Log.line("правка "+p.id+" → "+name+"."+p.method+", вставок "+inserted);
+            } catch (Throwable error) {
+                // Error из ASM (NoClassDefFoundError, LinkageError) JVM проглотила бы молча — ловим всё и пишем
                 off.add(p.id);
                 System.err.println("Disabled " + p.id + ": " + error);
+                if(installed==this)Log.error("правка "+p.id+" выключена ("+name+")",error);
             }
         }
         return result;

@@ -90,7 +90,18 @@ fn play(s: Settings, password: String, register: bool, p: Shared) -> Res<()> {
             .collect::<Vec<_>>()
             .join(":"),
     };
+    // вывод игры (и всё, что было до log4j: premain загрузчика, «Disabled …», VerifyError) — в файл, не в консоль
+    let logs = paths.game().join("logs");
+    std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
+    let log = logs.join("cadance26-game.log");
+    if log.is_file() {
+        let _ = std::fs::rename(&log, logs.join("cadance26-game.prev.log"));
+    }
+    let out = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let err = out.try_clone().map_err(|e| e.to_string())?;
     let mut child = cmd
+        .stdout(std::process::Stdio::from(out))
+        .stderr(std::process::Stdio::from(err))
         .env("HOKA26_NAME", &s.nick)
         .env("HOKA26_KEY", key)
         .env("HOKA26_IP", ip)
@@ -100,7 +111,7 @@ fn play(s: Settings, password: String, register: bool, p: Shared) -> Res<()> {
     p.lock().unwrap().status = "Игра запущена".into();
     let exit = child.wait().map_err(|e| e.to_string())?;
     if !exit.success() {
-        return Err(format!("Игра завершилась с ошибкой {exit}"));
+        return Err(format!("Игра завершилась с ошибкой {exit} (журнал: {})", log.display()));
     }
     Ok(())
 }
