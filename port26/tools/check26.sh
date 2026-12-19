@@ -47,7 +47,7 @@ deny() { # имя, ожидаемый текст, переменные…, ни�
 }
 stop
 echo "== чистый мир"
-T=$(mktemp -d); echo '{"ops":["bote","botr","boto"]}' > "$T/perms.json"
+T=$(mktemp -d); echo '{"ops":["bote","botr","boto","botitems"]}' > "$T/perms.json"
 start "$T" "$LOG/server-flat.txt" MC26_WORLD="$T/w" MC189_PERMS="$T/perms.json"; sleep 8
 run вход_мир_чат _=1 BotA
 # плащ (W2-cape): BotCapeR ждёт, BotCapeS шлёт скин с плащом — сервер должен разослать плащ (honoka:skin версии 2)
@@ -69,6 +69,11 @@ run пустота_в_хаб BOT_VOID=1 BotV
 # вторая рука (W2-server-inv): F — камни уходят во вторую руку (45) и после перезахода приходят из профиля
 run вторая_рука_F BOT_CMD="gm 1|Режим" BOT_OFF=put BotO
 run вторая_рука_перезаход BOT_OFF=check BotO
+# свои предметы (W3-items-hands): itemshave нулями → пакет (хэш сходится), /item give → бумага с моделью honoka:item_5100;
+# второй бот со свежим хэшем — пакет не присылается
+run предметы_пакет BOT_ITEMS=get BOT_ITEMS_GIVE=laser_drill BotItems
+IH=$(grep -o 'хэш [0-9a-f]\{64\} сходится' "$LOG/предметы_пакет.txt" | cut -d' ' -f2)
+run предметы_кэш_свежий BOT_ITEMS="${IH:-0000000000000000000000000000000000000000000000000000000000000000}" BotItemsB
 stop
 echo "== модули клиента 26 (W2-mods): список с подписью (временный ключ проверки), куски файла, обновление на ходу"
 M=$(mktemp -d); MP=$("$B" --mods-fixture "$M/client-mods26")

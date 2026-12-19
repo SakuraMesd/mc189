@@ -74,3 +74,20 @@ modules189/*/test.txt (click/drag/wheel/key/type/shot), как VerifyModule 1.8.
 | Zone, Col, World, Shift, Unl | сравнить старые изменения мира, регионов и коллизий с пакетами 26.x |
 | Win, Tp, TpSoon, Go, Transfer, Switch, SwitchNo | сверить роли, окна, команды и переходы с server26 |
 | Ack, Auth, Caps, Hello, Hi, Dual, Sec | согласовать совместимость с auth26 и встроенным агентом |
+
+## Свои предметы 5000–5999 (W3-items-hands)
+
+Как MC189|Items/ItemsP/ItemsHave 1.8.9 (Items, LiveItems, ItemRigs, PatchesItems; сервер — server26/src/items.rs, реестр server/items + `MC26_ITEMS`).
+
+| Канал | Тело |
+|---|---|
+| honoka:itemshave (клиент, при входе) | 32 байта sha256 пакета из кэша `<игра>/mc189/items26` (нули — нет) |
+| honoka:items (сервер) | zlib JSON `{"hash","items":[…],"textures":{ключ: base64 PNG}}` — только если хэш другой (один раз за соединение, потом /item reload и смена папки items/) |
+| honoka:itemsp (сервер) | u16 номер, u16 всего, байты — то же частями (больше 1 000 000 байт) |
+
+Предмет — бумага с компонентами: item_model `honoka:item_<id>` (модель отдаёт правка ModelManager.getItemModel: сетка со своими текстурами
+или оснастка с анимацией, повороты display .bbmodel; новый пакет — без перезагрузки ресурсов), item_name, lore, max_stack_size,
+у инструмента max_damage/damage (полоска игры), custom_data `mc189 {id,r,x,spd,dmax,kind}` (рамка редкости поверх значка).
+Не как в 1.8.9: своих предметов нет во вкладках творческого режима; скорость копания инструментом (spd) клиент не знает;
+редкость инструмента (x) не переживает перезаход (профиль хранит id, количество, урон); положение в руке (Hands, /hand) — не переносится.
+Проверка без игры — ItemsCheck (build.ps1), бот — BOT_ITEMS (tools/check26.sh).

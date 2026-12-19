@@ -149,6 +149,10 @@ fn item_ids() -> &'static HashMap<String, u32> {
 }
 
 pub fn item(id: i32, damage: i32, count: i32) -> Option<azalea_inventory::ItemStack> {
+    if (5000..=5999).contains(&id) {
+        // свои предметы — бумага с компонентами (items.rs, пакет W3-items-hands)
+        return crate::items::stack((id as i16, count.clamp(0, 127) as u8, damage as i16, 0));
+    }
     let name = items().get(&format!("{id}:{damage}")).or_else(|| items().get(&format!("{id}:0")))?;
     let pid = *item_ids().get(name)?;
     let kind = azalea_registry::builtin::ItemKind::try_from(pid).ok()?;

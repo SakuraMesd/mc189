@@ -15,6 +15,7 @@ mod game;
 mod ground;
 mod http;
 mod inv;
+mod items;
 mod legacy;
 mod light;
 mod lobby;
@@ -95,6 +96,9 @@ async fn main() -> std::io::Result<()> {
             }
         });
     }
+    // свои предметы 5000–5999 (items.rs): реестр сразу, папка items/ — новые модели игрокам без перезапуска
+    items::get();
+    items::watch(world.clone());
     // модули клиента 26 (climods.rs): папка client-mods26/ поменялась — новый список тем, кто умеет
     {
         let w = world.clone();

@@ -24,11 +24,13 @@ pub struct Inv {
     pub locked: Vec<usize>,
     /// головы с картинкой: ячейка → хэш текстуры (head_at)
     pub heads: HashMap<usize, String>,
+    /// последний взятый кликом свой предмет 5000–5999 (компоненты не приходят в клике — только вид)
+    pub carried: Option<ItemStack>,
 }
 
 impl Default for Inv {
     fn default() -> Self {
-        Inv { stacks: vec![ItemStack::Empty; SLOTS], old: vec![None; SLOTS], locked: Vec::new(), heads: HashMap::new() }
+        Inv { stacks: vec![ItemStack::Empty; SLOTS], old: vec![None; SLOTS], locked: Vec::new(), heads: HashMap::new(), carried: None }
     }
 }
 
@@ -73,6 +75,9 @@ impl Invs {
             return;
         }
         inv.old[slot] = st.as_present().and_then(|d| {
+            if let Some((id, dmg, _)) = crate::items::old_of(&st) {
+                return Some((id, d.count.clamp(0, 127) as u8, dmg));
+            }
             let (id, dmg) = crate::legacy::old_item(&d.kind.to_string())?;
             Some((id, d.count.clamp(0, 127) as u8, dmg))
         });
@@ -159,6 +164,36 @@ impl Invs {
         }
         (left, out)
     }
+    /// Свой предмет 5000–5999 с x (редкость инструмента, items.rs): как add, но в ячейку кладётся именно он.
+    pub fn add_custom(&self, p: i32, it: crate::items::Item) -> (u8, Vec<ClientboundGamePacket>) {
+        if it.3 == 0 {
+            return self.add(p, (it.0, it.1, it.2));
+        }
+        let mut m = self.0.lock().unwrap();
+        let Some(inv) = m.get_mut(&p) else { return (it.1, Vec::new()) };
+        let Some(i) = (HOTBAR..HOTBAR + 9).chain(9..HOTBAR).find(|&i| inv.old[i].is_none() && !inv.locked.contains(&i)) else { return (it.1, Vec::new()) };
+        let Some(st) = crate::items::stack(it) else { return (it.1, Vec::new()) };
+        inv.old[i] = Some((it.0, it.1, it.2));
+        inv.stacks[i] = st.clone();
+        (0, vec![set_packet(i, &st)])
+    }
+    /// Свои предметы — заново по реестру (новые имена, описания; x сохраняется): всё окно, если что-то есть.
+    pub fn restack(&self, p: i32) -> Option<ClientboundGamePacket> {
+        let mut m = self.0.lock().unwrap();
+        let inv = m.get_mut(&p)?;
+        let mut any = false;
+        for i in 0..SLOTS {
+            if let Some((id, dmg, x)) = crate::items::old_of(&inv.stacks[i]) {
+                let n = inv.stacks[i].as_present().map_or(1, |d| d.count) as u8;
+                if let Some(st) = crate::items::stack((id, n, dmg, x)) {
+                    inv.stacks[i] = st;
+                    any = true;
+                }
+            }
+        }
+        drop(m);
+        if any { self.content(p) } else { None }
+    }
     /// Смерть: что выпадает (броня 5–8, снаряжение и закреплённое остаются — как death_loot 1.8.9) + пакеты ячеек.
     pub fn death_loot(&self, p: i32) -> (Vec<(i16, u8, i16)>, Vec<ClientboundGamePacket>) {
         let mut m = self.0.lock().unwrap();
@@ -186,6 +221,9 @@ impl Invs {
         if slot >= SLOTS || inv.locked.contains(&slot) {
             return false;
         }
+        if crate::items::old_of(&inv.stacks[slot]).is_some() {
+            inv.carried = Some(inv.stacks[slot].clone()); // взяли свой предмет — помнить, куда положат
+        }
         match kind {
             None => {
                 inv.stacks[slot] = ItemStack::Empty;
@@ -201,6 +239,15 @@ impl Invs {
                     if let Some(o) = &mut inv.old[slot] {
                         o.1 = count as u8;
                     }
+                } else if let Some(src) = (name == crate::items::BASE).then(|| inv.carried.clone().or_else(|| inv.stacks.iter().find(|s| crate::items::old_of(s).is_some()).cloned())).flatten() {
+                    // свой предмет (бумага + компоненты): клик сообщает только вид — берём тот, что несли или лежит рядом
+                    let (id, dmg, _) = crate::items::old_of(&src).unwrap();
+                    let mut st = src;
+                    if let ItemStack::Present(d) = &mut st {
+                        d.count = count;
+                    }
+                    inv.old[slot] = Some((id, count as u8, dmg));
+                    inv.stacks[slot] = st;
                 } else {
                     let (id, dmg) = crate::legacy::old_item(&name).unwrap_or((1, 0));
                     inv.old[slot] = Some((id, count as u8, dmg));
@@ -286,7 +333,8 @@ pub fn max_stack(id: i16) -> u8 {
         323 | 332 | 344 | 368 | 325 => 16,
         _ if is_equipment(id) => 1,
         326 | 327 | 335 | 282 | 355 | 358 | 373 | 386 | 387 | 403 | 329 | 342 | 343 | 333 | 407 | 408 | 417..=419 => 1,
-        2256..=2267 | 5100..=5199 => 1,
+        5000..=5999 => crate::items::stack_of(id).unwrap_or(64),
+        2256..=2267 => 1,
         _ => 64,
     }
 }

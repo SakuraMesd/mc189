@@ -33,8 +33,8 @@ use azalea_registry::builtin::EntityKind;
 use serde_json::Value;
 use uuid::Uuid;
 
-mod bbmesh;
-mod rig;
+pub(crate) mod bbmesh;
+pub(crate) mod rig;
 
 /// Шаг строк голограммы, как в 1.8.9.
 const LINE: f64 = 0.27;

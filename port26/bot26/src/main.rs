@@ -651,6 +651,93 @@ async fn mods(
     }
 }
 
+/// Свои предметы (W3-items-hands), как loader26 Items: itemshave → honoka:items (или itemsp частями), zlib, хэш по правилу сервера.
+async fn items(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+    how: &str,
+) -> Result<(), Err> {
+    use azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload;
+    let mut have = vec![0u8; 32];
+    if how.len() == 64 {
+        for i in 0..32 {
+            have[i] = u8::from_str_radix(&how[i * 2..i * 2 + 2], 16)?;
+        }
+    }
+    conn.write(Default::default(), ServerboundCustomPayload { identifier: "honoka:itemshave".parse().unwrap(), data: have.into() }).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(if how.len() == 64 { 4 } else { 10 });
+    let mut parts: Vec<Option<Vec<u8>>> = Vec::new();
+    let z = loop {
+        let pk = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(pk) => pk?,
+            Err(_) if how.len() == 64 => {
+                println!("предметы: кэш свежий — пакет не прислан");
+                return Ok(());
+            }
+            Err(_) => return Err("предметы: пакет honoka:items не пришёл".into()),
+        };
+        match pk {
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:items" => break c.data.to_vec(),
+            ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:itemsp" && c.data.len() > 4 => {
+                let (i, n) = (u16::from_be_bytes([c.data[0], c.data[1]]) as usize, u16::from_be_bytes([c.data[2], c.data[3]]) as usize);
+                if parts.len() != n {
+                    parts = vec![None; n];
+                }
+                if i < n {
+                    parts[i] = Some(c.data[4..].to_vec());
+                }
+                if parts.iter().all(Option::is_some) {
+                    break parts.iter().flatten().flatten().copied().collect();
+                }
+            }
+            _ => {}
+        }
+    };
+    if how.len() == 64 {
+        return Err("предметы: кэш свежий, а пакет прислан".into());
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::ZlibDecoder::new(&z[..]), &mut text)?;
+    let hash = text.get(9..73).ok_or("предметы: нет хэша")?.to_string();
+    let rest = text.strip_prefix(&format!("{{\"hash\":\"{hash}\",")).ok_or("предметы: начало пакета")?;
+    if sha2_hex(format!("{{{rest}").as_bytes()) != hash {
+        return Err("предметы: хэш не сходится".into());
+    }
+    let v: serde_json::Value = serde_json::from_str(&text)?;
+    let items = v["items"].as_array().ok_or("предметы: нет items")?;
+    let meshes = items.iter().filter(|i| i["mesh"]["quads"].as_array().is_some_and(|q| !q.is_empty())).count();
+    println!("предметы: пакет {} байт, {} предметов, сеток {meshes}, текстур {}, хэш {hash} сходится", z.len(), items.len(), v["textures"].as_object().map_or(0, |t| t.len()));
+    let Ok(key) = std::env::var("BOT_ITEMS_GIVE") else { return Ok(()) };
+    let id = items.iter().find(|i| i["key"] == key.as_str()).and_then(|i| i["id"].as_i64()).ok_or("предметы: нет такого ключа")?;
+    conn.write(Default::default(), azalea_protocol::packets::game::s_chat_command::ServerboundChatCommand { command: format!("item give {key}") }).await?;
+    let want = format!("honoka:item_{id}");
+    let end = tokio::time::Instant::now() + Duration::from_secs(6);
+    loop {
+        let pk = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
+            Ok(pk) => pk?,
+            Err(_) => return Err(format!("предметы: {want} в ячейку не пришёл").into()),
+        };
+        match pk {
+            ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+            ClientboundGamePacket::SystemChat(c) => println!("чат: {}", c.content),
+            ClientboundGamePacket::ContainerSetSlot(s) => {
+                use azalea_registry::item::components::{CustomData, ItemModel, ItemName, MaxDamage};
+                let Some(d) = s.item_stack.as_present() else { continue };
+                if d.component_patch.get::<ItemModel>().map(|m| m.resource_location.to_string()) != Some(want.clone()) {
+                    continue;
+                }
+                let name = d.component_patch.get::<ItemName>().map(|n| n.name.to_string()).unwrap_or_default();
+                let dmax = d.component_patch.get::<MaxDamage>().map_or(0, |m| m.amount);
+                let mc = d.component_patch.get::<CustomData>().and_then(|c| c.0.compound("mc189").map(|m| (m.int("id"), m.byte("r"))));
+                println!("предметы: ячейка {} — {} ×{}, модель {want}, имя «{name}», прочность {dmax}, mc189 {mc:?}", s.slot, d.kind, d.count);
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+}
+
 /// SHA-256 строкой — тем же, чем loader26 сверяет оснастку.
 fn sha2_hex(d: &[u8]) -> String {
     use sha2::Digest;
@@ -1388,6 +1475,11 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     // BOT_MODS=1|again (W2-mods): модули клиента — honoka:modsc «умею», список, подпись, файлы кусками, sha
                     if let Ok(how) = std::env::var("BOT_MODS") {
                         mods(&mut conn, vanilla, &how).await?;
+                    }
+                    // BOT_ITEMS=get|<64 hex> (W3-items-hands): honoka:itemshave — нули → пакет предметов, свой хэш → ничего;
+                    // BOT_ITEMS_GIVE=<ключ>: после пакета /item give — в ячейку приходит бумага с моделью honoka:item_<id>
+                    if let Ok(how) = std::env::var("BOT_ITEMS") {
+                        items(&mut conn, vanilla, &how).await?;
                     }
                     // BOT_MODE="cham:4": выбрать режим, как кнопка меню режимов (канал honoka:modesc)
                     if let Ok(m) = std::env::var("BOT_MODE") {

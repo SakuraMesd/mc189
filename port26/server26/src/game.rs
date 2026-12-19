@@ -1068,6 +1068,8 @@ pub async fn play(
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::editor::CH => crate::editor::packet(&world, eid, wid, &c.data),
                         // модули клиента 26 (climods.rs): «умею» → список, запрос куска файла → кусок
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::climods::CH_C => crate::climods::packet(&world, eid, &c.data),
+                        // свои предметы (items.rs): хэш кэша загрузчика → пакет honoka:items, если другой
+                        ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::items::CH_HAVE => crate::items::have(&world, eid, &c.data),
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:editsel" => crate::selection::from_client(&world, eid, &c.data),
                         // модель НПС по хэшу (loader26 NpcModels: op 1 GET) → op 2 DATA
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::lobby::MODEL_C => {
@@ -1106,6 +1108,8 @@ pub async fn play(
                             let (cmd, args) = c.command.split_once(' ').unwrap_or((c.command.as_str(), ""));
                             if crate::modules::guard_full(eid, mc189_module_api::guard::COMMAND, wid, [pos.x, pos.y, pos.z], [0.0; 3], 0, &c.command) {
                                 // модуль (регионы: «blocked-cmds») запретил — он сам пишет игроку почему
+                            } else if cmd == "item" || cmd == "items" {
+                                crate::items::command(&world, eid, held, args); // свои предметы: list, info, give, reload
                             } else if !crate::commands::run(&world, eid, cmd, args) && !crate::modules::command(eid, cmd, args) {
                                 send!(wr, ClientboundSystemChat { content: format!("§cНеизвестная команда /{cmd}").into(), overlay: false }).await?;
                             }
@@ -1685,6 +1689,7 @@ pub async fn play(
     crate::commands::modes_forget(eid);
     save_profile(&world, eid, &name, &mut profile, wid, pos, yaw, pitch, gm, &life);
     world.invs.quit(eid);
+    crate::items::quit(eid);
     if let Some((owner, id)) = crate::menus::closed_by(eid) {
         crate::modules::menu_closed(&owner, eid, &id);
     }
