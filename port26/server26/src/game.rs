@@ -1363,14 +1363,17 @@ pub async fn play(
                             } else if let Some(item) = world.invs.stack(eid, crate::inv::HOTBAR + held).as_present().map(|d| d.kind.to_string()) {
                                 let h = &u.block_hit;
                                 let clicked = world.name_at(wid, (h.block_pos.x, h.block_pos.y, h.block_pos.z));
-                                let hit_y = h.location.y - h.block_pos.y as f64;
+                                let hit = (h.location.x - h.block_pos.x as f64, h.location.y - h.block_pos.y as f64, h.location.z - h.block_pos.z as f64);
                                 let get = |b: BlockPos| world.name_at(wid, (b.x, b.y, b.z));
-                                match crate::place::place(&item, h.block_pos, &clicked, h.direction, hit_y, yaw, pitch, &get) {
+                                match crate::place::place(&item, h.block_pos, &clicked, h.direction, hit, yaw, pitch, &get) {
                                     Some(list) => {
-                                        for (b, n) in list {
-                                            if b.y > 0 && !crate::modules::block_place(eid, b.x, b.y, b.z, &n) {
+                                        // первая клетка — сам блок (её спрашиваем у модулей и за неё берём предмет), дальше — вторая
+                                        // половина и соседи, у которых поменялись связи
+                                        let allowed = list.first().is_some_and(|(b, n)| b.y > 0 && !crate::modules::block_place(eid, b.x, b.y, b.z, n));
+                                        for (i, (b, n)) in list.into_iter().enumerate() {
+                                            if allowed {
                                                 world.set_block(wid, (b.x, b.y, b.z), &n);
-                                                if gm == 0 && !n.contains("half=upper") {
+                                                if gm == 0 && i == 0 {
                                                     if let Some((_, pk)) = world.invs.take(eid, crate::inv::HOTBAR + held, 1) {
                                                         wr.write(crate::registries::ctx(), pk).await?;
                                                     }

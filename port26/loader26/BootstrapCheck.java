@@ -9,31 +9,54 @@ import net.minecraft.server.packs.*;
 import net.minecraft.resources.Identifier;
 
 public class BootstrapCheck {
-    /** Как при открытии творческого инвентаря: validate (все 14 мест вкладок заняты — своей вкладки нет) и сборка
-     *  вкладки «Строительные блоки» (поиск без окна не собрать — теги не привязаны; его часть от вкладки проверяем):
-     *  свои блоки — в конце вкладки и в её доле поиска, ровно по разу; соседняя вкладка без них. */
-    static void creative(){
+    /** Как при открытии творческого инвентаря (1.8.9 Mc189Tab + Mc189Creative, Mc189CreativeTest): validate по страницам
+     *  (своя вкладка «Cadance» на 2-й странице в том же месте, что «Строительные блоки» на 1-й), содержимое вкладки — все
+     *  свои блоки по порядку own26.json и ровно по разу в её доле поиска, во вкладках игры их нет; вкладки окна по страницам;
+     *  правки окна (CreativeModeInventoryScreen) проходят проверку JVM, кнопки и надпись страницы находятся. */
+    static void creative() throws Exception {
         net.minecraft.world.item.CreativeModeTabs.validate();
+        if(PatchesBlocks.installed==null || !PatchesBlocks.installed.applied.contains("creativeTab"))throw new AssertionError("creativeTab not applied");
         var lookup=net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
         // компоненты предметов игра привязывает при загрузке данных; здесь — тем же DATA_COMPONENT_INITIALIZERS
         BuiltInRegistries.DATA_COMPONENT_INITIALIZERS.build(lookup).forEach(c->c.apply());
         var params=new net.minecraft.world.item.CreativeModeTab.ItemDisplayParameters(
             net.minecraft.world.flag.FeatureFlags.VANILLA_SET,false,lookup);
         var tab=BuiltInRegistries.CREATIVE_MODE_TAB.getValue(Own.TAB);
+        if(tab==null || !tab.getDisplayName().getString().equals("Cadance"))throw new AssertionError("no Cadance tab");
+        if(tab.getIconItem().getItem()!=BuiltInRegistries.ITEM.getValue(Own.ICON))throw new AssertionError("Cadance icon");
         tab.buildContents(params);
         var shown=tab.getDisplayItems().stream().map(net.minecraft.world.item.ItemStack::getItem).toList();
         var search=tab.getSearchTabDisplayItems().stream().map(net.minecraft.world.item.ItemStack::getItem).toList();
         var own=Own.items;
-        if(own.size()!=Own.entries().length || own.isEmpty() || !shown.subList(shown.size()-own.size(),shown.size()).equals(own))
-            throw new AssertionError("creative: own items not at the end of "+Own.TAB);
-        for(var item:own)if(java.util.Collections.frequency(search,item)!=1 || java.util.Collections.frequency(shown,item)!=1)
-            throw new AssertionError("creative twice "+item);
-        tab.buildContents(params);
-        if(tab.getDisplayItems().size()!=shown.size())throw new AssertionError("creative rebuild");
-        var other=BuiltInRegistries.CREATIVE_MODE_TAB.getValue(Identifier.parse("minecraft:colored_blocks"));
-        other.buildContents(params);
-        if(other.getDisplayItems().stream().anyMatch(st->own.contains(st.getItem())))throw new AssertionError("other tab");
-        System.out.println("creative: validate OK, "+own.size()+" own items at the end of "+Own.TAB+" ("+shown.size()+") and in search");
+        if(own.size()!=Own.entries().length || !shown.equals(own) || !search.equals(own))throw new AssertionError("Cadance contents "+shown.size());
+        int checked=0;
+        for(var other:BuiltInRegistries.CREATIVE_MODE_TAB){
+            if(other==tab || other.getType()!=net.minecraft.world.item.CreativeModeTab.Type.CATEGORY)continue;
+            // вкладки с тегами (картины и т.п.) без загрузки данных не собрать — их пропускаем
+            try{other.buildContents(params);}catch(IllegalStateException|UnsupportedOperationException e){continue;}
+            checked++;
+            if(other.getDisplayItems().stream().anyMatch(st->own.contains(st.getItem())))throw new AssertionError("own items in "+other.getDisplayName().getString());
+        }
+        if(checked<8)throw new AssertionError("game tabs checked "+checked);
+        if(PatchesBlocks.pages()!=2 || PatchesBlocks.pageOf(tab)!=1)throw new AssertionError("pages");
+        PatchesBlocks.paging=true;
+        try{
+            for(int pg=0;pg<2;pg++){
+                PatchesBlocks.page=pg;
+                var tabs=PatchesBlocks.pageTabs();
+                var names=tabs.stream().map(t->BuiltInRegistries.CREATIVE_MODE_TAB.getKey(t).toString()).toList();
+                if(!names.contains("minecraft:search") || !names.contains("minecraft:inventory") || names.contains("honoka:cadance")!=(pg==1)
+                   || (pg==1 && names.size()!=3) || (pg==0 && !names.contains("minecraft:building_blocks")))throw new AssertionError("page "+pg+" "+names);
+                System.out.println("creative page "+(pg+1)+"/2: "+names);
+            }
+        }finally{PatchesBlocks.paging=false;PatchesBlocks.page=0;}
+        String screen="net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen";
+        try{Class.forName(screen,true,BootstrapCheck.class.getClassLoader());}
+        catch(VerifyError|ClassFormatError e){throw e;}
+        catch(ExceptionInInitializerError|NoClassDefFoundError e){System.out.println(screen+": init without window: "+e);}
+        for(var id:new String[]{"creativePages","creativeButtons","creativePageText"})
+            if(!PatchesBlocks.installed.applied.contains(id))throw new AssertionError("not applied "+id);
+        System.out.println("creative: validate by pages OK, Cadance tab ("+own.size()+" own items, icon "+Own.ICON+") and in search, screen patches verified");
     }
     /** Классы с правками интерфейса грузятся только в игре; здесь — загрузить и связать их (проверка байткода
      *  JVM: StackMapTable у SKIP, дескрипторы у GATE). Ошибка инициализации без окна — не наша, VerifyError — наша. */

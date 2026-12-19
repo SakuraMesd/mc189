@@ -14,7 +14,7 @@ try {
     $libs=(Get-ChildItem (Join-Path (Split-Path $Client) "gen/libraries") -Filter *.jar -Recurse).FullName -join ";"
     # окна администрирования 1.8.9 (kit — рисование, mods — окна регионов, ролей, стоек, НПС, голограмм)
     $editors=(Get-ChildItem -Recurse kit,mods -Filter *.java).FullName
-    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes $editors Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java Log.java Expr.java HudCanvas.java Gfx.java Mono.java Ui.java Win.java CanvasView.java ModesView.java UiModel.java ListView.java Toasts.java Look.java Rig.java NpcModels.java NpcTurner.java NpcBox.java Fonts.java Splash.java PatchesLook.java LookCheck.java PatchesNet.java Transfer.java Fade.java Join.java ChamWorld.java Arena.java Move.java Scale.java Pose.java PatchesCham.java ChamCheck.java ChamUi.java PatchesChamUi.java Paint.java PaintCam.java PoseWheel.java ChamUiCheck.java
+    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes $editors Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java Log.java Expr.java HudCanvas.java Gfx.java Mono.java Ui.java Win.java CanvasView.java ModesView.java UiModel.java ListView.java Toasts.java Look.java Rig.java NpcModels.java NpcTurner.java NpcBox.java Fonts.java Splash.java PatchesLook.java LookCheck.java PatchesNet.java Transfer.java Fade.java Join.java ChamWorld.java Arena.java Move.java Scale.java Pose.java PatchesCham.java ChamCheck.java ChamUi.java PatchesChamUi.java PatchesBlocks.java Placing.java Paint.java PaintCam.java PoseWheel.java ChamUiCheck.java
     if ($LASTEXITCODE) {throw "javac failed"}
     # «Хамелеон»: затенение игрока как блоков (Arena.include) — в jar как /cham/*
     Copy-Item -Recurse -Force res26/cham dist/resources/
@@ -44,9 +44,9 @@ try {
         java "-javaagent:loader26.jar" "-Dhoka26.log=check-loader.log" -cp "loader26.jar;$Client;$libs" honoka.loader26.BootstrapCheck "../../tools/blocks26/own_shapes26.json" --generate
         if ($LASTEXITCODE) {throw "bootstrap failed"}
         # agent log (honoka-loader.log): start line and patches applied at startup, written by the agent itself
-        foreach($line in "loader26 ","ownblocks ","creativeTab ","resources ","lookFont ","splash ","chamMove ") {
+        foreach($line in "loader26 ","ownblocks ","creativeTab ","modelBounds ","resources ","lookFont ","splash ","chamMove ") {
             if (!(Select-String -Path check-loader.log -Pattern $line -SimpleMatch -Quiet -Encoding UTF8)) {throw "honoka-loader.log: missing $line"}
         }
-        Write-Host "Log: honoka-loader.log OK (start, ownblocks, creativeTab, resources, lookFont, splash, chamMove)"
+        Write-Host "Log: honoka-loader.log OK (start, ownblocks, creativeTab, modelBounds, resources, lookFont, splash, chamMove)"
     } finally { Pop-Location }
 } finally { Pop-Location }

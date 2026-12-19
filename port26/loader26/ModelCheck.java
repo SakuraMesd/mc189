@@ -69,7 +69,7 @@ final class ModelCheck {
                !Arrays.deepEquals(saved,boxes(state.getCollisionShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO))))
                 throw new AssertionError("server shape mismatch "+entry);
         }
-        if(!file.isEmpty() || entries!=64)throw new AssertionError("unexpected shapes "+file);
+        if(!file.isEmpty() || entries!=44)throw new AssertionError("unexpected shapes "+file);
         System.out.println("own_shapes26.json entries="+entries+" states="+states.size());
     }
 
@@ -84,7 +84,7 @@ final class ModelCheck {
             throw new AssertionError(name+" "+box+" expected "+lo+" / "+hi);
     }
     static void run(PackResources pack)throws IOException{
-        int count=0,total=0,variants=0,smaller=0;
+        int count=0,total=0,variants=0,smaller=0,big=0;
         for(var e:Own.entries()){
             if(!e.kind().equals("model"))continue;
             String name=Identifier.parse(e.name()).getPath();
@@ -127,6 +127,8 @@ final class ModelCheck {
                     for(int t=0;t<turns;t++)v.set(1-v.z,v.y,v.x);
                     lo.min(v);hi.max(v);
                 }
+                // 1.8.9: модель в полный размер — шесть больших свисают дальше рамки, которую 26 разрешала (−1…2 блока)
+                if(turns==0 && (lo.x<-1||lo.y<-1||lo.z<-1||hi.x>2||hi.y>2||hi.z>2))big++;
                 lo.max(new Vector3f(0));hi.min(new Vector3f(1));
                 var shape=s.getShape(EmptyBlockGetter.INSTANCE,BlockPos.ZERO).bounds();
                 same(shape,lo,hi,name+"/"+facing);
@@ -136,13 +138,14 @@ final class ModelCheck {
             }
             count++;total+=geometry.elements().size();
         }
-        if(count!=17 || variants!=68 || smaller!=64)throw new AssertionError(count+" "+variants+" "+smaller);
-        System.out.println("Blockbench models="+count+" elements="+total+" variants="+variants+" reduced shapes="+smaller);
+        if(count!=17 || variants!=68 || smaller!=44 || big!=6)throw new AssertionError(count+" "+variants+" "+smaller+" "+big);
+        System.out.println("Blockbench models="+count+" elements="+total+" variants="+variants+" reduced shapes="+smaller+" full-size big="+big);
         look();
     }
 
     /** Свойства своих блоков — как в 1.8.9 (loader Blocks.java, Mc189Block/Plant/Model): свечение, гашение света,
      *  закрытие соседей, форма растений, твёрдость и звук по материалу. */
+    static String n0(Own.Entry e){return e.name();}
     static void look(){
         var looks=Own.looks();
         int lit=0,clear=0,plants=0;
@@ -150,7 +153,9 @@ final class ModelCheck {
         for(var e:Own.entries()){
             var l=looks.get(e.name());
             var block=BuiltInRegistries.BLOCK.getValue(Identifier.parse(e.name()));
-            var sound=switch(l.mat()){case "metal"->"metal";case "plant"->"grass";default->"stone";};
+            // звук — по материалу 1.8.9 (Blocks.java MATS: metal → soundTypeMetal, plant → soundTypeGrass, rock → soundTypeStone)
+            var sound=switch(l.mat()){case "metal"->"metal";case "plant"->"grass";case "rock"->"stone";default->throw new AssertionError(l.mat());};
+            if(!Own.sound(l.mat()).identifier().getPath().equals(sound))throw new AssertionError(n0(e)+" sound table");
             for(var s:block.getStateDefinition().getPossibleStates()){
                 String n=e.name()+" "+s;
                 if(s.getLightEmission()!=l.light())throw new AssertionError(n+" light "+s.getLightEmission()+" want "+l.light());

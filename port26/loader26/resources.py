@@ -35,7 +35,8 @@ def generate():
                                     old=int(legacy)<=216)
         model = "honoka:block/"+name
         if kind=="model":
-            data, boxes[name] = bb26.convert(name,MC,PACK)
+            data, item, boxes[name] = bb26.convert(name,MC,PACK)
+            write(PACK/f"models/item/{name}.json",item)
             variants = {"facing="+face:{"model":model,"y":i*90}
                         for i,face in enumerate(("north","east","south","west"))}
         else:
@@ -50,7 +51,8 @@ def generate():
                 data["textures"][k] = "honoka:block/"+stem
         write(PACK/f"models/block/{name}.json",data)
         write(PACK/f"blockstates/{name}.json",{"variants":variants})
-        write(PACK/f"items/{name}.json",{"model":{"type":"minecraft:model","model":model}})
+        item_model = "honoka:item/"+name if kind=="model" else model
+        write(PACK/f"items/{name}.json",{"model":{"type":"minecraft:model","model":item_model}})
     blocks.sort(key=lambda b:b["legacy"])
     assert len({b["name"] for b in blocks}) == len(blocks) == 54
     state = 37840

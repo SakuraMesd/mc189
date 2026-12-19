@@ -24,10 +24,6 @@ public final class Agent implements ClassFileTransformer {
     static final List<Patch> patches = java.util.stream.Stream.concat(List.of(
         new Patch("ownblocks", "net/minecraft/core/registries/BuiltinRegistryBuilder", "freeze", "()V",
                   Point.ENTRY, "register", "()V"),
-        // свои блоки — в конец вкладки «Строительные блоки» (новую вкладку нельзя: все 14 мест заняты, validate уронит игру)
-        new Patch("creativeTab","net/minecraft/world/item/CreativeModeTab","buildContents",
-            "(Lnet/minecraft/world/item/CreativeModeTab$ItemDisplayParameters;)V",Point.RETURN,"tab",
-            "(Lnet/minecraft/world/item/CreativeModeTab;)V"),
         new Patch("resources", "net/minecraft/server/packs/VanillaPackResourcesBuilder", "pushJarResources",
                   "()"+BUILDER, Point.RETURN, "assets", "("+BUILDER+")"+BUILDER),
         new Patch("auth", LOGIN+"ClientboundCustomQueryPacket", "readPayload", READ, Point.QUERY, "read", READ),
@@ -133,6 +129,7 @@ public final class Agent implements ClassFileTransformer {
         inst.addTransformer(agent);
         PatchesCham.install(inst, agent.off); // «Хамелеон»: арена, рост, позы, движение (W2-cham-world)
         PatchesChamUi.install(inst, agent.off); // окна «Хамелеона»: камера раскраски, мышь меню поз (W2-cham-ui)
+        PatchesBlocks.install(inst, agent.off); // свои блоки: модели в полный размер, вкладка «Cadance» и страницы (W2-blocks)
     }
 
     public static String title(String original) { return "Honoka 26.4.1"; }
@@ -243,7 +240,6 @@ public final class Agent implements ClassFileTransformer {
                             case "hoReach","moduleCodec","moduleScale","npcSkin" -> new int[]{0};
                             case "panels" -> new int[]{1};
                             case "panelsWorld","npcModels" -> new int[]{1,2,3};
-                            case "creativeTab" -> new int[]{0};
                             default -> new int[]{};
                         };
                         if(p.id.equals("npcBox"))target.instructions.insertBefore(insn,new VarInsnNode(FLOAD,1));
@@ -254,7 +250,7 @@ public final class Agent implements ClassFileTransformer {
                             case "benchFrame","benchKey" -> BENCH;
                             case "hoReach" -> "honoka/loader26/Admin";
                             case "title" -> Type.getInternalName(Agent.class);
-                            case "ownblocks","resources","creativeTab" -> "honoka/loader26/Own";
+                            case "ownblocks","resources" -> "honoka/loader26/Own";
                             case "npcModels" -> "honoka/loader26/NpcModels";
                             default -> "honoka/loader26/Panels";
                         };

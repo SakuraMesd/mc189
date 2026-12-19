@@ -70,6 +70,20 @@ public final class Own {
         return (l.old() ? 10f : Math.max(1f, hardness(l) * 5f)) * 3f / 5f;
     }
 
+    /** Звук блока по материалу, как 1.8.9 (loader Blocks.java MATS → SoundType игры): своих групп Mc189Sound у блоков
+     *  mc189_* в mc189_blocks.txt нет (11-го поля), поэтому у них ванильный звук материала. */
+    static net.minecraft.resources.ResourceKey<net.minecraft.world.level.block.sounds.BlockSoundSet> sound(String mat) {
+        return switch (mat) {
+            case "metal" -> BlockSoundSets.METAL;
+            case "wood" -> BlockSoundSets.WOOD;
+            case "leaves", "plant" -> BlockSoundSets.GRASS;
+            case "glass" -> BlockSoundSets.GLASS;
+            case "ground" -> BlockSoundSets.GRAVEL;
+            case "cloth" -> BlockSoundSets.WOOL;
+            default -> BlockSoundSets.STONE;
+        };
+    }
+
     static Entry[] entries() {
         try (var in = Own.class.getResourceAsStream("/own26.json")) {
             return new Gson().fromJson(new InputStreamReader(in, java.nio.charset.StandardCharsets.UTF_8), Entry[].class);
@@ -95,7 +109,7 @@ public final class Own {
             var look = looks.get(entry.name());
             var props = BlockBehaviour.Properties.of().setId(key)
                 .strength(hardness(look), resistance(look))
-                .sound(switch (look.mat()) { case "metal" -> BlockSoundSets.METAL; case "plant" -> BlockSoundSets.GRASS; default -> BlockSoundSets.STONE; });
+                .sound(sound(look.mat()));
             int light = look.light();
             if (light > 0) props.lightLevel(s -> light);
             boolean clear = entry.kind().equals("cube") && look.layer().equals("translucent");
@@ -115,20 +129,35 @@ public final class Own {
             item.registerBlocks(Item.BY_BLOCK, item);
             items.add(item);
         }
+        registerTab();
     }
 
-    /** Вкладка, куда кладём свои блоки (тот же порядок, что own26.json). */
-    static final Identifier TAB=Identifier.parse("minecraft:building_blocks");
+    /** Своя вкладка «Cadance» (1.8.9 Mc189Tab.BLOCKS): все свои блоки по порядку own26.json, иконка — железная обшивка
+     *  (блок 1043). Место — верхний ряд, колонка 0 на 2-й странице (страницы — PatchesBlocks.creativeTab). */
+    static final Identifier TAB=Identifier.parse("honoka:cadance");
+    static final Identifier ICON=Identifier.parse("honoka:mc189_build_iron");
     static final List<Item> items=new ArrayList<>();
-    /** Конец CreativeModeTab.buildContents: дописать свои предметы в нужную вкладку и в её часть поиска
-     *  (Output у вкладки protected — пишем в те же наборы, что собрал ItemDisplayBuilder; они изменяемые). */
-    public static void tab(CreativeModeTab tab){
-        if(items.isEmpty() || !TAB.equals(BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab)))return;
-        for(var item:items){
-            var stack=new ItemStack(item);
-            if(!tab.getDisplayItems().contains(stack))tab.getDisplayItems().add(stack);
-            if(!tab.getSearchTabDisplayItems().contains(stack))tab.getSearchTabDisplayItems().add(new ItemStack(item));
-        }
+    /** Содержимое вкладки: CreativeModeTab.Output у игры protected — генератор собираем через Proxy, предметы кладём
+     *  тем же Output.accept(ItemLike), что и вкладки игры (видны во вкладке и в поиске). */
+    static CreativeModeTab.DisplayItemsGenerator generator(){
+        return (CreativeModeTab.DisplayItemsGenerator)java.lang.reflect.Proxy.newProxyInstance(Own.class.getClassLoader(),
+            new Class<?>[]{CreativeModeTab.DisplayItemsGenerator.class},(proxy,method,args)->{
+                if(method.getDeclaringClass()==Object.class)return switch(method.getName()){
+                    case "hashCode"->System.identityHashCode(proxy); case "equals"->proxy==args[0]; default->"Cadance items";};
+                var out=args[1];
+                var accept=Class.forName("net.minecraft.world.item.CreativeModeTab$Output").getMethod("accept",net.minecraft.world.level.ItemLike.class);
+                accept.setAccessible(true);
+                for(var item:items)accept.invoke(out,item);
+                return null;
+            });
+    }
+    static void registerTab(){
+        var tab=CreativeModeTab.builder(CreativeModeTab.Row.TOP,0)
+            .title(net.minecraft.network.chat.Component.literal("Cadance"))
+            .icon(()->new ItemStack(BuiltInRegistries.ITEM.getValue(ICON)))
+            .displayItems(generator())
+            .build();
+        Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB,ResourceKey.create(Registries.CREATIVE_MODE_TAB,TAB),tab);
     }
 
     static final class Assets {

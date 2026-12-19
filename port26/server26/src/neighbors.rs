@@ -1,47 +1,263 @@
-//! Связи с соседями после перевода карты (docs/PORT-26.md §5). В 1.8.9 их считал клиент при отрисовке, в 26.x они
-//! хранятся в самом блоке — без пересчёта заборы стоят столбиками, ступеньки без углов, сундуки одиночные.
-//! Правила повторяют ванильные (FenceBlock, WallBlock, IronBarsBlock, StairBlock, ChestBlock, DoorBlock,
-//! DoublePlantBlock); «полный ли сосед» — по формам столкновения 26.4.1 из azalea (сняты с игры).
+//! Связи с соседями (docs/PORT-26.md §5): забор, стекло/решётка, стена, ступеньки, сундук, снег на траве. В 1.8.9 их считал
+//! клиент при отрисовке, в 26.x они хранятся в самом блоке. Правила — updateShape игры (FenceBlock, IronBarsBlock, WallBlock,
+//! StairBlock, ChestBlock, SnowyBlock), а «к чему цепляется», «крепкая ли грань», «высокая ли сторона стены под этим блоком» —
+//! не по памяти, а сняты с игры: `states26.txt` (loader26 Placing). Тест `same_as_game` сверяет с 4000 случаями из игры
+//! (`neighbors26.txt`). Нужно и установке блока (place.rs: соседи после установки), и переводу карты.
 //!
-//! `server26 fix-neighbors <мир>` — пересчитать и записать изменённые кубы.
+//! `server26 fix-neighbors <мир>` — пересчитать и записать изменённые кубы. Половины дверей, верх высоких растений и пары
+//! сундуков при переводе — по-1.8.9 (там их хранили иначе).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-use azalea_physics_collision::BlockWithShape;
+use std::sync::OnceLock;
 
 use crate::{
-    blocks::{self, canon, split},
+    blocks::{self, canon, split, State},
     world::{Cube, Store},
 };
 
-type Pos = (i32, i32, i32);
-const DIRS: [(&str, i32, i32); 4] = [("north", 0, -1), ("east", 1, 0), ("south", 0, 1), ("west", -1, 0)];
+/// Стороны как у игры (Direction.ordinal): вниз, вверх, север, юг, запад, восток.
+pub const DIRS6: [(i32, i32, i32); 6] = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)];
+pub const NAMES6: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
+pub fn opp(d: usize) -> usize {
+    d ^ 1
+}
+/// север, восток, юг, запад → сторона (0..5) и обратно (битовые поля states26.txt идут в этом порядке)
+const HORIZ: [usize; 4] = [2, 5, 3, 4];
+fn horiz_index(d: usize) -> Option<usize> {
+    HORIZ.iter().position(|&h| h == d)
+}
 
-fn dir_vec(d: &str) -> (i32, i32) {
-    DIRS.iter().find(|x| x.0 == d).map(|x| (x.1, x.2)).unwrap_or((0, 0))
+/// Флаги состояний (states26.txt): см. шапку файла.
+pub fn flags(id: State) -> u64 {
+    static F: OnceLock<Vec<u64>> = OnceLock::new();
+    let f = F.get_or_init(|| {
+        let mut v = Vec::new();
+        for l in include_str!("states26.txt").lines().filter(|l| !l.starts_with('#')) {
+            let (i, h) = l.split_once(' ').unwrap();
+            let i: usize = i.parse().unwrap();
+            if v.len() <= i {
+                v.resize(i + 1, 0);
+            }
+            v[i] = u64::from_str_radix(h, 16).unwrap();
+        }
+        v
+    });
+    f.get(id as usize).copied().unwrap_or(0)
 }
-fn cw(d: &str) -> &'static str {
+fn bit(id: State, b: u32) -> bool {
+    flags(id) >> b & 1 == 1
+}
+pub fn replaceable_id(id: State) -> bool {
+    bit(id, 0)
+}
+pub fn water_source(id: State) -> bool {
+    bit(id, 31)
+}
+
+pub fn name(id: State) -> &'static str {
+    blocks::get().name(id).unwrap_or("minecraft:air")
+}
+pub fn block_of(id: State) -> &'static str {
+    blocks::get().block_name(id).unwrap_or("minecraft:air")
+}
+pub fn prop(id: State, k: &str) -> Option<String> {
+    split(name(id)).and_then(|x| x.1.get(k).cloned())
+}
+/// То же состояние с другими свойствами (None — такого нет).
+pub fn with(id: State, kv: &[(&str, &str)]) -> Option<State> {
+    let (b, mut p) = split(name(id))?;
+    for (k, v) in kv {
+        if !p.contains_key(*k) {
+            return None;
+        }
+        p.insert((*k).into(), (*v).into());
+    }
+    blocks::get().id(&canon(&b, &p))
+}
+
+fn side_dir(d: &str) -> usize {
+    NAMES6.iter().position(|x| *x == d).unwrap_or(2)
+}
+fn cw(d: usize) -> usize {
     match d {
-        "north" => "east",
-        "east" => "south",
-        "south" => "west",
-        _ => "north",
+        2 => 5,
+        5 => 3,
+        3 => 4,
+        _ => 2,
     }
 }
-fn ccw(d: &str) -> &'static str {
-    match d {
-        "north" => "west",
-        "west" => "south",
-        "south" => "east",
-        _ => "north",
+fn ccw(d: usize) -> usize {
+    cw(cw(cw(d)))
+}
+fn axis_of(d: usize) -> usize {
+    d / 2
+}
+
+pub fn chest_like(id: State) -> bool {
+    matches!(prop(id, "type").as_deref(), Some("single" | "left" | "right")) && prop(id, "facing").is_some()
+}
+fn is_copper_chest(id: State) -> bool {
+    block_of(id).ends_with("copper_chest")
+}
+/// ChestBlock.chestCanConnectTo: тот же блок; медные — любой медный.
+pub fn chest_joins(s: State, n: State) -> bool {
+    chest_like(n) && (block_of(s) == block_of(n) || (is_copper_chest(s) && is_copper_chest(n)))
+}
+/// ChestBlock.getConnectedDirection: левая половина — по часовой от взгляда, правая — против.
+fn chest_link(id: State) -> Option<usize> {
+    let f = side_dir(&prop(id, "facing")?);
+    match prop(id, "type")?.as_str() {
+        "left" => Some(cw(f)),
+        "right" => Some(ccw(f)),
+        _ => None,
     }
 }
-fn opposite(d: &str) -> &'static str {
-    cw(cw(d))
+
+/// Инструмент нотного блока у состояния (NoteBlock.setInstrument): по блоку сверху (голова) или снизу.
+pub fn note_instrument(above: State, below: State) -> &'static str {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let l = include_str!("states26.txt").lines().find(|l| l.starts_with("# instruments:")).unwrap_or("");
+        l.split(' ').skip(2).collect()
+    });
+    let ins = |id: State| (flags(id) >> 40 & 31) as usize;
+    let i = if bit(above, 45) { ins(above) } else if bit(below, 45) { 0 } else { ins(below) };
+    names.get(i).copied().unwrap_or("harp")
 }
-fn axis(d: &str) -> char {
-    if d == "north" || d == "south" { 'z' } else { 'x' }
+
+/// updateShape игры: блок `s` узнал, что с его стороны `d` теперь `n`; `at(сторона)` — соседи `s` (для ступенек и стены).
+pub fn update_shape(s: State, d: usize, n: State, at: &dyn Fn(usize) -> State) -> State {
+    let f = flags(s);
+    let h = horiz_index(d);
+    if f >> 33 & 1 == 1 || f >> 34 & 1 == 1 {
+        // забор / стекло: сторона цепляется к соседу (биты соседа: деревянный забор 8.., незерский 12.., стекло 16..)
+        let Some(k) = h else { return s };
+        let base = if f >> 34 & 1 == 1 { 16 } else if f >> 32 & 1 == 1 { 8 } else { 12 };
+        return with(s, &[(NAMES6[d], if bit(n, base + k as u32) { "true" } else { "false" })]).unwrap_or(s);
+    }
+    if f >> 35 & 1 == 1 {
+        if d == 0 {
+            return s;
+        }
+        let mut con = [false; 4];
+        for (k, c) in con.iter_mut().enumerate() {
+            *c = prop(s, NAMES6[HORIZ[k]]).is_some_and(|v| v != "none");
+        }
+        let top = if d == 1 { n } else { at(1) };
+        if let Some(k) = h {
+            con[k] = bit(n, 20 + k as u32);
+        }
+        let side: Vec<&str> = (0..4).map(|k| if !con[k] { "none" } else if bit(top, 26 + k as u32) { "tall" } else { "low" }).collect();
+        // WallBlock.shouldRaisePost
+        let up = if bit(top, 24) {
+            true
+        } else {
+            let none = |k: usize| side[k] == "none";
+            if (none(0) && none(1) && none(2) && none(3)) || none(0) != none(2) || none(1) != none(3) {
+                true
+            } else if (side[0] == "tall" && side[2] == "tall") || (side[1] == "tall" && side[3] == "tall") {
+                false
+            } else {
+                bit(top, 25)
+            }
+        };
+        return with(s, &[("north", side[0]), ("east", side[1]), ("south", side[2]), ("west", side[3]), ("up", if up { "true" } else { "false" })])
+            .unwrap_or(s);
+    }
+    if f >> 36 & 1 == 1 {
+        if h.is_none() {
+            return s;
+        }
+        return with(s, &[("shape", stairs_shape(s, at))]).unwrap_or(s);
+    }
+    if chest_like(s) {
+        let mut r = s;
+        if chest_joins(s, n) && h.is_some() {
+            let nt = prop(n, "type").unwrap_or_default();
+            if prop(s, "type").as_deref() == Some("single") && nt != "single" && prop(s, "facing") == prop(n, "facing") && chest_link(n) == Some(opp(d)) {
+                r = with(s, &[("type", if nt == "left" { "right" } else { "left" })]).unwrap_or(s);
+            }
+        } else if chest_link(s) == Some(d) {
+            r = with(s, &[("type", "single")]).unwrap_or(s);
+        }
+        // CopperChestBlock: в паре медные сундуки берут блок соседа (окисление, воск)
+        if is_copper_chest(s) && chest_joins(r, n) && chest_link(r) == Some(d) && block_of(n) != block_of(r) {
+            let (_, p) = split(name(r)).unwrap_or_default();
+            r = blocks::get().id(&canon(block_of(n), &p)).unwrap_or(r);
+        }
+        return r;
+    }
+    if let (Some(_), Some(fc)) = (prop(s, "in_wall"), prop(s, "facing")) {
+        // FenceGateBlock: калитка опускается, если стена с любой стороны поперёк неё
+        let fc = side_dir(&fc);
+        if h.is_some() && axis_of(d) == axis_of(cw(fc)) {
+            let wall = bit(n, 37) || bit(at(opp(d)), 37);
+            return with(s, &[("in_wall", if wall { "true" } else { "false" })]).unwrap_or(s);
+        }
+        return s;
+    }
+    if prop(s, "instrument").is_some() && prop(s, "note").is_some() {
+        if d > 1 {
+            return s;
+        }
+        let (above, below) = if d == 1 { (n, at(0)) } else { (at(1), n) };
+        return with(s, &[("instrument", note_instrument(above, below))]).unwrap_or(s);
+    }
+    if block_of(s).ends_with("campfire") && prop(s, "signal_fire").is_some() {
+        // CampfireBlock: дым-сигнал над стогом сена
+        if d != 0 {
+            return s;
+        }
+        return with(s, &[("signal_fire", if block_of(n) == "minecraft:hay_block" { "true" } else { "false" })]).unwrap_or(s);
+    }
+    if d == 1 && prop(s, "snowy").is_some() {
+        return with(s, &[("snowy", if bit(n, 30) { "true" } else { "false" })]).unwrap_or(s);
+    }
+    s
 }
+
+/// StairBlock.getStairsShape.
+fn stairs_shape(s: State, at: &dyn Fn(usize) -> State) -> &'static str {
+    let (Some(f), Some(half)) = (prop(s, "facing"), prop(s, "half")) else { return "straight" };
+    let f = side_dir(&f);
+    let stairs = |id: State| bit(id, 36);
+    let take = |face: usize| {
+        let n = at(face);
+        !stairs(n) || prop(n, "facing").map(|x| side_dir(&x)) != Some(f) || prop(n, "half") != Some(half.clone())
+    };
+    let front = at(f);
+    if stairs(front) && prop(front, "half") == Some(half.clone()) {
+        let d1 = side_dir(&prop(front, "facing").unwrap_or_default());
+        if axis_of(d1) != axis_of(f) && take(opp(d1)) {
+            return if d1 == ccw(f) { "outer_left" } else { "outer_right" };
+        }
+    }
+    let back = at(opp(f));
+    if stairs(back) && prop(back, "half") == Some(half.clone()) {
+        let d2 = side_dir(&prop(back, "facing").unwrap_or_default());
+        if axis_of(d2) != axis_of(f) && take(d2) {
+            return if d2 == ccw(f) { "inner_left" } else { "inner_right" };
+        }
+    }
+    "straight"
+}
+
+/// Все связи заново: updateShape со всех сторон по очереди (вниз, вверх, север, юг, запад, восток), как сняты тесты.
+pub fn shape_all(s: State, at: &dyn Fn(usize) -> State) -> State {
+    let mut s = s;
+    for d in 0..6 {
+        s = update_shape(s, d, at(d), at);
+    }
+    s
+}
+
+/// Есть ли у блока связи с соседями, которые считает сервер.
+pub fn has_links(id: State) -> bool {
+    let f = flags(id);
+    f >> 33 & 0xF != 0 || chest_like(id) || prop(id, "snowy").is_some() || prop(id, "in_wall").is_some() || prop(id, "note").is_some() || prop(id, "signal_fire").is_some()
+}
+
+type Pos = (i32, i32, i32);
 
 /// Блок по позиции: кубы мира, вне них — генератор (`base`).
 struct Level<'a> {
@@ -74,98 +290,21 @@ fn props(n: &str) -> BTreeMap<String, String> {
     split(n).map(|x| x.1).unwrap_or_default()
 }
 
-/// Сосед даёт «крепкую грань»: полный куб по форме столкновения и не исключение (листва, тыквы, ящики шалкера…).
-fn sturdy(n: &str) -> bool {
-    let b = base_name(n);
-    if b.ends_with("_leaves") || b.ends_with("shulker_box") || matches!(b, "minecraft:barrier" | "minecraft:carved_pumpkin" | "minecraft:jack_o_lantern" | "minecraft:melon" | "minecraft:pumpkin") {
-        return false;
-    }
-    let Some(id) = blocks::get().id(n) else { return false };
-    azalea_block::BlockState::try_from(id).map(|s| s.is_collision_shape_full()).unwrap_or(false)
-}
-
-fn is_fence(n: &str) -> bool {
-    base_name(n).ends_with("_fence")
-}
-fn is_gate(n: &str) -> bool {
-    base_name(n).ends_with("_fence_gate")
-}
-fn is_wall(n: &str) -> bool {
-    let p = props(n);
-    base_name(n).ends_with("_wall") && p.contains_key("up")
-}
-fn is_pane(n: &str) -> bool {
-    let b = base_name(n);
-    b.ends_with("glass_pane") || b.ends_with("_bars") || b == "minecraft:iron_bars"
-}
-fn is_stairs(n: &str) -> bool {
-    base_name(n).ends_with("_stairs")
-}
-/// Калитка соединяется со стороной `d`, если она поперёк этого направления.
-fn gate_joins(n: &str, d: &str) -> bool {
-    is_gate(n) && props(n).get("facing").is_some_and(|f| axis(f) == axis(cw(d)))
-}
-
-/// Новое имя блока в `p` (None — не меняется).
+/// Новое имя блока в `p` при переводе карты (None — не меняется).
 fn recompute(lv: &Level, p: Pos, n: &str) -> Option<String> {
     let b = base_name(n).to_string();
     let mut pr = props(n);
     let at = |dx: i32, dy: i32, dz: i32| lv.get((p.0 + dx, p.1 + dy, p.2 + dz));
-    if is_fence(n) {
-        let wooden = b != "minecraft:nether_brick_fence";
-        for (d, dx, dz) in DIRS {
-            let o = at(dx, 0, dz);
-            let same = is_fence(&o) && ((base_name(&o) != "minecraft:nether_brick_fence") == wooden);
-            pr.insert(d.into(), (same || gate_joins(&o, d) || sturdy(&o)).to_string());
-        }
-    } else if is_pane(n) {
-        for (d, dx, dz) in DIRS {
-            let o = at(dx, 0, dz);
-            pr.insert(d.into(), (is_pane(&o) || is_wall(&o) || sturdy(&o)).to_string());
-        }
-    } else if is_wall(n) {
-        let above = at(0, 1, 0);
-        let mut con = HashMap::new();
-        for (d, dx, dz) in DIRS {
-            let o = at(dx, 0, dz);
-            con.insert(d, is_wall(&o) || is_pane(&o) || gate_joins(&o, d) || sturdy(&o));
-        }
-        for (d, _, _) in DIRS {
-            let tall = con[d] && (sturdy(&above) || (is_wall(&above) && props(&above).get(d).is_some_and(|v| v != "none")));
-            pr.insert(d.into(), if !con[d] { "none" } else if tall { "tall" } else { "low" }.into());
-        }
-        let straight = (con["north"] && con["south"] && !con["east"] && !con["west"]) || (con["east"] && con["west"] && !con["north"] && !con["south"]);
-        let up = !straight || (is_wall(&above) && props(&above).get("up").is_some_and(|v| v == "true"));
-        pr.insert("up".into(), up.to_string());
-    } else if is_stairs(n) {
-        let (Some(f), Some(h)) = (pr.get("facing").cloned(), pr.get("half").cloned()) else { return None };
-        let rel = |d: &str| {
-            let (dx, dz) = dir_vec(d);
-            at(dx, 0, dz)
+    let id = blocks::get().id(n)?;
+    if has_links(id) {
+        let near = |d: usize| {
+            let (dx, dy, dz) = DIRS6[d];
+            blocks::get().id(&at(dx, dy, dz)).unwrap_or(0)
         };
-        let take = |d: &str| {
-            let o = rel(d);
-            !is_stairs(&o) || props(&o).get("facing") != Some(&f) || props(&o).get("half") != Some(&h)
-        };
-        let mut shape = "straight";
-        let back = rel(&f);
-        if is_stairs(&back) && props(&back).get("half") == Some(&h) {
-            let d1 = props(&back).get("facing").cloned().unwrap_or_default();
-            if axis(&d1) != axis(&f) && take(opposite(&d1)) {
-                shape = if d1 == ccw(&f) { "outer_left" } else { "outer_right" };
-            }
-        }
-        if shape == "straight" {
-            let front = rel(opposite(&f));
-            if is_stairs(&front) && props(&front).get("half") == Some(&h) {
-                let d2 = props(&front).get("facing").cloned().unwrap_or_default();
-                if axis(&d2) != axis(&f) && take(&d2) {
-                    shape = if d2 == ccw(&f) { "inner_left" } else { "inner_right" };
-                }
-            }
-        }
-        pr.insert("shape".into(), shape.into());
-    } else if b.ends_with("door") && pr.contains_key("hinge") {
+        let new = shape_all(id, &near);
+        return Some(name(new).to_string()).filter(|x| x != n);
+    }
+    if b.ends_with("door") && pr.contains_key("hinge") {
         // половины двери: у нижней — направление и открытость, у верхней — петли и питание (как в 1.8.9)
         let (other, upper) = if pr.get("half").map(String::as_str) == Some("upper") { (at(0, -1, 0), true) } else { (at(0, 1, 0), false) };
         if base_name(&other) == b {
@@ -176,7 +315,7 @@ fn recompute(lv: &Level, p: Pos, n: &str) -> Option<String> {
                 }
             }
         }
-    } else if pr.get("half").map(String::as_str) == Some("upper") && !b.ends_with("door") && !is_stairs(n) {
+    } else if pr.get("half").map(String::as_str) == Some("upper") && !b.ends_with("door") && !bit(id, 36) {
         // верх высокого растения в 1.8.9 не знал, чей он: берёт вид у нижней половины
         let low = at(0, -1, 0);
         if props(&low).get("half").map(String::as_str) == Some("lower") && base_name(&low) != b {
@@ -213,7 +352,7 @@ fn pair_chests(lv: &mut Level, cells: &[Pos]) -> usize {
         }
         let pr = props(&me);
         let Some(f) = pr.get("facing").cloned() else { continue };
-        let (dx, dz) = dir_vec(cw(&f));
+        let (dx, _, dz) = DIRS6[cw(side_dir(&f))];
         let q = (p.0 + dx, p.1, p.2 + dz);
         let other = lv.get(q);
         if base_name(&other) != b || props(&other).get("facing") != Some(&f) || done.contains(&q) {
@@ -239,9 +378,7 @@ fn pair_chests(lv: &mut Level, cells: &[Pos]) -> usize {
 /// кубы правит на месте.
 pub fn fix(store: &mut Store, base: &dyn Fn(Pos) -> &'static str) -> (usize, usize, HashSet<(i32, i32, i32)>) {
     // кандидаты — только блоки с соседскими связями (по палитре куба, без перебора чистых кубов)
-    let interesting = |n: &str| {
-        is_fence(n) || is_pane(n) || is_wall(n) || is_stairs(n) || base_name(n).ends_with("chest") || props(n).contains_key("half")
-    };
+    let interesting = |n: &str| blocks::get().id(n).is_some_and(has_links) || props(n).contains_key("half");
     let mut cells: Vec<Pos> = Vec::new();
     for (&(cx, cy, cz), c) in &store.cubes {
         let want: Vec<bool> = c.palette.iter().map(|n| interesting(n)).collect();
@@ -328,6 +465,31 @@ mod tests {
     }
     fn have_data() -> bool {
         crate::blocks::data_dir().join("blocks.json").is_file()
+    }
+
+    /// updateShape как у игры: 4000 случаев из neighbors26.txt (loader26 Placing).
+    #[test]
+    fn same_as_game() {
+        if !have_data() {
+            return;
+        }
+        let (mut n, mut bad) = (0, Vec::new());
+        for l in include_str!("neighbors26.txt").lines().filter(|l| !l.starts_with('#')) {
+            let part: Vec<&str> = l.split(" | ").collect();
+            let c: State = part[0].parse().unwrap();
+            let nb: Vec<State> = part[1].split(' ').map(|x| x.parse().unwrap()).collect();
+            let want: State = part[2].parse().unwrap();
+            let at = |d: usize| nb[d];
+            let mut s = c;
+            for (d, &x) in nb.iter().enumerate() {
+                s = update_shape(s, d, x, &at);
+            }
+            n += 1;
+            if s != want {
+                bad.push(format!("{} | {:?}\n   игра {}\n сервер {}", name(c), nb.iter().map(|&x| name(x)).collect::<Vec<_>>(), name(want), name(s)));
+            }
+        }
+        assert!(bad.is_empty(), "не совпало {} из {n}:\n{}", bad.len(), bad.iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
     }
 
     #[test]
