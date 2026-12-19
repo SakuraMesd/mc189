@@ -1,0 +1,19 @@
+[package]
+name = "cadance26-stub"
+version = "0.1.0"
+edition = "2021"
+description = "Cadance26.exe для игроков: один файл. Внутри — сжатые CadanceApp26.exe и запасной loader26.jar с lib/, при запуске распаковываются в %LOCALAPPDATA%\\Cadance26\\launcher\\<хэш>"
+
+[[bin]]
+name = "Cadance26"
+path = "main.rs"
+
+[dependencies]
+flate2 = "1"
+
+[build-dependencies]
+flate2 = "1"
+embed-resource = "3"
+
+# отдельно от launcher26 и рабочего пространства port26
+[workspace]

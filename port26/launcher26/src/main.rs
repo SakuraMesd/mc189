@@ -1,3 +1,4 @@
+#![cfg_attr(all(not(debug_assertions), not(test)), windows_subsystem = "windows")]
 #[allow(dead_code)] // API окна W2-launcher-ui (смена пароля, выход, «Забыть»)
 mod accounts;
 #[allow(dead_code)]

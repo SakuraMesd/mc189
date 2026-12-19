@@ -1,0 +1,23 @@
+[package]
+name = "upd26"
+version = "0.1.0"
+edition = "2021"
+description = "Обновления Cadance 26 без перекачивания лаунчера: подписанный список ed25519, файлы по sha256, самообновление (docs/CLIENT-UPDATES26.md)"
+
+[lib]
+path = "src/lib.rs"
+
+# подпись выпусков (tools/publish_client26.py): keygen | pub | sign | verify | check | fetch
+[[bin]]
+name = "upd26-sign"
+path = "src/bin/sign.rs"
+
+[dependencies]
+ed25519-dalek = "2"
+sha2 = "0.10"
+serde_json = "1"
+ureq = "2"
+getrandom = "0.2"
+
+# отдельно от рабочего пространства port26 (там ночной Rust для azalea): собирается стабильным, как launcher26
+[workspace]
