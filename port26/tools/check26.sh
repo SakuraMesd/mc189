@@ -77,7 +77,7 @@ echo "== «Хамелеон»: раунд тремя ботами (коротк�
 cp -r "$EXT/cham-test" "$LOG/cham-test"; for w in "$EXT"/worlds/cham26 "$EXT"/worlds/cham26_map*; do cp -r "$w" "$LOG/"; done
 rm -f "$LOG"/cham-test/players/bot*.json
 start "$LOG/cham-test" "$LOG/server-cham.txt" MC26_WORLD="$LOG/cham26" MC26_MODULES="$LOG/cham-test/module" MC189_PERMS="$LOG/cham-test/perms.json"; sleep 16
-for n in BotP1 BotP2 BotP3; do (BOT_HUNT=1 BOT_MODE=cham:4 BOT_STAY=60 "$B" $ADDR $n > "$LOG/cham-$n.txt" 2>&1 &); sleep 1; done
+for n in BotP1 BotP2 BotP3; do (BOT_HUNT=1 BOT_POSE=3 BOT_MODE=cham:4 BOT_STAY=60 "$B" $ADDR $n > "$LOG/cham-$n.txt" 2>&1 &); sleep 1; done
 sleep 75
 if grep -q 'won\\":\\"hunters' "$LOG"/cham-BotP*.txt && grep -q "ударил" "$LOG"/cham-BotP*.txt; then
   PASS=$((PASS+1)); echo "  да   cham_раунд (охотник поймал, победа охотников)"
@@ -85,6 +85,12 @@ elif grep -q 'state\\":\\"end' "$LOG"/cham-BotP*.txt; then
   PASS=$((PASS+1)); echo "  да   cham_раунд (дошёл до конца; поимки не было)"
 else
   FAIL=$((FAIL+1)); echo "  НЕТ  cham_раунд — раунд не дошёл до конца"
+fi
+# позы (W2-cham-world): прячущийся лёг (posec 22 байта) — всем honoka:pose с местом; удар охотника — по рамке позы (set_hitbox)
+if grep -q 'канал honoka:pose: {.*"pose":3.*"x":' "$LOG"/cham-BotP*.txt && grep -q "по рамке" "$LOG/server-cham.txt"; then
+  PASS=$((PASS+1)); echo "  да   cham_поза (лёг с местом, удар по рамке: $(grep -c 'по рамке' "$LOG/server-cham.txt"))"
+else
+  FAIL=$((FAIL+1)); echo "  НЕТ  cham_поза — $(grep -c 'honoka:pose' "$LOG"/cham-BotP*.txt | tr '\n' ' ') рамка: $(grep -c 'по рамке' "$LOG/server-cham.txt")"
 fi
 stop
 echo "== переход между режимами (Transfer)"

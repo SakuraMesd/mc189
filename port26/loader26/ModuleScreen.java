@@ -270,13 +270,7 @@ final class ModuleScreen extends Screen {
         for(int i=0;i<labels.length;i++){
             int p=i;
             button(g,width/2-70,height/2-50+20*i,140,labels[i],false,()->{
-                var player=Minecraft.getInstance().player;
-                if(player!=null){
-                    send("posec",ByteBuffer.allocate(5).put((byte)p).putFloat(player.getYRot()).array());
-                    String name=player.getGameProfile().name().toLowerCase(Locale.ROOT);
-                    if(p==0){poses.remove(name);angles.remove(name);}
-                    else {poses.put(name,p);angles.put(name,player.getYRot());}
-                }
+                Pose.choose(p); // свою позу знает Pose (вплотную к стене, точное место — Pose.settle)
                 onClose();
             });
         }

@@ -20,6 +20,15 @@ pub fn cast(w: &World, wid: u32, o: [f64; 3], d: [f64; 3], max: f64, except: i32
             continue;
         }
         let Some(s) = w.seen(id).filter(|s| s.wid == wid) else { continue };
+        // своя рамка (модуль, set_hitbox): прячущийся «Хамелеона» по росту и позе — только она, как у сервера 1.8.9
+        if let Some(own) = crate::modules::hitbox(id) {
+            if let Some(t) = ray_boxes(o, d, [s.pos.x, s.pos.y, s.pos.z], &own).filter(|t| *t <= max) {
+                if best.as_ref().is_none_or(|b| t < b.0) {
+                    best = Some((t, Hit { kind: Hit::PLAYER, player: id, x: o[0] + d[0] * t, y: o[1] + d[1] * t, z: o[2] + d[2] * t, dist: t, ..Default::default() }));
+                }
+            }
+            continue;
+        }
         let lo = [s.pos.x - 0.3, s.pos.y, s.pos.z - 0.3];
         let hi = [s.pos.x + 0.3, s.pos.y + 1.8, s.pos.z + 0.3];
         if let Some(t) = ray_box(o, d, lo, hi).filter(|t| *t <= max) {
@@ -73,6 +82,29 @@ pub fn cast(w: &World, wid: u32, o: [f64; 3], d: [f64; 3], max: f64, except: i32
     best.map(|b| b.1).unwrap_or_default()
 }
 
+/// Луч по своей рамке игрока (коробки от ног at: x0 y0 z0 x1 y1 z1): ближайшее попадание.
+pub fn ray_boxes(o: [f64; 3], d: [f64; 3], at: [f64; 3], boxes: &[[f64; 6]]) -> Option<f64> {
+    boxes
+        .iter()
+        .filter_map(|b| ray_box(o, d, [at[0] + b[0], at[1] + b[1], at[2] + b[2]], [at[0] + b[3], at[1] + b[4], at[2] + b[5]]))
+        .fold(None, |m: Option<f64>, t| Some(m.map_or(t, |m| m.min(t))))
+}
+
+/// Ближайшая к точке o точка своей рамки игрока (коробки от ног at) и расстояние до неё.
+pub fn nearest_on_boxes(o: [f64; 3], at: [f64; 3], boxes: &[[f64; 6]]) -> Option<([f64; 3], f64)> {
+    boxes
+        .iter()
+        .map(|b| {
+            let mut p = [0.0; 3];
+            for i in 0..3 {
+                p[i] = o[i].clamp(at[i] + b[i], at[i] + b[i + 3]);
+            }
+            let d = ((p[0] - o[0]).powi(2) + (p[1] - o[1]).powi(2) + (p[2] - o[2]).powi(2)).sqrt();
+            (p, d)
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
 /// Пересечение луча с коробкой: расстояние до входа (0, если начало внутри).
 pub fn ray_box(o: [f64; 3], d: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> Option<f64> {
     let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
@@ -100,6 +132,22 @@ mod tests {
     fn box_hit() {
         assert_eq!(super::ray_box([-1.0, 0.5, 0.5], [1.0, 0.0, 0.0], [0.0; 3], [1.0; 3]), Some(1.0));
         assert_eq!(super::ray_box([-1.0, 1.5, 0.5], [1.0, 0.0, 0.0], [0.0; 3], [1.0; 3]), None);
+    }
+
+    #[test]
+    fn own_hitbox() {
+        // лежащий маленький: две коробки на полу (как hitbox модуля chameleon для позы 3)
+        let boxes = [[-0.3, 0.0, -0.1, 0.3, 0.12, 0.1], [-0.1, 0.0, 0.1, 0.1, 0.12, 0.5]];
+        let at = [10.0, 64.0, 10.0];
+        // сверху вниз над второй коробкой — попадает в верх на высоте 0,12
+        let t = super::ray_boxes([10.0, 66.0, 10.3], [0.0, -1.0, 0.0], at, &boxes).unwrap();
+        assert!((t - 1.88).abs() < 1e-9);
+        // мимо (над пустым местом рядом с телом, куда достала бы обычная 0,6×1,8) — нет
+        assert_eq!(super::ray_boxes([10.25, 66.0, 10.4], [0.0, -1.0, 0.0], at, &boxes), None);
+        // ближайшая точка с глаз охотника в 1,5 блока сбоку
+        let (p, d) = super::nearest_on_boxes([11.5, 65.62, 10.0], at, &boxes).unwrap();
+        assert_eq!(p, [10.3, 64.12, 10.0]);
+        assert!((d - (1.2f64.powi(2) + 1.5f64.powi(2)).sqrt()).abs() < 1e-9);
     }
 }
 

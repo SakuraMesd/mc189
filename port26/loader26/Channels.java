@@ -151,6 +151,7 @@ public final class Channels {
         Admin.reset();Editor.reset();
         CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=paintEnd=0;
         arena=false;modes=canvasHud=null;HudCanvas.set(null);Toasts.reset();resetPaint();
+        Arena.reset();Pose.reset();Scale.reset();Move.hider=false; // «Хамелеон» (W2-cham-world)
     }
     static void handle(String tag,byte[] b){
         long now=System.currentTimeMillis();
@@ -158,7 +159,7 @@ public final class Channels {
         if(Transfer.handle(tag,b))return; // переход между режимами, плавная смена мира
         if(tag.equals("ed") || tag.equals("editsel")){Editor.update(tag,b);return;}
         if(tag.equals("asset")){CanvasImages.part(b);return;}
-        if(tag.equals("arena")){arena=b.length>0 && b[0]==1;return;}
+        if(tag.equals("arena")){arena=b.length>0 && b[0]==1;Arena.set(arena);return;}
         if(tag.equals("modesopen") && b.length==0){if(modes!=null)ModuleScreen.showModes(modes);return;}
         if(tag.equals("canvas") || tag.equals("ui")){
             if(b.length==0)return;
@@ -191,8 +192,8 @@ public final class Channels {
             }
             case "paint" -> {
                 if("open".equals(get(o,"op",""))){
-                    paintEnd=now+1000L*(long)num(o,"secs",60); resetPaint();
-                }else{paintEnd=0;ModuleScreen.close("paint");}
+                    paintEnd=now+1000L*(long)num(o,"secs",60); resetPaint(); Move.hider=true; // прячется (Paint.allowed 1.8.9)
+                }else{paintEnd=0;ModuleScreen.close("paint");Move.hider=false;}
             }
             case "scale" -> {
                 float s=(float)num(o,"scale",1);
@@ -200,6 +201,7 @@ public final class Channels {
                 else if(s>.05 && s<=4 && scales.size()<512)scales.put(name,s);
             }
             case "pose" -> {
+                Pose.onPayload(o); // позы как в 1.8.9: место, стена спереди (Pose)
                 int p=(int)num(o,"pose",0);
                 if(p==0){poses.remove(name);angles.remove(name);}
                 else if(p>0 && p<=4 && poses.size()<512){poses.put(name,p);angles.put(name,(float)num(o,"yaw",0));}
@@ -270,29 +272,8 @@ public final class Channels {
     public static void shadow(net.minecraft.client.renderer.entity.state.EntityRenderState state){
         if(arena && state instanceof AvatarRenderState){state.shadowPieces.clear();state.shadowRadius=0;}
     }
-    public static void yaw(AvatarRenderState state){
-        var level=Minecraft.getInstance().level;
-        if(!angles.isEmpty() && level!=null && level.getEntity(state.id) instanceof Player player){
-            Float yaw=angles.get(player.getGameProfile().name().toLowerCase(Locale.ROOT));
-            if(yaw!=null){state.bodyRot=yaw;state.yRot=0;}
-        }
-    }
-    public static void pose(PlayerModel model,AvatarRenderState state){
-        if(poses.isEmpty())return;
-        var level=Minecraft.getInstance().level;
-        if(level==null || !(level.getEntity(state.id) instanceof Player player))return;
-        int p=poses.getOrDefault(player.getGameProfile().name().toLowerCase(Locale.ROOT),0);
-        if(p==0)return;
-        var parts=List.of(model.head,model.body,model.rightArm,model.leftArm,model.rightLeg,model.leftLeg);
-        float[][] positions=p==4?new float[][]{{0,22,0},{0,12,0},{-1,14,4},{1,14,4},{-2,12,-4},{2,12,-4}}:
-            new float[][]{{0,0,0},{0,0,2},{-5,2,2},{5,2,2},{-1.9f,12,2},{1.9f,12,2}};
-        for(int i=0;i<6;i++){
-            var part=parts.get(i);var v=positions[i];
-            part.setPos(v[0],p==3?20+v[2]:v[1],p==3?8-v[1]:v[2]);
-            float angle=p==2?switch(i){case 2->2.2f;case 3->-2.2f;case 4->.35f;case 5->-.35f;default->0;}:0;
-            part.setRotation(p==3?-1.5707964f:0,0,angle);
-        }
-    }
+    public static void yaw(AvatarRenderState state){Pose.yaw(state);} // тело стоит по углу позы (Mc189Pose.start)
+    public static void pose(PlayerModel model,AvatarRenderState state){Pose.angles(model,state);} // точные углы частей (Mc189Pose.angles)
     static void hud(GuiGraphicsExtractor gui){
         long now=System.currentTimeMillis();
         if(Minecraft.getInstance().gui.screen()==null || Minecraft.getInstance().gui.screen() instanceof honoka.loader26.kit.WindowScreen)RegionMap.draw(gui); // границы видны и под окнами 1.8.9 (/rg)

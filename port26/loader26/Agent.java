@@ -131,6 +131,7 @@ public final class Agent implements ClassFileTransformer {
             Log.line("игра закрывается: применено "+agent.applied.size()+" из "+patches.size());
         },"Honoka log"));
         inst.addTransformer(agent);
+        PatchesCham.install(inst, agent.off); // «Хамелеон»: арена, рост, позы, движение (W2-cham-world)
     }
 
     public static String title(String original) { return "Honoka 26.4.1"; }

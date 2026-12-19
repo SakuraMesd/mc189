@@ -112,6 +112,7 @@ pub fn quit(p: i32) {
     for m in MODS.read().unwrap().iter() {
         (m.vt.quit)(m.vt.state, p);
     }
+    set_hitbox(p, Vec::new()); // рамка — до выхода
 }
 /// true — модуль забрал сообщение (не показывать в чате).
 pub fn chat(p: i32, msg: &str) -> bool {
@@ -468,9 +469,30 @@ pub fn melee_hit(shooter: i32, target: i32, at: [f64; 3], dist: f64) -> bool {
 extern "C" fn n_report_hit(_c: *mut c_void, _p: i32, _h: *const Hit) -> bool {
     false
 }
-extern "C" fn n_set_hitbox(_c: *mut c_void, _p: i32, _d: *const f64, _n: usize) -> bool {
-    not_yet("set_hitbox");
-    false
+/// Своя рамка игрока (set_hitbox, ABI 6): коробки от ног x0 y0 z0 x1 y1 z1 — прячущийся «Хамелеона» по росту и позе.
+/// Её одну видят луч (ray::cast) и удар рукой (game.rs: удар по рамке); пусто — обычная 0,6×1,8.
+static HITBOX: Mutex<Option<std::collections::HashMap<i32, Vec<[f64; 6]>>>> = Mutex::new(None);
+extern "C" fn n_set_hitbox(_c: *mut c_void, p: i32, d: *const f64, n: usize) -> bool {
+    let v: Vec<[f64; 6]> = if d.is_null() || n == 0 { Vec::new() } else { unsafe { std::slice::from_raw_parts(d as *const [f64; 6], n.min(64)) }.to_vec() };
+    w().seen(p).is_some() && set_hitbox(p, v)
+}
+/// Поставить (пусто — снять) рамку; false — не числа.
+pub fn set_hitbox(p: i32, v: Vec<[f64; 6]>) -> bool {
+    if v.iter().flatten().any(|x| !x.is_finite()) {
+        return false;
+    }
+    let mut m = HITBOX.lock().unwrap();
+    let m = m.get_or_insert_with(Default::default);
+    if v.is_empty() {
+        m.remove(&p);
+    } else {
+        m.insert(p, v);
+    }
+    true
+}
+/// Своя рамка игрока, если модуль её поставил.
+pub fn hitbox(p: i32) -> Option<Vec<[f64; 6]>> {
+    HITBOX.lock().unwrap().as_ref().and_then(|m| m.get(&p).cloned())
 }
 /// Молча сделать с игроком (module-api): 0 вылечить, 1 очистить инвентарь, 2 режим игры, 3 в точку его мира, 4 бессмертие.
 extern "C" fn n_player_op(_c: *mut c_void, p: i32, op: u32, a: f64, b: f64, d: f64) -> bool {

@@ -461,6 +461,11 @@ async fn stay(
     let mut others: std::collections::HashMap<i32, Vec3> = Default::default();
     let mut role = String::new();
     let mut hunted: std::collections::HashSet<i32> = Default::default();
+    // BOT_POSE=3: прячущийся встаёт в позу (honoka:posec 22 байта: поза, поворот, точное место x z, стена спереди) —
+    // сервер шлёт всем honoka:pose с местом, модуль ставит рамку по позе и росту (set_hitbox)
+    let pose: Option<u8> = std::env::var("BOT_POSE").ok().and_then(|v| v.parse().ok());
+    let mut posed = false;
+    let mut mypos = Vec3::new(0.0, 0.0, 0.0);
     loop {
         let p = match tokio::time::timeout_at(end, conn.read(vanilla.into())).await {
             Ok(p) => p?,
@@ -497,6 +502,7 @@ async fn stay(
             ClientboundGamePacket::ChunkBatchFinished(_) => conn.write(Default::default(), ServerboundChunkBatchReceived { desired_chunks_per_tick: 20.0 }).await?,
             ClientboundGamePacket::PlayerPosition(p) => {
                 println!("[{me}] позиция {:.1} {:.1} {:.1}", p.change.pos.x, p.change.pos.y, p.change.pos.z);
+                mypos = p.change.pos;
                 conn.write(Default::default(), ServerboundAcceptTeleportation { id: p.id, position: p.change.pos, direction: p.change.look_direction }).await?;
             }
             ClientboundGamePacket::ContainerSetSlot(c) if c.container_id == 0 && !c.item_stack.is_empty() => println!("[{me}] ячейка {}: {}", c.slot, c.item_stack.kind()),
@@ -506,11 +512,26 @@ async fn stay(
                     let j: serde_json::Value = serde_json::from_slice(&c.data).unwrap_or_default();
                     role = j["role"].as_str().unwrap_or("").to_string();
                     println!("[{me}] раунд: {:?}", String::from_utf8_lossy(&c.data));
+                    if let Some(k) = pose.filter(|_| !posed && role == "hider" && (j["state"] == "hide" || j["state"] == "hunt")) {
+                        posed = true;
+                        let mut d = vec![k];
+                        d.extend(90f32.to_be_bytes());
+                        d.extend(mypos.x.to_be_bytes());
+                        d.extend(mypos.z.to_be_bytes());
+                        d.push(0);
+                        conn.write(Default::default(), azalea_protocol::packets::game::s_custom_payload::ServerboundCustomPayload { identifier: "honoka:posec".parse().unwrap(), data: d.into() }).await?;
+                        println!("[{me}] поза {k} в {:.2} {:.2}", mypos.x, mypos.z);
+                    }
                     if hunt && role == "hunter" && j["state"] == "hunt" {
                         let targets: Vec<(i32, Vec3)> = others.iter().filter(|(k, _)| !hunted.contains(*k)).map(|(k, v)| (*k, *v)).collect();
                         for (e, at) in targets {
                             hunted.insert(e);
                             conn.write(Default::default(), ServerboundMovePlayerPos { pos: Vec3::new(at.x + 1.5, at.y, at.z), flags: MoveFlags { on_ground: true, horizontal_collision: false } }).await?;
+                            // сначала удар в воздух (Punch), глядя на ноги цели: лежащего ловит луч по своей рамке
+                            let pitch = (1.62f64 - 0.05).atan2(1.5).to_degrees() as f32;
+                            conn.write(Default::default(), azalea_protocol::packets::game::s_move_player_rot::ServerboundMovePlayerRot { look_direction: azalea_entity::LookDirection::new(90.0, pitch), flags: MoveFlags { on_ground: true, horizontal_collision: false } }).await?;
+                            conn.write(Default::default(), azalea_protocol::packets::game::s_punch::ServerboundPunch).await?;
+                            tokio::time::sleep(Duration::from_millis(300)).await;
                             for _ in 0..3 {
                                 conn.write(Default::default(), azalea_protocol::packets::game::s_attack::ServerboundAttack { entity_id: azalea_core::entity_id::MinecraftEntityId(e) }).await?;
                                 tokio::time::sleep(Duration::from_millis(300)).await;
@@ -518,7 +539,7 @@ async fn stay(
                             println!("[{me}] ударил игрока {e} ×3");
                         }
                     }
-                } else if matches!(id.as_str(), "honoka:transfer" | "honoka:switchno" | "honoka:toast" | "honoka:tpsoon") {
+                } else if matches!(id.as_str(), "honoka:transfer" | "honoka:switchno" | "honoka:toast" | "honoka:tpsoon" | "honoka:pose") {
                     println!("[{me}] канал {id}: {}", String::from_utf8_lossy(&c.data));
                 } else if id != "honoka:panel" && id != "honoka:npcbox" {
                     println!("[{me}] канал {id} ({} байт)", c.data.len());

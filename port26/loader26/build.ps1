@@ -14,8 +14,10 @@ try {
     $libs=(Get-ChildItem (Join-Path (Split-Path $Client) "gen/libraries") -Filter *.jar -Recurse).FullName -join ";"
     # окна администрирования 1.8.9 (kit — рисование, mods — окна регионов, ролей, стоек, НПС, голограмм)
     $editors=(Get-ChildItem -Recurse kit,mods -Filter *.java).FullName
-    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes $editors Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java Log.java Expr.java HudCanvas.java Gfx.java Mono.java Ui.java Win.java CanvasView.java ModesView.java UiModel.java ListView.java Toasts.java Look.java Rig.java NpcModels.java NpcTurner.java NpcBox.java Fonts.java Splash.java PatchesLook.java LookCheck.java PatchesNet.java Transfer.java Fade.java Join.java
+    javac --release 25 -encoding UTF-8 -cp "dist/lib/*;$Client;$libs" -d dist/classes $editors Agent.java PerfFlags.java Bench.java BenchCheck.java Check.java Own.java ModelCheck.java BootstrapCheck.java Auth.java AuthCheck.java Panels.java PanelData.java PanelCheck.java Channels.java Admin.java RegionMap.java ModuleScreen.java ChannelCheck.java CanvasImages.java Nbt.java Schem.java Clip.java EditWire.java Editor.java EditView.java EditorScreen.java EditorCheck.java Log.java Expr.java HudCanvas.java Gfx.java Mono.java Ui.java Win.java CanvasView.java ModesView.java UiModel.java ListView.java Toasts.java Look.java Rig.java NpcModels.java NpcTurner.java NpcBox.java Fonts.java Splash.java PatchesLook.java LookCheck.java PatchesNet.java Transfer.java Fade.java Join.java ChamWorld.java Arena.java Move.java Scale.java Pose.java PatchesCham.java ChamCheck.java
     if ($LASTEXITCODE) {throw "javac failed"}
+    # «Хамелеон»: затенение игрока как блоков (Arena.include) — в jar как /cham/*
+    Copy-Item -Recurse -Force res26/cham dist/resources/
     @("Premain-Class: honoka.loader26.Agent","Class-Path: lib/asm-9.8.jar lib/asm-tree-9.8.jar","") | Set-Content dist/manifest.txt -Encoding ascii
     jar cfm dist/loader26.jar dist/manifest.txt -C dist/classes . -C dist/resources .
     if ($LASTEXITCODE) {throw "jar failed"}
@@ -28,6 +30,9 @@ try {
     # вид как 1.8.9 (W2-look): шрифт Monocraft против mc189_font.txt и FontSet игры, хотбар, кадр экрана загрузки — dist/splash-shot.png
     java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-look.log" -cp "dist/loader26.jar;$Client;$libs" honoka.loader26.LookCheck "../../loader/res" dist/splash-shot.png
     if ($LASTEXITCODE) {throw "look checks failed"}
+    # «Хамелеон» (W2-cham-world): правки PatchesCham, таблицы поз против 1.8.9, движение на модели, затенение, рост
+    java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-cham.log" -cp "dist/loader26.jar;dist/lib/*;$Client;$libs" honoka.loader26.ChamCheck $Client "../../loader/src/mc189/loader/Pose.java"
+    if ($LASTEXITCODE) {throw "cham checks failed"}
     # модели НПС лобби SAO против 1.8.9 (оснастки: MC26_RIG_OUT=<папка> cargo test -p server26 lobby_models_convert), снимки — dist/npc-shots
     java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-npc.log" -cp "dist/loader26.jar;$Client;$libs" honoka.loader26.ModelCheck npcs "D:/HOKARIA-Project/port26-ext/rig-out" npc-expected-189.txt dist/npc-shots
     if ($LASTEXITCODE) {throw "npc model checks failed"}
@@ -36,9 +41,9 @@ try {
         java "-javaagent:loader26.jar" "-Dhoka26.log=check-loader.log" -cp "loader26.jar;$Client;$libs" honoka.loader26.BootstrapCheck "../../tools/blocks26/own_shapes26.json" --generate
         if ($LASTEXITCODE) {throw "bootstrap failed"}
         # agent log (honoka-loader.log): start line and patches applied at startup, written by the agent itself
-        foreach($line in "loader26 ","ownblocks ","creativeTab ","resources ","lookFont ","splash ") {
+        foreach($line in "loader26 ","ownblocks ","creativeTab ","resources ","lookFont ","splash ","chamMove ") {
             if (!(Select-String -Path check-loader.log -Pattern $line -SimpleMatch -Quiet -Encoding UTF8)) {throw "honoka-loader.log: missing $line"}
         }
-        Write-Host "Log: honoka-loader.log OK (start, ownblocks, creativeTab, resources, lookFont, splash)"
+        Write-Host "Log: honoka-loader.log OK (start, ownblocks, creativeTab, resources, lookFont, splash, chamMove)"
     } finally { Pop-Location }
 } finally { Pop-Location }

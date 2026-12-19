@@ -1046,6 +1046,8 @@ pub async fn play(
     let mut hotbar: [Option<String>; 9] = Default::default();
     let mut held = 0usize;
     let mut sneaking = false;
+    // когда был удар по сущности (взмах сразу за ним — тот же удар)
+    let mut attacked = std::time::Instant::now() - std::time::Duration::from_secs(1);
     let mut seconds = 0u64;
     let mut fx = crate::zone::Fx::default();
     // взгляд НПС лобби: что уже послано этому игроку (lobby::looks)
@@ -1155,6 +1157,16 @@ pub async fn play(
                                 crate::modules::entity_click(&owner, eid, h, 0);
                             }
                         }
+                        // удар в воздух (Punch: клиент не попал в коробку игры): прячущийся в позе виден клиенту шире своей 0,6×1,8 (лёжа, звезда) —
+                        // луч с глаз по своим рамкам (ray::cast), достаёт как рука (3 блока, в творческом 5); сразу после удара — не считать
+                        ServerboundGamePacket::Punch(_) if gm != 3 && crate::modules::hits_claimed() && attacked.elapsed() > std::time::Duration::from_millis(150) => {
+                            let eye = [pos.x, pos.y + if sneaking { 1.27 } else { 1.62 }, pos.z];
+                            let h = crate::ray::cast(&world, wid, eye, look_dir(yaw, pitch), if gm == 1 { 5.0 } else { 3.0 }, eid);
+                            if h.kind == mc189_module_api::Hit::PLAYER && crate::modules::hitbox(h.player).is_some() {
+                                println!("[удар] {name} → игрок {}: взмах по рамке, точка {:.2} {:.2} {:.2}, {:.2} бл.", h.player, h.x, h.y, h.z, h.dist);
+                                crate::modules::melee_hit(eid, h.player, [h.x, h.y, h.z], h.dist);
+                            }
+                        }
                         ServerboundGamePacket::Attack(a) => {
                             if let Some((owner, h)) = crate::lobby::owner_of(a.entity_id.0) {
                                 if let Some((w, b)) = crate::lobby::click(a.entity_id.0) {
@@ -1164,9 +1176,21 @@ pub async fn play(
                             } else if let Some(t) = world.seen(a.entity_id.0).filter(|t| t.wid == wid) {
                                 // удар по игроку: до оружия — «попадание» для модулей (claim_hits); дальше 6 блоков — не считаем
                                 let d = ((t.pos.x - pos.x).powi(2) + (t.pos.y - pos.y).powi(2) + (t.pos.z - pos.z).powi(2)).sqrt();
-                                if d <= 6.0 && gm != 3 {
+                                let eye = [pos.x, pos.y + if sneaking { 1.27 } else { 1.62 }, pos.z];
+                                if gm == 3 {
+                                } else if let Some(own) = crate::modules::hitbox(a.entity_id.0) {
+                                    // своя рамка (прячущийся «Хамелеона» по росту и позе): точка — куда смотрит, иначе ближайшая
+                                    let at = [t.pos.x, t.pos.y, t.pos.z];
+                                    let look = look_dir(yaw, pitch);
+                                    let hit = crate::ray::ray_boxes(eye, look, at, &own).map(|k| ([eye[0] + look[0] * k, eye[1] + look[1] * k, eye[2] + look[2] * k], k));
+                                    if let Some((p, k)) = hit.or_else(|| crate::ray::nearest_on_boxes(eye, at, &own)).filter(|(_, k)| *k <= 6.0) {
+                                        println!("[удар] {name} → игрок {}: по рамке ({} коробок), точка {:.2} {:.2} {:.2}, {:.2} бл.", a.entity_id.0, own.len(), p[0], p[1], p[2], k);
+                                        crate::modules::melee_hit(eid, a.entity_id.0, p, k);
+                                    }
+                                } else if d <= 6.0 {
                                     crate::modules::melee_hit(eid, a.entity_id.0, [t.pos.x, t.pos.y + 0.9, t.pos.z], d);
                                 }
+                                attacked = std::time::Instant::now();
                             }
                         }
                         // только в творческом (иначе выдать себе что угодно) — как on_creative_slot 1.8.9
@@ -1809,4 +1833,10 @@ mod creative_tests {
             assert_eq!(d.component_patch.has_kind(DataComponentKind::MaxStackSize), !comps.is_empty());
         }
     }
+}
+
+/// Направление взгляда по повороту и наклону (как у игры: yaw 0 — к +z, pitch > 0 — вниз).
+pub fn look_dir(yaw: f32, pitch: f32) -> [f64; 3] {
+    let (y, p) = ((yaw as f64).to_radians(), (pitch as f64).to_radians());
+    [-y.sin() * p.cos(), -p.sin(), y.cos() * p.cos()]
 }
