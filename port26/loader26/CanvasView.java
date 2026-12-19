@@ -565,7 +565,9 @@ final class CanvasView implements Win {
                 switchTab(e,now);
             }else if(e.action.equals("close")){
                 ModuleScreen.closeWin(this);
-            }else if(!draft){
+            }else if(draft){
+                Studio.note("«"+e.text+"» → "+e.action);
+            }else{
                 JsonObject o=new JsonObject();
                 o.addProperty("menu",id);
                 o.addProperty("el",e.id);
@@ -591,6 +593,15 @@ final class CanvasView implements Win {
     static void send(int op,String text){
         byte[] b=Channels.canvas(op,text);
         if(sink!=null){sink.add(b);return;}
+        Channels.send("canvasc",b);
+    }
+    /** C→S honoka:canvasc: op + байты (студия: 4 REQ, 6 снимок; Canvas.send 1.8.9). */
+    static void sendRaw(int op,byte[] d){
+        byte[] b=new byte[1+d.length];
+        b[0]=(byte)op;
+        System.arraycopy(d,0,b,1,d.length);
+        var s=sink;
+        if(s!=null){synchronized(s){s.add(b);}return;}
         Channels.send("canvasc",b);
     }
 }

@@ -23,25 +23,37 @@ public final class HudCanvas {
         List<CanvasView.El> els(){return view.els;}
     }
     static volatile Doc doc;
+    /** черновик HUD от студии (Studio op hud, canvas op 8): видит только автор, поверх HUD сервера (HudLayer.preview 1.8.9) */
+    static volatile Doc preview;
+    static Doc current(){var p=preview;return p!=null?p:doc;}
     static final Map<String,Double> vars=new HashMap<>();
 
     /** Новый HUD от сервера; null — свой HUD убран, части игры снова видны. */
     static void set(JsonObject o){
         if(o==null){doc=null;return;}
         // битый элемент пропускается (в журнал), остальные рисуются
-        var view=CanvasView.parse(o.toString(),false,true);
+        var d=build(o,true);
+        doc=d;
+        Log.line("HUD: элементов "+d.els().size()+", скрыты части игры "+new TreeSet<>(d.hide()));
+    }
+    static Doc build(JsonObject o,boolean lenient){
+        var view=CanvasView.parse(o.toString(),false,lenient);
         view.hud=true;
         Set<String> hide=new HashSet<>();
         if(o.has("hide") && o.get("hide").isJsonArray()){
             for(var e:o.getAsJsonArray("hide"))if(e.isJsonPrimitive())hide.add(e.getAsString());
         }else hide.addAll(DEFAULT_HIDE);
-        doc=new Doc(o,view,Set.copyOf(hide));
-        Log.line("HUD: элементов "+view.els.size()+", скрыты части игры "+new TreeSet<>(hide));
+        return new Doc(o,view,Set.copyOf(hide));
     }
+    /** Черновик HUD (HudLayer.preview 1.8.9): пусто — пустой HUD с частями по умолчанию; ошибка разбора — автору. */
+    static void preview(String json){
+        preview=build(json==null || json.isBlank()?new JsonObject():Channels.json(json),false);
+    }
+    static void closePreview(){preview=null;}
 
     /** Часть HUD игры рисовать? (из правок hud* — вызывается каждый кадр) */
     public static boolean shown(String part){
-        var d=doc;
+        var d=current();
         return d==null || !d.hide().contains(part);
     }
     // вызовы в Hud.extractItemHotbar (фон хотбара, выделение, индикатор удара; сами предметы остаются)
@@ -80,7 +92,7 @@ public final class HudCanvas {
 
     /** Кадр HUD (как HudLayer.draw 1.8.9): единицы интерфейса игры, сглаженный край — 1 пиксель окна. */
     static void draw(GuiGraphicsExtractor g){
-        var d=doc;
+        var d=current();
         if(d==null || d.els().isEmpty())return;
         var mc=Minecraft.getInstance();
         if(mc.player==null)return;

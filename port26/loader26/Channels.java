@@ -125,6 +125,7 @@ public final class Channels {
         Admin.reset();Editor.reset();
         CanvasImages.clear();boxes.clear();scales.clear();poses.clear();angles.clear();toastEnd=0;
         arena=false;modes=canvasHud=null;HudCanvas.set(null);Toasts.reset();
+        Studio.enable(false);HudCanvas.closePreview(); // новое подключение: вход для плагина закрыт, пока сервер не разрешил (Canvas.hello 1.8.9)
         Paint.reset();PoseWheel.close();PaintCam.end(); // раскраска и меню поз (W2-cham-ui)
         Arena.reset();Pose.reset();Scale.reset();Move.hider=false; // «Хамелеон» (W2-cham-world)
     }
@@ -148,6 +149,7 @@ public final class Channels {
                 value=new String(b,1,b.length-1,StandardCharsets.UTF_8);
                 if(op==5)hello();
                 if(op==6){canvasHud=value.isBlank()?null:json(value);HudCanvas.set(canvasHud);}
+                if(Studio.onPayload(op,b,value))return; // студия GPT/Dot: 3 STUDIO, 4 ответ, 7 SHOT, 8 HUD-черновик, 9, 10 COPY
             }
             // окна как в 1.8.9: холст — CanvasView, окно сервера — ListView (ModuleScreen их показывает)
             if(op==1){if(tag.equals("ui"))ModuleScreen.showUi(value);else ModuleScreen.showCanvas(value);}

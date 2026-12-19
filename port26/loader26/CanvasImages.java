@@ -35,7 +35,18 @@ final class CanvasImages {
     /** Готовая картинка или null (тогда — запросить у сервера). */
     static Img get(String hash){
         var img=images.get(hash);
-        if(img!=null || !valid(hash) || failed.contains(hash) || loading.containsKey(hash) || Gfx.headless)return img;
+        if(img!=null || !valid(hash) || Gfx.headless)return img;
+        // картинка черновика студии (Assets.keep 1.8.9) — без сервера, и после неудачной загрузки тоже
+        if(fresh.remove(hash) && kept.containsKey(hash)){
+            failed.remove(hash);loading.remove(hash);
+            load(hash,kept.get(hash));
+            return images.get(hash);
+        }
+        if(failed.contains(hash) || loading.containsKey(hash))return null;
+        try{
+            byte[] own=local(hash);
+            if(own!=null){load(hash,own);return images.get(hash);}
+        }catch(java.io.IOException e){Log.often("canvas-local","картинка "+hash+": "+e);}
         if(loading.size()<AT_ONCE && images.size()+failed.size()<MAX){
             loading.put(hash,ByteBuffer.allocate(0));
             Channels.send("canvasc",request(hash,0));
@@ -59,9 +70,13 @@ final class CanvasImages {
                 Channels.send("canvasc",request(hash,buffer.position()));
                 return;
             }
-            byte[] png=buffer.array();
-            if(!HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(png)).equals(hash))
-                throw new IllegalArgumentException("sha256 не сошёлся");
+            load(hash,buffer.array());
+        }catch(Exception e){failed.add(hash);Log.error("картинка canvas "+hash,e);}
+    }
+    /** Байты PNG/JPG → текстура (главный поток); не вышло — в failed. */
+    static void load(String hash,byte[] png){
+        try{
+            if(!sha(png).equals(hash))throw new IllegalArgumentException("sha256 не сошёлся");
             var decoded=PanelData.decode(png,1024);
             try(var img=NativeImage.read(PanelData.encode(decoded))){
                 var tex=TextureResources.from2dImage(()->"honoka canvas "+hash.substring(0,12),img,Gfx.sampler(false));
@@ -69,5 +84,36 @@ final class CanvasImages {
             }
             Log.line("картинка canvas "+hash.substring(0,12)+"… загружена, "+png.length+" байт, "+decoded.getWidth()+"×"+decoded.getHeight());
         }catch(Exception e){failed.add(hash);Log.error("картинка canvas "+hash,e);}
+    }
+    static String sha(byte[] d){
+        try{return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(d));}
+        catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}
+    }
+
+    // ---------- свои картинки студии (Assets.keep/local 1.8.9): <игра>/mc189/assets/<sha256> ----------
+    /** картинки, добавленные студией в этой игре (Assets.ready 1.8.9) */
+    static final Map<String,byte[]> kept=new java.util.concurrent.ConcurrentHashMap<>();
+    /** добавлены заново — перечитать, даже если раньше не вышло */
+    static final Set<String> fresh=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** папка (проверка без игры задаёт свою) */
+    static java.nio.file.Path dir;
+    static java.nio.file.Path dir(){
+        return dir!=null?dir:net.minecraft.client.Minecraft.getInstance().gameDirectory.toPath().resolve("mc189/assets");
+    }
+    /** Сохранить картинку студии (любой поток): sha256 — её имя. */
+    static String keep(byte[] d) throws java.io.IOException {
+        String h=sha(d);
+        kept.put(h,d);
+        fresh.add(h);
+        java.nio.file.Files.createDirectories(dir());
+        java.nio.file.Files.write(dir().resolve(h),d);
+        return h;
+    }
+    /** Байты, которые уже есть здесь (без загрузки с сервера); null — нет. */
+    static byte[] local(String hash) throws java.io.IOException {
+        if(!valid(hash))return null;
+        byte[] d=kept.get(hash);
+        var f=dir().resolve(hash);
+        return d!=null || !java.nio.file.Files.isRegularFile(f)?d:java.nio.file.Files.readAllBytes(f);
     }
 }
