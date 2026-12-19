@@ -22,7 +22,7 @@ import net.minecraft.world.phys.*;
 
 public final class Channels {
     static final Set<String> IN=Set.of("hobuild","horeset","regions","roles","npced","standed","holoed","headl","ed","editsel","asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint");
-    static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","editsel","modesc","uic","canvasc","posec","paintc");
+    static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","editsel","modesc","uic","canvasc","posec","paintc","modelc");
     static final Map<String,AABB> boxes=new HashMap<>();
     static final Map<String,Float> scales=new ConcurrentHashMap<>();
     static final Map<String,Integer> poses=new ConcurrentHashMap<>();
@@ -189,13 +189,19 @@ public final class Channels {
 
     static void updateBoxes(JsonObject o){
         Map<String,AABB> next=new HashMap<>();
+        Map<String,String> modes=new HashMap<>();
+        Map<String,Float> rest=new HashMap<>();
         for(var e:o.getAsJsonObject("npcs").entrySet()){
             if(next.size()>=2048)break;
             if(!e.getKey().matches("[0-9]{1,16}"))continue;
+            // поворот тела НПС с моделью (NpcTurner)
+            if(e.getValue().isJsonObject() && e.getValue().getAsJsonObject().get("yaw") instanceof JsonPrimitive y && y.isNumber())
+                rest.put("npc"+e.getKey(),y.getAsFloat());
             var raw=e.getValue().getAsJsonObject().get("hit");
             if(raw==null || !raw.isJsonObject())continue;
             var hit=raw.getAsJsonObject();
             String mode=get(hit,"mode","auto");
+            modes.put("npc"+e.getKey(),mode);
             if(!mode.equals("own"))continue;
             double w=num(hit,"w",1),h=num(hit,"h",2),d=num(hit,"d",1);
             double x=num(hit,"x",0),y=num(hit,"y",0),z=num(hit,"z",0);
@@ -203,9 +209,11 @@ public final class Channels {
             next.put("npc"+e.getKey(),new AABB(x-w/2,y,z-d/2,x+w/2,y+h,z+d/2));
         }
         boxes.clear();boxes.putAll(next);
+        NpcBox.modes.clear();NpcBox.modes.putAll(modes);
+        NpcTurner.rest.clear();NpcTurner.rest.putAll(rest);
     }
     public static void pick(float partial){
-        if(boxes.isEmpty())return;
+        if(boxes.isEmpty() && NpcModels.byEid.isEmpty())return;
         var mc=Minecraft.getInstance();
         if(mc.level==null || mc.player==null || mc.getCameraEntity()!=mc.player)return;
         var start=mc.player.getEyePosition(partial);
@@ -215,8 +223,9 @@ public final class Channels {
         if(mc.hitResult!=null && mc.hitResult.getType()!=HitResult.Type.MISS)
             best=Math.min(best,start.distanceToSqr(mc.hitResult.getLocation()));
         for(var npc:mc.level.players()){
-            var offset=boxes.get(npc.getGameProfile().name());
-            if(offset==null || npc==mc.player || npc.isRemoved())continue;
+            if(npc==mc.player || npc.isRemoved())continue;
+            var offset=NpcBox.zone(npc); // own, auto по модели; null — обычная
+            if(offset==null)continue;
             var zone=offset.move(npc.position());
             var hit=zone.contains(start)?start:zone.clip(start,end).orElse(null);
             if(hit==null || start.distanceToSqr(hit)>=best)continue;

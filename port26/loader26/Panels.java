@@ -57,6 +57,7 @@ public final class Panels {
 
     public static void receive(Identifier channel,FriendlyByteBuf buf){
         if(Channels.receive(channel,buf))return;
+        if(channel.toString().equals("honoka:model")){NpcModels.receive(buf);return;}
         boolean skin=channel.toString().equals("honoka:skin");
         if(!skin && !channel.toString().equals("honoka:panel"))return;
         int n=buf.readableBytes();
@@ -85,6 +86,7 @@ public final class Panels {
         synchronized(ready){generation++;ready.clear();decoder.getQueue().clear();}
         Minecraft.getInstance().execute(()->{
             Channels.clear();
+            NpcModels.reset();
             panels.clear();
             born.clear();
             skins.clear();

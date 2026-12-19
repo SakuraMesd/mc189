@@ -1044,6 +1044,8 @@ pub async fn play(
     let mut sneaking = false;
     let mut seconds = 0u64;
     let mut fx = crate::zone::Fx::default();
+    // взгляд НПС лобби: что уже послано этому игроку (lobby::looks)
+    let mut looked: HashMap<i32, (i8, i8)> = HashMap::new();
     let result: Result<(), Err> = async {
         loop {
             tokio::select! {
@@ -1059,6 +1061,12 @@ pub async fn play(
                         }
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::editor::CH => crate::editor::packet(&world, eid, wid, &c.data),
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == "honoka:editsel" => crate::selection::from_client(&world, eid, &c.data),
+                        // модель НПС по хэшу (loader26 NpcModels: op 1 GET) → op 2 DATA
+                        ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::lobby::MODEL_C => {
+                            if let Some(b) = crate::lobby::model_request(eid, &c.data) {
+                                send!(wr, azalea_protocol::packets::common::c_custom_payload::ClientboundCustomPayload { identifier: crate::lobby::MODEL.parse().unwrap(), data: b.into() }).await?;
+                            }
+                        }
                         ServerboundGamePacket::CustomPayload(c) if c.identifier.to_string() == crate::skins::CHANNEL => {
                             if let Some(b) = crate::skins::own(eid, &c.data) {
                                 world.payload_all(crate::skins::CHANNEL, &b);
@@ -1125,11 +1133,17 @@ pub async fn play(
                         // ПКМ по сущности — 0, удар — 1 (module-api click::RIGHT / LEFT)
                         ServerboundGamePacket::Interact(i) if i.hand == azalea_protocol::packets::game::s_interact::InteractionHand::MainHand => {
                             if let Some((owner, h)) = crate::lobby::owner_of(i.entity_id.0) {
+                                if let Some((w, b)) = crate::lobby::click(i.entity_id.0) {
+                                    world.payload_world(w, crate::lobby::MODEL, &b);
+                                }
                                 crate::modules::entity_click(&owner, eid, h, 0);
                             }
                         }
                         ServerboundGamePacket::Attack(a) => {
                             if let Some((owner, h)) = crate::lobby::owner_of(a.entity_id.0) {
+                                if let Some((w, b)) = crate::lobby::click(a.entity_id.0) {
+                                    world.payload_world(w, crate::lobby::MODEL, &b);
+                                }
                                 crate::modules::entity_click(&owner, eid, h, 1);
                             } else if let Some(t) = world.seen(a.entity_id.0).filter(|t| t.wid == wid) {
                                 // удар по игроку: до оружия — «попадание» для модулей (claim_hits); дальше 6 блоков — не считаем
@@ -1352,6 +1366,9 @@ pub async fn play(
                     });
                     if let Some((p2, y2, x2, ground)) = moved {
                         (pos, yaw, pitch) = (p2, y2, x2);
+                        for pk in crate::lobby::looks(wid, pos, &mut looked) {
+                            wr.write(crate::registries::ctx(), pk).await?;
+                        }
                         // ниже y −20 — пустота (под плоским миром SAO и под картами): в хаб, как go_hub у 1.8.9 (sao)
                         if pos.y < -20.0 && wid != u32::MAX {
                             let s = world.spawn_point();
@@ -1514,6 +1531,7 @@ pub async fn play(
                                 send!(wr, add_player(oid, &o)).await?;
                                 visible.insert(oid);
                             }
+                            looked.clear();
                             for p in crate::lobby::spawn_all(wid).into_iter().chain(world.ground.spawn_all(wid)) {
                                 wr.write(crate::registries::ctx(), p).await?;
                             }

@@ -7,7 +7,8 @@
 //! - display — предмет (ItemDisplay); stand — стойка для брони: флаги, позы, имя, снаряжение.
 //! - npc с моделью Blockbench (поле model): тело игрока невидимо (зона нажатия остаётся), модель — каналом
 //!   `honoka:model` в теле MC189|Model 1.8.9 (op 1 есть такая, op 3 привязка к eid; op 4 — снять привязку);
-//!   клиент просит оснастку `honoka:modelc` (op 1 sha) → `model_request`. Рисует загрузчик (в loader26 пока нет);
+//!   клиент просит оснастку `honoka:modelc` (op 1 sha) → `model_request`. Рисует загрузчик (loader26 NpcModels);
+//!   перевод .bbmodel — `lobby/rig.rs` (копия server/src/rig.rs); клик — op 5 PLAY (`click`), взгляд — `looks`;
 //! - panel — канал `honoka:panel` (loader26 PANELS.md); картинки фона и слоёв холста (board) — base64 в images.
 //! Видят все игроки мира (лобби небольшое); клик по сущности уходит модулю-владельцу.
 
@@ -32,6 +33,9 @@ use azalea_registry::builtin::EntityKind;
 use serde_json::Value;
 use uuid::Uuid;
 
+mod bbmesh;
+mod rig;
+
 /// Шаг строк голограммы, как в 1.8.9.
 const LINE: f64 = 0.27;
 
@@ -47,7 +51,24 @@ pub struct Ent {
     pub eids: Vec<i32>,
     /// пакеты появления (в порядке) — шлём каждому новому зрителю
     pub spawn: Vec<ClientboundGamePacket>,
+    /// НПС: где стоит, поворот, смотрит ли на игрока, анимация по клику (как Kind::Npc 1.8.9)
+    pub pose: Option<NpcPose>,
+    played: Option<std::time::Instant>,
 }
+
+#[derive(Clone)]
+pub struct NpcPose {
+    pub pos: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub look: bool,
+    pub click_anim: String,
+}
+
+/// Дальше — НПС смотрит как настроен (LOOK 1.8.9).
+const LOOK: f64 = 8.0;
+/// Анимация по клику — не чаще раза в секунду (CLICK_ANIM_GAP 1.8.9).
+const CLICK_ANIM_GAP: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Default)]
 struct State {
@@ -87,6 +108,10 @@ pub const MODEL_C: &str = "honoka:modelc";
 /// Перевод .bbmodel → оснастка (JSON-строка) — `server/src/rig.rs`. Подключает main.rs (`set_rig`): без него модели
 /// не отправляются, тело НПС всё равно невидимо.
 static RIG: OnceLock<fn(&[u8]) -> Result<String, String>> = OnceLock::new();
+/// свой перевод по умолчанию (main.rs set_rig не зовёт)
+fn rig_json(src: &[u8]) -> Result<String, String> {
+    rig::convert(src).map(|v| v.to_string())
+}
 pub fn set_rig(f: fn(&[u8]) -> Result<String, String>) {
     let _ = RIG.set(f);
 }
@@ -102,7 +127,7 @@ fn model_of(owner: &str, id: &str) -> Result<String, String> {
     if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-' || c == ' ') {
         return Err(format!("модель «{id}»: имя — буквы, цифры, _ - и пробел"));
     }
-    let conv = RIG.get().ok_or("перевод моделей (rig) не подключён")?;
+    let conv = RIG.get().copied().unwrap_or(rig_json);
     let p = crate::modules::dir().join(owner).join("models").join(format!("{id}.bbmodel"));
     let src = std::fs::read(&p).map_err(|e| format!("модель {}: {e}", p.display()))?;
     let json = conv(&src).map_err(|e| format!("модель {}: {e}", p.display()))?;
@@ -472,7 +497,14 @@ pub fn set(world: &crate::World, owner: &str, handle: u32, spec: &str) -> u32 {
     let extra = extra;
     world.to_world(wid, spawn.clone());
     let npc = (v.get("type").and_then(Value::as_str) == Some("npc")).then(|| format!("npc{h}"));
-    st().ents.insert(h, Ent { wid, npc, payloads: extra, owner: owner.into(), spec: spec.into(), eids, spawn });
+    let pose = npc.as_ref().map(|_| NpcPose {
+        pos: Vec3::new(f(&v, "x").unwrap_or(0.0), f(&v, "y").unwrap_or(0.0), f(&v, "z").unwrap_or(0.0)),
+        yaw: f(&v, "yaw").unwrap_or(0.0) as f32,
+        pitch: f(&v, "pitch").unwrap_or(0.0).clamp(-90.0, 90.0) as f32,
+        look: v.get("look").and_then(Value::as_bool).unwrap_or(true),
+        click_anim: v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty()).and(v.get("model_click_anim")).and_then(Value::as_str).unwrap_or("").chars().take(64).collect(),
+    });
+    st().ents.insert(h, Ent { wid, npc, payloads: extra, owner: owner.into(), spec: spec.into(), eids, spawn, pose, played: None });
     h
 }
 
@@ -517,6 +549,60 @@ pub fn panel_hides(wid: u32) -> Vec<(String, Vec<u8>)> {
         .filter(|(_, e)| e.wid == wid && e.payloads.iter().any(|(c, _)| c == "honoka:panel"))
         .map(|(h, _)| ("honoka:panel".to_string(), serde_json::json!({"op": "hide", "id": h}).to_string().into_bytes()))
         .collect()
+}
+
+/// Клик по НПС с model_click_anim: тело honoka:model op 5 PLAY (eid, анимация) всем в мире — не чаще раза в секунду
+/// (lobby.rs:976 1.8.9). Подключает game.rs (Interact/Attack).
+pub fn click(eid: i32) -> Option<(u32, Vec<u8>)> {
+    let mut s = st();
+    let e = s.ents.values_mut().find(|e| e.eids.first() == Some(&eid))?;
+    let anim = e.pose.as_ref().map(|p| p.click_anim.clone()).filter(|a| !a.is_empty())?;
+    let now = std::time::Instant::now();
+    if e.played.is_some_and(|t| now.duration_since(t) < CLICK_ANIM_GAP) {
+        return None;
+    }
+    e.played = Some(now);
+    let mut b = vec![5u8];
+    b.extend_from_slice(&eid.to_be_bytes());
+    put_str(&mut b, &anim);
+    Some((e.wid, b))
+}
+
+/// Взгляд НПС (look, по умолчанию да) на этого игрока, пока он ближе LOOK, иначе — как настроен (lobby.rs:926 1.8.9).
+/// seen — что уже послано этому игроку (eid → поворот, наклон); пакеты — только при изменении.
+pub fn looks(wid: u32, eye: Vec3, seen: &mut HashMap<i32, (i8, i8)>) -> Vec<ClientboundGamePacket> {
+    use azalea_protocol::common::movements::{PositionMoveRotation, RelativeMovements};
+    let mut out = Vec::new();
+    for e in st().ents.values().filter(|e| e.wid == wid) {
+        let (Some(p), Some(&id)) = (&e.pose, e.eids.first()) else { continue };
+        if !p.look {
+            continue;
+        }
+        let (dx, dy, dz) = (p.pos.x - eye.x, p.pos.y - eye.y, p.pos.z - eye.z);
+        let (yaw, pitch) = if dx * dx + dz * dz < LOOK * LOOK && dy.abs() < LOOK {
+            let (lx, ly, lz) = (-dx, -dy, -dz);
+            ((lz.atan2(lx).to_degrees() - 90.0) as f32, -(ly.atan2((lx * lx + lz * lz).sqrt()).to_degrees()) as f32)
+        } else {
+            (p.yaw, p.pitch)
+        };
+        let q = (crate::game::angle(yaw), crate::game::angle(pitch));
+        if seen.get(&id) == Some(&q) {
+            continue;
+        }
+        seen.insert(id, q);
+        // поворот и наклон — телепортом на то же место (MoveEntityRot у azalea пишется не в том порядке полей)
+        out.push(
+            azalea_protocol::packets::game::c_teleport_entity::ClientboundTeleportEntity {
+                id: MinecraftEntityId(id),
+                change: PositionMoveRotation { pos: p.pos, delta: Vec3::ZERO, look_direction: azalea_entity::LookDirection::new(yaw, pitch) },
+                relative: RelativeMovements::default(),
+                on_ground: true,
+            }
+            .into_variant(),
+        );
+        out.push(azalea_protocol::packets::game::c_rotate_head::ClientboundRotateHead { entity_id: MinecraftEntityId(id), y_head_rot: q.0 }.into_variant());
+    }
+    out
 }
 
 /// Чья сущность с этим номером (для клика): (владелец, handle).
@@ -578,5 +664,49 @@ mod tests {
         assert_eq!(&a[66..], &[9, 9]);
         assert!(super::model_request(77, &q).is_none()); // повтор сразу — молча
         assert!(super::model_request(77, &[1, 3, b'a', b'b', b'c']).is_none()); // нет такой
+    }
+
+    /// Модели НПС лобби SAO (port26-ext/sao-test/module/npc/models) переводятся; MC26_RIG_OUT=<папка> — оснастки
+    /// <имя>.rig.json для проверки загрузчика (loader26 ModelCheck.npcs).
+    #[test]
+    fn lobby_models_convert() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../port26-ext/sao-test/module/npc/models");
+        let Ok(list) = std::fs::read_dir(&dir) else { return };
+        let out = std::env::var("MC26_RIG_OUT").ok();
+        let mut n = 0;
+        for f in list.flatten() {
+            let p = f.path();
+            if p.extension().is_none_or(|e| e != "bbmodel") {
+                continue;
+            }
+            let r = super::rig::convert(&std::fs::read(&p).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+            assert!(!r["tris"].as_array().unwrap().is_empty(), "{}: нет треугольников", p.display());
+            if let Some(o) = &out {
+                std::fs::write(format!("{o}/{}.rig.json", p.file_stem().unwrap().to_string_lossy()), r.to_string()).unwrap();
+            }
+            n += 1;
+        }
+        assert!(n >= 10, "моделей {n}");
+    }
+
+    /// Клик по НПС с model_click_anim: op 5 PLAY eid анимация, повтор раньше секунды — нет; без анимации — нет.
+    #[test]
+    fn click_plays_once_per_second() {
+        let pose = |a: &str| super::NpcPose { pos: super::Vec3::ZERO, yaw: 0.0, pitch: 0.0, look: true, click_anim: a.into() };
+        let ent = |eid: i32, a: &str| super::Ent { wid: 3, npc: Some("npc".into()), payloads: vec![], owner: "t".into(), spec: String::new(), eids: vec![eid], spawn: vec![], pose: Some(pose(a)), played: None };
+        super::st().ents.insert(9001, ent(-77001, "open"));
+        super::st().ents.insert(9002, ent(-77002, ""));
+        let (w, b) = super::click(-77001).unwrap();
+        assert_eq!(w, 3);
+        assert_eq!(&b[..5], &[5, 0xFF, 0xFE, 0xD3, 0x37]);
+        assert_eq!(&b[5..], b"\x04open");
+        assert!(super::click(-77001).is_none());
+        assert!(super::click(-77002).is_none());
+        // взгляд: игрок рядом к востоку (+x) — поворот −90°, второй раз без изменений — пакетов нет
+        let mut seen = std::collections::HashMap::new();
+        assert_eq!(super::looks(3, super::Vec3::new(3.0, 0.0, 0.0), &mut seen).len(), 4);
+        assert_eq!(seen[&-77001].0, crate::game::angle(-90.0));
+        assert!(super::looks(3, super::Vec3::new(3.0, 0.0, 0.0), &mut seen).is_empty());
+        super::st().ents.retain(|h, _| *h < 9001);
     }
 }

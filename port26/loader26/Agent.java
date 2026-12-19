@@ -77,6 +77,10 @@ public final class Agent implements ClassFileTransformer {
         new Patch("panelsWorld","net/minecraft/client/renderer/LevelRenderer","submitEntities",
             "(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V",
             Point.RETURN,"world","(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V"),
+        // модели НПС (NpcModels) и рамки зон (NpcBox) — там же, с глубиной
+        new Patch("npcModels","net/minecraft/client/renderer/LevelRenderer","submitEntities",
+            "(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V",
+            Point.RETURN,"world","(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V"),
         new Patch("benchEntities","net/minecraft/client/renderer/LevelRenderer","submitEntities",
             "(Lcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/state/level/LevelRenderState;Lnet/minecraft/client/renderer/SubmitNodeCollector;)V",Point.TIME,"2","(I)V"),
         new Patch("benchParticles","net/minecraft/client/renderer/state/level/ParticlesRenderState","submit",
@@ -232,7 +236,7 @@ public final class Agent implements ClassFileTransformer {
                             case "benchKey","moduleKey" -> new int[]{4};
                             case "hoReach","moduleCodec","moduleScale","npcSkin" -> new int[]{0};
                             case "panels" -> new int[]{1};
-                            case "panelsWorld" -> new int[]{1,2,3};
+                            case "panelsWorld","npcModels" -> new int[]{1,2,3};
                             case "creativeTab" -> new int[]{0};
                             default -> new int[]{};
                         };
@@ -245,6 +249,7 @@ public final class Agent implements ClassFileTransformer {
                             case "hoReach" -> "honoka/loader26/Admin";
                             case "title" -> Type.getInternalName(Agent.class);
                             case "ownblocks","resources","creativeTab" -> "honoka/loader26/Own";
+                            case "npcModels" -> "honoka/loader26/NpcModels";
                             default -> "honoka/loader26/Panels";
                         };
                         target.instructions.insertBefore(insn, new MethodInsnNode(INVOKESTATIC,

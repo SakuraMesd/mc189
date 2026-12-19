@@ -15,6 +15,7 @@ azalea-entity = { git = "https://github.com/azalea-rs/azalea", rev = "d8efbb83a8
 tokio.workspace = true
 uuid.workspace = true
 serde_json.workspace = true
+serde = "1" # перевод .bbmodel (lobby/bbmesh.rs)
 md-5.workspace = true
 flate2 = "1"
 libloading = "0.8"
