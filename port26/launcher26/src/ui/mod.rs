@@ -140,10 +140,21 @@ pub fn release_loader(p: &Shared, paths: &Paths) -> Option<PathBuf> {
 
 /// Команда игры для вошедшего: установка, адрес ИМЕНЕМ (--quickPlayMultiplayer), IP — только для HOKA26_IP.
 fn game_command(p: &Shared, paths: &Paths, ses: &Session) -> Res<(Command, Option<install::VerifyLater>)> {
+    game_command_with(p, paths, ses, |_| {})
+}
+
+/// То же с правкой ключей запуска (`--play` в cli.rs: пилот, свои -X, автонастройка).
+pub(crate) fn game_command_with(
+    p: &Shared,
+    paths: &Paths,
+    ses: &Session,
+    tweak: impl FnOnce(&mut install::LaunchOpts),
+) -> Res<(Command, Option<install::VerifyLater>)> {
     let s = Settings::load(paths);
     let loader = release_loader(p, paths);
     let inst = install::install(p, paths, loader.as_deref())?;
-    let o = s.launch_opts(&paths.root, &ses.nick);
+    let mut o = s.launch_opts(&paths.root, &ses.nick);
+    tweak(&mut o);
     let addr = settings::resolve(&o.server)?;
     let ip = match addr.ip() {
         std::net::IpAddr::V4(v) => v.to_string(),
