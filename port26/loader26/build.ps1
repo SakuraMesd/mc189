@@ -78,6 +78,14 @@ try {
         if ($LASTEXITCODE) {throw "stands checks failed"}
         java "-javaagent:loader26.jar" "-Dhoka26.log=check-loader.log" -cp "loader26.jar;$Client;$libs" honoka.loader26.BootstrapCheck "../../tools/blocks26/own_shapes26.json" --generate
         if ($LASTEXITCODE) {throw "bootstrap failed"}
+        # полный старт без окна (как Cadance26 --prepare-only --verify): нужны lwjgl/stb игры — их нет в gen/libraries,
+        # берём библиотеки установленного Cadance26 (только чтение); нет установки — пропуск
+        $gameLibs="$env:LOCALAPPDATA\Cadance26\libraries"
+        if (Test-Path $gameLibs) {
+            $boot=(Get-ChildItem $gameLibs -Filter *.jar -Recurse | Where-Object { $_.Name -notmatch 'natives' }).FullName -join ";"
+            java "-javaagent:loader26.jar" "-Djava.awt.headless=true" "-Dhoka26.log=check-boot.log" -cp "loader26.jar;$Client;$boot" honoka.loader26.ClientBootCheck
+            if ($LASTEXITCODE) {throw "client boot check failed"}
+        } else { Write-Host "ClientBootCheck пропущен: нет $gameLibs" }
         # agent log (honoka-loader.log): start line and patches applied at startup, written by the agent itself
         foreach($line in "loader26 ","ownblocks ","creativeTab ","modelBounds ","resources ","lookFont ","splash ","chamMove ","perfFrame ","perfDraws ","perfSections ","perfOverlay ","edgeFog ","modsTick ") {
             if (!(Select-String -Path check-loader.log -Pattern $line -SimpleMatch -Quiet -Encoding UTF8)) {throw "honoka-loader.log: missing $line"}

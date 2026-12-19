@@ -71,3 +71,8 @@ bottom_left, bottom — по умолчанию, bottom_right). x, y, w, h, x2, 
 (`"-90+20*{slot}"`; переменные health, max_health, armor, air, food, level, xp, slot, survival, screen_w, screen_h, i);
 repeat 1…64 (номер — {i}), show_if, {переменные} в text. Типы rect, pixels, bar, line, image, text. hide — части HUD игры:
 hotbar (фон и выделение; предметы остаются), crosshair, health, armor, food, air, xp; без hide — health и xp.
+
+## Итог приёмки (W4, 20 дек)
+Сделано и проверено PanelCheck/Check: простые панели, холсты (слои paint и image), картинки, скины honoka:skin, HUD canvas, окна
+администрирования (регионы, роли, стойки, НПС, голограммы, головы). Не как в 1.8.9 (записано в docs/PORT26-ACCEPT.md):
+теги <img>, <font>, rainbow, wave, shake, obf, video, typewriter; слои text, shape, video; видео голограмм (Clips) и шрифты TTF.

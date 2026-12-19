@@ -70,9 +70,10 @@ def studio_file():
     if p:
         return p
     base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    roots = [os.path.join(base, "MC189", "game")]
+    # сначала клиент 26.4.1 (Cadance26, loader26 Studio.java), потом прежний 1.8.9
+    roots = [os.path.join(base, "Cadance26", "game"), os.path.join(base, "MC189", "game")]
     if sys.platform == "darwin":
-        roots.insert(0, os.path.join(os.path.expanduser("~"), "Library", "Application Support", "MC189", "game"))
+        roots.insert(1, os.path.join(os.path.expanduser("~"), "Library", "Application Support", "MC189", "game"))
     for r in roots:
         f = os.path.join(r, "mc189", "studio.json")
         if os.path.isfile(f):
