@@ -362,7 +362,8 @@ pub fn offline_uuid(name: &str) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str) -> Res<Command> {
+/// jvm — свои ключи Java перед -javaagent (main.rs launch_flags: -Dhonoka.auto, -Dhonoka.go, -Dhonoka.pilot).
+pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str, jvm: &[String]) -> Res<Command> {
     // порядок: CADANCE26_LOADER, loader26.jar рядом с exe (раздача игрокам), dist сборки на этом ПК
     let near_exe = std::env::current_exe()
         .ok()
@@ -507,6 +508,7 @@ pub fn prepare(p: &Shared, paths: &Paths, nick: &str, server: &str) -> Res<Comma
         "--add-exports",
         "java.base/jdk.internal.misc=ALL-UNNAMED",
     ])
+    .args(jvm)
     .arg(format!("-javaagent:{}", loader.display()))
     .arg("-cp")
     .arg(std::env::join_paths(cp).map_err(|e| e.to_string())?)

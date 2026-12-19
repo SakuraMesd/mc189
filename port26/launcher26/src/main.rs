@@ -1,18 +1,31 @@
+#[allow(dead_code)] // API окна W2-launcher-ui (смена пароля, выход, «Забыть»)
 mod accounts;
+#[allow(dead_code)]
 mod auth;
 mod install;
+mod modes;
 mod net;
+#[allow(dead_code)]
+mod remember;
 mod skin;
 use eframe::egui;
 use install::{Paths, Res, Shared};
 use serde::{Deserialize, Serialize};
 use std::net::ToSocketAddrs;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 struct Settings {
     nick: String,
     server: String,
     remember: bool,
+    /// автонастройка качества (-Dhonoka.auto, галочка «auto» Cadance 1.8.9)
+    auto: bool,
+    /// выбранный режим (modes.rs)
+    mode: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -20,6 +33,8 @@ impl Default for Settings {
             nick: String::new(),
             server: "127.0.0.1:25699".into(),
             remember: false,
+            auto: true,
+            mode: String::new(),
         }
     }
 }
@@ -30,13 +45,37 @@ impl Settings {
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default()
     }
+    /// Слиянием: «remembered» и «session» в том же файле ведёт remember.rs.
     fn save(&self, paths: &Paths) -> Res<()> {
         std::fs::create_dir_all(&paths.root).map_err(|e| e.to_string())?;
-        std::fs::write(
-            paths.root.join("settings.json"),
-            serde_json::to_vec_pretty(self).unwrap(),
-        )
-        .map_err(|e| e.to_string())
+        let f = paths.root.join("settings.json");
+        let mut v = std::fs::read(&f)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .filter(|v| v.is_object())
+            .unwrap_or_else(|| serde_json::json!({}));
+        if let serde_json::Value::Object(m) = serde_json::to_value(self).unwrap() {
+            for (k, x) in m {
+                v[k] = x;
+            }
+        }
+        std::fs::write(f, serde_json::to_vec_pretty(&v).unwrap()).map_err(|e| e.to_string())
+    }
+    /// Ключи Java для игры: автонастройка, режим сразу из лобби, прогон без человека (CADANCE_PILOT, docs/PILOT.md).
+    fn launch_flags(&self, root: &Path) -> Vec<String> {
+        let mut f = vec![format!("-Dhonoka.auto={}", self.auto as u8)];
+        if !self.mode.is_empty() {
+            let m = modes::pick(root, &self.mode);
+            if m.server == self.server.trim() && !m.go.is_empty() {
+                f.push(format!("-Dhonoka.go={}", m.go));
+            }
+        }
+        if let Ok(p) = std::env::var("CADANCE_PILOT") {
+            if !p.is_empty() && p.len() <= 200 && p.bytes().all(|b| b.is_ascii_alphanumeric() || b",=._".contains(&b)) {
+                f.push(format!("-Dhonoka.pilot={p}"));
+            }
+        }
+        f
     }
     fn endpoint(&self) -> Res<std::net::SocketAddr> {
         self.server
@@ -47,7 +86,12 @@ impl Settings {
     }
 }
 fn valid(n: &str) -> bool {
-    (3..=16).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    auth::valid_nick(n)
+}
+/// «Подобрать заново»: загрузчик (Quality.java) при следующем запуске подберёт качество с чистого листа.
+fn auto_fresh(game: &Path) -> Res<()> {
+    std::fs::create_dir_all(game).map_err(|e| e.to_string())?;
+    std::fs::write(game.join(".cadance-auto"), "fresh=1\n").map_err(|e| e.to_string())
 }
 fn play(s: Settings, password: String, register: bool, p: Shared) -> Res<()> {
     if !valid(&s.nick) {
@@ -55,32 +99,21 @@ fn play(s: Settings, password: String, register: bool, p: Shared) -> Res<()> {
     }
     let paths = Paths::new()?;
     let addr = s.endpoint()?;
-    let entry = keyring::Entry::new("Cadance26", &s.nick.to_ascii_lowercase())
-        .map_err(|e| e.to_string())?;
-    let key = if password.is_empty() && !register && s.remember {
-        entry.get_password().map_err(|_| "Введите пароль")?
+    // вход и запомненные аккаунты — remember.rs (окно с повтором пароля и «Забыть» — W2-launcher-ui)
+    let st = remember::Store::new(&paths.root);
+    let ses = if register {
+        st.register(&s.nick, &password, &password)?
     } else {
-        if password.chars().count() < auth::MIN_LEN {
-            return Err("Нужно не менее четырёх символов".into());
-        }
-        auth::key(&s.nick, &password)
+        st.login(&s.nick, &password)?
     };
     drop(password);
-    accounts::ask(
-        if register { "register" } else { "login" },
-        serde_json::json!({"nick":s.nick,"key":key}),
-    )
-    .map_err(|e| accounts::text(&e))?;
-    if s.remember {
-        entry.set_password(&key).map_err(|e| e.to_string())?;
-    } else {
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(e) => return Err(e.to_string()),
-        }
+    if !s.remember {
+        st.forget(&ses.nick)?;
     }
+    let key = ses.key;
     s.save(&paths)?;
-    let mut cmd = install::prepare(&p, &paths, &s.nick, &addr.to_string())?;
+    let flags = s.launch_flags(&paths.root);
+    let mut cmd = install::prepare(&p, &paths, &s.nick, &addr.to_string(), &flags)?;
     let ip = match addr.ip() {
         std::net::IpAddr::V4(v) => v.to_string(),
         std::net::IpAddr::V6(v) => v
@@ -118,6 +151,9 @@ fn play(s: Settings, password: String, register: bool, p: Shared) -> Res<()> {
 
 struct App {
     skin: skin::Choice,
+    modes: Arc<Mutex<Vec<modes::Mode>>>,
+    playing: Arc<AtomicBool>,
+    game: std::path::PathBuf,
     settings: Settings,
     password: String,
     progress: Shared,
@@ -126,6 +162,7 @@ struct App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.playing.store(self.worker.is_some(), Ordering::Relaxed);
         if self.worker.as_ref().is_some_and(|t| t.is_finished()) {
             self.message = match self.worker.take().unwrap().join() {
                 Ok(Ok(())) => "Игра закрыта".into(),
@@ -158,7 +195,32 @@ impl eframe::App for App {
                     &mut self.settings.remember,
                     "Запомнить вход на этом компьютере",
                 );
+                ui.horizontal(|ui| {
+                    let was = self.settings.auto;
+                    ui.checkbox(&mut self.settings.auto, "Автонастройка графики");
+                    let again = ui.add_enabled(self.settings.auto, egui::Button::new("Подобрать заново")).clicked();
+                    if again || (self.settings.auto && !was) {
+                        self.message = match auto_fresh(&self.game) {
+                            Ok(()) => "Качество подберётся заново при запуске".into(),
+                            Err(e) => e,
+                        };
+                    }
+                });
                 ui.add_space(8.);
+                let list = self.modes.lock().unwrap().clone();
+                let cur = list.iter().find(|m| m.id == self.settings.mode).map_or("Свой адрес", |m| m.name.as_str()).to_string();
+                egui::ComboBox::from_label("Режим").selected_text(cur).show_ui(ui, |ui| {
+                    for m in &list {
+                        let t = match m.online {
+                            Some(n) => format!("{} · {n}", m.name),
+                            None => m.name.clone(),
+                        };
+                        if ui.selectable_label(self.settings.mode == m.id, t).clicked() {
+                            self.settings.mode = m.id.clone();
+                            self.settings.server = m.server.clone();
+                        }
+                    }
+                });
                 ui.label("Сервер и порт");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.settings.server)
@@ -214,6 +276,7 @@ fn main() -> Res<()> {
                 "TestPlayer"
             },
             &settings.endpoint()?.to_string(),
+            &settings.launch_flags(&paths.root),
         )?;
         println!(
             "{}",
@@ -235,8 +298,12 @@ fn main() -> Res<()> {
         "Cadance 26",
         options,
         Box::new(move |_| {
+            let playing = Arc::new(AtomicBool::new(false));
             Ok(Box::new(App {
                 skin: skin::Choice::new(&paths.game()),
+                modes: modes::poll(paths.root.clone(), playing.clone()),
+                playing,
+                game: paths.game(),
                 settings,
                 password: String::new(),
                 progress: Default::default(),
@@ -270,7 +337,35 @@ mod tests {
     #[test]
     fn settings_no_key() {
         let s = serde_json::to_value(Settings::default()).unwrap();
-        assert_eq!(s.as_object().unwrap().len(), 3);
+        assert_eq!(s.as_object().unwrap().len(), 5);
         assert!(s.get("key").is_none());
+    }
+    #[test]
+    fn flags_and_fresh() {
+        let root = std::env::temp_dir().join(format!("cadance26-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut s = Settings::default();
+        assert_eq!(s.launch_flags(&root), ["-Dhonoka.auto=1"]);
+        s.auto = false;
+        s.mode = "cham".into();
+        s.server = "cham.mc-ru.org:25565".into();
+        std::fs::create_dir_all(root.join("launcher")).unwrap();
+        std::fs::write(
+            root.join("launcher/modes26.json"),
+            r#"{"modes":[{"id":"sao","name":"Лобби","server":"cham.mc-ru.org:25565","go":""},{"id":"cham","name":"Хамелеон","server":"cham.mc-ru.org:25565","go":"cham"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(s.launch_flags(&root), ["-Dhonoka.auto=0", "-Dhonoka.go=cham"]);
+        s.server = "127.0.0.1:1".into(); // свой адрес — без перехода
+        assert_eq!(s.launch_flags(&root).len(), 1);
+        auto_fresh(&root.join("game")).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("game/.cadance-auto")).unwrap(), "fresh=1\n");
+        // сохранение не трогает поля remember.rs
+        std::fs::write(root.join("settings.json"), r#"{"remembered":["a_b"],"session":"A_b"}"#).unwrap();
+        let paths = Paths { root: root.clone() };
+        s.save(&paths).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("settings.json")).unwrap()).unwrap();
+        assert_eq!((v["session"].as_str(), v["auto"].as_bool()), (Some("A_b"), Some(false)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
