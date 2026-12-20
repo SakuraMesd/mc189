@@ -271,7 +271,7 @@ mod tests {
         let s = Settings { mode: "cham".into(), gc: "g1".into(), ..Default::default() };
         let o = s.launch_opts(&root, "Zz_probe");
         assert_eq!((o.server.as_str(), o.extra.as_slice(), o.gc.as_str()), ("cham.mc-ru.org:25565", &["-Dhonoka.go=cham".to_string()][..], "g1"));
-        assert_eq!(o.hosts, ["cham.mc-ru.org:25565", DEFAULT_SERVER]);
+        assert_eq!(o.hosts, ["cham.mc-ru.org:25565", DEFAULT_SERVER, "play.mc-ru.org:25565"]);
         let o = Settings { server: "10.0.0.5:1".into(), ..s }.launch_opts(&root, "Zz_probe");
         assert!(o.server == "10.0.0.5:1" && o.extra.is_empty() && o.hosts[0] == "10.0.0.5:1");
         Settings::fresh(&paths).unwrap();
