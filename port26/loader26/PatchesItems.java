@@ -13,7 +13,7 @@ import static org.objectweb.asm.Opcodes.*;
  * itemsOverlay — рамка редкости поверх значка (GuiGraphicsExtractor.itemDecorations). Выключить: -Dhoka26.off=itemsOverlay.
  */
 final class PatchesItems implements ClassFileTransformer {
-    enum At { ENTRY, RETURN, RESULT }
+    enum At { ENTRY, RETURN, RESULT, FLOAT }
 
     /** args — что положить на стек перед вызовом: a&lt;n&gt; — ALOAD n, i&lt;n&gt; — ILOAD n (у RESULT — после результата) */
     record Patch(String id, String owner, String method, String desc, At at, String hook, String sig, String... args) {}
@@ -23,6 +23,13 @@ final class PatchesItems implements ClassFileTransformer {
         CPL = "net/minecraft/client/multiplayer/ClientPacketListener", GUI = "net/minecraft/client/gui/GuiGraphicsExtractor",
         STACK = "Lnet/minecraft/world/item/ItemStack;";
     static final List<Patch> PATCHES = List.of(
+        new Patch("itemsSpeed", "net/minecraft/world/item/ItemStack", "getDestroySpeed",
+            "(Lnet/minecraft/world/level/block/state/BlockState;)F", At.FLOAT, "speed",
+            "(F" + STACK + "Lnet/minecraft/world/level/block/state/BlockState;)F", "a0", "a1"),
+        new Patch("itemsCreative", "net/minecraft/world/item/CreativeModeTab", "getDisplayItems", "()Ljava/util/Collection;",
+            At.RESULT, "creative", "(Ljava/util/Collection;Lnet/minecraft/world/item/CreativeModeTab;)Ljava/util/Collection;", "a0"),
+        new Patch("itemsSearch", "net/minecraft/world/item/CreativeModeTab", "getSearchTabDisplayItems", "()Ljava/util/Collection;",
+            At.RESULT, "creative", "(Ljava/util/Collection;Lnet/minecraft/world/item/CreativeModeTab;)Ljava/util/Collection;", "a0"),
         new Patch("itemsModel", "net/minecraft/client/resources/model/ModelManager", "getItemModel", "(" + ID + ")" + MODEL, At.RESULT,
             "model", "(" + MODEL + ID + ")" + MODEL, "a1"),
         new Patch("itemsHello", CPL, "handleLogin", "(Lnet/minecraft/network/protocol/game/ClientboundLoginPacket;)V", At.RETURN, "hello", "()V"),
@@ -66,7 +73,7 @@ final class PatchesItems implements ClassFileTransformer {
         int n = 0;
         for (AbstractInsnNode in : m.instructions.toArray()) {
             int op = in.getOpcode();
-            if (p.at() == At.RESULT ? op != ARETURN : op != RETURN) continue;
+            if (op != (p.at() == At.FLOAT ? FRETURN : p.at() == At.RESULT ? ARETURN : RETURN)) continue;
             m.instructions.insertBefore(in, call(p));
             n++;
         }

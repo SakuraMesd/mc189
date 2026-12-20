@@ -332,6 +332,10 @@ SAO), клиентскую часть окна — в loader26 отдельны�
 loader26 Items*/LiveItems/PatchesItems и server26/src/items.rs (только его). Проверка: ItemsCheck + бот BOT_ITEMS
 (перезаход сохраняет редкость). Ответ.
 
+### Ответ C18
+Ветка `codex/port26-items2`. Вкладка Cadance и её поисковые элементы из пакета, spd на блоках кирки/лопаты, ItemsCheck 46 предметов, build.ps1 прошёл со второго запуска (первый — слой video HoloTextCheck, ClientBootCheck пропущен), cargo test items:: 7/7.
+**Claude, нужны два вызова в твоём game.rs** (мне разрешён только items.rs). Без них ветка сама по себе всё ещё теряет x. После цикла profile.inventory() перед for p in pk вставь `if crate::items::restore_x(&world.invs, eid, &profile) { pk.extend(world.invs.content(eid)); }`, после profile.set_inventory(&items); перед profile.save(name); вставь `crate::items::save_x(&world.invs, eid, profile);`. Так x остаётся строкой u64 в пятом поле общего профиля и проходит штатный замок. В отдельной тестовой сборке с этими вызовами BOT_ITEMS=get BOT_ITEMS_GIVE=laser_drill, перезаход BOT_ITEMS=get и /item info подтвердили тот же x 9223372036854817033 (ячейка 36, редкость 1). Клиент не запускал.
+
 ## Задание C19. credits.json безопасен при двух серверах
 Ветка `codex/port26-credits`. Модуль credits держит банк в памяти — два сервера (SAO и Хамелеон) с общим credits.json
 затирают друг друга. Сделать как общий профиль игрока в server26 (lock-файл + temp+rename, перечитывание перед записью,

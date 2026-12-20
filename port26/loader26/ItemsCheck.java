@@ -98,9 +98,29 @@ final class ItemsCheck {
         Items.loadCache();
         ok(Items.hash == null && Arrays.equals(Items.have(), new byte[32]), "битый кэш — нули в itemshave");
 
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        StandsCheck.components();
         // 4. модели
         reset(tmp.resolve("c"));
         Items.receive(z);
+        var tab = net.minecraft.core.registries.BuiltInRegistries.CREATIVE_MODE_TAB.getValue(Own.TAB);
+        ok(tab != null,"Cadance");
+        for (var list : java.util.List.of(tab.getDisplayItems(),tab.getSearchTabDisplayItems())) {
+            var found = new java.util.HashSet<Integer>();
+            for (var stack : list) {
+                var tag = Items.tag(stack);
+                if (tag == null) continue;
+                int id = tag.getIntOr("id",-1);
+                ok(found.add(id), "дубль " + id);
+                if (Items.isTool(id)) {
+                    ok(stack.getMaxStackSize()==1 && stack.getMaxDamage()>0 && tag.getFloatOr("spd",0)>0,"бур");
+                    ok(stack.getDestroySpeed(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState())==tag.getFloatOr("spd",0),"скорость камня");
+                    ok(stack.getDestroySpeed(net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState())==1f,"дерево");
+                }
+            }
+            ok(found.equals(Items.defs.keySet()),"вкладка и поиск: " + found);
+        }
         int quads = 0;
         for (int id : Items.defs.keySet()) {
             var m = LiveItems.model(id);
