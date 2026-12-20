@@ -146,7 +146,24 @@ final class ModelCheck {
     /** Свойства своих блоков — как в 1.8.9 (loader Blocks.java, Mc189Block/Plant/Model): свечение, гашение света,
      *  закрытие соседей, форма растений, твёрдость и звук по материалу. */
     static String n0(Own.Entry e){return e.name();}
+    // В 1.8.9 afh.j — «stone» с громкостью 1 и высотой 1.5. В 26 это именно metal,
+    // у stone те же записи dig/stone и step/stone, но тон 1.0.
+    static void metalSound() {
+        String key = Own.sound("metal").identifier().getPath();
+        try (var stream = ModelCheck.class.getResourceAsStream("/data/minecraft/block_sound_set/" + key + ".json")) {
+            if (stream == null) throw new AssertionError("Нет набора звуков " + key);
+            var set = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+            if (set.get("pitch").getAsFloat() != 1.5f || (set.has("volume") && set.get("volume").getAsFloat()!=1f))
+                throw new AssertionError("Неверный тон или громкость металла");
+            for (String action : List.of("break","hit","step","place","fall")) {
+                if (!set.get(action + "_sound").getAsString().equals("minecraft:block.metal." + action))
+                    throw new AssertionError("Звук металла " + action);
+            }
+        } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
+
     static void look(){
+        metalSound();
         var looks=Own.looks();
         int lit=0,clear=0,plants=0;
         if(looks.size()!=Own.entries().length)throw new AssertionError("own_look26.json "+looks.size());
