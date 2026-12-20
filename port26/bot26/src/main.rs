@@ -800,7 +800,7 @@ async fn stay(
     let hunt = std::env::var("BOT_HUNT").is_ok();
     // BOT_GO="cham": сразу /server cham — ждём пакет Transfer
     if let Ok(id) = std::env::var("BOT_GO") {
-        conn.write(Default::default(), azalea_protocol::packets::game::s_chat_command::ServerboundChatCommand { command: format!("server {id}") }).await?;
+        conn.write(Default::default(), azalea_protocol::packets::game::s_chat_command::ServerboundChatCommand { command: if id == "hub" { "hub".into() } else { format!("server {id}") } }).await?;
     }
     let mut others: std::collections::HashMap<i32, Vec3> = Default::default();
     let mut role = String::new();
@@ -1452,6 +1452,14 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     if !ents.is_empty() {
                         println!("сущности: {ents:?}");
                     }
+                    if std::env::var("BOT_LOBBY").is_ok() {
+                        for channel in ["honoka:panel", "honoka:model"] {
+                            if !ents.contains_key(&format!("канал {channel}")) {
+                                return Err(format!("нет {channel} при входе в SAO").into());
+                            }
+                        }
+                        lobby_canvas(&mut conn,vanilla).await?;
+                    }
                     // BOT_SKIN=1: прислать свой скин (тело 1.8.9) и постоять 6 с — другие должны получить honoka:skin с моим ником
                     // BOT_SKIN=cape — со скином и плащом (W2-cape): второй бот с BOT_CAPE_FROM=<мой ник> должен получить плащ
                     if let Ok(how) = std::env::var("BOT_SKIN") {
@@ -1604,4 +1612,55 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
             _ => {}
         }
     }
+}
+
+/// Проверка HUD и двух открытий меню с закрытием между ними (как Esc в CanvasView).
+async fn lobby_canvas(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    use azalea_protocol::packets::game::{s_chat_command::ServerboundChatCommand, s_custom_payload::ServerboundCustomPayload};
+    let canvas = |data: Vec<u8>| ServerboundCustomPayload { identifier: "honoka:canvasc".parse().unwrap(), data: data.into() };
+    // Join модуля иногда приходит после эха чата. Запрашиваем зоны повторно, как при поздней загрузке.
+    conn.write(Default::default(),ServerboundCustomPayload {
+        identifier: "honoka:npcbox".parse().unwrap(), data: Vec::new().into()
+    }).await?;
+    let end = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let packet = tokio::time::timeout_at(end, conn.read(vanilla.into())).await.map_err(|_|"нет зон НПС")??;
+        if let ClientboundGamePacket::CustomPayload(c) = packet
+            && c.identifier.to_string() == "honoka:npcbox" {
+            let doc: serde_json::Value = serde_json::from_slice(&c.data)?;
+            let n = doc["npcs"].as_object().map_or(0, |v| v.len());
+            if n == 0 { return Err("нет НПС в npcbox".into()) }
+            println!("honoka:npcbox: {n} НПС");
+            break;
+        }
+    }
+    conn.write(Default::default(), canvas(vec![0, 1])).await?;
+    for (op, cmd) in [(6, ""), (1, "modes"), (1, "menu")] {
+        if op == 1 {
+            conn.write(Default::default(), ServerboundChatCommand { command: cmd.into() }).await?;
+        }
+        let end = tokio::time::Instant::now() + Duration::from_secs(6);
+        loop {
+            let packet = tokio::time::timeout_at(end, conn.read(vanilla.into())).await
+                .map_err(|_|format!("нет honoka:canvas op {op} после {cmd}"))??;
+            match packet {
+                ClientboundGamePacket::KeepAlive(k) => conn.write(Default::default(), ServerboundKeepAlive { id: k.id }).await?,
+                ClientboundGamePacket::CustomPayload(c) if c.identifier.to_string()=="honoka:canvas" && c.data.first()==Some(&op) => {
+                    let doc: serde_json::Value = serde_json::from_slice(&c.data[1..])?;
+                    let n = doc["els"].as_array().map_or(0, Vec::len);
+                    if n == 0 || n > 500 || (op==1 && doc["id"]!="modes") {
+                        return Err(format!("неверное окно {cmd}: id {}, элементов {n}",doc["id"]).into());
+                    }
+                    println!("honoka:canvas op {op} {cmd}, элементов {n}");
+                    if op == 1 { conn.write(Default::default(),canvas(b"\x03modes".to_vec())).await?; }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
