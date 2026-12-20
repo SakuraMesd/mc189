@@ -82,25 +82,48 @@ impl App {
         if !self.shot && self.screen == Screen::Main && self.page == "settings" {
             self.auto_level = self.read_auto_level();
         }
-        // окно загрузки после «Играть» (boot.rs): до первого кадра игры и ещё HOLD после — потом свернуться
+        // окно загрузки после «Играть» (boot.rs): портал от кнопки → экран загрузки → перетекание в окно игры
         let mut boot = *self.run.boot.lock().unwrap();
         if let Some(b) = boot.as_mut() {
+            use super::boot as bt;
             let t = std::time::Instant::now();
-            let done = super::boot::step(b, &self.paths.game_log(), &self.paths.root, t);
-            if done {
+            bt::step(b, &self.paths.game_log(), &self.paths.root, t);
+            if b.home.is_none() {
+                b.home = ctx.input(|i| i.viewport().outer_rect);
+                // окно игры должно появиться ПОД экраном загрузки
+                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+            }
+            let lk = bt::look(b, t);
+            if lk.done {
                 *self.run.boot.lock().unwrap() = None;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+                if let Some(h) = b.home {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(h.min));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(h.size()));
+                }
                 self.boot_min = true;
             } else {
+                if let (Some(k), Some(g), Some(h)) = (lk.morph, b.game, b.home) {
+                    let ppp = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.);
+                    let r = bt::morph_rect(h, g, ppp, k);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(r.min));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(r.size()));
+                }
                 if let Some(g) = self.run.boot.lock().unwrap().as_mut() {
                     *g = *b;
                 }
-                let ring = super::boot::ring(b, t);
+                let status = if self.busy() { self.run.prog.lock().unwrap().status.clone() } else { String::new() };
                 egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
-                    let p = ui.painter().clone();
-                    super::boot::paint(ctx, &p, &mut self.tex, ring, now);
+                    // пока портал раскрывается — под ним сам лаунчер
+                    if lk.portal < 1. {
+                        self.draw(ui, dt);
+                    }
+                    let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("boot")));
+                    bt::paint(ctx, &p, &mut self.tex, ui.max_rect(), &lk, now, &status);
                 });
-                ctx.request_repaint_after(Duration::from_millis(33));
+                let anim = lk.portal < 1. || lk.show < 1. || b.frame.is_some();
+                if anim { ctx.request_repaint() } else { ctx.request_repaint_after(Duration::from_millis(33)) }
                 return;
             }
         }

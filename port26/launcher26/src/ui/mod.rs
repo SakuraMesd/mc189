@@ -84,7 +84,6 @@ impl Run {
 /// журнал, «подключаемся», ожидание `[mc189] JOINED`, по закрытии — карточка ошибки, если это был сбой. busy уже поднят.
 pub fn launch(run: &Run, paths: &Paths, start: impl FnOnce(&Shared) -> Res<(Command, Option<install::VerifyLater>)>) {
     *run.trouble.lock().unwrap() = None;
-    let clicked = std::time::Instant::now();
     let started = SystemTime::now() - Duration::from_secs(3);
     let r = start(&run.prog).and_then(|(mut c, verify)| {
         let (out, log) = home::game_log(paths)?;
@@ -97,9 +96,6 @@ pub fn launch(run: &Run, paths: &Paths, start: impl FnOnce(&Shared) -> Res<(Comm
     match r {
         Ok((child, log)) => {
             run.status(STARTED);
-            if boot::enabled(Settings::load(paths).boot_screen) {
-                *run.boot.lock().unwrap() = Some(boot::Boot { start: clicked, frame: None, expect: boot::expected(&paths.root), checked: clicked });
-            }
             run.wait.store(true, Ordering::SeqCst);
             run.busy.store(false, Ordering::SeqCst);
             run.poke();
@@ -374,10 +370,10 @@ impl App {
             }
             "change" => self.show_change(),
             // окно загрузки после «Играть» (boot.rs): boot1 — начало, boot2 — середина, boot3 — у первого кадра
-            "boot1" | "boot2" | "boot3" => {
+            "boot0" | "boot1" | "boot2" | "boot3" => {
                 let t = std::time::Instant::now();
-                let ago = std::time::Duration::from_millis(match which { "boot1" => 1500, "boot2" => 5000, _ => 10400 });
-                *self.run.boot.lock().unwrap() = Some(boot::Boot { start: t - ago, frame: None, expect: 10.5, checked: t });
+                let ago = std::time::Duration::from_millis(match which { "boot0" => 280, "boot1" => 1500, "boot2" => 5000, _ => 10400 });
+                *self.run.boot.lock().unwrap() = Some(boot::Boot::new(t - ago, 10.5));
             }
             "advanced" => {
                 self.page = "settings";
@@ -629,6 +625,9 @@ impl App {
             return;
         };
         self.run.busy.store(true, Ordering::SeqCst);
+        if boot::enabled(self.settings.boot_screen) {
+            *self.run.boot.lock().unwrap() = Some(boot::Boot::new(std::time::Instant::now(), boot::expected(&self.paths.root)));
+        }
         let (run, paths) = (self.run.clone(), self.paths.clone());
         std::thread::spawn(move || launch(&run, &paths, |p| game_command(p, &paths, &ses)));
     }

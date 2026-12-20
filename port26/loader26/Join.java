@@ -21,6 +21,27 @@ public final class Join {
 
     static final long RELOAD_MIN_MS = 20;
 
+    /**
+     * Где окно игры на экране (лаунчер Cadance26 перетекает своим окном загрузки ровно в него и растворяется, ui/boot.rs):
+     * «[boot] окно игры x y ширина высота масштаб» — положение и размер клиентской части в пикселях экрана.
+     */
+    static void windowRect() {
+        try {
+            long h = net.minecraft.client.Minecraft.getInstance().getWindow().handle();
+            Class<?> v = Class.forName("org.lwjgl.sdl.SDLVideo"); // SDL3 через LWJGL — только в игре, не в пути сборки
+            java.util.function.Supplier<java.nio.IntBuffer> ib = () -> java.nio.ByteBuffer.allocateDirect(4).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();
+            var x = ib.get(); var y = ib.get(); var w = ib.get(); var hh = ib.get();
+            v.getMethod("SDL_GetWindowPosition", long.class, java.nio.IntBuffer.class, java.nio.IntBuffer.class).invoke(null, h, x, y);
+            v.getMethod("SDL_GetWindowSizeInPixels", long.class, java.nio.IntBuffer.class, java.nio.IntBuffer.class).invoke(null, h, w, hh);
+            float k = (Float) v.getMethod("SDL_GetWindowDisplayScale", long.class).invoke(null, h);
+            String line = "окно игры " + x.get(0) + " " + y.get(0) + " " + w.get(0) + " " + hh.get(0) + " " + k;
+            System.out.println("[boot] " + System.currentTimeMillis() + " " + line);
+            Log.line("[boot] " + line);
+        } catch (Throwable t) {
+            Log.line("[boot] окно игры: " + t);
+        }
+    }
+
     public static void boot(String what) {
         long now = System.currentTimeMillis();
         if (Agent.playAt > 0 && now >= Agent.playAt) what += " (от нажатия «Играть» " + (now - Agent.playAt) + " мс)";
@@ -125,7 +146,7 @@ public final class Join {
     static void frame(long now) {
         var mc = Minecraft.getInstance();
         Screen s = mc.gui.screen();
-        if (!firstFrame) { firstFrame = true; boot("первый кадр"); }
+        if (!firstFrame) { firstFrame = true; windowRect(); boot("первый кадр"); }
         if (!menu && mc.gui.overlay() == null) { menu = true; boot("ресурсы загружены, экран " + name(s)); }
         if (s instanceof ConnectScreen) {
             if (connectAt == 0) { connectAt = now; System.out.println("[join] " + now + " +0 подключение"); Log.line("[join] подключение"); }
