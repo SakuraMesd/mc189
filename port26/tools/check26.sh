@@ -12,7 +12,7 @@ S=$BIN/server26; B=$BIN/bot26
 [ -x "$S.exe" ] && S=$S.exe; [ -x "$B.exe" ] && B=$B.exe
 PASS=0; FAIL=0; LOG=$(mktemp -d)
 PORT=${PORT26_PORT:-25696}; PORT2=$((PORT+1)); ADDR=127.0.0.1:$PORT
-[ "$PORT" = 25699 ] && echo "внимание: 25699 — порт живого сервера; лучше PORT26_PORT=25696"
+if [ "$PORT" = 25699 ] || [ "$PORT2" = 25699 ]; then echo "Порт 25699 занят живым сервером"; exit 2; fi
 PIDS=$LOG/pids
 # запуск своего сервера: папка, журнал, переменные… — PID в список (Windows-номер для taskkill, если есть)
 start() { # папка, журнал, переменные…
@@ -108,6 +108,18 @@ cp -r "$EXT/sao-test" "$LOG/sao-test"; for w in "$EXT"/worlds/sao26 "$EXT"/world
 rm -f "$LOG"/sao-test/players/bot*.json
 start "$LOG/sao-test" "$LOG/server-sao.txt" MC26_WORLD="$LOG/sao26" MC26_MODULES="$LOG/sao-test/module" MC189_PERMS="$LOG/sao-test/perms.json"; sleep 15
 run sao_вход _=1 BotH
+# Живая проверка C21: окна, каналы, модели и анимация по клику на копии SAO.
+run sao_холст_режимы BOT_LOBBY=1 BotCanvas
+# Старый bot26 игнорирует BOT_LOBBY и возвращает успех после одного входа.
+if grep -Eq 'honoka:npcbox: [1-9][0-9]+ НПС' "$LOG/sao_холст_режимы.txt" && grep -q 'honoka:canvas op 6 ' "$LOG/sao_холст_режимы.txt" \
+   && grep -q 'honoka:canvas op 1 modes,' "$LOG/sao_холст_режимы.txt" && grep -q 'honoka:canvas op 1 menu,' "$LOG/sao_холст_режимы.txt"; then
+  PASS=$((PASS+1)); echo "  да   sao_ответы_canvas"
+else FAIL=$((FAIL+1)); echo "  НЕТ  sao_ответы_canvas — проверьте сборку bot26"; fi
+# В исходной копии ни у одного НПС не задана анимация клика. Только на копии, до перехода BotA в мир 12.
+run sao_настроить_анимацию BOT_CMD="npc clickanim case1 animation.legendary_crate.open|По клику" BotA
+run sao_нпс BOT_NPC=10 BotNpc
+run sao_кейсы BOT_CMD="case|Кейсы" BOT_MENU="case open common" BotCase
+run sao_зона BOT_ZONE=1 BotZone
 run sao_модули BOT_CMD="modules|Модули (15)" BotA
 run sao_hello BOT_CMD="hello|Привет" BotA
 run sao_меню_голов BOT_MENU=heads BotA
@@ -137,6 +149,9 @@ elif grep -q 'state\\":\\"end' "$LOG"/cham-BotP*.txt; then
 else
   FAIL=$((FAIL+1)); echo "  НЕТ  cham_раунд — раунд не дошёл до конца"
 fi
+if grep -q 'канал honoka:scale' "$LOG"/cham-BotP*.txt && grep -q 'канал honoka:toast:' "$LOG"/cham-BotP*.txt; then
+  PASS=$((PASS+1)); echo "  да   cham_рост_и_тосты"
+else FAIL=$((FAIL+1)); echo "  НЕТ  cham_рост_и_тосты"; fi
 # позы (W2-cham-world): прячущийся лёг (posec 22 байта) — всем honoka:pose с местом; удар охотника — по рамке позы (set_hitbox)
 if grep -q 'канал honoka:pose: {.*"pose":3.*"x":' "$LOG"/cham-BotP*.txt && grep -q "по рамке" "$LOG/server-cham.txt"; then
   PASS=$((PASS+1)); echo "  да   cham_поза (лёг с местом, удар по рамке: $(grep -c 'по рамке' "$LOG/server-cham.txt"))"
