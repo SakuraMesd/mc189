@@ -123,8 +123,10 @@ pub fn port_world(old: &Path, table: &HashMap<String, String>, out: &Path) -> Re
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     // данные мира рядом с кубами — того же формата, переносятся как есть (сундуки, головы, таблички, печи, точка появления)
     for f in ["chests.json", "skulls.json", "signs.json", "furnaces.json", "spawn.json"] {
-        if old.join(f).exists() && !out.join(f).exists() {
-            std::fs::copy(old.join(f), out.join(f)).map_err(|e| format!("{f}: {e}"))?;
+        // spawn.json у SAO лежит уровнем выше папки кубов (worlds/sao/spawn.json при кубах в worlds/sao/world)
+        let src = [old.join(f), old.parent().filter(|_| old.file_name().is_some_and(|n| n == "world")).map(|p| p.join(f)).unwrap_or_default()].into_iter().find(|p| p.is_file());
+        if let Some(src) = src.filter(|_| !out.join(f).exists()) {
+            std::fs::copy(&src, out.join(f)).map_err(|e| format!("{f}: {e}"))?;
         }
     }
     let mut rep = PortReport::default();
