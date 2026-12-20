@@ -81,6 +81,40 @@ async fn main() {
     }
 }
 
+async fn minigames(
+    conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
+    vanilla: &azalea_registry::holder::Registries,
+) -> Result<(), Err> {
+    use azalea_protocol::packets::game::{s_chat_command::ServerboundChatCommand, s_custom_payload::ServerboundCustomPayload};
+    for cmd in ["slova", "snake"] {
+        let id = format!("honoka_{cmd}_lobby");
+        conn.write(Default::default(), ServerboundChatCommand { command: cmd.into() }).await?;
+        let play = if cmd == "snake" { ("toggle", "Игра окончена") } else { ("hint", "Ввод") };
+        for (action, expected) in [("", "Начать игру"), ("start", if cmd == "snake" {"Старт"} else {"Подсказка"}), play, ("tab_stats", "Сыграно"), ("tab_top", "Неделя"), ("close", "")] {
+            if !action.is_empty() {
+                conn.write(Default::default(), ServerboundCustomPayload {
+                    identifier: "honoka:minic".parse()?, data: format!("{id} {action}").into_bytes().into()
+                }).await?;
+            }
+            if action == "close" { break }
+            let end = tokio::time::Instant::now() + Duration::from_secs(8);
+            loop {
+                let packet = tokio::time::timeout_at(end, conn.read(vanilla.into())).await
+                    .map_err(|_|format!("/{cmd} {action}: нет окна «{expected}»"))??;
+                if let ClientboundGamePacket::CustomPayload(c) = packet {
+                    if c.identifier.to_string() != "honoka:canvas" || c.data.first()!=Some(&1) {continue}
+                    let menu: serde_json::Value = serde_json::from_slice(&c.data[1..])?;
+                    if menu["id"] == id && menu["els"].as_array().is_some_and(|els| els.iter().any(|e| e["text"].as_str().is_some_and(|t| t.contains(expected)))) {
+                        println!("/{cmd} {action} → {expected}");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn command(
     conn: &mut Connection<ClientboundGamePacket, azalea_protocol::packets::game::ServerboundGamePacket>,
     cmd: &str,
@@ -1530,6 +1564,9 @@ async fn run(addr: &str, name: &str) -> Result<(), Err> {
                     // BOT_MODS=1|again (W2-mods): модули клиента — honoka:modsc «умею», список, подпись, файлы кусками, sha
                     if let Ok(how) = std::env::var("BOT_MODS") {
                         mods(&mut conn, vanilla, &how).await?;
+                    }
+                    if std::env::var("BOT_MINIGAMES").is_ok() {
+                        minigames(&mut conn, vanilla).await?;
                     }
                     // BOT_ITEMS=get|<64 hex> (W3-items-hands): honoka:itemshave — нули → пакет предметов, свой хэш → ничего;
                     // BOT_ITEMS_GIVE=<ключ>: после пакета /item give — в ячейку приходит бумага с моделью honoka:item_<id>

@@ -571,7 +571,7 @@ final class CanvasView implements Win {
                 JsonObject o=new JsonObject();
                 o.addProperty("menu",id);
                 o.addProperty("el",e.id);
-                send(2,o.toString());
+                if(!MiniInput.send(id,e.id))send(2,o.toString());
             }
             return e;
         }
@@ -585,7 +585,7 @@ final class CanvasView implements Win {
     @Override public void release(int mx,int my){}
     @Override public void wheel(int mx,int my,int d){}
     @Override public void key(char c,int code){if(code==1)ModuleScreen.closeWin(this);}
-    @Override public void close(){if(!draft && !silent)send(3,id);}
+    @Override public void close(){if(!draft && !silent && !MiniInput.send(id,"close"))send(3,id);}
     @Override public String id(){return "canvas:"+id;}
 
     /** C→S honoka:canvasc: op + UTF-8. Проверка без окна — в sink. */

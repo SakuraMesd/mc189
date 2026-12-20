@@ -22,7 +22,7 @@ import net.minecraft.world.phys.*;
 
 public final class Channels {
     static final Set<String> IN=Set.of("hobuild","horeset","regions","roles","npced","standed","holoed","headl","ed","editsel","asset","npcbox","modes","modesopen","ui","canvas","toast","round","arena","pose","scale","paint","transfer","switchno","tpsoon");
-    static final Set<String> OUT=Set.of("hohello","regions","roles","npced","standed","holoed","headq","ed","editsel","modesc","uic","canvasc","posec","paintc","modelc","assetc");
+    static final Set<String> OUT=Set.of("minic","hohello","regions","roles","npced","standed","holoed","headq","ed","editsel","modesc","uic","canvasc","posec","paintc","modelc","assetc");
     static final Map<String,AABB> boxes=new HashMap<>();
     static final Map<String,Float> scales=new ConcurrentHashMap<>();
     static final Map<String,Integer> poses=new ConcurrentHashMap<>();

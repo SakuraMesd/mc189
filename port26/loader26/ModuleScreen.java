@@ -188,12 +188,14 @@ final class ModuleScreen extends Screen {
             try{p.key26(e.key(),e.hasControlDown());}catch(RuntimeException x){Log.often("win-key","окно paint: "+x);}
             return true;
         }
+        if(win instanceof CanvasView c && !c.draft && MiniInput.key(c.id,e.key()))return true;
         int code=lwjgl(e.key());
         if(code!=0)try{win.key('\0',code);}catch(RuntimeException x){Log.often("win-key","окно "+win.id()+": "+x);}
         return true;
     }
 
     @Override public boolean charTyped(net.minecraft.client.input.CharacterEvent e){
+        if(win instanceof CanvasView c && !c.draft)MiniInput.typed(c.id,e.codepoint());
         if(win instanceof Paint p && Character.isBmpCodePoint(e.codepoint()))p.typed((char)e.codepoint());
         return win!=null || super.charTyped(e);
     }

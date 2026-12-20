@@ -1742,6 +1742,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "minigames"
+version = "0.1.0"
+dependencies = [
+ "mc189-module-api",
+ "serde_json",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
