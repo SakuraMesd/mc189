@@ -273,6 +273,32 @@ fn text(t: &str) -> FormattedText {
 }
 
 /// Пакеты появления по описанию. `eid` — выдаёт номера сущностей.
+/// Скин из файла имеет приоритет. Запоминаем PNG игрока для следующего запуска без него.
+fn npc_texture(owner: &str, v: &Value) -> Result<Option<(Vec<u8>, bool)>, String> {
+    let dir = crate::modules::dir().join(owner);
+    if let Some(file) = v["skin_file"].as_str() {
+        let path = std::path::Path::new(file);
+        if path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+            return Err("skin_file: нужен путь внутри папки модуля".into());
+        }
+        return Ok(std::fs::read(dir.join(path)).ok().map(|png| (png, v["slim"].as_bool().unwrap_or(false))));
+    }
+    let Some(nick) = v["skin_player"].as_str() else { return Ok(None) };
+    if nick.is_empty() || nick.len()>16 || !nick.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'_') {
+        return Err("skin_player: неверный ник".into());
+    }
+    let dir = dir.join("skins");
+    let file = dir.join(format!("{}.png",nick.to_ascii_lowercase()));
+    let mark = file.with_extension("slim");
+    if let Some((png,slim)) = crate::skins::npc_skin(nick) {
+        if let Err(e) = std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&file, &png)).and_then(|_| {
+            if slim { std::fs::write(&mark,b"1") } else if mark.exists() { std::fs::remove_file(&mark) } else { Ok(()) }
+        }) { eprintln!("Не сохранить скин НПС {nick}: {e}"); }
+        return Ok(Some((png,slim)));
+    }
+    Ok(std::fs::read(&file).ok().map(|png| (png,mark.exists())))
+}
+
 fn build(handle: u32, owner: &str, v: &Value, eid: &mut dyn FnMut() -> i32) -> Result<(Vec<i32>, Vec<ClientboundGamePacket>, Vec<(String, Vec<u8>)>), String> {
     let (Some(x), Some(y), Some(z)) = (f(v, "x"), f(v, "y"), f(v, "z")) else { return Err("нужны x, y, z".into()) };
     let yaw = f(v, "yaw").unwrap_or(0.0) as f32;
@@ -349,7 +375,8 @@ fn build(handle: u32, owner: &str, v: &Value, eid: &mut dyn FnMut() -> i32) -> R
             );
             add(&mut out, id, EntityKind::Player, Vec3::new(x, y, z), uuid, yaw, pitch);
             let model = v.get("model").and_then(Value::as_str).filter(|m| !m.is_empty());
-            if model.is_some() && v.get("skin_file").is_none() {
+            let texture = npc_texture(owner, v)?;
+            if model.is_some() && texture.is_none() {
                 // модель рисует загрузчик (honoka:model) — тело игрока невидимо (флаги сущности, индекс 0, 0x20);
                 // зона нажатия остаётся, предмет в руке виден
                 out.push(ClientboundSetEntityData { id: MinecraftEntityId(id), packed_items: EntityMetadataItems(vec![md(0, EntityDataValue::Byte(0x20))]) }.into_variant());
@@ -387,17 +414,13 @@ fn build(handle: u32, owner: &str, v: &Value, eid: &mut dyn FnMut() -> i32) -> R
                 .into_variant(),
             );
             text_lines(&mut out, &mut eids, eid, y + 2.05 + (lines.len() as f64 - 1.0) * LINE);
-            if let Some(file) = v.get("skin_file").and_then(Value::as_str) {
-                let p = crate::modules::dir().join(owner).join(file);
-                if let Ok(png) = std::fs::read(&p) {
-                    // тело как у MC189|Skin 1.8.9: имя, тонкие руки, PNG
-                    let mut b = Vec::new();
-                    b.extend_from_slice(&(name.len() as u16).to_be_bytes());
-                    b.extend_from_slice(name.as_bytes());
-                    b.push(v.get("slim").and_then(Value::as_bool).unwrap_or(false) as u8);
-                    b.extend_from_slice(&png);
-                    extra.push(("honoka:skin".to_string(), b));
-                }
+            if let Some((png, slim)) = texture.filter(|(png,_)| png.len() <= 60000 && png.starts_with(b"\x89PNG")) {
+                let mut b = Vec::new();
+                b.extend_from_slice(&(name.len() as u16).to_be_bytes());
+                b.extend_from_slice(name.as_bytes());
+                b.push(slim as u8);
+                b.extend_from_slice(&png);
+                extra.push(("honoka:skin".to_string(), b));
             }
         }
         "display" => {
@@ -501,7 +524,8 @@ pub fn set(world: &crate::World, owner: &str, handle: u32, spec: &str) -> u32 {
     let old = {
         let s = st();
         match s.ents.get(&h) {
-            Some(e) if e.owner == owner && e.spec == spec => return h,
+            // Повтор /npc skin с тем же ником тоже должен взять свежий PNG.
+            Some(e) if e.owner == owner && e.spec == spec && v.get("skin_player").is_none() => return h,
             Some(e) if e.owner == owner => Some(e.eids.clone()),
             Some(_) => {
                 println!("[{owner}] сущность {h}: чужая");

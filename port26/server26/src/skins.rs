@@ -57,6 +57,19 @@ pub fn convert(name: &str, d: &[u8]) -> Option<Vec<u8>> {
     Some(b)
 }
 
+/// Исходная текстура игрока без временной раскраски режима и без плаща.
+pub fn npc_skin(nick: &str) -> Option<(Vec<u8>, bool)> {
+    let a = all();
+    let b = a.values().find(|s| s.name.eq_ignore_ascii_case(nick))?.own.as_ref()?;
+    let pos = 2 + u16::from_be_bytes([*b.first()?, *b.get(1)?]) as usize;
+    let flags = *b.get(pos)?;
+    let png = if flags & 2 == 0 { b.get(pos+1..)? } else {
+        let n = u16::from_be_bytes([*b.get(pos+1)?, *b.get(pos+2)?]) as usize;
+        b.get(pos+3..pos+3+n)?
+    };
+    png.starts_with(b"\x89PNG").then(|| (png.to_vec(), flags & 1 != 0))
+}
+
 pub fn join(eid: i32, name: &str) {
     all().insert(eid, Skin { name: name.to_string(), ..Default::default() });
 }
@@ -120,6 +133,17 @@ mod tests {
         d
     }
 
+    #[test]
+    fn npc_ignores_cape_and_override() {
+        let png = b"\x89PNGskin";
+        super::join(-101, "SkinNPC");
+        super::own(-101, &body(1, png, b"\x89PNGcape")).unwrap();
+        super::set_override(-101, &body(0, b"\x89PNGpaint", &[])).unwrap();
+        assert_eq!(super::npc_skin("skinnpc"), Some((png.to_vec(), true)));
+        super::own(-101, &body(0, &[], b"\x89PNGcape"));
+        assert!(super::npc_skin("skinnpc").is_none());
+        super::leave(-101);
+    }
     #[test]
     fn convert_keeps_cape() {
         let skin = [0x89, 0x50, 0x4E, 0x47, 1, 2];
