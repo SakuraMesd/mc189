@@ -109,9 +109,9 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
                 // свой размер — до сворачивания и ещё раз при разворачивании (свёрнутому Windows размер не меняет)
                 self.home_rect = b.home;
-                // уйти за край экрана: мгновенно, без анимации сворачивания Windows (скрывать нельзя: скрытое окно не
-                // обновляется и не вернулось бы по закрытии игры)
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-32000., -32000.)));
+                // стать прозрачной точкой 1×1 на своём месте: мгновенно, без анимации сворачивания Windows. Не прятать и не
+                // уводить за экран: скрытое окно не обновляется, а −32000 Windows считает свёрнутым — лаунчер не вернулся бы
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1., 1.)));
                 self.boot_min = true;
                 self.blank_until = Some(std::time::Instant::now() + Duration::from_millis(600));
             } else {
@@ -153,10 +153,16 @@ impl App {
         if self.boot_min && !wait {
             self.boot_min = false;
             if let Some(h) = self.home_rect {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(h.size()));
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(h.min));
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        // пока идёт игра после перехода — окно-точка пустое и прозрачное
+        if self.boot_min {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |_| {});
+            return;
         }
         // вернуть свой размер и место после перехода в окно игры: пока не совпадёт (до 3 с)
         if let Some(h) = self.home_rect {
