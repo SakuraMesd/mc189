@@ -24,11 +24,51 @@ impl Accounts {
         Self(file.as_ref().to_owned())
     }
 
-    /// Synchronous read of the proxy's atomic snapshot. Call on a blocking worker.
+    /// Synchronous. Call on a blocking worker.
+    /// Файл — либо снимок базы {"ник": {"key": hex}}, либо accounts_remote.json сервера 1.8.9
+    /// {"addr": "172.22.0.1:25690", "secret": "…"}: тогда ключ спрашивается у прокси (POST /internal/key, как
+    /// server/src/accounts.rs), а если прокси молчит — берётся accounts.json рядом (копия тех, кто заходил).
     pub fn verify(&self, name: &str, challenge: Challenge, answer: &[u8]) -> Result<(), Refusal> {
         let bytes = std::fs::read(&self.0).map_err(|_| UNAVAILABLE)?;
+        let v: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
+        if let (Some(addr), Some(secret)) = (v["addr"].as_str(), v["secret"].as_str()) {
+            let local = self.0.with_file_name("accounts.json");
+            let snap = match remote_key(addr, secret, name) {
+                Ok(Some(key)) => serde_json::json!({ name.to_ascii_lowercase(): { "key": key } }).to_string().into_bytes(),
+                Ok(None) => return Err(INVALID),
+                Err(_) => std::fs::read(&local).map_err(|_| UNAVAILABLE)?,
+            };
+            return verify_snapshot(&snap, name, challenge, answer);
+        }
         verify_snapshot(&bytes, name, challenge, answer)
     }
+}
+
+/// Ключ ника у прокси 1.8.9: Ok(None) — такого аккаунта нет, Err — прокси не ответил.
+fn remote_key(addr: &str, secret: &str, name: &str) -> Result<Option<String>, String> {
+    use std::io::{Read, Write};
+    use std::net::ToSocketAddrs;
+    let t = std::time::Duration::from_millis(1500);
+    let a = addr.to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("нет адреса")?;
+    let mut c = std::net::TcpStream::connect_timeout(&a, t).map_err(|e| e.to_string())?;
+    c.set_read_timeout(Some(t)).map_err(|e| e.to_string())?;
+    c.set_write_timeout(Some(t)).map_err(|e| e.to_string())?;
+    let b = serde_json::json!({ "nick": name }).to_string();
+    write!(c, "POST /internal/key HTTP/1.1\r\nHost: accounts\r\nX-Secret: {secret}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len())
+        .map_err(|e| e.to_string())?;
+    let mut r = Vec::new();
+    // сброс соединения после полного ответа (Windows, RST) — не ошибка, если ответ уже пришёл
+    if let Err(e) = c.take(65536).read_to_end(&mut r) {
+        if r.is_empty() {
+            return Err(e.to_string());
+        }
+    }
+    let at = r.windows(4).position(|w| w == b"\r\n\r\n").ok_or("ответ без заголовка")?;
+    let v: serde_json::Value = serde_json::from_slice(&r[at + 4..]).map_err(|e| e.to_string())?;
+    if v["error"] == "secret" {
+        return Err("секрет не подходит".into());
+    }
+    Ok(v["key"].as_str().map(str::to_string))
 }
 
 fn verify_snapshot(
@@ -64,6 +104,58 @@ fn verify_snapshot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// accounts_remote.json: ключ берётся у прокси; прокси молчит — accounts.json рядом; нет ника — отказ.
+    #[test]
+    fn remote_then_local() {
+        use std::io::{Read, Write};
+        let key = [7u8; 32];
+        let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap().to_string();
+        let h2 = hex.clone();
+        std::thread::spawn(move || {
+            for (i, s) in l.incoming().take(2).enumerate() {
+                let mut s = s.unwrap();
+                let mut b = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !b.ends_with(b"}") {
+                    let n = s.read(&mut chunk).unwrap();
+                    if n == 0 { break; }
+                    b.extend_from_slice(&chunk[..n]);
+                }
+                assert!(String::from_utf8_lossy(&b).contains("X-Secret: sec"));
+                let body = if i == 0 { format!("{{\"ok\":true,\"key\":\"{h2}\"}}") } else { "{\"ok\":true,\"key\":null}".into() };
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("auth26-remote-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("accounts_remote.json");
+        std::fs::write(&f, serde_json::json!({"addr": addr, "secret": "sec"}).to_string()).unwrap();
+        let answer = |c: &Challenge, nick: &str| {
+            let mut mac = Hmac::<Sha256>::new_from_slice(&key).unwrap();
+            mac.update(b"honoka:auth/v1\0");
+            mac.update(nick.as_bytes());
+            mac.update(&[0]);
+            mac.update(c.bytes());
+            mac.finalize().into_bytes().to_vec()
+        };
+        let acc = Accounts::new(&f);
+        let c = Challenge::new().unwrap();
+        let a = answer(&c, "alice");
+        assert_eq!(acc.verify("Alice", c, &a), Ok(()));
+        let c = Challenge::new().unwrap();
+        let a = answer(&c, "bob");
+        assert_eq!(acc.verify("Bob", c, &a), Err(INVALID));
+        // прокси больше не слушает → своя копия accounts.json
+        std::fs::write(&f, serde_json::json!({"addr": "127.0.0.1:1", "secret": "sec"}).to_string()).unwrap();
+        std::fs::write(dir.join("accounts.json"), serde_json::json!({"carl": {"key": hex}}).to_string()).unwrap();
+        let c = Challenge::new().unwrap();
+        let a = answer(&c, "carl");
+        assert_eq!(acc.verify("carl", c, &a), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     #[test]
     fn verify_java_vector() {
         let key = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";

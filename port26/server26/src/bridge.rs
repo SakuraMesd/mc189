@@ -101,8 +101,65 @@ pub fn go(tx: tokio::sync::mpsc::UnboundedSender<crate::game::Out>, who: String,
     });
 }
 
+/// За nginx stream (боевой RU: публичный порт → контейнер) настоящий адрес игрока приходит строкой PROXY v1 перед
+/// рукопожатием (MC26_PROXY_PROTOCOL=1, как MC189_PROXY_PROTOCOL сервера 1.8.9). Доверяем ей только от своих адресов.
+fn proxy_protocol() -> bool {
+    std::env::var("MC26_PROXY_PROTOCOL").is_ok_and(|v| v == "1")
+}
+
+fn trusted(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private(),
+        std::net::IpAddr::V6(v) => v.is_loopback() || v.to_ipv4_mapped().is_some_and(|m| m.is_loopback() || m.is_private()),
+    }
+}
+
+/// «PROXY TCP4 src dst sport dport» → адрес игрока.
+pub fn parse_proxy_line(line: &str) -> Option<std::net::SocketAddr> {
+    let f: Vec<&str> = line.trim_end().split(' ').collect();
+    if f.len() != 6 || f[0] != "PROXY" || !matches!(f[1], "TCP4" | "TCP6") {
+        return None;
+    }
+    Some(std::net::SocketAddr::new(f[2].parse().ok()?, f[4].parse().ok()?))
+}
+
+/// Если соединение от своего прокси и начинается со строки PROXY — снять её и вернуть настоящий адрес игрока.
+pub async fn real_peer(stream: &mut tokio::net::TcpStream, peer: std::net::SocketAddr) -> std::net::SocketAddr {
+    use tokio::io::AsyncReadExt;
+    if !proxy_protocol() || !trusted(peer.ip()) {
+        return peer;
+    }
+    let t = std::time::Duration::from_secs(5);
+    let mut head = [0u8; 6];
+    match tokio::time::timeout(t, stream.peek(&mut head)).await {
+        Ok(Ok(6)) if &head == b"PROXY " => {}
+        _ => return peer,
+    }
+    let mut line = Vec::with_capacity(108);
+    let mut b = [0u8; 1];
+    while line.len() < 108 {
+        match tokio::time::timeout(t, stream.read_exact(&mut b)).await {
+            Ok(Ok(_)) => {
+                line.push(b[0]);
+                if line.ends_with(b"\r\n") {
+                    break;
+                }
+            }
+            _ => return peer,
+        }
+    }
+    std::str::from_utf8(&line).ok().and_then(parse_proxy_line).unwrap_or(peer)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn proxy_line() {
+        use super::parse_proxy_line;
+        assert_eq!(parse_proxy_line("PROXY TCP4 85.174.105.221 172.22.0.1 50424 25591\r\n"), Some("85.174.105.221:50424".parse().unwrap()));
+        assert_eq!(parse_proxy_line("PROXY UNKNOWN\r\n"), None);
+    }
+
     #[tokio::test]
     async fn alive_probe() {
         // свой «сервер»: отвечает одним байтом на что угодно

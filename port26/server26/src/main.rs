@@ -114,13 +114,14 @@ async fn main() -> std::io::Result<()> {
     });
     println!("server26: слушаю {bind} (Minecraft {})", azalea_protocol::packets::VERSION_NAME);
     loop {
-        let (stream, addr) = tokio::select! {
+        let (mut stream, addr) = tokio::select! {
             r = listener.accept() => r?,
             _ = tokio::signal::ctrl_c() => break,
             _ = STOP.notified() => break,
         };
         let world = world.clone();
         tokio::spawn(async move {
+            let addr = crate::bridge::real_peer(&mut stream, addr).await;
             // студия (docs/DOT-STUDIO.md): HTTP на порту игры — к модулям
             if http::is_http(&stream).await {
                 if let Err(e) = http::serve(stream).await {
