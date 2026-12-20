@@ -58,8 +58,8 @@ fn exe() -> Option<PathBuf> {
 
 /// Прежние адреса по умолчанию (локальная проверка) → наш сервер.
 fn old_default(s: &str) -> bool {
-    let s = s.trim();
-    s.is_empty() || s == "127.0.0.1:25699" || s == "127.0.0.1:25565"
+    // Только пустой: введённый вручную адрес (в т.ч. тестовый 127.0.0.1:25699) — выбор игрока, не подменяем.
+    s.trim().is_empty()
 }
 
 impl Settings {
@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(mem_fix(99999), 8192);
     }
 
-    /// Наш адрес на диске пустой, прежний локальный — переезжает на имя, свой цел, server.txt рядом с exe важнее.
+    /// Наш адрес на диске пустой, свой цел (и тестовый локальный тоже), server.txt рядом с exe важнее.
     #[test]
     fn server_kept() {
         let root = std::env::temp_dir().join(format!("cadance26-settings-{}", std::process::id()));
@@ -244,7 +244,7 @@ mod tests {
         let paths = Paths { root: root.clone() };
         let f = root.join("settings.json");
         for (old, now, disk) in [
-            ("127.0.0.1:25699", DEFAULT_SERVER, ""),
+            ("127.0.0.1:25699", "127.0.0.1:25699", "127.0.0.1:25699"),
             ("", DEFAULT_SERVER, ""),
             ("10.0.0.5:25565", "10.0.0.5:25565", "10.0.0.5:25565"),
         ] {
