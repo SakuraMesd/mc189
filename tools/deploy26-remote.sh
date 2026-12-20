@@ -17,6 +17,7 @@ VOL=/var/lib/pterodactyl/volumes/$UUID
 [ -d "$VOL" ] || { echo "!! нет тома $VOL"; exit 1; }
 SRC=/opt/mc189/build26
 DATA=/opt/mc189/port26-data           # data26/ и blocks26.json (файлы Mojang и таблица — не в git, кладутся с ПК)
+export MC26_DATA=$DATA/data26 MC26_TABLE=$DATA/blocks26.json   # для перевода мира здесь (сервер в контейнере — свои, из обёртки)
 PORT=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$UUID" | sed -n 's/^SERVER_PORT=//p' | head -1)
 REF="$VOL/players"; [ -e "$REF" ] || REF="$VOL"
 exec 9>/tmp/mc189-deploy.lock
@@ -47,7 +48,8 @@ fi
 git -C "$SRC" fetch -q origin '+refs/heads/*:refs/remotes/origin/*'
 git -C "$SRC" checkout -q -f "$REV"
 echo "== сборка server26 $(git -C "$SRC" log -1 --format='%h %s' "$REV")"
-(cd "$SRC/port26" && ~/.cargo/bin/cargo build --release -q -p server26 -p bot26)
+(cd "$SRC/port26" && ~/.cargo/bin/cargo build --release -q -p server26 -p bot26 2>/tmp/mc26-build.err) \
+  || { grep -E -A5 '^error' /tmp/mc26-build.err; exit 1; }
 BIN="$SRC/port26/target/release/server26"
 BOT="$SRC/port26/target/release/bot26"
 [ -f "$DATA/blocks26.json" ] && [ -d "$DATA/data26" ] || { echo "!! нет $DATA/data26 или blocks26.json (скопировать с ПК)"; exit 1; }
@@ -74,7 +76,7 @@ if [ "$MODE" = test ]; then
   for d in module items heads players; do [ -d "$VOL/$d" ] && cp -a "$VOL/$d" "$T/"; done
   convert "$T"
   cp -a "$DATA/data26" "$DATA/blocks26.json" "$T/"
-  (cd "$T" && MC26_BIND=127.0.0.1:25697 MC26_WORLD=world26 MC26_DATA=data26 MC26_TABLE=blocks26.json MC26_SERVER_ID=$TARGET \
+  (cd "$T" && MC26_DATA=data26 MC26_TABLE=blocks26.json MC26_BIND=127.0.0.1:25697 MC26_WORLD=world26 MC26_DATA=data26 MC26_TABLE=blocks26.json MC26_SERVER_ID=$TARGET \
      MC26_HUB_ID=sao "$BIN" > "$T/server.log" 2>&1 < /dev/null & echo $! > "$T/pid")
   for i in $(seq 1 120); do ss -ltn | grep -q ':25697 ' && break; sleep 1; done
   set +e; timeout 60 "$BOT" 127.0.0.1:25697 BotRU; R=$?; set -e
