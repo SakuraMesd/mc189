@@ -22,7 +22,7 @@ fn fmt(n: u64) -> String {
 }
 
 struct Credits { bank: Bank }
-impl Default for Credits { fn default() -> Self { Self { bank: Bank::new(PathBuf::from("credits.json")) } } }
+impl Default for Credits { fn default() -> Self { Self { bank: Bank::new(std::env::var_os("MC189_CREDITS").filter(|p| !p.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("credits.json"))) } } }
 impl Credits {
     fn error(&self, s: &Server, p: Player, e: &str) {
         if e.contains("сохранить банк") || e.contains("ошибка загрузки") { s.log(e); }
@@ -173,8 +173,39 @@ mod tests {
     #[test]
     fn failed_write_does_not_change_live_balance() {
         let p = temp(); let b = bank(&p); b.join("Alice").unwrap(); b.adjust("Alice", "set", 42).unwrap();
-        fs::remove_file(p.join("credits.json")).unwrap(); fs::remove_dir(&p).unwrap();
+        fs::remove_file(p.join("credits.json")).unwrap(); fs::remove_file(p.join("credits.json.lock")).unwrap(); fs::remove_dir(&p).unwrap();
         assert!(b.adjust("Alice", "give", 5).is_err()); assert_eq!(b.balance("Alice").unwrap(), 42);
+    }
+    #[test]
+    fn two_processes() {
+        if let Some(dir) = std::env::var_os("HONOKA_CREDITS_RACE_DIR") {
+            let path = PathBuf::from(dir);
+            let b = bank(&path);
+            let side = std::env::var("HONOKA_CREDITS_SIDE").unwrap();
+            fs::write(path.join(&side), []).unwrap();
+            let start = std::time::Instant::now();
+            while !path.join("A").exists() || !path.join("B").exists() {
+                assert!(start.elapsed().as_secs() < 15);
+                thread::sleep(std::time::Duration::from_millis(5));
+            }
+            for _ in 0..50 {
+                b.adjust("Alice", "give", 3).unwrap();
+                b.pay("Alice", &side, 2, None).unwrap();
+            }
+            return;
+        }
+        let p = temp();
+        let observer = bank(&p);
+        for n in ["Alice","A","B"] { observer.join(n).unwrap(); }
+        let mut children: Vec<_> = ["A","B"].iter().map(|side|
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","tests::two_processes"])
+                .env("HONOKA_CREDITS_RACE_DIR", &p).env("HONOKA_CREDITS_SIDE", side)
+                .spawn().unwrap()).collect();
+        for child in &mut children { assert!(child.wait().unwrap().success()); }
+        for b in [observer, bank(&p)] {
+            for n in ["Alice","A","B"] { assert_eq!(b.balance(n).unwrap(), 100); }
+        }
     }
     #[test]
     fn concurrent_transfers_survive_reload() {
