@@ -45,7 +45,7 @@ pub async fn handle(stream: TcpStream, world: Arc<World>) -> Result<(), Err> {
                         conn.write(
                             Default::default(),
                             ClientboundStatusResponse {
-                                description: "Honoka 26.4.1 — стройка".into(),
+                                description: "Honoka — Minecraft 26.4.1".into(),
                                 favicon: None,
                                 players: Some(Players { max: 100, online, sample: Vec::new() }),
                                 version: Some(Version { name: VERSION_NAME.to_string(), protocol: PROTOCOL_VERSION }),
@@ -66,7 +66,8 @@ pub async fn handle(stream: TcpStream, world: Arc<World>) -> Result<(), Err> {
         ClientIntention::Login | ClientIntention::Transfer => {
             let mut conn = conn.login();
             if intent.protocol_version != PROTOCOL_VERSION {
-                let msg = format!("Нужен Minecraft {VERSION_NAME} — зайди через лаунчер Honoka");
+                // старый Cadance (1.8.9) после перехода серверов на 26: объяснить, что делать
+                let msg = format!("Сервер перешёл на Minecraft {VERSION_NAME}. Скачай новый лаунчер Cadance26 на mc-ru.org");
                 conn.write(Default::default(), ClientboundLoginDisconnect { reason: msg.into() }).await?;
                 return Ok(());
             }
