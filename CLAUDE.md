@@ -15,6 +15,15 @@ Minecraft 1.8.9 + OptiFine без Forge/Fabric: свой загрузчик (`lo
 - Коммиты: понятное сообщение по-русски.
 
 ## Сервер (боевой)
+- **С 20 дек 2026 боевые SAO (id 14) и «Хамелеон» (id 17) работают на 26.4.1 (server26)**, в тех же слотах панели:
+  `mc189-server` в томе — обёртка, запускающая `server26` (мир `world26`, данные `data26/`, `blocks26.json`, `items26.json`);
+  сервер 1.8.9 лежит рядом как `mc189-server.189`, мир 1.8.9 (`world`) не тронут. Порты игроков 25591/25592 держит nginx stream
+  (PROXY v1 → server26), прокси mc189-proxy ушёл на 127.0.0.1:25581/25582 и держит только базу аккаунтов (25690).
+  Выкладка ядра 26: `tools/deploy26.sh update sao|cham` (из main); модули — как раньше `tools/deploy.sh modules` (те же .so).
+  Откат: `tools/deploy26.sh rollback sao|cham` + `tools/deploy26.sh proxy189`; снимки томов — /root/rollback/port26-*.
+  Клиент — Cadance26 (выпуски `python tools/publish_client26.py` из чистой копии main; сгенерированные таблицы
+  port26/tools/{blocks26,items26} не в git — скопировать). Сайт качает mc-ru.org/Cadance26.exe; Cadance 1.8.9 — в
+  private/backup-cadance189-20261220 на хостинге. Ниже — схема 1.8.9 (для отката).
 - Сервер MC189 в панели Pterodactyl (панель на DE, нода RU), id 13, uuid f1d52094-1b8b-4da0-8d1d-121ee3572eac,
   адрес игры 2.152.87.39:25590. Файлы: /var/lib/pterodactyl/volumes/<uuid>/ (mc189-server, world, world_space, module/).
 - С 9 дек 2026 основной режим — **SAO: Bullet Ascension** (РПГ с огнестрелом, плоский мир): панель id 14, uuid 173411ac-e251-448b-903e-8b4b843a9b98,
