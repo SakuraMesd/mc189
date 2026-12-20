@@ -242,6 +242,9 @@ public final class Panels {
      */
     static void submit(SubmitNodeCollector out,PoseStack pose,List<GL11.Part> parts,boolean through,int[] order,float depthCut){
         for(var run:GL11.passes(parts,through,depthCut)){
+            // 20 дек: у юзера буквы «КЕЙС» в штриховку — невидимый проход глубины в 26.4.1 «дерётся» со слоями в той же
+            // плоскости. Выключен; вернуть для проверки: -Dhonoka.holoDepth=true (облака/вода тогда не просвечивают).
+            if(run.depth()&&!HOLO_DEPTH)continue;
             int t=run.tex()==0?GL11.white():run.tex();
             if(!GL11.ready(t))continue;
             var rt=type(kitTex(t),run.depth()?DEPTH:through?SEE:COLOR);
@@ -256,6 +259,7 @@ public final class Panels {
 
     /** глубина пишется холстом при alpha > 0,3 (World.paint 1.8.9), простой — фоном не прозрачнее 0,05 (Holo.draw) */
     static final float BOARD_DEPTH_CUT=.3f,SIMPLE_DEPTH_CUT=.05f;
+    static final boolean HOLO_DEPTH=Boolean.getBoolean("honoka.holoDepth");
     static final int COLOR=0,SEE=1,DEPTH=2;
 
     /**

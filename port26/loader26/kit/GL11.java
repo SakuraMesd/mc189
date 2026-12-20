@@ -551,14 +551,24 @@ public final class GL11 {
         var enc = RenderSystem.getDevice().createCommandEncoder();
         t.img.writeToGpuTexture(enc, t.res.texture(), 0, 0, 0, 0);
         // мип-уровни — среднее 2×2, как GL_GENERATE_MIPMAP 1.8.9 (вдали текст и картинки не рябят)
+        // Память уровня освобождаем не сразу, а через два кадра (как прежние текстуры, bury): запись в видеокарту может
+        // читать её позже, чем вернулся writeToGpuTexture, — закрытый сразу уровень приходил мусором («штриховка» на
+        // буквах голограмм вблизи и вдали, 20 дек).
         NativeImage prev = t.img;
         for (int k = 1; k < lv; k++) {
             NativeImage next = half(prev);
             next.writeToGpuTexture(enc, t.res.texture(), k, 0, 0, 0);
-            if (prev != t.img) prev.close();
+            if (prev != t.img) later(prev);
             prev = next;
         }
-        if (prev != t.img) prev.close();
+        if (prev != t.img) later(prev);
+    }
+
+    /** Освободить картинку через два кадра (её ещё может читать запись в видеокарту). */
+    private static void later(NativeImage img) {
+        Tex h = new Tex();
+        h.img = img;
+        dead.add(new Object[] {frames, h});
     }
 
     /**
