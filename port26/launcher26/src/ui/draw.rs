@@ -96,12 +96,14 @@ impl App {
             let lk = bt::look(b, t);
             if lk.done {
                 *self.run.boot.lock().unwrap() = None;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
+                // свой размер — до сворачивания и ещё раз при разворачивании (свёрнутому Windows размер не меняет)
+                self.home_rect = b.home;
                 if let Some(h) = b.home {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(h.min));
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(h.size()));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(h.min));
                 }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 self.boot_min = true;
             } else {
                 if let (Some(k), Some(g), Some(h)) = (lk.morph, b.game, b.home) {
@@ -131,6 +133,19 @@ impl App {
             self.boot_min = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        // вернуть свой размер и место после перехода в окно игры: пока не совпадёт (до 3 с)
+        if let Some(h) = self.home_rect {
+            let now_r = ctx.input(|i| i.viewport().inner_rect);
+            let minimized = ctx.input(|i| i.viewport().minimized).unwrap_or(false);
+            let ok = now_r.is_some_and(|r| (r.width() - h.width()).abs() < 1. && (r.height() - h.height()).abs() < 1.);
+            if ok {
+                self.home_rect = None;
+            } else if !minimized {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(h.size()));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(h.min));
+                ctx.request_repaint_after(Duration::from_millis(100));
+            }
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| self.draw(ui, dt));
     }

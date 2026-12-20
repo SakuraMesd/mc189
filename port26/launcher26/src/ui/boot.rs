@@ -39,11 +39,14 @@ pub struct Boot {
     pub game: Option<[f32; 4]>,
     /// окно лаунчера до перехода (точки egui) — откуда перетекать и куда вернуться
     pub home: Option<Rect>,
+    /// когда нажали «Играть» (часы файлов): журнал прошлой игры, записанный раньше, не считается
+    pub since: std::time::SystemTime,
 }
 
 impl Boot {
     pub fn new(now: Instant, expect: f64) -> Self {
-        Boot { start: now, frame: None, expect, checked: now, game: None, home: None }
+        let ago = Instant::now().saturating_duration_since(now);
+        Boot { start: now, frame: None, expect, checked: now, game: None, home: None, since: std::time::SystemTime::now() - ago }
     }
 }
 
@@ -99,7 +102,9 @@ pub fn game_rect(log: &str) -> Option<[f32; 4]> {
 pub fn step(b: &mut Boot, log: &Path, root: &Path, now: Instant) {
     if b.frame.is_none() && now.duration_since(b.checked) >= Duration::from_millis(150) {
         b.checked = now;
-        if let Ok(t) = std::fs::read(log) {
+        // журнал прошлой игры (новый создаётся чуть позже нажатия) — не наш: там «первый кадр» прошлого запуска
+        let fresh = std::fs::metadata(log).and_then(|m| m.modified()).is_ok_and(|m| m + Duration::from_millis(500) >= b.since); // часы файлов Windows идут шагами
+        if let Ok(t) = std::fs::read(log).map_err(|_| ()).and_then(|t| if fresh { Ok(t) } else { Err(()) }) {
             if first_frame(&t) {
                 b.frame = Some(now);
                 b.game = game_rect(&String::from_utf8_lossy(&t));
@@ -278,6 +283,18 @@ mod tests {
         assert_eq!(expected(&root), 10.5);
         remember(&root, Duration::from_millis(8200));
         assert_eq!(expected(&root), 8.2);
+        // журнал прошлой игры с «первым кадром» — не считается; новый — считается
+        let log = root.join("game.log");
+        std::fs::write(&log, "[boot] 1 первый кадр\n").unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        let mut b = Boot::new(Instant::now(), 10.);
+        b.checked -= Duration::from_secs(1);
+        step(&mut b, &log, &root, Instant::now());
+        assert!(b.frame.is_none(), "старый журнал принят за первый кадр");
+        std::fs::write(&log, "[boot] 2 окно игры 1293 480 854 480 1.0\n[boot] 2 первый кадр\n").unwrap();
+        b.checked -= Duration::from_secs(1);
+        step(&mut b, &log, &root, Instant::now());
+        assert!(b.frame.is_some() && b.game == Some([1293., 480., 854., 480.]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

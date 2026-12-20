@@ -282,6 +282,8 @@ pub struct App {
     last_t: f64,
     /// лаунчер свёрнут окном загрузки — развернуть, когда игра закроется
     boot_min: bool,
+    /// размер и место лаунчера до перехода — вернуть после (draw.rs)
+    home_rect: Option<egui::Rect>,
 }
 
 /// Пустая строка ника: на экране входа фокус — на нике, иначе — на пароле.
@@ -337,6 +339,7 @@ impl App {
             down: None,
             waited: false,
             boot_min: false,
+            home_rect: None,
             last_t: 0.,
         };
         if shot {
