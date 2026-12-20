@@ -66,23 +66,52 @@ fn save(path: &Path, data: &Ledger) -> Result<(), String> {
     Ok(())
 }
 
-/// gate сериализует изменение и запись. Читатели видят прежнее состояние до успешного rename.
+/// Замок ОС на постоянном соседнем файле. Сам credits.json меняет inode при rename.
+/// Закрытие дескриптора (в т.ч. при аварии процесса) освобождает замок. Файл не удалять.
+fn exclusive(path: &Path) -> Result<fs::File, String> {
+    let path = path.with_extension("json.lock");
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)
+        .map_err(|e| format!("Не открыть замок {}: {e}", path.display()))?;
+    file.lock().map_err(|e| format!("Не захватить замок {}: {e}", path.display()))?;
+    Ok(file)
+}
+
+/// Только start вправе убрать битый файл в резерв. При ошибке в работе не заменять банк пустым.
+fn current(path: &Path) -> Result<Ledger, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Не прочитать банк: {e}"))?;
+    serde_json::from_slice::<Ledger>(&bytes).ok().filter(valid).ok_or_else(|| "Повреждён credits.json".into())
+}
+
 pub struct Bank { path: PathBuf, gate: Mutex<()>, data: Mutex<Option<Ledger>> }
 impl Bank {
     pub fn new(path: PathBuf) -> Self { Self { path, gate: Mutex::new(()), data: Mutex::new(None) } }
     pub fn start(&self) -> Result<Option<PathBuf>, String> {
         let _serial = guard(&self.gate);
+        let _lock = exclusive(&self.path)?;
         let (ledger, backup) = load(&self.path)?;
         *guard(&self.data) = Some(ledger);
         Ok(backup)
     }
     fn read<T>(&self, f: impl FnOnce(&Ledger) -> Result<T, String>) -> Result<T, String> {
-        let d = guard(&self.data);
-        f(d.as_ref().ok_or("§cБанк недоступен: ошибка загрузки")?)
+        let _serial = guard(&self.gate);
+        let mut d = guard(&self.data);
+        let ledger = d.as_mut().ok_or("§cБанк недоступен: ошибка загрузки")?;
+        // Баланс и топ должны видеть чужие операции. При сбое диска доступен последний успешный снимок.
+        if let Ok(_lock) = exclusive(&self.path) {
+            if let Ok(fresh) = current(&self.path) { *ledger = fresh; }
+        }
+        f(ledger)
     }
     fn change<T>(&self, f: impl FnOnce(&mut Ledger) -> Result<T, String>) -> Result<T, String> {
         let _serial = guard(&self.gate);
-        let mut next = guard(&self.data).as_ref().ok_or("§cБанк недоступен: ошибка загрузки")?.clone();
+        if guard(&self.data).is_none() { return Err("§cБанк недоступен: ошибка загрузки".into()); }
+        let _lock = exclusive(&self.path)?;
+        // До первой операции (в том числе после резервирования битого файла) банк ещё пуст.
+        // Исчезновение непустой базы не должно приводить к перезаписи её устаревшей копией.
+        let mut next = if !self.path.try_exists().map_err(|e| e.to_string())?
+            && guard(&self.data).as_ref().is_some_and(|l| l.players.is_empty()) {
+            Ledger::default()
+        } else { current(&self.path)? };
         let result = f(&mut next)?;
         save(&self.path, &next).map_err(|e| format!("§cНе удалось сохранить банк: {e}"))?;
         *guard(&self.data) = Some(next);
