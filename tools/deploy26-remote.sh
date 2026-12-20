@@ -78,10 +78,11 @@ if [ "$MODE" = test ]; then
   cp -a "$DATA/data26" "$DATA/blocks26.json" "$DATA/items26.json" "$T/"
   (cd "$T" && MC26_DATA=data26 MC26_TABLE=blocks26.json MC26_BIND=127.0.0.1:25697 MC26_WORLD=world26 MC26_DATA=data26 MC26_TABLE=blocks26.json MC26_SERVER_ID=$TARGET \
      MC26_HUB_ID=sao "$BIN" > "$T/server.log" 2>&1 < /dev/null 9>&- & echo $! > "$T/pid")
-  trap 'kill "$(cat "$T/pid" 2>/dev/null)" 2>/dev/null; rm -rf "$T"' EXIT   # оборвалась связь — сервер пробы не висит
+  trap 'kill "$(cat "$T/pid" 2>/dev/null)" 2>/dev/null; fuser -k -n tcp 25697 >/dev/null 2>&1; rm -rf "$T"' EXIT   # оборвалась связь — сервер пробы не висит
   for i in $(seq 1 120); do ss -ltn | grep -q ':25697 ' && break; sleep 1; done
   set +e; timeout 60 "$BOT" 127.0.0.1:25697 BotRU; R=$?; set -e
   kill "$(cat "$T/pid")" 2>/dev/null || true; sleep 2
+  fuser -k -n tcp 25697 >/dev/null 2>&1 || true   # на случай, если pid не тот — сервер пробы только на этом порту
   echo "== журнал сервера пробы:"; grep -v '^\[' "$T/server.log" | tail -25
   rm -rf "$T"
   [ $R -eq 0 ] && { echo "== проба $TARGET: бот прошёл"; exit 0; } || { echo "!! проба $TARGET: бот не прошёл ($R)"; exit 1; }
