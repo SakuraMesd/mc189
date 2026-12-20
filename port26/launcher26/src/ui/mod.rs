@@ -2,6 +2,7 @@
 //! окно 1180×664 без системной рамки (свои «свернуть»/«закрыть», перетаскивание за шапку), экран входа и регистрации,
 //! слева Главная / Профиль / Настройки, в центре страница, справа режимы с онлайном. Раскладка — те же абсолютные
 //! координаты, что у Cadance (getBoundingClientRect в Chrome при окне 1180×664). Логика — модули лаунчера (W1).
+pub mod boot;
 mod draw;
 pub mod look;
 pub mod shot;
@@ -37,6 +38,8 @@ pub struct Run {
     /// сообщение самообновления — в строке состояния, пока там пусто
     pub notice: Mutex<String>,
     pub ctx: Mutex<Option<egui::Context>>,
+    /// окно загрузки после «Играть» (boot.rs): от запуска игры до её первого кадра
+    pub boot: Mutex<Option<boot::Boot>>,
 }
 
 impl Run {
@@ -69,6 +72,9 @@ impl Run {
             g.log.push(format!("Ошибка: {}", t.title));
             g.status.clear();
         }
+        if t.is_some() {
+            *self.boot.lock().unwrap() = None;
+        }
         *self.trouble.lock().unwrap() = t;
         self.poke();
     }
@@ -78,6 +84,7 @@ impl Run {
 /// журнал, «подключаемся», ожидание `[mc189] JOINED`, по закрытии — карточка ошибки, если это был сбой. busy уже поднят.
 pub fn launch(run: &Run, paths: &Paths, start: impl FnOnce(&Shared) -> Res<(Command, Option<install::VerifyLater>)>) {
     *run.trouble.lock().unwrap() = None;
+    let clicked = std::time::Instant::now();
     let started = SystemTime::now() - Duration::from_secs(3);
     let r = start(&run.prog).and_then(|(mut c, verify)| {
         let (out, log) = home::game_log(paths)?;
@@ -90,10 +97,14 @@ pub fn launch(run: &Run, paths: &Paths, start: impl FnOnce(&Shared) -> Res<(Comm
     match r {
         Ok((child, log)) => {
             run.status(STARTED);
+            if boot::enabled(Settings::load(paths).boot_screen) {
+                *run.boot.lock().unwrap() = Some(boot::Boot { start: clicked, frame: None, expect: boot::expected(&paths.root), checked: clicked });
+            }
             run.wait.store(true, Ordering::SeqCst);
             run.busy.store(false, Ordering::SeqCst);
             run.poke();
             let (code, joined) = trouble::watch(child, &log, |s| run.game_status(&s));
+            *run.boot.lock().unwrap() = None;
             run.set_trouble(trouble::from_game(paths, code, joined, started));
             run.wait.store(false, Ordering::SeqCst);
         }
@@ -187,6 +198,10 @@ pub(crate) fn game_command_with(
     })?;
     let upd_ms = got.get().map_or(0, |g| g.1);
     let mut o = s.launch_opts(&paths.root, &ses.nick);
+    if boot::enabled(s.boot_screen) {
+        // экран загрузки игры продолжает кольцо окна загрузки лаунчера с того же места (Splash.java)
+        o.extra.push(format!("-Dhonoka.splashFrom={}", boot::FROM));
+    }
     tweak(&mut o);
     let addr = settings::resolve(&o.server)?;
     let ip = match addr.ip() {
@@ -269,6 +284,8 @@ pub struct App {
     down: Option<&'static str>,
     waited: bool,
     last_t: f64,
+    /// лаунчер свёрнут окном загрузки — развернуть, когда игра закроется
+    boot_min: bool,
 }
 
 /// Пустая строка ника: на экране входа фокус — на нике, иначе — на пароле.
@@ -323,6 +340,7 @@ impl App {
             hover: HashMap::new(),
             down: None,
             waited: false,
+            boot_min: false,
             last_t: 0.,
         };
         if shot {
@@ -355,6 +373,12 @@ impl App {
                 self.a_hint = true;
             }
             "change" => self.show_change(),
+            // окно загрузки после «Играть» (boot.rs): boot1 — начало, boot2 — середина, boot3 — у первого кадра
+            "boot1" | "boot2" | "boot3" => {
+                let t = std::time::Instant::now();
+                let ago = std::time::Duration::from_millis(match which { "boot1" => 1500, "boot2" => 5000, _ => 10400 });
+                *self.run.boot.lock().unwrap() = Some(boot::Boot { start: t - ago, frame: None, expect: 10.5, checked: t });
+            }
             "advanced" => {
                 self.page = "settings";
                 self.advanced = true;

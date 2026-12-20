@@ -30,6 +30,8 @@ pub struct Settings {
     /// быстрый запуск (FAST-START26): без ожидания сети, если выпуски проверены при открытии лаунчера, и client.jar без
     /// подписи. false (в settings.json `"fast_start": false`) или CADANCE26_FAST=0 — как раньше.
     pub fast_start: bool,
+    /// окно загрузки после «Играть» (ui/boot.rs): false или CADANCE26_BOOT_SCREEN=0 — как раньше
+    pub boot_screen: bool,
 }
 
 impl Default for Settings {
@@ -44,6 +46,7 @@ impl Default for Settings {
             gc: "zgc".into(),
             jfr: false,
             fast_start: true,
+            boot_screen: true,
         }
     }
 }

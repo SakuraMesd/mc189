@@ -82,6 +82,33 @@ impl App {
         if !self.shot && self.screen == Screen::Main && self.page == "settings" {
             self.auto_level = self.read_auto_level();
         }
+        // окно загрузки после «Играть» (boot.rs): до первого кадра игры и ещё HOLD после — потом свернуться
+        let mut boot = *self.run.boot.lock().unwrap();
+        if let Some(b) = boot.as_mut() {
+            let t = std::time::Instant::now();
+            let done = super::boot::step(b, &self.paths.game_log(), &self.paths.root, t);
+            if done {
+                *self.run.boot.lock().unwrap() = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                self.boot_min = true;
+            } else {
+                if let Some(g) = self.run.boot.lock().unwrap().as_mut() {
+                    *g = *b;
+                }
+                let ring = super::boot::ring(b, t);
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                    let p = ui.painter().clone();
+                    super::boot::paint(ctx, &p, &mut self.tex, ring, now);
+                });
+                ctx.request_repaint_after(Duration::from_millis(33));
+                return;
+            }
+        }
+        if self.boot_min && !wait {
+            self.boot_min = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| self.draw(ui, dt));
     }
 

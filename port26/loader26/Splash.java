@@ -41,7 +41,13 @@ public final class Splash {
     static final int IDLE = 0, LOAD = 1, OVER = 2, OFF = 3;
     static int state = IDLE, stage;
     static long stageAt, overAt, readyAt;
-    static double shown;
+    /** Сколько кольца уже заполнено: лаунчер Cadance26 сам рисует этот экран до первого кадра игры и передаёт, докуда дошёл. */
+    static double shown = from();
+
+    static double from() {
+        try { return Math.max(0, Math.min(0.5, Double.parseDouble(System.getProperty("honoka.splashFrom", "0")))); }
+        catch (NumberFormatException e) { return 0; }
+    }
     static Field reloadField;
 
     /** Картинки: 0 — фон, 1 — луна и надписи. */
