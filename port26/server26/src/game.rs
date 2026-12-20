@@ -1039,6 +1039,10 @@ pub async fn play(
                 pk.push(x);
             }
         }
+        // редкость x своих предметов — пятое поле профиля (Codex C18, items.rs)
+        if crate::items::restore_x(&world.invs, eid, &profile) {
+            pk.extend(world.invs.content(eid));
+        }
         for p in pk {
             wr.write(crate::registries::ctx(), p).await?;
         }
@@ -1862,6 +1866,7 @@ fn save_profile(world: &World, eid: i32, name: &str, profile: &mut crate::profil
         .filter_map(|s| world.invs.get(eid, s).flatten().map(|(id, c, d)| (s, id, c, d)))
         .collect();
     profile.set_inventory(&items);
+    crate::items::save_x(&world.invs, eid, profile);
     profile.save(name);
 }
 
