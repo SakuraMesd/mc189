@@ -1361,8 +1361,15 @@ pub fn command(paths: &Paths, inst: &Installed, o: &LaunchOpts) -> Command {
         "--quickPlayMultiplayer",
         &o.server,
     ]);
+    // окно загрузки лаунчера перетекает в окно игры во весь экран без рамки (ui/boot.rs); F11 в игре — обычное окно
+    if o.extra.iter().any(|e| e == FULLSCREEN) {
+        c.arg("--fullscreen");
+    }
     c
 }
+
+/// Ключ в LaunchOpts.extra: игра открывается во весь экран без рамки (settings.game_fullscreen).
+pub const FULLSCREEN: &str = "-Dhonoka.fullscreen=1";
 
 /// options.txt игры 1.8.9 (Cadance): язык, чувствительность мыши и угол обзора берутся оттуда.
 pub fn old_options() -> Option<PathBuf> {

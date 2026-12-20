@@ -8,7 +8,7 @@
 //!    перетекает (MORPH) в размер и место окна игры, где тот же экран загрузки, и растворяется (FADE). Потом лаунчер
 //!    сворачивается и возвращает свой размер; по закрытии игры разворачивается.
 //! Выключить: `"boot_screen": false` в settings.json или CADANCE26_BOOT_SCREEN=0.
-use super::look::{self, rgba, Tex, H, W};
+use super::look::{self, rgba, Tex};
 use eframe::egui::{self, epaint::Vertex, Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ pub const FROM: f64 = 0.21;
 pub const INTRO: f64 = 0.75;
 pub const MORPH: f64 = 0.55;
 pub const FADE: f64 = 0.40;
-/// Центр кнопки «Играть» (draw.rs: rect(283, 539.4, 400, 85.6)) — оттуда раскрывается портал.
+/// Центр кнопки «Играть» в окне лаунчера (draw.rs: rect(283, 539.4, 400, 85.6)) — оттуда раскрывается портал.
 pub const PLAY_AT: Pos2 = Pos2::new(483., 582.2);
 const RING: usize = 48;
 const SPLASH: &[u8] = include_bytes!("../../assets/ui/img/splash.png");
@@ -41,12 +41,14 @@ pub struct Boot {
     pub home: Option<Rect>,
     /// когда нажали «Играть» (часы файлов): журнал прошлой игры, записанный раньше, не считается
     pub since: std::time::SystemTime,
+    /// весь экран (точки egui): окно загрузки раскрывается на него сразу — окно игры под ним не видно, пока пустое
+    pub screen: Option<Rect>,
 }
 
 impl Boot {
     pub fn new(now: Instant, expect: f64) -> Self {
         let ago = Instant::now().saturating_duration_since(now);
-        Boot { start: now, frame: None, expect, checked: now, game: None, home: None, since: std::time::SystemTime::now() - ago }
+        Boot { start: now, frame: None, expect, checked: now, game: None, home: None, screen: None, since: std::time::SystemTime::now() - ago }
     }
 }
 
@@ -160,7 +162,7 @@ fn col(rgb: u32, a: f32) -> Color32 {
 }
 
 /// Как Splash.paint, в окне любого размера (r — окно в точках).
-pub fn paint(ctx: &egui::Context, p: &Painter, tex: &mut Tex, r: Rect, lk: &Look, secs: f64, status: &str) {
+pub fn paint(ctx: &egui::Context, p: &Painter, tex: &mut Tex, r: Rect, at: Pos2, lk: &Look, secs: f64, status: &str) {
     let (w, h) = (r.width(), r.height());
     let a = lk.alpha;
     let bg = tex.get(ctx, "splash_bg_full", |t, _| look::to_color(t.src("splash_bg", SPLASH_BG)));
@@ -174,7 +176,6 @@ pub fn paint(ctx: &egui::Context, p: &Painter, tex: &mut Tex, r: Rect, lk: &Look
         p.image(bg, r, Rect::from_min_max(uv(r.min), uv(r.max)), tint);
         p.rect_filled(r, 0., veil);
     } else {
-        let at = r.min + PLAY_AT.to_vec2() * (w / W).min(h / H);
         let far = [r.left_top(), r.right_top(), r.left_bottom(), r.right_bottom()].iter().map(|c| c.distance(at)).fold(0., f32::max);
         let rad = far * lk.portal;
         if rad < 1. {
@@ -321,4 +322,11 @@ mod tests {
         let r = morph_rect(Rect::from_min_size(Pos2::new(370., 388.), egui::vec2(1180., 664.)), [0., 0., 1920., 1080.], 1., 1.);
         assert_eq!(r, Rect::from_min_size(Pos2::ZERO, egui::vec2(1920., 1080.)));
     }
+}
+
+/// Экран, на котором окно лаунчера (по его центру; размер монитора — из egui).
+pub fn screen_of(home: Rect, monitor: egui::Vec2) -> Rect {
+    let c = home.center();
+    let o = Pos2::new((c.x / monitor.x).floor() * monitor.x, (c.y / monitor.y).floor() * monitor.y);
+    Rect::from_min_size(o, monitor)
 }

@@ -197,6 +197,9 @@ pub(crate) fn game_command_with(
     if boot::enabled(s.boot_screen) {
         // экран загрузки игры продолжает кольцо окна загрузки лаунчера с того же места (Splash.java)
         o.extra.push(format!("-Dhonoka.splashFrom={}", boot::FROM));
+        if s.game_fullscreen {
+            o.extra.push(install::FULLSCREEN.into());
+        }
     }
     tweak(&mut o);
     let addr = settings::resolve(&o.server)?;
@@ -284,6 +287,8 @@ pub struct App {
     boot_min: bool,
     /// размер и место лаунчера до перехода — вернуть после (draw.rs)
     home_rect: Option<egui::Rect>,
+    /// окно пустое до этого времени (сворачивается после перехода)
+    blank_until: Option<std::time::Instant>,
 }
 
 /// Пустая строка ника: на экране входа фокус — на нике, иначе — на пароле.
@@ -340,6 +345,7 @@ impl App {
             waited: false,
             boot_min: false,
             home_rect: None,
+            blank_until: None,
             last_t: 0.,
         };
         if shot {

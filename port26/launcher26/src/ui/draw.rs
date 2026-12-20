@@ -82,6 +82,15 @@ impl App {
         if !self.shot && self.screen == Screen::Main && self.page == "settings" {
             self.auto_level = self.read_auto_level();
         }
+        // после перехода, пока окно сворачивается и возвращает размер, — пустое прозрачное, без интерфейса лаунчера
+        if let Some(u) = self.blank_until {
+            if std::time::Instant::now() < u {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |_| {});
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+            self.blank_until = None;
+        }
         // окно загрузки после «Играть» (boot.rs): портал от кнопки → экран загрузки → перетекание в окно игры
         let mut boot = *self.run.boot.lock().unwrap();
         if let Some(b) = boot.as_mut() {
@@ -90,12 +99,21 @@ impl App {
             bt::step(b, &self.paths.game_log(), &self.paths.root, t);
             if b.home.is_none() {
                 b.home = ctx.input(|i| i.viewport().outer_rect);
-                // окно игры должно появиться ПОД экраном загрузки
+                // окно — на весь экран и поверх всех: портал раскрывается до краёв монитора, а окно игры появляется ПОД
+                // экраном загрузки (пока оно пустое и чёрное, его не видно); сам лаунчер рисуется на своём месте
+                let mon = ctx.input(|i| i.viewport().monitor_size);
+                if let (Some(h), Some(m)) = (b.home, mon) {
+                    let sc = bt::screen_of(h, m);
+                    b.screen = Some(sc);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(sc.min));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(sc.size()));
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
             }
             let lk = bt::look(b, t);
             if lk.done {
                 *self.run.boot.lock().unwrap() = None;
+                ctx.set_transform_layer(egui::LayerId::background(), egui::emath::TSTransform::IDENTITY);
                 ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
                 // свой размер — до сворачивания и ещё раз при разворачивании (свёрнутому Windows размер не меняет)
                 self.home_rect = b.home;
@@ -103,10 +121,13 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(h.size()));
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(h.min));
                 }
+                // окно уже полностью прозрачное — анимации сворачивания не видно (скрывать нельзя: скрытое окно не
+                // обновляется и не вернулось бы по закрытии игры)
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                 self.boot_min = true;
+                self.blank_until = Some(std::time::Instant::now() + Duration::from_millis(600));
             } else {
-                if let (Some(k), Some(g), Some(h)) = (lk.morph, b.game, b.home) {
+                if let (Some(k), Some(g), Some(h)) = (lk.morph, b.game, b.screen.or(b.home)) {
                     let ppp = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.);
                     let r = bt::morph_rect(h, g, ppp, k);
                     ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(r.min));
@@ -116,13 +137,25 @@ impl App {
                     *g = *b;
                 }
                 let status = if self.busy() { self.run.prog.lock().unwrap().status.clone() } else { String::new() };
+                // где сейчас лаунчер внутри окна (окно уже на весь экран — смещение до его прежнего места)
+                let inner = ctx.input(|i| i.viewport().inner_rect);
+                let off = match (b.home, inner) {
+                    (Some(h), Some(i)) if lk.morph.is_none() => h.min - i.min,
+                    _ => egui::Vec2::ZERO,
+                };
+                let under = lk.portal < 1.;
+                ctx.set_transform_layer(
+                    egui::LayerId::background(),
+                    if under { egui::emath::TSTransform::from_translation(off) } else { egui::emath::TSTransform::IDENTITY },
+                );
                 egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
-                    // пока портал раскрывается — под ним сам лаунчер
-                    if lk.portal < 1. {
+                    // пока портал раскрывается — под ним сам лаунчер на своём месте
+                    if under {
                         self.draw(ui, dt);
                     }
                     let p = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("boot")));
-                    bt::paint(ctx, &p, &mut self.tex, ui.max_rect(), &lk, now, &status);
+                    let r = ui.ctx().screen_rect();
+                    bt::paint(ctx, &p, &mut self.tex, r, r.min + off + bt::PLAY_AT.to_vec2(), &lk, now, &status);
                 });
                 let anim = lk.portal < 1. || lk.show < 1. || b.frame.is_some();
                 if anim { ctx.request_repaint() } else { ctx.request_repaint_after(Duration::from_millis(33)) }
@@ -137,7 +170,7 @@ impl App {
         // вернуть свой размер и место после перехода в окно игры: пока не совпадёт (до 3 с)
         if let Some(h) = self.home_rect {
             let now_r = ctx.input(|i| i.viewport().inner_rect);
-            let minimized = ctx.input(|i| i.viewport().minimized).unwrap_or(false);
+            let minimized = self.boot_min || ctx.input(|i| i.viewport().minimized).unwrap_or(false);
             let ok = now_r.is_some_and(|r| (r.width() - h.width()).abs() < 1. && (r.height() - h.height()).abs() < 1.);
             if ok {
                 self.home_rect = None;
