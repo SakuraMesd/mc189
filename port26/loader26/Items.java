@@ -383,6 +383,52 @@ public final class Items {
     // ---------- рамка редкости (GuiGraphicsExtractor.itemDecorations) ----------
 
     /** mc189 { … } из custom_data или null. */
+    public static float speed(float original, ItemStack stack, net.minecraft.world.level.block.state.BlockState state) {
+        if (!stack.is(net.minecraft.world.item.Items.PAPER)) return original;
+        var t = tag(stack);
+        if (t == null || !isTool(t.getIntOr("id", -1))) return original;
+        float spd = t.getFloatOr("spd", 1f);
+        if (!Float.isFinite(spd) || spd <= 0) return 1f;
+        return state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_PICKAXE)
+            || state.is(net.minecraft.tags.BlockTags.MINEABLE_WITH_SHOVEL) ? spd : 1f;
+    }
+
+    static ItemStack creativeStack(int id, JsonObject d) {
+        var stack = new ItemStack(net.minecraft.world.item.Items.PAPER);
+        stack.set(DataComponents.ITEM_MODEL, Identifier.parse("honoka:item_" + id));
+        stack.set(DataComponents.ITEM_NAME, net.minecraft.network.chat.Component.literal(str(d,"name","Предмет " + id)));
+        var root = new net.minecraft.nbt.CompoundTag();
+        var mc = new net.minecraft.nbt.CompoundTag();
+        mc.putInt("id",id);
+        mc.putByte("r",(byte)0);
+        mc.putLong("x",0L);
+        mc.putString("kind",str(d,"tool","material"));
+        int count = Math.clamp(d.has("stack") ? d.get("stack").getAsInt() : 64, 1, 99);
+        if ("tool".equals(str(d,"kind",""))) {
+            int max = Math.clamp(d.get("durability").getAsInt(),1,1000000);
+            mc.putInt("dmax",max);
+            mc.putFloat("spd",d.get("speed").getAsFloat());
+            count = 1;
+            stack.set(DataComponents.MAX_DAMAGE,max);
+            stack.set(DataComponents.DAMAGE,0);
+        }
+        stack.set(DataComponents.MAX_STACK_SIZE,count);
+        root.put("mc189",mc);
+        stack.set(DataComponents.CUSTOM_DATA,net.minecraft.world.item.component.CustomData.of(root));
+        return stack;
+    }
+
+    public static Collection<ItemStack> creative(Collection<ItemStack> src, net.minecraft.world.item.CreativeModeTab tab) {
+        var snapshot = defs;
+        if (snapshot.isEmpty() || tab != net.minecraft.core.registries.BuiltInRegistries.CREATIVE_MODE_TAB.getValue(Own.TAB)) return src;
+        var out = new ArrayList<>(src);
+        for (var entry : new TreeMap<>(snapshot).entrySet()) {
+            try { out.add(creativeStack(entry.getKey(),entry.getValue())); }
+            catch (RuntimeException bad) { Log.often("creative-item","Предмет " + entry.getKey() + ": " + bad); }
+        }
+        return out;
+    }
+
     static net.minecraft.nbt.CompoundTag tag(ItemStack s) {
         if (s == null || s.isEmpty()) return null;
         var cd = s.get(DataComponents.CUSTOM_DATA);

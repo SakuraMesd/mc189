@@ -651,6 +651,39 @@ pub fn old_of(st: &ItemStack) -> Option<(i16, i16, u64)> {
     (FIRST_ID..=LAST_ID).contains(&id).then(|| (id, d.component_patch.get::<Damage>().map_or(0, |v| v.amount) as i16, mc.long("x").unwrap_or(0) as u64))
 }
 
+/// После Profile::set_inventory и до Profile::save. В том же профиле и под тем же замком,
+/// без отдельной базы: пятое поле 1.8.9 — десятичная строка u64 (включая старший бит).
+pub fn save_x(invs: &crate::inv::Invs, eid: i32, profile: &mut crate::profile::Profile) {
+    let Some(rows) = profile.raw["inventory"].as_array_mut() else { return };
+    let stacks = invs.all_stacks(eid);
+    for row in rows {
+        let Some(slot) = row[0].as_u64().and_then(|n| usize::try_from(n).ok()) else { continue };
+        let Some((id, damage, x)) = stacks.get(slot).and_then(old_of) else { continue };
+        if row[1] == id && row[3] == damage && row.get(4).is_some() {
+            row[4] = Value::String(x.to_string());
+        }
+    }
+}
+
+/// После set_old всех слотов при входе: восстановить свойства до отправки полного окна.
+/// Никаких дополнительных предметов, только уже принятые профилем ячейки с тем же id и уроном.
+pub fn restore_x(invs: &crate::inv::Invs, eid: i32, profile: &crate::profile::Profile) -> bool {
+    let Some(rows) = profile.raw["inventory"].as_array() else { return false };
+    let mut changed = false;
+    for row in rows {
+        let Some(slot) = row[0].as_u64().and_then(|n| usize::try_from(n).ok()).filter(|&s| s < crate::inv::SLOTS) else { continue };
+        let Some(x) = row[4].as_u64().or_else(|| row[4].as_str()?.parse().ok()).filter(|&x| x != 0) else { continue };
+        let Some((id, count, damage)) = invs.get(eid, slot).flatten() else { continue };
+        if row[1] == id && row[3] == damage && row[2] == count && !invs.is_locked(eid, slot)
+            && let Some(st) = stack((id, count, damage, x))
+        {
+            invs.set_from_client(eid, slot, st);
+            changed = true;
+        }
+    }
+    changed
+}
+
 // ---------- honoka:itemshave, рассылка, слежение за папкой ----------
 
 /// Кому уже ответили на honoka:itemshave (им же — новые пакеты после /item reload и смены папки).
@@ -884,6 +917,27 @@ pub mod tests {
         let items = list["items"].as_array().unwrap();
         assert!(err.is_empty() && items.len() == 3, "{err:?} {items:?}");
         assert_eq!((ids["axe"], ids["mech"]), (5301, 5302));
+    }
+
+    #[test]
+    fn profile_rare_relogin() {
+        let inv = crate::inv::Invs::default();
+        inv.join(7);
+        let id = get().defs.iter().find(|d| d.tool.is_some()).unwrap().id;
+        let x = pack(5, &[(SPEED, 42), (LUCK, 19)]);
+        inv.set_from_client(7, 36, stack((id, 1, 41, x)).unwrap());
+        let mut p = crate::profile::Profile::new("BotItems");
+        p.set_inventory(&[(36, id, 1, 41)]);
+        save_x(&inv, 7, &mut p);
+        assert_eq!(p.raw["inventory"][0][4], x.to_string());
+        inv.quit(7);
+        let p = crate::profile::Profile { raw: serde_json::from_slice(&serde_json::to_vec(&p.raw).unwrap()).unwrap() };
+        inv.join(8);
+        for (slot, id, n, dmg) in p.inventory() {
+            inv.set_old(8, slot, i32::MIN, Some((id, n, dmg)));
+        }
+        assert!(restore_x(&inv, 8, &p));
+        assert_eq!(old_of(&inv.stack(8, 36)), Some((id, 41, x)));
     }
 
     #[test]
