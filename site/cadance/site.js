@@ -13,7 +13,7 @@ for (const b of document.querySelectorAll("[data-os]")) b.onclick = () => show(b
 // большая кнопка: качает файл и показывает, что делать дальше; на телефоне — только подсказка
 for (const a of document.querySelectorAll("[data-get]")) a.onclick = () => {
   show(guess);
-  const file = { win: "Cadance.exe", mac: "Cadance.jar", linux: "Cadance.jar" }[guess];
+  const file = { win: "Cadance26.exe" }[guess]; // Mac и Linux: лаунчера 26.4.1 пока нет — только инструкция
   if (file) setTimeout(() => { location.href = file; }, 600);
 };
 
@@ -27,7 +27,7 @@ for (const p of document.querySelectorAll("[data-size]")) {
 
 // онлайн
 const ART = { sao: "odyssey", cham: "nebula", paper: "outpost" };
-let modes = [{ id: "sao", name: "Лобби" }, { id: "cham", name: "Хамелеон" }, { id: "paper", name: "Призон" }];
+let modes = [{ id: "sao", name: "Лобби" }, { id: "cham", name: "Хамелеон" }];
 async function online() {
   let live = false;
   try {
