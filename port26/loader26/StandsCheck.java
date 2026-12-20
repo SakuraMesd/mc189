@@ -214,10 +214,14 @@ final class StandsCheck {
         big.rightArm.visible = false;
         ok(near(Stands.hold(big.root(), big.rightArm, false), hold189(joint(big.rightArm), false, false), 0), "рука без показа — точка как есть");
         var small = model(true);
-        small.setupAnim(state(true, new Rotations(0, 0, 0), new Rotations(-10, 0, 10)));
-        System.out.println("точка хвата маленькой стойки 26 (части уменьшены): рука " + Arrays.toString(Stands.hold(small.root(), small.rightArm, false))
-            + ", голова " + Arrays.toString(Stands.hold(small.root(), small.head, true)) + "; 1.8.9: рука "
-            + Arrays.toString(hold189(joint(small.rightArm), false, true)) + " (по своей модели ребёнка)");
+        for (int i = 0; i < 200; i++) {
+            var r = new Rotations(rnd.nextFloat()*360-180, rnd.nextFloat()*360-180, rnd.nextFloat()*360-180);
+            small.setupAnim(state(true,r,r));
+            for (boolean head : new boolean[]{true,false}) {
+                ModelPart p = head ? small.head : small.rightArm;
+                ok(near(Stands.smallHold(p,head),hold189(joint(p),head,true),1e-5f), "точка малой стойки " + r);
+            }
+        }
 
         // 3. настоящие слои 26 под правками (-javaagent)
         var shots = new ArrayList<Shot>();
@@ -247,7 +251,7 @@ final class StandsCheck {
                 Matrix4f plain = layer(m, state(sm, head ? base : r, head ? r : base), stack(null, own), head);
                 m.setupAnim(state(sm, head ? base : r, head ? r : base));
                 ModelPart p = head ? m.head : m.rightArm;
-                float[] h = Stands.hold(m.root(), p, head);
+                float[] h = sm ? hold189(joint(p), head, true) : Stands.hold(m.root(), p, head);
                 if (!sm) ok(near(h, hold189(joint(p), head, false), 1e-4f), name + ": точка хвата");
                 Matrix4f fitted = layer(m, state(sm, r, r), stack(fit, own), head);
                 Matrix4f want = place189(q, h, sm ? 0.5f : 1).mul(plain, new Matrix4f());

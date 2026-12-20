@@ -71,6 +71,27 @@ public final class Stands {
         return new float[] {v.x, v.y, v.z};
     }
 
+    /** У 1.8.9 своя матрица ребёнка: для головы 0.7, для руки наклон 20° и половинный размер.
+     * Поворот применяется к точке хвата, а не ко всему предмету. Масштаб частей 26 повторно не берём. */
+    static float[] smallHold(ModelPart p, boolean head) {
+        var ps = new PoseStack();
+        if (head) {
+            ps.translate(0, 0.03125f, 0);
+            ps.scale(0.7f, 0.7f, 0.7f);
+            ps.translate(0, 1, 0);
+        } else {
+            ps.translate(0, 0.625f, 0);
+            ps.rotateDegrees(Axis.XP, 20);
+            ps.scale(0.5f, 0.5f, 0.5f);
+        }
+        if (p.visible) {
+            ps.translate(p.x / 16, p.y / 16, p.z / 16);
+            ps.rotate(new org.joml.Quaternionf().rotationZYX(p.zRot, p.yRot, p.xRot));
+        }
+        Vector3f v = ps.last().pose().transformPosition(head ? 0 : -0.0625f, head ? -0.25f : 0.59f, 0, new Vector3f());
+        return new float[] {v.x, v.y, v.z};
+    }
+
     /** Сдвиг (k — 0.5 у маленькой стойки), поворот Z·Y·X и размер вокруг точки h — как HokaStand.place (bfl → PoseStack). */
     static void place(PoseStack ps, float[] q, float[] h, float k) {
         ps.translate(h[0] + q[0] * k, h[1] - q[1] * k, h[2] - q[2] * k);
@@ -104,7 +125,7 @@ public final class Stands {
             p.zRot = (float) Math.toRadians(q[9]);
         }
         ps.pushPose();
-        place(ps, q, hold(root, p, head), small ? 0.5f : 1);
+        place(ps, q, small ? smallHold(p, head) : hold(root, p, head), small ? 0.5f : 1);
         enter(s);
     }
 
