@@ -32,7 +32,7 @@ pub struct Settings {
     pub fast_start: bool,
     /// окно загрузки после «Играть» (ui/boot.rs): false или CADANCE26_BOOT_SCREEN=0 — как раньше
     pub boot_screen: bool,
-    /// игра во весь экран без рамки — окно загрузки перетекает в неё без швов (F11 в игре — обычное окно)
+    /// игра во весь экран без рамки (F11 в игре — обычное окно); по умолчанию — обычное окно на месте лаунчера
     pub game_fullscreen: bool,
 }
 
@@ -49,7 +49,7 @@ impl Default for Settings {
             jfr: false,
             fast_start: true,
             boot_screen: true,
-            game_fullscreen: true,
+            game_fullscreen: false,
         }
     }
 }

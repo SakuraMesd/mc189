@@ -99,15 +99,7 @@ impl App {
             bt::step(b, &self.paths.game_log(), &self.paths.root, t);
             if b.home.is_none() {
                 b.home = ctx.input(|i| i.viewport().outer_rect);
-                // окно — на весь экран и поверх всех: портал раскрывается до краёв монитора, а окно игры появляется ПОД
-                // экраном загрузки (пока оно пустое и чёрное, его не видно); сам лаунчер рисуется на своём месте
-                let mon = ctx.input(|i| i.viewport().monitor_size);
-                if let (Some(h), Some(m)) = (b.home, mon) {
-                    let sc = bt::screen_of(h, m);
-                    b.screen = Some(sc);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(sc.min));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(sc.size()));
-                }
+                // поверх всех: окно игры появляется ПОД окном загрузки (пустое и с рамкой — его не видно)
                 ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
             }
             let lk = bt::look(b, t);
@@ -117,13 +109,9 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::Normal));
                 // свой размер — до сворачивания и ещё раз при разворачивании (свёрнутому Windows размер не меняет)
                 self.home_rect = b.home;
-                if let Some(h) = b.home {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(h.size()));
-                    ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(h.min));
-                }
-                // окно уже полностью прозрачное — анимации сворачивания не видно (скрывать нельзя: скрытое окно не
+                // уйти за край экрана: мгновенно, без анимации сворачивания Windows (скрывать нельзя: скрытое окно не
                 // обновляется и не вернулось бы по закрытии игры)
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(-32000., -32000.)));
                 self.boot_min = true;
                 self.blank_until = Some(std::time::Instant::now() + Duration::from_millis(600));
             } else {
@@ -164,6 +152,9 @@ impl App {
         }
         if self.boot_min && !wait {
             self.boot_min = false;
+            if let Some(h) = self.home_rect {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(h.min));
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
@@ -171,7 +162,7 @@ impl App {
         if let Some(h) = self.home_rect {
             let now_r = ctx.input(|i| i.viewport().inner_rect);
             let minimized = self.boot_min || ctx.input(|i| i.viewport().minimized).unwrap_or(false);
-            let ok = now_r.is_some_and(|r| (r.width() - h.width()).abs() < 1. && (r.height() - h.height()).abs() < 1.);
+            let ok = now_r.is_some_and(|r| (r.width() - h.width()).abs() < 1. && (r.height() - h.height()).abs() < 1. && (r.min - h.min).length() < 2.);
             if ok {
                 self.home_rect = None;
             } else if !minimized {

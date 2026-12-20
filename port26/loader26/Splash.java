@@ -108,6 +108,7 @@ public final class Splash {
             } finally { gx.end(); }
         } catch (Throwable t) {
             state = OFF;
+            Join.restoreWindow();
             Log.error("экран загрузки", t);
         }
     }
@@ -146,6 +147,7 @@ public final class Splash {
 
     static void close() {
         state = OFF;
+        Join.restoreWindow();
         if (tex != null) for (var t : tex) if (t != null) t.close();
         tex = null;
         setup = null;

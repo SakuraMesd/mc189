@@ -25,10 +25,45 @@ public final class Join {
      * Где окно игры на экране (лаунчер Cadance26 перетекает своим окном загрузки ровно в него и растворяется, ui/boot.rs):
      * «[boot] окно игры x y ширина высота масштаб» — положение и размер клиентской части в пикселях экрана.
      */
+    /** Окно игры стоит без рамки на месте окна загрузки лаунчера — вернуть рамку, когда экран загрузки ушёл. */
+    static volatile boolean placed;
+
+    /**
+     * Лаунчер передаёт место своего окна загрузки (-Dhonoka.win=x,y,ширина,высота в пикселях экрана): окно игры встаёт
+     * туда же и того же размера без рамки — под окном лаунчера, с тем же экраном загрузки; лаунчер уходит, а снаружи
+     * ничего не меняется. Рамка возвращается после экрана загрузки (restoreWindow).
+     */
+    static void place(Class<?> v, long h) throws Exception {
+        String w = System.getProperty("honoka.win");
+        if (w == null) return;
+        String[] p = w.split(",");
+        if (p.length != 4) return;
+        int x = Integer.parseInt(p[0].trim()), y = Integer.parseInt(p[1].trim()), ww = Integer.parseInt(p[2].trim()), hh = Integer.parseInt(p[3].trim());
+        if (ww < 200 || hh < 150) return;
+        v.getMethod("SDL_SetWindowBordered", long.class, boolean.class).invoke(null, h, false);
+        v.getMethod("SDL_SetWindowSize", long.class, int.class, int.class).invoke(null, h, ww, hh);
+        v.getMethod("SDL_SetWindowPosition", long.class, int.class, int.class).invoke(null, h, x, y);
+        placed = true;
+    }
+
+    /** Экран загрузки ушёл (Splash.close): окну игры — обычная рамка с кнопками, клиентская часть на том же месте. */
+    public static void restoreWindow() {
+        if (!placed) return;
+        placed = false;
+        try {
+            long h = net.minecraft.client.Minecraft.getInstance().getWindow().handle();
+            Class.forName("org.lwjgl.sdl.SDLVideo").getMethod("SDL_SetWindowBordered", long.class, boolean.class).invoke(null, h, true);
+            Log.line("[boot] окно игры: рамка возвращена");
+        } catch (Throwable t) {
+            Log.line("[boot] окно игры: рамка: " + t);
+        }
+    }
+
     static void windowRect() {
         try {
             long h = net.minecraft.client.Minecraft.getInstance().getWindow().handle();
             Class<?> v = Class.forName("org.lwjgl.sdl.SDLVideo"); // SDL3 через LWJGL — только в игре, не в пути сборки
+            place(v, h);
             java.util.function.Supplier<java.nio.IntBuffer> ib = () -> java.nio.ByteBuffer.allocateDirect(4).order(java.nio.ByteOrder.nativeOrder()).asIntBuffer();
             var x = ib.get(); var y = ib.get(); var w = ib.get(); var hh = ib.get();
             v.getMethod("SDL_GetWindowPosition", long.class, java.nio.IntBuffer.class, java.nio.IntBuffer.class).invoke(null, h, x, y);

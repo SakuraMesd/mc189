@@ -162,10 +162,6 @@ pub fn prefetch(root: &Path) {
 }
 
 /// Команда игры для вошедшего: установка, адрес ИМЕНЕМ (--quickPlayMultiplayer), IP — только для HOKA26_IP.
-fn game_command(p: &Shared, paths: &Paths, ses: &Session) -> Res<(Command, Option<install::VerifyLater>)> {
-    game_command_with(p, paths, ses, |_| {})
-}
-
 /// То же с правкой ключей запуска (`--play` в cli.rs: пилот, свои -X, автонастройка).
 pub(crate) fn game_command_with(
     p: &Shared,
@@ -634,11 +630,27 @@ impl App {
             return;
         };
         self.run.busy.store(true, Ordering::SeqCst);
+        // место окна загрузки в пикселях экрана «x,y,ш,в»: окно игры встаёт туда же без рамки (loader26 Join.place)
+        let mut win = None;
         if boot::enabled(self.settings.boot_screen) {
             *self.run.boot.lock().unwrap() = Some(boot::Boot::new(std::time::Instant::now(), boot::expected(&self.paths.root)));
+            if !self.settings.game_fullscreen {
+                if let Some(c) = self.run.ctx.lock().unwrap().clone() {
+                    let (r, k) = c.input(|i| (i.viewport().outer_rect, i.viewport().native_pixels_per_point.unwrap_or(1.)));
+                    win = r.map(|r| format!("{},{},{},{}", (r.min.x * k).round(), (r.min.y * k).round(), (r.width() * k).round(), (r.height() * k).round()));
+                }
+            }
         }
         let (run, paths) = (self.run.clone(), self.paths.clone());
-        std::thread::spawn(move || launch(&run, &paths, |p| game_command(p, &paths, &ses)));
+        std::thread::spawn(move || {
+            launch(&run, &paths, |p| {
+                game_command_with(p, &paths, &ses, |o| {
+                    if let Some(w) = win {
+                        o.extra.push(format!("-Dhonoka.win={w}"));
+                    }
+                })
+            })
+        });
     }
 
     /// «Проверить файлы»: сверить всё и скачать испорченное, игру не запускать.

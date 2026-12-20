@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 pub const FROM: f64 = 0.21;
 pub const INTRO: f64 = 0.75;
 pub const MORPH: f64 = 0.55;
-pub const FADE: f64 = 0.40;
+pub const FADE: f64 = 0.30;
 /// Центр кнопки «Играть» в окне лаунчера (draw.rs: rect(283, 539.4, 400, 85.6)) — оттуда раскрывается портал.
 pub const PLAY_AT: Pos2 = Pos2::new(483., 582.2);
 const RING: usize = 48;
@@ -141,10 +141,10 @@ pub fn look(b: &Boot, now: Instant) -> Look {
     if let Some(f) = b.frame {
         // переход не раньше конца входа: быстрый запуск не обрывает анимацию
         let since = if t < INTRO { 0. } else { now.duration_since(f).as_secs_f64().min(t - INTRO) };
-        if b.game.is_some() {
-            morph = Some(ease_in_out(since / MORPH) as f32);
-        }
-        let fade_from = if b.game.is_some() { MORPH } else { 0.3 };
+        // окно игры уже стоит без рамки ровно на месте окна загрузки (loader26 Join.place) с тем же экраном загрузки —
+        // окну лаунчера достаточно коротко раствориться и уйти; перетекание — только если игра встала не туда
+        let _ = &mut morph;
+        let fade_from = 0.15;
         alpha = 1. - ease_in_out((since - fade_from) / FADE) as f32;
         done = since >= fade_from + FADE;
     }
@@ -299,7 +299,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Вход раскрывается порталом, выход — перетекание и растворение; без места окна игры — сразу растворение.
+    /// Вход раскрывается порталом; на первом кадре игры — короткое растворение (окно игры уже на том же месте).
     #[test]
     fn transitions() {
         let t0 = Instant::now();
@@ -310,23 +310,13 @@ mod tests {
         let l1 = look(&b, at(INTRO));
         assert!(l1.portal >= 1. && l1.show > 0.99, "{l1:?}");
         b.frame = Some(at(5.));
-        b.game = Some([0., 0., 1920., 1080.]);
-        assert_eq!(look(&b, at(5.)).morph, Some(0.));
-        let half = look(&b, at(5. + MORPH / 2.));
-        assert!(half.morph.unwrap() > 0.3 && half.morph.unwrap() < 0.7 && half.alpha == 1.);
-        let fading = look(&b, at(5. + MORPH + FADE / 2.));
-        assert!(fading.alpha < 0.9 && fading.alpha > 0.1 && !fading.done);
-        assert!(look(&b, at(5. + MORPH + FADE + 0.01)).done);
-        b.game = None;
-        assert!(look(&b, at(5.)).morph.is_none() && look(&b, at(5. + 0.3 + FADE + 0.01)).done);
+        b.game = Some([0., 0., 1180., 664.]);
+        assert_eq!(look(&b, at(5.1)).alpha, 1.);
+        let fading = look(&b, at(5. + 0.15 + FADE / 2.));
+        assert!(fading.alpha < 0.9 && fading.alpha > 0.1 && !fading.done && fading.morph.is_none());
+        assert!(look(&b, at(5. + 0.15 + FADE + 0.01)).done);
         let r = morph_rect(Rect::from_min_size(Pos2::new(370., 388.), egui::vec2(1180., 664.)), [0., 0., 1920., 1080.], 1., 1.);
         assert_eq!(r, Rect::from_min_size(Pos2::ZERO, egui::vec2(1920., 1080.)));
     }
 }
 
-/// Экран, на котором окно лаунчера (по его центру; размер монитора — из egui).
-pub fn screen_of(home: Rect, monitor: egui::Vec2) -> Rect {
-    let c = home.center();
-    let o = Pos2::new((c.x / monitor.x).floor() * monitor.x, (c.y / monitor.y).floor() * monitor.y);
-    Rect::from_min_size(o, monitor)
-}
