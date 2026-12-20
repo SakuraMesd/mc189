@@ -801,9 +801,31 @@ impl View {
             self.sent.remove(&p);
             send!(wr, azalea_protocol::packets::game::c_forget_level_chunk::ClientboundForgetLevelChunk { pos: azalea_core::position::ChunkPos::new(p.0, p.1) }).await?;
         }
+        self.fill(wr, world, wid, VIEW, biome).await
+    }
+
+    /// Только центр (вход): чанки шлёт fill.
+    async fn start(&mut self, wr: &mut azalea_protocol::connect::WriteConnection<ClientboundGamePacket>, c: (i32, i32)) -> Result<(), Err> {
+        self.center = Some(c);
+        send!(wr, ClientboundSetChunkCacheCenter { x: c.0, z: c.1 }).await?;
+        Ok(())
+    }
+
+    /// Дослать недостающие чанки в радиусе r вокруг центра одной пачкой, ближние — первыми. При входе сначала r=2
+    /// (25 чанков), потом позиция игрока, потом остальное: клиент убирает экран загрузки, не дожидаясь всех 289.
+    async fn fill(
+        &mut self,
+        wr: &mut azalea_protocol::connect::WriteConnection<ClientboundGamePacket>,
+        world: &World,
+        wid: u32,
+        r: i32,
+        biome: u32,
+    ) -> Result<(), Err> {
+        let Some(c) = self.center else { return Ok(()) };
+        let r = r.min(VIEW);
         // ближние — первыми
-        let mut want: Vec<(i32, i32)> = (-VIEW..=VIEW)
-            .flat_map(|dz| (-VIEW..=VIEW).map(move |dx| (c.0 + dx, c.1 + dz)))
+        let mut want: Vec<(i32, i32)> = (-r..=r)
+            .flat_map(|dz| (-r..=r).map(move |dx| (c.0 + dx, c.1 + dz)))
             .filter(|p| !self.sent.contains(p))
             .collect();
         want.sort_by_key(|p| (p.0 - c.0).pow(2) + (p.1 - c.1).pow(2));
@@ -892,7 +914,9 @@ pub async fn play(
     // в каком мире игрок (0 — главный; карты «Хамелеона» — 12…47)
     let mut wid: u32 = start_wid;
     let at = (sx.floor() as i32 >> 4, sz.floor() as i32 >> 4);
-    view.move_to(&mut wr, &world, wid, at, plains).await?;
+    // вход: центр и 25 ближних чанков → позиция → остальные (docs/FAST-START.md, 26.4.1)
+    view.start(&mut wr, at).await?;
+    view.fill(&mut wr, &world, wid, 2, plains).await?;
     send!(
         wr,
         ClientboundPlayerPosition {
@@ -906,6 +930,7 @@ pub async fn play(
         },
     )
     .await?;
+    view.fill(&mut wr, &world, wid, VIEW, plains).await?;
 
     world.online.fetch_add(1, Ordering::Relaxed);
     let me = Seen { wid: start_wid, name: name.clone(), uuid, pos: Vec3::new(sx, sy, sz), yaw: syaw, pitch: spitch };
