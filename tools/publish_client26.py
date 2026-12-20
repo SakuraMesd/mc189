@@ -15,7 +15,7 @@
 Публикуется закоммиченное: незакоммиченные правки клиента — отказ; коммит без всего origin/main — отказ (как 1.8.9).
 Куда: сайт honoka-web:public_html/upd26 → https://mc-ru.org/upd26/ и прежний адрес honoka-ru:/opt/cadance/upd26 →
 https://node.hoka.ink:8444/cadance/upd26/ (manifest.json, manifest.sig, files/<sha256>). Cadance26.exe для новых игроков —
-public_html/dl/Cadance26.exe. Метка выпуска загрузчика — client_build26.txt в папку выпуска и серверам 26 (VOLUMES26):
+public_html/dl/cadance26-exe (mc-ru.org/Cadance26.exe — правило в .htaccess: хостинг держит *.exe в кэше год). Метка выпуска загрузчика — client_build26.txt в папку выпуска и серверам 26 (VOLUMES26):
 игроку со старым клиентом сервер скажет «перезапусти лаунчер».
 """
 import hashlib
@@ -46,7 +46,7 @@ WEB_URL = "https://mc-ru.org/upd26/"
 # запасные зеркала (в подписанном списке, лаунчер берёт их после сайта); «{}» — место имени файла (выпуски GitHub)
 MIRRORS = []
 # серверы 26, которым пишем client_build26.txt (uuid томов Pterodactyl) — дописать, когда server26 встанет на панель
-VOLUMES26 = {}
+VOLUMES26 = {"sao": "173411ac-e251-448b-903e-8b4b843a9b98", "cham": "a078c817-62e2-4618-af8a-126fcdfc812a"}
 RECORD = os.path.expanduser("~/.mc189-upd26-seq")
 
 
@@ -172,10 +172,10 @@ def main():
     run(["scp", "-q", os.path.join(out, "manifest.json"), "%s:%s/upd26/manifest.json.new" % (WEB, WEB_DIR)])
     run(["scp", "-q", os.path.join(out, "manifest.sig"), "%s:%s/upd26/manifest.sig.new" % (WEB, WEB_DIR)])
     if stub:
-        run(["scp", "-q", stub, "%s:%s/dl/Cadance26.exe.new" % (WEB, WEB_DIR)])
+        run(["scp", "-q", stub, "%s:%s/dl/cadance26-exe.new" % (WEB, WEB_DIR)])
     sums = "".join("%s  files/%s\n" % (f["sha256"], f["sha256"]) for f in files.values())
     run(["ssh", WEB, "cd %s/upd26 && sha256sum -c --quiet - && chmod 644 files/* *.new && (chmod 644 ../dl/*.new 2>/dev/null; true)"
-         " && for f in ../dl/Cadance26.exe.new manifest.sig.new manifest.json.new; do [ -e \"$f\" ] || continue; mv \"$f\" \"${f%%.new}\" || exit 1; done" % WEB_DIR],
+         " && for f in ../dl/cadance26-exe.new manifest.sig.new manifest.json.new; do [ -e \"$f\" ] || continue; mv \"$f\" \"${f%%.new}\" || exit 1; done" % WEB_DIR],
         input=sums.encode())
     run(["ssh", HOST, "mkdir -p %s/files" % REMOTE])
     run(["scp", "-q"] + hashes + ["%s:%s/files/" % (HOST, REMOTE)])
@@ -183,7 +183,7 @@ def main():
     run(["scp", "-q", os.path.join(out, "manifest.sig"), "%s:%s/manifest.sig.new" % (HOST, REMOTE)])
     remote = "cd %s && mv manifest.sig.new manifest.sig && mv manifest.json.new manifest.json && chmod -R a+rX ." % REMOTE
     for vol in VOLUMES26.values():
-        remote += " && (d=/var/lib/pterodactyl/volumes/%s; [ -d $d ] && printf %%s '%s' > $d/client_build26.txt && chown pterodactyl:pterodactyl $d/client_build26.txt || true)" % (vol, build)
+        remote += " && (d=/var/lib/pterodactyl/volumes/%s; [ -d $d ] && printf %%s '%s' > $d/client_build26.txt && chown --reference=$d/players $d/client_build26.txt || true)" % (vol, build)
     run(["ssh", HOST, remote])
     open(RECORD, "w").write(str(seq))
     shutil.rmtree(out, ignore_errors=True)
