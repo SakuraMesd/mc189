@@ -125,7 +125,12 @@ pub fn old_item(name: &str) -> Option<(i16, i16)> {
 
 fn items() -> &'static HashMap<String, String> {
     ITEMS.get_or_init(|| {
-        let p = table_path().with_file_name("x").parent().and_then(|d| d.parent()).map(|t| t.join("items26/items26.json")).unwrap_or_default();
+        // MC26_ITEMS_TABLE, иначе items26.json рядом с таблицей блоков (выкладка на RU), иначе tools/items26/items26.json
+        let t = table_path();
+        let p = std::env::var("MC26_ITEMS_TABLE").map(std::path::PathBuf::from).ok()
+            .or_else(|| Some(t.with_file_name("items26.json")).filter(|p| p.is_file()))
+            .or_else(|| t.parent().and_then(|d| d.parent()).map(|d| d.join("items26/items26.json")))
+            .unwrap_or_default();
         let text = std::fs::read_to_string(&p).unwrap_or_else(|_| {
             eprintln!("{}: нет таблицы предметов (python port26/tools/items26/make_items.py)", p.display());
             "{}".into()

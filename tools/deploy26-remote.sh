@@ -52,7 +52,7 @@ echo "== сборка server26 $(git -C "$SRC" log -1 --format='%h %s' "$REV")"
   || { grep -E -A5 '^error' /tmp/mc26-build.err; exit 1; }
 BIN="$SRC/port26/target/release/server26"
 BOT="$SRC/port26/target/release/bot26"
-[ -f "$DATA/blocks26.json" ] && [ -d "$DATA/data26" ] || { echo "!! нет $DATA/data26 или blocks26.json (скопировать с ПК)"; exit 1; }
+[ -f "$DATA/blocks26.json" ] && [ -f "$DATA/items26.json" ] && [ -d "$DATA/data26" ] || { echo "!! нет $DATA/data26 или blocks26.json (скопировать с ПК)"; exit 1; }
 
 convert() { # $1 — том или копия: world → world26, world_mapN → world26_mapN
   local d=$1
@@ -75,7 +75,7 @@ if [ "$MODE" = test ]; then
   for f in perms.json modes.json credits.json bans.json; do [ -f "$VOL/$f" ] && cp -a "$VOL/$f" "$T/"; done
   for d in module items heads players; do [ -d "$VOL/$d" ] && cp -a "$VOL/$d" "$T/"; done
   convert "$T"
-  cp -a "$DATA/data26" "$DATA/blocks26.json" "$T/"
+  cp -a "$DATA/data26" "$DATA/blocks26.json" "$DATA/items26.json" "$T/"
   (cd "$T" && MC26_DATA=data26 MC26_TABLE=blocks26.json MC26_BIND=127.0.0.1:25697 MC26_WORLD=world26 MC26_DATA=data26 MC26_TABLE=blocks26.json MC26_SERVER_ID=$TARGET \
      MC26_HUB_ID=sao "$BIN" > "$T/server.log" 2>&1 < /dev/null & echo $! > "$T/pid")
   for i in $(seq 1 120); do ss -ltn | grep -q ':25697 ' && break; sleep 1; done
@@ -90,12 +90,13 @@ install_bin() {
   install -m 755 "$BIN" "$VOL/server26.new" && mv -f "$VOL/server26.new" "$VOL/server26"
   rm -rf "$VOL/data26.new" && cp -a "$DATA/data26" "$VOL/data26.new" && rm -rf "$VOL/data26" && mv "$VOL/data26.new" "$VOL/data26"
   install -m 644 "$DATA/blocks26.json" "$VOL/blocks26.json"
+  install -m 644 "$DATA/items26.json" "$VOL/items26.json"
   mkdir -p "$VOL/client-mods26"
 }
 
 if [ "$MODE" = update ]; then
   [ -f "$VOL/mc189-server.189" ] || { echo "!! $TARGET ещё на 1.8.9 — сначала switch"; exit 1; }
-  install_bin; chown -R --reference="$REF" "$VOL/server26" "$VOL/data26" "$VOL/blocks26.json" "$VOL/client-mods26"
+  install_bin; chown -R --reference="$REF" "$VOL/server26" "$VOL/data26" "$VOL/blocks26.json" "$VOL/items26.json" "$VOL/client-mods26"
   echo "== перезапуск: $(api power '{"action":"restart"}')"; sleep 3; wait_port up; exit 0
 fi
 
@@ -121,6 +122,6 @@ export MC26_ACCOUNTS=accounts_remote.json MC26_PROXY_PROTOCOL=1
 exec ./server26 "$@"
 EOF
 chmod 755 "$VOL/mc189-server.new" && mv -f "$VOL/mc189-server.new" "$VOL/mc189-server"
-chown -R --reference="$REF" "$VOL/mc189-server" "$VOL/server26" "$VOL/data26" "$VOL/blocks26.json" "$VOL/client-mods26" "$VOL"/world26*
+chown -R --reference="$REF" "$VOL/mc189-server" "$VOL/server26" "$VOL/data26" "$VOL/blocks26.json" "$VOL/items26.json" "$VOL/client-mods26" "$VOL"/world26*
 echo "== старт server26: $(api power '{"action":"start"}')"; wait_port up
 echo "== $TARGET на 26.4.1. Снимок: $SNAP"
