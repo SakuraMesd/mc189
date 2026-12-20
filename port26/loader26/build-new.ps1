@@ -49,7 +49,7 @@ try {
     java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-input.log" -cp "dist/loader26-new.jar;dist/lib/*;$Client;$libs" honoka.loader26.InputCheck "D:/HOKARIA-Project/port26-ext/sao-test/module/canvas/menus/modes.json"
     if ($LASTEXITCODE) {throw "input checks failed"}
     # студия GPT (W3-studio): вход op 3, studio.json, только 127.0.0.1 и верный ключ, черновики меню и HUD, картинки, запросы частями, снимок op 7, буфер op 10
-    java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-studio.log" -cp "dist/loader26.jar;dist/lib/*;$Client;$libs" honoka.loader26.StudioCheck
+    java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-studio.log" -cp "dist/loader26-new.jar;dist/lib/*;$Client;$libs" honoka.loader26.StudioCheck
     if ($LASTEXITCODE) {throw "studio checks failed"}
     # модели НПС лобби SAO против 1.8.9 (оснастки: MC26_RIG_OUT=<папка> cargo test -p server26 lobby_models_convert), снимки — dist/npc-shots
     java "-Djava.awt.headless=true" "-Dhoka26.log=dist/check-npc.log" -cp "dist/loader26-new.jar;$Client;$libs" honoka.loader26.ModelCheck npcs "D:/HOKARIA-Project/port26-ext/rig-out" npc-expected-189.txt dist/npc-shots
@@ -81,6 +81,15 @@ try {
         if ($LASTEXITCODE) {throw "stands checks failed"}
         java "-javaagent:loader26-new.jar" "-Dhoka26.log=check-loader.log" -cp "loader26-new.jar;$Client;$libs" honoka.loader26.BootstrapCheck "../../tools/blocks26/own_shapes26.json" --generate
         if ($LASTEXITCODE) {throw "bootstrap failed"}
+        # полный старт без окна (как Cadance26 --prepare-only --verify): нужны lwjgl/stb игры — их нет в gen/libraries,
+        # берём библиотеки установленного Cadance26 (только чтение); нет установки — пропуск
+        $gameLibs="$env:LOCALAPPDATA\Cadance26\system\libraries"
+        if (!(Test-Path $gameLibs)) { $gameLibs="$env:LOCALAPPDATA\Cadance26\libraries" } # прежняя раскладка без system\
+        if (Test-Path $gameLibs) {
+            $boot=(Get-ChildItem $gameLibs -Filter *.jar -Recurse | Where-Object { $_.Name -notmatch 'natives' }).FullName -join ";"
+            java "-javaagent:loader26-new.jar" "-Djava.awt.headless=true" "-Dhoka26.log=check-boot.log" -cp "loader26-new.jar;$Client;$boot" honoka.loader26.ClientBootCheck
+            if ($LASTEXITCODE) {throw "client boot check failed"}
+        } else { Write-Host "ClientBootCheck пропущен: нет $gameLibs" }
         # agent log (honoka-loader.log): start line and patches applied at startup, written by the agent itself
         foreach($line in "loader26 ","ownblocks ","creativeTab ","modelBounds ","resources ","lookFont ","splash ","chamMove ","perfFrame ","perfDraws ","perfSections ","perfOverlay ","edgeFog ","modsTick ") {
             if (!(Select-String -Path check-loader.log -Pattern $line -SimpleMatch -Quiet -Encoding UTF8)) {throw "honoka-loader.log: missing $line"}

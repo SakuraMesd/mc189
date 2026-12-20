@@ -191,3 +191,28 @@ fn self_update_dirs() {
         let _ = std::fs::remove_dir_all(d);
     }
 }
+
+/// Быстрый запуск: проверка была только что — без сети (принятый список или «нет списка»); устарела — снова хост.
+#[test]
+fn fresh_check_skips_network() {
+    let (srv, data) = (tmp("fresh-srv"), tmp("fresh-data"));
+    let k = sk(9);
+    let base = host(srv.clone());
+    let u = upd(&data, &k, &base);
+    // хоста ещё нет списка: отказ, но отметка проверки есть — второй раз без сети и тем же ответом
+    assert!(u.latest().is_err());
+    assert!(u.checked_ago().is_some_and(|a| a < 5));
+    assert!(u.latest_fresh(600).unwrap_err().contains("без сети"));
+    release(&srv, &k, 3, &[("loader26", b"j3")], None);
+    // свежая отметка — новый список не виден, пока не устарела (fresh 0 — всегда хост)
+    assert!(u.latest_fresh(600).is_err());
+    let (m, why) = u.latest_fresh(0).unwrap();
+    assert!(m.seq == 3 && why.is_none());
+    release(&srv, &k, 4, &[("loader26", b"j4")], None);
+    let (m, why) = u.latest_fresh(600).unwrap();
+    assert!(m.seq == 3 && why.unwrap().contains("без сети"));
+    std::fs::write(data.join("upd26/checked"), "1").unwrap();
+    assert_eq!(u.latest_fresh(600).unwrap().0.seq, 4);
+    let _ = std::fs::remove_dir_all(&srv);
+    let _ = std::fs::remove_dir_all(&data);
+}

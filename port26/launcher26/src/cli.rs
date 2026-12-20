@@ -19,7 +19,8 @@ pub const HELP: &str = "Cadance26 — ключи без окна:
   --trouble-test                 карточки ошибок на образцах и пробный отчёт
   --shot <файл.png> [страница]   снимок страницы окна
   --self-update-only             проверка самообновления
-Переменные: CADANCE26_HOME, CADANCE26_LOADER, CADANCE_UPD=0, CADANCE_UPD_BASE, CADANCE_ACCOUNTS, CADANCE_PILOT.";
+Переменные: CADANCE26_HOME, CADANCE26_LOADER, CADANCE_UPD=0, CADANCE_UPD_BASE, CADANCE_ACCOUNTS, CADANCE_PILOT,
+  CADANCE26_FAST=0 (без быстрого запуска: всегда сеть для выпусков, client.jar с подписью).";
 
 /// Ключ без окна → код выхода; None — ключа нет, открыть окно.
 pub fn run(args: &[String]) -> Option<i32> {
@@ -88,7 +89,7 @@ fn prepare_only(paths: &Paths, verify: bool) -> Res<i32> {
     let inst = install::install(&p, paths, None)?;
     let c = install::command(paths, &inst, &s.launch_opts(&paths.root, &nick));
     println!("{}", quoted(&c));
-    println!("[time] установка {} мс", t0.elapsed().as_millis());
+    println!("[time] установка {} мс ({})", t0.elapsed().as_millis(), inst.steps);
     let t1 = Instant::now();
     let (n, bad) = inst.verify.run();
     println!("[time] фоновая проверка {} мс: {n} файлов по штампу, испорчено {bad}", t1.elapsed().as_millis());

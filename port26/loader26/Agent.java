@@ -110,7 +110,10 @@ public final class Agent implements ClassFileTransformer {
     final Set<String> applied = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     static Agent installed;
+    /** Когда нажали «Играть» в лаунчере (HOKA26_PLAY_MS, мс от 1970); 0 — запуск не из Cadance26. */
+    static long playAt;
     public static void premain(String args, Instrumentation inst) {
+        try { playAt = Long.parseLong(System.getenv().getOrDefault("HOKA26_PLAY_MS", "0").trim()); } catch (NumberFormatException e) { playAt = 0; }
         var agent=new Agent();
         PerfFlags.load();
         for(var p:patches)if(p.id.startsWith("bench") && !PerfFlags.enabled(p.id))agent.off.add(p.id);
@@ -119,6 +122,8 @@ public final class Agent implements ClassFileTransformer {
         PerfFlags.disabled=Set.copyOf(agent.off);
         installed=agent;
         Join.boot("loader26 старт");
+        String launch = System.getenv("HOKA26_LAUNCH"); // разбивка лаунчера: обновления, проверка файлов, запуск Java
+        if (launch != null && !launch.isBlank()) Join.boot("лаунчер: " + launch.replaceAll("[\\r\\n]", " "));
         Log.line("loader26 старт: java "+Runtime.version()+", папка "+Path.of("").toAbsolutePath()
             +", правок "+patches.size()+", выключены "+new TreeSet<>(agent.off));
         Runtime.getRuntime().addShutdownHook(new Thread(()->{

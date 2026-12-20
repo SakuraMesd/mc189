@@ -83,7 +83,8 @@ try {
         if ($LASTEXITCODE) {throw "bootstrap failed"}
         # полный старт без окна (как Cadance26 --prepare-only --verify): нужны lwjgl/stb игры — их нет в gen/libraries,
         # берём библиотеки установленного Cadance26 (только чтение); нет установки — пропуск
-        $gameLibs="$env:LOCALAPPDATA\Cadance26\libraries"
+        $gameLibs="$env:LOCALAPPDATA\Cadance26\system\libraries"
+        if (!(Test-Path $gameLibs)) { $gameLibs="$env:LOCALAPPDATA\Cadance26\libraries" } # прежняя раскладка без system\
         if (Test-Path $gameLibs) {
             $boot=(Get-ChildItem $gameLibs -Filter *.jar -Recurse | Where-Object { $_.Name -notmatch 'natives' }).FullName -join ";"
             java "-javaagent:loader26.jar" "-Djava.awt.headless=true" "-Dhoka26.log=check-boot.log" -cp "loader26.jar;$Client;$boot" honoka.loader26.ClientBootCheck

@@ -358,6 +358,9 @@ pub fn verify_later(p: &Shared) -> (usize, usize) {
     (n, bad.len())
 }
 
+/// Через сколько секунд после запуска игры фоновая проверка файлов, принятых по штампу.
+const VERIFY_DELAY_SECS: u64 = if cfg!(test) { 0 } else { 25 };
+
 /// Обязательная фоновая проверка после запуска игры (`Installed::verify`): `run()` — сейчас; не позвали — уйдёт в
 /// фоновый поток, когда `Installed` удалится (после `command()`).
 pub struct VerifyLater {
@@ -377,6 +380,8 @@ impl Drop for VerifyLater {
     fn drop(&mut self) {
         if let Some(p) = self.p.take() {
             std::thread::spawn(move || {
+                // не отнимать диск и ядро у старта игры (FAST-START26): чтение сотен МБ ресурсов — когда игра уже загрузилась
+                std::thread::sleep(std::time::Duration::from_secs(VERIFY_DELAY_SECS));
                 verify_later(&p);
             });
         }
@@ -539,14 +544,41 @@ fn part(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Какие файлы нужно (до)качать: проверка (полная sha1 кода, штамп данных) — во все ядра сразу, порядок прежний.
+/// Сотни МБ Java, библиотек и client.jar по одному потоку — ≈1 с на каждом запуске; так — в разы быстрее (FAST-START26).
+fn not_ok(jobs: Vec<Job>) -> Vec<Job> {
+    let n = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+    if jobs.len() < 8 || n == 1 {
+        return jobs.into_iter().filter(|j| !j.ok()).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let bad: Vec<bool> = {
+        let flags: Vec<AtomicBool> = (0..jobs.len()).map(|_| AtomicBool::new(false)).collect();
+        std::thread::scope(|sc| {
+            for _ in 0..n {
+                sc.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(j) = jobs.get(i) else { break };
+                    if !j.ok() {
+                        flags[i].store(true, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+        flags.into_iter().map(AtomicBool::into_inner).collect()
+    };
+    jobs.into_iter().zip(bad).filter(|(_, b)| *b).map(|(j, _)| j).collect()
+}
+
 /// Качает список файлов в 16 потоков (уже скачанные и верные пропускает). Больше 3 МБ — строка со скоростью.
 fn download_all(p: &Shared, what: &str, jobs: Vec<Job>) -> Res<()> {
     // в индексе ресурсов один и тот же файл встречается под разными именами — качаем его один раз
     let mut seen = std::collections::HashSet::new();
     let jobs: Vec<Job> = jobs
         .into_iter()
-        .filter(|j| seen.insert(j.path.clone()) && !j.ok())
+        .filter(|j| seen.insert(j.path.clone()))
         .collect();
+    let jobs = not_ok(jobs);
     if jobs.is_empty() {
         return Ok(());
     }
@@ -871,6 +903,8 @@ pub struct Installed {
     pub agent: String,
     /// полная проверка файлов, принятых по штампу: `inst.verify.run()` после запуска игры, иначе — сама фоном
     pub verify: VerifyLater,
+    /// время шагов установки: «Java 120, библиотеки и client.jar 210, … мс»
+    pub steps: String,
 }
 
 /// Где взять загрузчик: свой путь (upd26), CADANCE26_LOADER, loader26.jar рядом с exe (раздача игрокам), dist сборки.
@@ -952,9 +986,16 @@ fn agent_for(paths: &Paths, src: &Path) -> Res<String> {
 /// Установить или проверить всё для запуска. Упало — возможно, из-за файла, принятого по штампу: проверить такие
 /// полностью сейчас и, если нашлись испорченные, повторить (они скачаются заново).
 pub fn install(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Installed> {
+    install_with(p, paths, &|| loader.map(Path::to_path_buf))
+}
+
+/// То же, но загрузчик спрашивается только в конце (после проверки файлов): лаунчер узнаёт про выпуск загрузчика
+/// (upd26, сеть) параллельно с проверкой. loader может быть вызван дважды — повтор установки.
+pub fn install_with(p: &Shared, paths: &Paths, loader: &(dyn Fn() -> Option<PathBuf> + Sync)) -> Res<Installed> {
     stamps_load(&paths.sys());
     crate::home::forget();
-    let mut r = install_inner(p, paths, loader);
+    let fast = crate::settings::Settings::load(paths).fast();
+    let mut r = install_inner(p, paths, loader, fast);
     if r.is_err() {
         let (_, bad) = recheck_later();
         if !bad.is_empty() {
@@ -965,16 +1006,23 @@ pub fn install(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Installe
                     bad.len()
                 ),
             );
-            r = install_inner(p, paths, loader);
+            r = install_inner(p, paths, loader, fast);
         }
     }
     stamps_save();
     r
 }
 
-fn install_inner(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Installed> {
-    let src = loader_source(loader)?;
+fn install_inner(p: &Shared, paths: &Paths, loader: &(dyn Fn() -> Option<PathBuf> + Sync), fast: bool) -> Res<Installed> {
+    // время шагов — в журнал загрузчика (HOKA26_LAUNCH) и --prepare-only
+    let mut t = std::time::Instant::now();
+    let mut steps: Vec<String> = Vec::new();
+    let mut step = |what: &str| {
+        steps.push(format!("{what} {}", t.elapsed().as_millis()));
+        t = std::time::Instant::now();
+    };
     let java = install_java(p, paths, JAVA_MAJOR)?;
+    step("Java");
     status(p, format!("Minecraft {VERSION}: описание версии"));
     let dir = paths.version_dir();
     let vj = dir.join(format!("{VERSION}.json"));
@@ -1042,7 +1090,7 @@ fn install_inner(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Instal
         });
         cp.push(f);
     }
-    cp.push(jar);
+    let client = jar;
     // Log4Shell: конфиг логов от Mojang, в нём подстановки ${...} в сообщениях выключены
     let lc = &v["logging"]["client"];
     let (Some(arg), Some(f)) = (lc["argument"].as_str(), lc.get("file").filter(|f| f.is_object())) else {
@@ -1062,6 +1110,24 @@ fn install_inner(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Instal
     });
     let log_config = (arg.to_string(), lpath);
     download_all(p, "Библиотеки", jobs)?;
+    step("библиотеки и client.jar");
+    // client.jar без подписи Mojang (уже проверен по sha1): Java не сверяет SHA-384 каждого класса и не разбирает
+    // манифест 5 МБ при старте (FAST-START26). Не вышло — обычный jar.
+    let fast_jar = if fast {
+        match fast_jar(&client) {
+            Ok(f) => Some(f),
+            Err(e) => {
+                log(p, format!("Быстрый запуск: client.jar без подписи не собран ({e}) — беру обычный"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    cp.push(fast_jar.unwrap_or(client));
+    if fast {
+        step("client.jar без подписи");
+    }
 
     status(p, "Ресурсы: индекс");
     let ai = &v["assetIndex"];
@@ -1100,8 +1166,11 @@ fn install_inner(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Instal
         });
     }
     download_all(p, "Ресурсы", jobs)?;
+    step("ресурсы");
 
+    let src = loader_source(loader().as_deref())?;
     let agent = agent_for(paths, &src)?;
+    step("загрузчик");
     status(p, "Проверка файлов");
     let gone = crate::home::clean(paths, true, java_component(JAVA_MAJOR));
     if !gone.is_empty() {
@@ -1116,6 +1185,7 @@ fn install_inner(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Instal
         );
     }
     std::fs::create_dir_all(paths.game()).map_err(|e| e.to_string())?;
+    step("уборка");
     status(p, "Готово");
     Ok(Installed {
         java,
@@ -1124,7 +1194,61 @@ fn install_inner(p: &Shared, paths: &Paths, loader: Option<&Path>) -> Res<Instal
         asset_index: id,
         agent,
         verify: VerifyLater { p: Some(p.clone()) },
+        steps: steps.join(", ") + " мс",
     })
+}
+
+/// client.jar без подписи рядом с ним (`26.4.1-fast.jar`): те же байты всех файлов (сжатые — как есть, без пересжатия), без
+/// META-INF/*.SF|RSA|DSA|EC и с манифестом из одной главной части. Собирается заново в памяти при каждом запуске из
+/// проверенного client.jar и сверяется с диском (≈0,1 с): подменённый файл не пройдёт, он перепишется.
+pub fn fast_jar(client: &Path) -> Res<PathBuf> {
+    let dst = client.with_file_name(format!("{VERSION}-fast.jar"));
+    crate::home::know(&dst);
+    let src = std::fs::read(client).map_err(|e| format!("{}: {e}", client.display()))?;
+    let bytes = unsigned_jar(&src)?;
+    if std::fs::read(&dst).ok().as_deref() != Some(&bytes[..]) {
+        let tmp = part(&dst);
+        std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &dst)).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("{}: {e}", dst.display())
+        })?;
+    }
+    Ok(dst)
+}
+
+/// Подпись jar: META-INF/<имя>.SF|RSA|DSA|EC (только верхний уровень META-INF, как у JarFile).
+fn signature_file(name: &str) -> bool {
+    let up = name.to_ascii_uppercase();
+    up.strip_prefix("META-INF/")
+        .is_some_and(|r| !r.contains('/') && [".SF", ".RSA", ".DSA", ".EC"].iter().any(|e| r.ends_with(e)))
+}
+
+fn unsigned_jar(src: &[u8]) -> Res<Vec<u8>> {
+    use std::io::Write;
+    let e = |e: zip::result::ZipError| format!("client.jar: {e}");
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(src)).map_err(e)?;
+    let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::with_capacity(src.len())));
+    for i in 0..z.len() {
+        let name = z.by_index_raw(i).map_err(e)?.name().to_string();
+        if signature_file(&name) {
+            continue;
+        }
+        if name.eq_ignore_ascii_case("META-INF/MANIFEST.MF") {
+            let mut m = String::new();
+            z.by_index(i).map_err(e)?.read_to_string(&mut m).map_err(|x| format!("client.jar: манифест: {x}"))?;
+            let m = m.replace("\r\n", "\n");
+            let main = m.split("\n\n").next().unwrap_or("").trim_end();
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored)
+                .last_modified_time(zip::DateTime::default());
+            w.start_file(name, opts).map_err(e)?;
+            w.write_all(format!("{}\r\n\r\n", main.replace('\n', "\r\n")).as_bytes()).map_err(|x| x.to_string())?;
+            continue;
+        }
+        let f = z.by_index_raw(i).map_err(e)?;
+        w.raw_copy_file(f).map_err(e)?;
+    }
+    Ok(w.finish().map_err(e)?.into_inner())
 }
 
 #[cfg(windows)]
@@ -1365,7 +1489,51 @@ mod tests {
             asset_index: "30".into(),
             agent: "../system/loader26/loader26.jar".into(),
             verify: VerifyLater { p: None },
+            steps: String::new(),
         }
+    }
+
+    /// client.jar без подписи: подписи нет, манифест — одна главная часть, остальные файлы байт в байт; повтор — тот же файл.
+    #[test]
+    fn fast_jar_unsigned() {
+        use std::io::Write;
+        let d = tmp("fastjar");
+        std::fs::create_dir_all(&d).unwrap();
+        let client = d.join(format!("{VERSION}.jar"));
+        {
+            let mut w = zip::ZipWriter::new(std::fs::File::create(&client).unwrap());
+            let o = zip::write::SimpleFileOptions::default();
+            w.start_file("META-INF/MANIFEST.MF", o).unwrap();
+            w.write_all(b"Manifest-Version: 1.0\r\nMain-Class: net.minecraft.client.Main\r\n\r\nName: a/B.class\r\nSHA-384-Digest: xx\r\n\r\n").unwrap();
+            w.start_file("META-INF/MOJANGCS.SF", o).unwrap();
+            w.write_all(b"sig").unwrap();
+            w.start_file("META-INF/MOJANGCS.RSA", o).unwrap();
+            w.write_all(b"rsa").unwrap();
+            w.start_file("META-INF/LICENSE", o).unwrap();
+            w.write_all(b"lic").unwrap();
+            w.start_file("a/B.class", o).unwrap();
+            w.write_all(&[0xCA, 0xFE, 0xBA, 0xBE, 1, 2, 3]).unwrap();
+            w.finish().unwrap();
+        }
+        let f = fast_jar(&client).unwrap();
+        assert_eq!(f, d.join(format!("{VERSION}-fast.jar")));
+        let first = std::fs::read(&f).unwrap();
+        let mut z = zip::ZipArchive::new(std::fs::File::open(&f).unwrap()).unwrap();
+        let names: Vec<String> = z.file_names().map(String::from).collect();
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(!names.iter().any(|n| signature_file(n)) && names.contains(&"META-INF/LICENSE".into()));
+        let mut m = String::new();
+        z.by_name("META-INF/MANIFEST.MF").unwrap().read_to_string(&mut m).unwrap();
+        assert_eq!(m, "Manifest-Version: 1.0\r\nMain-Class: net.minecraft.client.Main\r\n\r\n");
+        let mut b = Vec::new();
+        z.by_name("a/B.class").unwrap().read_to_end(&mut b).unwrap();
+        assert_eq!(b, [0xCA, 0xFE, 0xBA, 0xBE, 1, 2, 3]);
+        // подменили файл — следующий запуск соберёт заново тот же
+        std::fs::write(&f, b"evil").unwrap();
+        fast_jar(&client).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), first);
+        assert!(signature_file("meta-inf/x.rsa") && !signature_file("META-INF/sub/X.SF") && !signature_file("a/X.SF"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

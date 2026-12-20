@@ -131,13 +131,15 @@ fn list(d: &Path) -> Vec<PathBuf> {
     std::fs::read_dir(d).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default()
 }
 
-fn name(f: &Path) -> String {
-    f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+/// Записи папки и «настоящая папка, не ссылка» — из самого списка (ссылку на папку не обходим; без отдельного обращения к диску).
+fn list_kinds(d: &Path) -> Vec<(PathBuf, bool)> {
+    std::fs::read_dir(d)
+        .map(|r| r.flatten().map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()))).collect())
+        .unwrap_or_default()
 }
 
-/// Настоящая папка, не ссылка.
-fn real_dir(f: &Path) -> bool {
-    std::fs::symlink_metadata(f).is_ok_and(|m| m.is_dir())
+fn name(f: &Path) -> String {
+    f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
 impl Home {
@@ -156,22 +158,29 @@ impl Home {
         }
     }
 
-    /// В папке (и глубже) — только известные файлы; пустые папки тоже убрать.
-    fn known(&mut self, dir: &Path) {
-        for f in list(dir) {
-            if real_dir(&f) {
-                self.known(&f);
-                let _ = std::fs::remove_dir(&f); // удалится только пустая
+    /// В папке (и глубже) — только известные файлы; пустые папки тоже убрать. Вид записи — из самого списка папки
+    /// (без лишнего обращения к диску на каждый из тысяч файлов, FAST-START26); вернуть, сколько записей осталось.
+    fn known(&mut self, dir: &Path) -> usize {
+        let mut left = 0;
+        for (f, dir_kind) in list_kinds(dir) {
+            if dir_kind {
+                // удалить только опустевшую
+                if self.known(&f) > 0 || std::fs::remove_dir(&f).is_err() {
+                    left += 1;
+                }
             } else if !is_known(&f) {
                 self.drop(&f);
+            } else {
+                left += 1;
             }
         }
+        left
     }
 
     /// Код там, где ему делать нечего. skip — папки, куда не заходим.
     fn no_code(&mut self, dir: &Path, skip: &[PathBuf]) {
-        for f in list(dir) {
-            if real_dir(&f) {
+        for (f, dir_kind) in list_kinds(dir) {
+            if dir_kind {
                 if !skip.contains(&f) {
                     self.no_code(&f, skip);
                 }

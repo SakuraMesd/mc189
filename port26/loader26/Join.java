@@ -22,7 +22,9 @@ public final class Join {
     static final long RELOAD_MIN_MS = 20;
 
     public static void boot(String what) {
-        System.out.println("[boot] " + System.currentTimeMillis() + " " + what);
+        long now = System.currentTimeMillis();
+        if (Agent.playAt > 0 && now >= Agent.playAt) what += " (от нажатия «Играть» " + (now - Agent.playAt) + " мс)";
+        System.out.println("[boot] " + now + " " + what);
         Log.line("[boot] " + what);
     }
 
@@ -68,8 +70,50 @@ public final class Join {
     public static void login() {
         loginAt = System.currentTimeMillis();
         shown = false;
+        // чанки этого входа приходят по сети чуть раньше, чем главный поток примет Login; старше 10 с — от прошлого мира
+        if (firstIn != 0 && loginAt - firstIn > 10_000) resetSteps();
+        frameAt = 0; worstFrame = 0;
         mark("вход принят (Login), экран " + name(Minecraft.getInstance().gui.screen())
             + (connectAt != 0 ? ", от подключения " + (loginAt - connectAt) + " мс" : ""));
+    }
+
+    // ---------- разбор входа по шагам (правки netChunkIn, netChunkUse, netPosition) ----------
+
+    static final java.util.concurrent.atomic.AtomicInteger chunksIn = new java.util.concurrent.atomic.AtomicInteger();
+    static volatile long firstIn, lastIn;
+    static int chunksUsed;
+    static long firstUsed, lastUsed, positionAt, frameAt, worstFrame;
+
+    static void resetSteps() {
+        chunksIn.set(0); firstIn = lastIn = 0;
+        chunksUsed = 0; firstUsed = lastUsed = positionAt = 0;
+    }
+
+    /** Правка netChunkIn: пакет чанка разобран (поток Netty) — когда дошли данные сервера. */
+    public static void chunkIn() {
+        long now = System.currentTimeMillis();
+        if (chunksIn.getAndIncrement() == 0) firstIn = now;
+        lastIn = now;
+    }
+
+    /** Правка netChunkUse: чанк принят миром (главный поток). */
+    public static void chunkUsed() {
+        long now = System.currentTimeMillis();
+        if (chunksUsed++ == 0) firstUsed = now;
+        lastUsed = now;
+    }
+
+    /** Правка netPosition: позиция от сервера принята (главный поток). */
+    public static void position() {
+        if (positionAt == 0) positionAt = System.currentTimeMillis();
+    }
+
+    static String rel(long t) { return t == 0 || loginAt == 0 ? "—" : "+" + (t - loginAt); }
+
+    /** Итог входа: где ушло время между Login и «мир на экране». */
+    static String steps() {
+        return "чанков из сети " + chunksIn.get() + " (" + rel(firstIn) + "…" + rel(lastIn) + " мс), принято миром " + chunksUsed
+            + " (" + rel(firstUsed) + "…" + rel(lastUsed) + " мс), позиция " + rel(positionAt) + " мс, самый долгий кадр " + worstFrame + " мс";
     }
 
     /** Мир на экране после входа, случившегося не раньше after (мс). */
@@ -87,6 +131,8 @@ public final class Join {
             if (connectAt == 0) { connectAt = now; System.out.println("[join] " + now + " +0 подключение"); Log.line("[join] подключение"); }
         } else if (mc.level == null) connectAt = 0;
         if (loginAt == 0 || shown) return;
+        if (frameAt != 0) worstFrame = Math.max(worstFrame, now - frameAt);
+        frameAt = now;
         if (mc.level == null) {
             if (s != null && !(s instanceof LevelLoadingScreen || s instanceof ProgressScreen || s instanceof ConnectScreen)) {
                 mark("вход прерван: мира нет, экран " + name(s));
@@ -97,7 +143,9 @@ public final class Join {
         if (s != null || mc.player == null) return;
         shown = true;
         connectAt = 0;
-        mark("мир на экране (экран загрузки закрыт)");
+        mark("мир на экране (экран загрузки закрыт)" + (Agent.playAt > 0 ? ", от нажатия «Играть» " + (now - Agent.playAt) + " мс" : ""));
+        mark("шаги входа: " + steps());
+        resetSteps();
         System.out.println("[mc189] JOINED");
     }
 }

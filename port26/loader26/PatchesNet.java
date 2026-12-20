@@ -16,6 +16,8 @@ final class PatchesNet {
     static final String GUI_X = "net/minecraft/client/gui/GuiGraphicsExtractor";
     static final String RES = "net/minecraft/server/packs/resources/";
     static final String CHECK = "net/minecraft/client/multiplayer/resolver/AddressCheck";
+    static final String GAME = "net/minecraft/network/protocol/game/";
+    static final String LISTENER = "net/minecraft/client/multiplayer/ClientPacketListener";
 
     static List<Agent.Patch> patches() {
         return List.of(
@@ -31,7 +33,15 @@ final class PatchesNet {
                 "(L" + RES + "ResourceManager;Ljava/util/List;Ljava/util/concurrent/Executor;Ljava/util/concurrent/Executor;Ljava/util/concurrent/CompletableFuture;Z)L" + RES + "ReloadInstance;",
                 Agent.Point.NET, "", ""),
             new Agent.Patch("netReloadTimes", RES + "ProfiledReloadInstance", "finish",
-                "(Ljava/util/List;)Ljava/util/List;", Agent.Point.NET, "", ""));
+                "(Ljava/util/List;)Ljava/util/List;", Agent.Point.NET, "", ""),
+            // разбор входа по шагам (FAST-START26): чанк получен из сети (разбор пакета, поток Netty), чанк принят миром
+            // (главный поток), позиция от сервера — итог одной строкой [join] при «мир на экране»
+            new Agent.Patch("netChunkIn", GAME + "ClientboundLevelChunkWithLightPacket", "<init>",
+                "(IIL" + GAME + "ClientboundLevelChunkPacketData;L" + GAME + "ClientboundLightUpdatePacketData;)V", Agent.Point.NET, "", ""),
+            new Agent.Patch("netChunkUse", LISTENER, "handleLevelChunkWithLight",
+                "(L" + GAME + "ClientboundLevelChunkWithLightPacket;)V", Agent.Point.NET, "", ""),
+            new Agent.Patch("netPosition", LISTENER, "handleMovePlayer",
+                "(L" + GAME + "ClientboundPlayerPositionPacket;)V", Agent.Point.NET, "", ""));
     }
 
     /** Вставить правку p в метод m; вернуть число вставок (0 — места не нашлось). */
@@ -103,6 +113,14 @@ final class PatchesNet {
                 for (var insn : m.instructions.toArray()) {
                     if (insn.getOpcode() != ARETURN) continue;
                     m.instructions.insertBefore(insn, new MethodInsnNode(INVOKESTATIC, JOIN, "reloads", "(Ljava/util/List;)Ljava/util/List;", false));
+                    n++;
+                }
+            }
+            case "netChunkIn", "netChunkUse", "netPosition" -> {
+                String hook = switch (p.id()) { case "netChunkIn" -> "chunkIn"; case "netChunkUse" -> "chunkUsed"; default -> "position"; };
+                for (var insn : m.instructions.toArray()) {
+                    if (insn.getOpcode() != RETURN) continue;
+                    m.instructions.insertBefore(insn, new MethodInsnNode(INVOKESTATIC, JOIN, hook, "()V", false));
                     n++;
                 }
             }

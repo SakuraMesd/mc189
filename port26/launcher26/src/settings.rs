@@ -27,6 +27,9 @@ pub struct Settings {
     pub gc: String,
     /// запись Java Flight Recorder в game/bench
     pub jfr: bool,
+    /// быстрый запуск (FAST-START26): без ожидания сети, если выпуски проверены при открытии лаунчера, и client.jar без
+    /// подписи. false (в settings.json `"fast_start": false`) или CADANCE26_FAST=0 — как раньше.
+    pub fast_start: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +43,7 @@ impl Default for Settings {
             mem_mb: 4096,
             gc: "zgc".into(),
             jfr: false,
+            fast_start: true,
         }
     }
 }
@@ -118,6 +122,11 @@ impl Settings {
         let g = paths.game();
         std::fs::create_dir_all(&g).map_err(|e| e.to_string())?;
         std::fs::write(g.join(".cadance-auto"), "fresh=1\n").map_err(|e| e.to_string())
+    }
+
+    /// Быстрый запуск включён: настройка и не выключен CADANCE26_FAST=0.
+    pub fn fast(&self) -> bool {
+        self.fast_start && std::env::var("CADANCE26_FAST").as_deref() != Ok("0")
     }
 
     /// Куда и с чем запускать: свой адрес важнее выбранного режима (как play() Cadance 1.8.9).

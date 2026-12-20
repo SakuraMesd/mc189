@@ -114,7 +114,9 @@ pub fn release_loader(p: &Shared, paths: &Paths) -> Option<PathBuf> {
         return None;
     }
     let u = upd26::Upd::new(&paths.root);
-    match u.latest() {
+    // быстрый запуск: выпуски проверены при открытии лаунчера (prefetch) меньше FRESH назад — без сети
+    let r = if Settings::load(paths).fast() { u.latest_fresh(UPD_FRESH) } else { u.latest() };
+    match r {
         Ok((m, why)) => {
             if let Some(w) = why {
                 install::log(p, format!("Обновления: {w}"));
@@ -138,6 +140,20 @@ pub fn release_loader(p: &Shared, paths: &Paths) -> Option<PathBuf> {
     }
 }
 
+/// Сколько секунд проверка выпусков (upd26) считается свежей для кнопки «Играть».
+pub const UPD_FRESH: u64 = 10 * 60;
+
+/// При открытии лаунчера (фоном): проверить выпуски и заранее положить загрузчик выпуска — «Играть» потом не ждёт сети.
+pub fn prefetch(root: &Path) {
+    if std::env::var_os("CADANCE26_LOADER").is_some() || !upd26::on() {
+        return;
+    }
+    let u = upd26::Upd::new(root);
+    if let Ok((m, _)) = u.latest() {
+        let _ = u.loader(&m);
+    }
+}
+
 /// Команда игры для вошедшего: установка, адрес ИМЕНЕМ (--quickPlayMultiplayer), IP — только для HOKA26_IP.
 fn game_command(p: &Shared, paths: &Paths, ses: &Session) -> Res<(Command, Option<install::VerifyLater>)> {
     game_command_with(p, paths, ses, |_| {})
@@ -150,9 +166,26 @@ pub(crate) fn game_command_with(
     ses: &Session,
     tweak: impl FnOnce(&mut install::LaunchOpts),
 ) -> Res<(Command, Option<install::VerifyLater>)> {
+    let t0 = std::time::Instant::now();
+    let play_ms = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
     let s = Settings::load(paths);
-    let loader = release_loader(p, paths);
-    let inst = install::install(p, paths, loader.as_deref())?;
+    // выпуск загрузчика (сеть или кэш) — параллельно с проверкой файлов; нужен только в конце установки
+    let got: std::sync::OnceLock<(Option<PathBuf>, u128)> = std::sync::OnceLock::new();
+    let inst = std::thread::scope(|sc| {
+        let h = sc.spawn(|| {
+            let t = std::time::Instant::now();
+            let l = release_loader(p, paths);
+            (l, t.elapsed().as_millis())
+        });
+        let h = Mutex::new(Some(h));
+        let get = || {
+            got.get_or_init(|| h.lock().unwrap().take().and_then(|h| h.join().ok()).unwrap_or((None, 0))).0.clone()
+        };
+        let r = install::install_with(p, paths, &get);
+        get();
+        r
+    })?;
+    let upd_ms = got.get().map_or(0, |g| g.1);
     let mut o = s.launch_opts(&paths.root, &ses.nick);
     tweak(&mut o);
     let addr = settings::resolve(&o.server)?;
@@ -164,7 +197,17 @@ pub(crate) fn game_command_with(
     c.env("HOKA26_NAME", &ses.nick)
         .env("HOKA26_KEY", &ses.key)
         .env("HOKA26_IP", ip)
-        .env("HOKA26_PORT", addr.port().to_string());
+        .env("HOKA26_PORT", addr.port().to_string())
+        .env("HOKA26_PLAY_MS", play_ms.to_string())
+        .env(
+            "HOKA26_LAUNCH",
+            format!(
+                "проверка выпусков {upd_ms} мс (параллельно), установка и команда {} мс ({}), быстрый запуск {}",
+                t0.elapsed().as_millis(),
+                inst.steps,
+                if s.fast() { "вкл" } else { "выкл" }
+            ),
+        );
     Ok((c, Some(inst.verify)))
 }
 
@@ -695,6 +738,10 @@ pub fn window(paths: Paths) -> Res<()> {
             // самообновление лаунчера — фоном (Cadance26.exe возьмёт его при следующем запуске)
             let (run, root) = (app.run.clone(), app.paths.root.clone());
             std::thread::spawn(move || {
+                // сначала выпуски и загрузчик для «Играть» (FAST-START26), потом самообновление
+                if Settings::load(&Paths { root: root.clone() }).fast() {
+                    prefetch(&root);
+                }
                 if let Some(n) = upd26::self_update(&root) {
                     *run.notice.lock().unwrap() = format!("Лаунчер обновлён до выпуска {n} (со след. запуска)");
                     run.poke();

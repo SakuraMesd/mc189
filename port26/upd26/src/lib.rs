@@ -168,6 +168,10 @@ fn pubkey() -> [u8; 32] {
     unhex(PUBKEY).and_then(|b| b.try_into().ok()).expect("PUBKEY")
 }
 
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 fn sha_file(p: &Path) -> Option<String> {
     std::fs::read(p).ok().map(|b| hex(&Sha256::digest(b)))
 }
@@ -306,7 +310,11 @@ impl Upd {
         if !on() {
             return Err("обновления выключены (CADANCE_UPD=0)".into());
         }
-        match self.fetch() {
+        let r = self.fetch();
+        // отметка «проверено сейчас» — и при отказе хоста: ответ тот же (принятый список или вшитое), latest_fresh не ждёт сети
+        let _ = std::fs::create_dir_all(&self.dir);
+        put(&self.dir.join("checked"), now_secs().to_string().as_bytes());
+        match r {
             Ok(m) => Ok((m, None)),
             Err(e) => match self.cached() {
                 Some(m) => {
@@ -316,6 +324,28 @@ impl Upd {
                 None => Err(e),
             },
         }
+    }
+
+    /// Сколько секунд назад была последняя проверка списка (latest), None — не было или отметка «из будущего».
+    pub fn checked_ago(&self) -> Option<u64> {
+        let at: u64 = std::fs::read_to_string(self.dir.join("checked")).ok()?.trim().parse().ok()?;
+        let now = now_secs();
+        (at <= now + 60).then(|| now.saturating_sub(at))
+    }
+
+    /// Быстрый запуск (кнопка «Играть»): проверка была меньше fresh секунд назад (лаунчер проверяет при открытии) — тот же
+    /// ответ без сети: принятый список (подпись проверяется снова) или «нет списка» → вшитый. Иначе — как latest().
+    pub fn latest_fresh(&self, fresh: u64) -> Result<(Manifest, Option<String>), String> {
+        if !on() {
+            return Err("обновления выключены (CADANCE_UPD=0)".into());
+        }
+        if let Some(ago) = self.checked_ago().filter(|a| *a < fresh) {
+            return match self.cached() {
+                Some(m) => Ok((m, Some(format!("список проверен {ago} с назад — без сети")))),
+                None => Err(format!("списка выпусков нет (проверено {ago} с назад) — без сети")),
+            };
+        }
+        self.latest()
     }
 
     /// Файл из списка: из кэша или с хоста; sha256 проверяется всегда. None — нет в списке.
