@@ -406,13 +406,26 @@ public final class GL11 {
         if (t.res != null && levels(t) != t.levels) t.dirty = t.img != null; // другие уровни — новая текстура при загрузке
     }
 
-    /** Сколько уровней у картинки: без мип-карт — 1; иначе до 1×1, но не больше GL_TEXTURE_MAX_LEVEL + 1. */
+    /**
+     * Сколько уровней у картинки: без мип-карт — 1; иначе пока МЕНЬШАЯ сторона не станет 1, но не больше GL_TEXTURE_MAX_LEVEL + 1.
+     * Видеокарта 26.4.1 считает уровень k как (w &gt;&gt; k) × (h &gt;&gt; k) без «не меньше 1» (OpenGL 1.8.9 — с ним): рисунок 30×13
+     * с 5 уровнями давал уровень 1×0 — запись падала («Dest texture (1x0)»), панель не рисовалась, мелкие уровни оставались мусором.
+     */
     static int levels(Tex t) {
         if (!t.genMip || !t.minMip) return 1;
         int n = 1;
-        for (int s = Math.max(t.w, t.h); s > 1 && n < t.maxLevel + 1; s >>= 1) n++;
+        for (int s = Math.min(t.w, t.h); s > 1 && n < t.maxLevel + 1; s >>= 1) n++;
         return n;
     }
+
+    /** Размер уровня k как у видеокарты 26.4.1 (проверка без окна): {w &gt;&gt; k, h &gt;&gt; k}. */
+    public static int[] levelSize(int id, int k) {
+        Tex t = textures.get(id);
+        return t == null ? new int[2] : new int[] {t.w >> k, t.h >> k};
+    }
+
+    /** Сколько раз картинки kit менялись (glTexImage2D/glTexSubImage2D) и сколько раз уходили на видеокарту — для проверок. */
+    public static int changes, uploads;
 
     /** RGBA-байты (как в 1.8.9) → картинка; на видеокарту — перед первым рисованием. */
     public static void glTexImage2D(int target, int level, int internal, int w, int h, int border, int format, int type, ByteBuffer px) {
@@ -431,12 +444,14 @@ public final class GL11 {
         }
         if (t.img == null) t.img = new NativeImage(w, h, false);
         if (px != null) write(t, 0, 0, w, h, px);
+        changes++;
         t.dirty = true;
         dirty.add(t);
     }
 
     public static void glTexSubImage2D(int target, int level, int x, int y, int w, int h, int format, int type, ByteBuffer px) {
         Tex t = textures.get(bound);
+        if (t != null && px != null) changes++;
         if (t != null && t.argb != null && px != null) soft(t, x, y, w, h, px);
         if (t == null || t.img == null || px == null) return;
         write(t, x, y, w, h, px);
@@ -455,6 +470,14 @@ public final class GL11 {
     }
 
     private static void write(Tex t, int x0, int y0, int w, int h, ByteBuffer px) {
+        // целиком внутри — строками памяти (кадр видео 1424×818 — миллион setPixel за кадр был рывком)
+        if (x0 >= 0 && y0 >= 0 && x0 + w <= t.w && y0 + h <= t.h && px.remaining() >= 4 * w * h && t.img.format() == NativeImage.Format.RGBA) {
+            ByteBuffer dst = t.img.getPixelBytes();
+            int src = px.position();
+            if (x0 == 0 && w == t.w) dst.put(4 * y0 * t.w, px, src, 4 * w * h);
+            else for (int y = 0; y < h; y++) dst.put(4 * ((y0 + y) * t.w + x0), px, src + 4 * y * w, 4 * w);
+            return;
+        }
         IntBuffer ib = px.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
         for (int y = 0; y < h; y++) {
             int ty = y0 + y;
@@ -512,6 +535,7 @@ public final class GL11 {
     static void upload(Tex t) {
         if (!t.dirty || t.img == null) return;
         t.dirty = false;
+        uploads++;
         int lv = levels(t);
         if (t.res == null || t.res.texture().getWidth(0) != t.w || t.res.texture().getHeight(0) != t.h || t.levels != lv) {
             if (t.res != null) { // прежняя — через два кадра (ею мог рисовать этот кадр)
@@ -537,15 +561,21 @@ public final class GL11 {
         if (prev != t.img) prev.close();
     }
 
-    /** Уровень вдвое меньше: среднее четырёх точек по каждому каналу (край — повтором). */
+    /**
+     * Уровень вдвое меньше: среднее четырёх точек по каждому каналу (край — повтором). Прямо по памяти картинки: через
+     * getPixel/setPixel уровни большой картинки (атлас шрифта, кадр видео) считались десятки миллисекунд — рывок кадра.
+     */
     static NativeImage half(NativeImage a) {
         int w = Math.max(1, a.getWidth() / 2), h = Math.max(1, a.getHeight() / 2), aw = a.getWidth(), ah = a.getHeight();
         NativeImage b = new NativeImage(w, h, false);
-        for (int y = 0; y < h; y++)
+        IntBuffer s = a.getPixelBytes().order(ByteOrder.nativeOrder()).asIntBuffer(), d = b.getPixelBytes().order(ByteOrder.nativeOrder()).asIntBuffer();
+        for (int y = 0; y < h; y++) {
+            int r0 = Math.min(2 * y, ah - 1) * aw, r1 = Math.min(2 * y + 1, ah - 1) * aw, o = y * w;
             for (int x = 0; x < w; x++) {
-                int x0 = Math.min(2 * x, aw - 1), x1 = Math.min(2 * x + 1, aw - 1), y0 = Math.min(2 * y, ah - 1), y1 = Math.min(2 * y + 1, ah - 1);
-                b.setPixel(x, y, avg(a.getPixel(x0, y0), a.getPixel(x1, y0), a.getPixel(x0, y1), a.getPixel(x1, y1)));
+                int c0 = Math.min(2 * x, aw - 1), c1 = Math.min(2 * x + 1, aw - 1);
+                d.put(o + x, avg(s.get(r0 + c0), s.get(r0 + c1), s.get(r1 + c0), s.get(r1 + c1)));
             }
+        }
         return b;
     }
 
@@ -578,6 +608,42 @@ public final class GL11 {
 
     /** Треугольники одного glBegin…glEnd в плоскости рисунка (до позы мира): четвёрки (x, y, u, v), цвета ARGB; tex 0 — без картинки. */
     public record Part(int tex, float[] v, int[] c, int n) {}
+
+    /** Подача: части подряд с одной картинкой (tex 0 — без картинки); depth — невидимый проход глубины. */
+    public record Run(int tex, List<Part> parts, boolean depth) {}
+
+    /**
+     * Проходы голограммы как Holo/World 1.8.9: сначала ЦВЕТ всех частей по порядку БЕЗ записи глубины (слои в одной
+     * плоскости — фон, тень, буква, рисунок поверх фона — иначе «дерутся»: буквы рвутся и мерцают при движении камеры),
+     * потом невидимый проход ГЛУБИНЫ (только глубина: облака, вода и частицы игры позже не просвечивают сквозь) — части,
+     * у которых прозрачность вершин не ниже depthCut (1.8.9: glAlphaFunc 0,3 у холста; невидимый фон простой — не пишет).
+     * through (видно сквозь стены) — без глубины вовсе.
+     */
+    public static List<Run> passes(List<Part> parts, boolean through, float depthCut) {
+        List<Run> r = new ArrayList<>();
+        runs(parts, false, r);
+        if (!through) {
+            int cut = Math.round(depthCut * 255);
+            List<Part> solid = new ArrayList<>();
+            for (Part p : parts) {
+                int a = 0;
+                for (int k = 0; k < p.n(); k++) a = Math.max(a, p.c()[k] >>> 24);
+                if (a >= Math.max(1, cut)) solid.add(p);
+            }
+            runs(solid, true, r);
+        }
+        return r;
+    }
+
+    private static void runs(List<Part> parts, boolean depth, List<Run> out) {
+        int i = 0;
+        while (i < parts.size()) {
+            int tex = parts.get(i).tex(), j = i;
+            while (j < parts.size() && parts.get(j).tex() == tex) j++;
+            out.add(new Run(tex, parts.subList(i, j), depth));
+            i = j;
+        }
+    }
 
     private static List<Part> capture;
     private static Object[] saved;

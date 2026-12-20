@@ -205,7 +205,7 @@ public final class Panels {
         if(a<=.004)return;
         double L=.25*p.size()*an[2]; // высота строки в блоках
         pose.mulPose(PanelData.simplePose(l,dx,dy+an[0],dz,an[1],L,cam.yRot,cam.xRot));
-        submit(out,pose,InWorld.paint(live.get(p.id()),(int)pg[0],t,a,L),l.through(),order);
+        submit(out,pose,InWorld.paint(live.get(p.id()),(int)pg[0],t,a,L),l.through(),order,SIMPLE_DEPTH_CUT);
     }
 
     /** Холст — World.one 1.8.9: дальность и таяние за последние 20 %, движение, look, back, roll; страницы — Render.board. */
@@ -220,7 +220,7 @@ public final class Panels {
         var m=PanelData.boardPose(b,p.center(),dx,dy+mv[0],dz,mv[1],mv[2]/b.ppb(),cam.yRot,cam.xRot);
         if(m==null)return; // сзади при back none
         pose.mulPose(m);
-        submit(out,pose,InWorld.paint(live.get(p.id()),0,t,a,0),b.through(),order);
+        submit(out,pose,InWorld.paint(live.get(p.id()),0,t,a,0),b.through(),order,BOARD_DEPTH_CUT);
     }
 
     // ---------- подача частей рисунка ----------
@@ -236,56 +236,60 @@ public final class Panels {
     }
 
     /**
-     * Части подряд с одной картинкой — одной подачей; смена картинки — следующий порядок (order): внутри порядка подачи
-     * группируются по типу и очерёдность фон → тень → буква терялась бы. Без сортировки при выгрузке — как glBegin 1.8.9.
+     * Проходы {@link GL11#passes}: цвет без записи глубины, потом невидимый проход глубины (Holo/World 1.8.9). Части подряд с
+     * одной картинкой — одной подачей; смена картинки — следующий порядок (order): внутри порядка подачи группируются по
+     * типу и очерёдность фон → тень → буква терялась бы. Без сортировки при выгрузке — как glBegin 1.8.9.
      */
-    static void submit(SubmitNodeCollector out,PoseStack pose,List<GL11.Part> parts,boolean through,int[] order){
-        int i=0;
-        while(i<parts.size()){
-            int tex=parts.get(i).tex(),j=i;
-            while(j<parts.size() && parts.get(j).tex()==tex)j++;
-            int t=tex==0?GL11.white():tex;
-            if(GL11.ready(t)){
-                var run=parts.subList(i,j);
-                out.order(order[0]++).submitCustomGeometry(pose,type(kitTex(t),through),(pp,v)->{
-                    for(var q:run)for(int k=0;k<q.n();k++)
-                        v.addVertex(pp,q.v()[4*k],q.v()[4*k+1],0).setColor(q.c()[k]).setUv(q.v()[4*k+2],q.v()[4*k+3]).setLight(LIGHT);
-                });
-            }
-            i=j;
+    static void submit(SubmitNodeCollector out,PoseStack pose,List<GL11.Part> parts,boolean through,int[] order,float depthCut){
+        for(var run:GL11.passes(parts,through,depthCut)){
+            int t=run.tex()==0?GL11.white():run.tex();
+            if(!GL11.ready(t))continue;
+            var rt=type(kitTex(t),run.depth()?DEPTH:through?SEE:COLOR);
+            if(rt==null)continue; // прохода глубины нет (запасной конвейер) — как раньше, без него
+            var ps=run.parts();
+            out.order(order[0]++).submitCustomGeometry(pose,rt,(pp,v)->{
+                for(var q:ps)for(int k=0;k<q.n();k++)
+                    v.addVertex(pp,q.v()[4*k],q.v()[4*k+1],0).setColor(q.c()[k]).setUv(q.v()[4*k+2],q.v()[4*k+3]).setLight(LIGHT);
+            });
         }
     }
 
+    /** глубина пишется холстом при alpha > 0,3 (World.paint 1.8.9), простой — фоном не прозрачнее 0,05 (Holo.draw) */
+    static final float BOARD_DEPTH_CUT=.3f,SIMPLE_DEPTH_CUT=.05f;
+    static final int COLOR=0,SEE=1,DEPTH=2;
+
     /**
      * Свой конвейер (как GL 1.8.9 у Holo/World: без тумана, отбрасываются только совсем прозрачные точки — alpha 0, в 1.8.9
-     * glAlphaFunc 0,004; без отсечения граней — обратная сторона видна): шейдер position_tex_color ванили, глубина со
-     * сдвигом к камере (как у текста на табличке, glPolygonOffset 1.8.9), through — без глубины. Не вышло — текстовый ванили.
+     * glAlphaFunc 0,004; без отсечения граней — обратная сторона видна): шейдер position_tex_color ванили. COLOR — цвет с
+     * проверкой глубины со сдвигом к камере (glPolygonOffset 1.8.9), но БЕЗ записи глубины (glDepthMask false 1.8.9);
+     * DEPTH — только глубина (glColorMask false); SEE — through, без глубины. Не вышло — текстовый ванили (без DEPTH).
      */
     static final Map<String,RenderType> types=new HashMap<>();
     static RenderPipeline[] pipes;
     static java.lang.reflect.Method create;
-    static RenderType type(Identifier tex,boolean through){
-        return types.computeIfAbsent(tex+(through?"|see":""),k->{
+    static final String[] TYPE_NAMES={"honoka_holo","honoka_holo_see_through","honoka_holo_depth"};
+    static RenderType type(Identifier tex,int kind){
+        return types.computeIfAbsent(tex+"|"+kind,k->{
             try{
-                if(pipes==null)pipes=new RenderPipeline[]{pipe(false),pipe(true)};
+                if(pipes==null)pipes=new RenderPipeline[]{pipe(COLOR),pipe(SEE),pipe(DEPTH)};
                 if(create==null){create=RenderType.class.getDeclaredMethod("create",String.class,RenderSetup.class);create.setAccessible(true);}
-                var setup=RenderSetup.nonOitBuilder(pipes[through?1:0]).withTexture("Sampler0",tex).createRenderSetup();
-                return (RenderType)create.invoke(null,through?"honoka_holo_see_through":"honoka_holo",setup);
+                var setup=RenderSetup.nonOitBuilder(pipes[kind]).withTexture("Sampler0",tex).createRenderSetup();
+                return (RenderType)create.invoke(null,TYPE_NAMES[kind],setup);
             }catch(ReflectiveOperationException|RuntimeException e){
                 Log.often("holo-pipe","свой конвейер голограмм: "+e+" — текстовый ванили");
-                return through?RenderTypes.textSeeThrough(tex):RenderTypes.textPolygonOffset(tex);
+                return kind==DEPTH?null:kind==SEE?RenderTypes.textSeeThrough(tex):RenderTypes.textPolygonOffset(tex);
             }
         });
     }
-    static RenderPipeline pipe(boolean through){
+    static RenderPipeline pipe(int kind){
         return RenderPipeline.builder(RenderPipelines.GLOBALS_SNIPPET)
             .withBindGroupLayout(BindGroupLayouts.PROJECTION).withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
             .withBindGroupLayout(BindGroupLayouts.SAMPLER0)
             .withVertexShader("core/position_tex_color").withFragmentShader("core/position_tex_color")
             .withPrimitiveTopology(PrimitiveTopology.QUADS).withVertexBinding(0,DefaultVertexFormat.POSITION_TEX_COLOR)
-            .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
-            .withDepthStencilState(through?Optional.empty():Optional.of(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL,true,1f,10f)))
+            .withColorTargetState(kind==DEPTH?new ColorTargetState(Optional.empty(),ColorTargetState.WRITE_NONE):new ColorTargetState(BlendFunction.TRANSLUCENT))
+            .withDepthStencilState(kind==SEE?Optional.empty():Optional.of(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL,kind==DEPTH,1f,10f)))
             .withCull(false)
-            .withLocation(Identifier.parse(through?"honoka:pipeline/holo_see_through":"honoka:pipeline/holo")).build();
+            .withLocation(Identifier.parse("honoka:pipeline/"+(kind==SEE?"holo_see_through":kind==DEPTH?"holo_depth":"holo"))).build();
     }
 }

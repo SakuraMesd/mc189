@@ -136,9 +136,140 @@ final class HoloTextCheck {
         need(has(im, c -> c == 0xFFFFFFFF), "страница 2 холста");
         // прозрачность всего холста — в цветах вершин
         for (var q : InWorld.paint(bd, 0, .5, .5, 0)) for (int c : q.c()) need((c >>> 24) <= 128, "alpha холста");
+
+        // 9. «Кейс» над сундуком (sao-test case1/holo4..6, жалоба 20 дек: буквы рваные, пол-надписи нет): два слоя paint 30×13
+        //    в одной плоскости — фон и жёлтые буквы со сдвигом x=8. Рисунок, мип-уровни, проходы цвет/глубина, без перезагрузок.
+        chest(shots2(args));
         System.out.println("HoloTextCheck: <img>, <font> TTF, rainbow, wave, shake, obf, typewriter, video (свой поток), докачка assetc, "
             + "мип-уровни, слои shape/image/text/video, страницы холста OK — снимков " + n + " в " + shots.toAbsolutePath());
         System.exit(0); // поток видео — демон, но не ждать
+    }
+
+    /** Папка снимков разбора 20 дек: args[2] или рядом с основной (holo-shots2). */
+    static Path shots2(String[] args) throws Exception {
+        Path p = args.length > 2 ? Path.of(args[2]) : shots.resolveSibling(shots.getFileName() + "2");
+        Files.createDirectories(p);
+        return p;
+    }
+
+    static final int YELLOW = 0xFFFFD21E;
+
+    /** Рисунок 30×13 «КЕЙС» как paint_case1_l4 (жёлтые буквы, прочее прозрачно) и фон как paint_case1_l1 (чёрный 80 %, углы срезаны). */
+    static byte[] chestText() throws Exception {
+        String[] rows = {"", "", "   ## ## #### ## ##  ###", "   ## ## ##   ## ## ## ##", "   ####  ##   ##### ##", "   ####  ##   ##### ##",
+            "   ###   #### ##### ##", "   ####  ##   ##### ##", "   ####  ##   ##### ##", "   ## ## ##   ## ## ## ##", "   ## ## #### ## ##  ###", "", ""};
+        var i = new BufferedImage(30, 13, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 13; y++) for (int x = 0; x < rows[y].length(); x++) if (rows[y].charAt(x) == '#') i.setRGB(x, y, YELLOW);
+        var o = new ByteArrayOutputStream();
+        ImageIO.write(i, "png", o);
+        return o.toByteArray();
+    }
+
+    static byte[] chestBg() throws Exception {
+        var i = new BufferedImage(30, 13, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 13; y++) for (int x = 0; x < 30; x++) i.setRGB(x, y, (y == 0 || y == 12) && (x == 0 || x == 29) ? 0 : 0xCC000000);
+        var o = new ByteArrayOutputStream();
+        ImageIO.write(i, "png", o);
+        return o.toByteArray();
+    }
+
+    static void chest(Path out) throws Exception {
+        // тот же холст, что case1 в sao-test/module/holograms/holograms.json
+        String style = "{\"board\":{\"anchor\":\"bottom\",\"h\":100,\"w\":240,\"ppb\":78.353,\"yaw\":90,\"pages\":[["
+            + "{\"h\":100,\"id\":\"l3\",\"pixel\":true,\"src\":\"bg.png\",\"type\":\"paint\",\"w\":240},"
+            + "{\"h\":100,\"id\":\"l4\",\"pixel\":true,\"src\":\"txt.png\",\"type\":\"paint\",\"w\":240,\"x\":8}]]}}";
+        var c = InWorld.make(JsonParser.parseString(style).getAsJsonObject(),
+            JsonParser.parseString("{\"bg.png\":\"" + b64(chestBg()) + "\",\"txt.png\":\"" + b64(chestText()) + "\"}").getAsJsonObject());
+        var p = InWorld.paint(c, 0, 0, 1, 0);
+        need(p.size() == 2 && p.get(0).tex() != p.get(1).tex(), "кейс: два слоя рисунка, фон первым: " + p.size());
+        // мип-уровни 30×13: видеокарта 26.4.1 делит без «не меньше 1» — уровень 1×0 ронял запись картинки
+        for (var q : p) {
+            int n = GL11.mipLevels(q.tex());
+            int[] last = GL11.levelSize(q.tex(), n - 1);
+            need(n == 4 && last[0] >= 1 && last[1] >= 1, "мип-уровни 30×13: " + n + ", последний " + Arrays.toString(last));
+        }
+        // проходы как 1.8.9: цвет (фон, потом буквы) без записи глубины, затем невидимая глубина; сквозь стены — без глубины
+        var runs = GL11.passes(p, false, .3f);
+        int firstDepth = -1;
+        for (int i = 0; i < runs.size(); i++) if (runs.get(i).depth() && firstDepth < 0) firstDepth = i;
+        need(firstDepth == 2 && runs.size() == 4, "проходы: цвет 2, глубина 2 — " + runs.size() + "/" + firstDepth);
+        for (int i = firstDepth; i < runs.size(); i++) need(runs.get(i).depth(), "после глубины — снова цвет");
+        need(runs.get(0).tex() == p.get(0).tex() && runs.get(1).tex() == p.get(1).tex(), "цвет: фон, потом буквы");
+        for (var r : GL11.passes(p, true, .3f)) need(!r.depth(), "through — без глубины");
+        // прозрачный (таяние вдали, alpha 0,2) холст глубину не пишет — 1.8.9 glAlphaFunc 0,3
+        for (var r : GL11.passes(InWorld.paint(c, 0, 0, .2, 0), false, .3f)) need(!r.depth(), "холст alpha 0,2 — без глубины");
+        // снимок: буквы целиком поверх фона (k = 3 точки на точку холста 240×100)
+        var im = new BufferedImage(720, 300, BufferedImage.TYPE_INT_ARGB);
+        var gg = im.createGraphics();
+        gg.setColor(new java.awt.Color(0x6A6A6A));
+        gg.fillRect(0, 0, 720, 300);
+        gg.dispose();
+        GL11.raster(p, im, new double[] {3, 0, 0, 3, 0, 0});
+        ImageIO.write(im, "png", out.resolve("12-chest-case.png").toFile());
+        n++;
+        // каждая жёлтая точка рисунка 30×13 видна: ячейка 8×(100/13) точек холста, сдвиг x=8
+        var txt = ImageIO.read(new java.io.ByteArrayInputStream(chestText()));
+        int want = 0, seen = 0;
+        for (int y = 0; y < 13; y++)
+            for (int x = 0; x < 30; x++) {
+                if (txt.getRGB(x, y) != YELLOW) continue;
+                want++;
+                double cx = 8 + (x + .5) * 8, cy = (y + .5) * 100.0 / 13;
+                if (cx < 240 && im.getRGB((int) (cx * 3), (int) (cy * 3)) == YELLOW) seen++;
+            }
+        need(want > 60 && seen == want, "кейс: жёлтых точек видно " + seen + " из " + want);
+        // без изменений картинки не перезаливаются (раньше «лагало» бы при каждом кадре)
+        int ch = GL11.changes;
+        for (int k = 0; k < 5; k++) InWorld.paint(c, 0, k * .1, 1, 0);
+        need(GL11.changes == ch, "кейс: картинки перезаливались без изменений " + (GL11.changes - ch));
+        var tx = simple("{\"lines\":[\"&eКейс &lRel. &rсундук\",\"строка 2 длиннее первой\"],\"bg\":{\"alpha\":0.8}}", null);
+        InWorld.paint(tx, 0, 0, 1, .25);
+        ch = GL11.changes;
+        for (int k = 0; k < 5; k++) InWorld.paint(tx, 0, k * .1, 1, .25);
+        need(GL11.changes == ch, "текст: атлас перезаливался без новых букв " + (GL11.changes - ch));
+        // строки целиком внутри фона: ширина фона — по самой длинной строке, буквы (их видимые точки) не вылезают и не обрезаны
+        var tp = InWorld.paint(tx, 0, 0, 1, .25);
+        float[] bg = bounds(List.of(tp.get(0))), all = bounds(tp);
+        need(tp.get(0).tex() == 0, "первой — подложка");
+        var ti = shot2(out, "13-text-bg", tp);
+        int bx0 = (int) Math.floor((bg[0] - all[0]) * 40 + 10), by0 = (int) Math.floor((bg[1] - all[1]) * 40 + 10),
+            bx1 = (int) Math.ceil((bg[2] - all[0]) * 40 + 10), by1 = (int) Math.ceil((bg[3] - all[1]) * 40 + 10);
+        int ink = 0, outside = 0;
+        for (int y = 0; y < ti.getHeight(); y++)
+            for (int x = 0; x < ti.getWidth(); x++) {
+                int q = ti.getRGB(x, y);
+                if (r(q) < 200 || g(q) < 200) continue; // жёлтые и белые буквы (тень темнее)
+                ink++;
+                if (x < bx0 || x > bx1 || y < by0 || y > by1) outside++;
+            }
+        need(ink > 500 && outside == 0, "буквы внутри фона: точек " + ink + ", снаружи " + outside);
+        // настоящие рисунки case1 тестового сервера, если есть на этом ПК — снимок для сверки с 1.8.9
+        Path real = Path.of("D:/HOKARIA-Project/port26-ext/sao-test/module/holograms/images");
+        if (Files.isRegularFile(real.resolve("paint_case1_l4.png")) && Files.isRegularFile(real.resolve("paint_case1_l1_1a283ac868f.png"))) {
+            var rc = InWorld.make(JsonParser.parseString(style).getAsJsonObject(), JsonParser.parseString("{\"bg.png\":\""
+                + b64(Files.readAllBytes(real.resolve("paint_case1_l1_1a283ac868f.png"))) + "\",\"txt.png\":\""
+                + b64(Files.readAllBytes(real.resolve("paint_case1_l4.png"))) + "\"}").getAsJsonObject());
+            var ri = new BufferedImage(720, 300, BufferedImage.TYPE_INT_ARGB);
+            var rg = ri.createGraphics();
+            rg.setColor(new java.awt.Color(0x6A6A6A));
+            rg.fillRect(0, 0, 720, 300);
+            rg.dispose();
+            GL11.raster(InWorld.paint(rc, 0, 0, 1, 0), ri, new double[] {3, 0, 0, 3, 0, 0});
+            ImageIO.write(ri, "png", out.resolve("14-case1-real.png").toFile());
+            n++;
+        }
+        System.out.println("HoloTextCheck: кейс над сундуком — 2 слоя, мип-уровни 30×13 = 4, цвет без глубины → глубина, "
+            + "жёлтых точек " + seen + "/" + want + ", без перезаливки; снимки в " + out.toAbsolutePath());
+    }
+
+    static BufferedImage shot2(Path out, String name, List<GL11.Part> parts) throws Exception {
+        Path keep = shots;
+        shots = out;
+        try {
+            return shot(name, parts, 40);
+        } finally {
+            shots = keep;
+        }
     }
 
     static Object simple(String style, String images) {
