@@ -1,7 +1,8 @@
 //! Переход между серверами режимов 26.4.1 (как bridge.rs 1.8.9, но без своего прокси): в 26.x есть пакет Transfer —
 //! клиент сам переподключается к адресу другого сервера (вход заново, тем же аккаунтом: honoka:auth).
 //!   MC26_SERVER_ID — имя этого сервера (sao, cham…); MC26_HUB_ID — главный (по умолчанию sao);
-//!   MC26_SERVERS="sao=mc-ru.org:25699,cham=mc-ru.org:25698" — куда вести (адрес для игрока, не внутренний).
+//!   MC26_SERVERS="sao=mc-ru.org:25699,cham=mc-ru.org:25698" — куда вести (адрес для игрока, не внутренний);
+//!   MC26_PROBE="sao=172.22.0.1:25691,cham=172.22.0.1:25692" — где проверять, жива ли цель (необязательно).
 
 pub fn server_id() -> Option<String> {
     std::env::var("MC26_SERVER_ID").ok().map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty())
@@ -86,8 +87,11 @@ pub fn go(tx: tokio::sync::mpsc::UnboundedSender<crate::game::Out>, who: String,
     let j = serde_json::json!({ "server": id, "name": name }).to_string();
     let _ = tx.send(Out::Payload("honoka:transfer".into(), j.clone().into_bytes()));
     let id = id.to_string();
+    // где проверять, жив ли сервер: MC26_PROBE="cham=172.22.0.1:25692" — внутренний адрес (из контейнера публичный адрес
+    // своей же машины недоступен — «хайрпин» режется), иначе — тот же, что игроку
+    let (ph, pp) = parse(&std::env::var("MC26_PROBE").unwrap_or_default(), &id).unwrap_or((host.clone(), port));
     tokio::spawn(async move {
-        if alive(&host, port).await {
+        if alive(&ph, pp).await {
             println!("{who}: переход → {id} ({host}:{port})");
             let _ = tx.send(Out::Packets(vec![azalea_protocol::packets::Packet::<azalea_protocol::packets::game::ClientboundGamePacket>::into_variant(
                 azalea_protocol::packets::common::c_transfer::ClientboundTransfer { host, port, properties: Default::default() },

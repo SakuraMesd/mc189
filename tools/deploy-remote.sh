@@ -49,6 +49,11 @@ fi
 [ -n "$UUID" ] && [ -n "$PORT" ] || { echo "!! у цели $TARGET не задан uuid/порт сервера в tools/deploy-remote.sh"; exit 1; }
 VOL=/var/lib/pterodactyl/volumes/$UUID
 [ -d "$VOL" ] || { echo "!! нет тома $VOL (цель $TARGET)"; exit 1; }
+# слот уже на 26.4.1 (tools/deploy26.sh switch): ядро 1.8.9 сюда не класть — затёрло бы обёртку server26.
+# Модули (mode modules) — те же .so, их server26 грузит как есть, выкладка модулей работает.
+if [ -f "$VOL/mc189-server.189" ] && [ "$MODE" != modules ]; then
+  echo "!! $TARGET работает на 26.4.1 (server26): ядро — tools/deploy26.sh update $TARGET, назад на 1.8.9 — tools/deploy26.sh rollback $TARGET"; exit 1
+fi
 # порт — тот, что панель дала контейнеру (SERVER_PORT): за прокси серверы режимов на внутренних портах (docs/BRIDGE.md)
 P2=$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$UUID" 2>/dev/null | sed -n 's/^SERVER_PORT=//p' | head -1 || true)
 [ -n "$P2" ] && PORT=$P2
