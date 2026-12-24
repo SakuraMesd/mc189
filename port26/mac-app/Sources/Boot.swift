@@ -2,8 +2,8 @@
 // Что рисовать сейчас (портал, появление, прозрачность, кольцо, конец) — считает ядро (cad_boot, splash.rs).
 import AppKit
 
-/// Центр кнопки «Играть» (draw.rs rect(283, 539.4, 400, 85.6)) — оттуда раскрывается портал.
-let PLAY_AT = CGPoint(x: 483, y: 582.2)
+/// Центр кнопки «Играть» (PLAY_RECT в Screens.swift) — оттуда раскрывается портал.
+let PLAY_AT = CGPoint(x: PLAY_RECT.midX, y: PLAY_RECT.midY)
 private let RING = 48
 /// splash.txt загрузчика 1.8.9: имя → x, y, ширина, высота в splash.png (1024×1024)
 private let RECTS: [String: CGRect] = [

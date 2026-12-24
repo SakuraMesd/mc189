@@ -8,8 +8,22 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Кэш Rust
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/mac-app/rust
+          key: mac-rust-${{ hashFiles('port26/launcher26/Cargo.lock', 'port26/upd26/Cargo.lock') }}
+          restore-keys: mac-rust-
       - name: Сборка Cadance26.app и .dmg
         run: bash tools/mac-app/build.sh
+      - name: Снимки экранов (--shot)
+        run: |
+          mkdir -p dist/mac-app/shots
+          perl -e 'alarm 120; exec @ARGV' dist/mac-app/Cadance26.app/Contents/MacOS/Cadance26 --shot "$PWD/dist/mac-app/shots" || echo "снимки не вышли: $?"
+          ls -la dist/mac-app/shots
       - uses: actions/upload-artifact@v4
         with:
           name: Cadance26-mac

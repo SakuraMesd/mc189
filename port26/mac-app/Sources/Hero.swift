@@ -1,114 +1,88 @@
-// 3D-модель игрока (hero.rs): грани считает ядро (cad_hero_scene — те же матрицы, что у Windows), здесь — только
-// закраска: каждая грань двумя треугольниками с аффинной развёрткой текстуры, без сглаживания и с ближайшим текселем
-// (как Mesh egui с TextureOptions::NEAREST). Свет — заранее затемнённые копии текстуры.
+// Скин игрока в профиле — плоско, спереди (без вращения и 3D): голова, тело, руки, ноги и второй слой из
+// развёртки 64×64 (или старой 64×32). Текстуру даёт ядро (cad_hero_texture), здесь только раскладка.
 import AppKit
 
-final class Hero {
-    let mode: Int32 // 0 — главная (смотрит на курсор), 1 — витрина (вращается)
+final class SkinFlat {
     var skin: CGImage? = nil
-    var cape: CGImage? = nil
     var slim = false
-    var paused = false
-    var t: Double = 0
-    var look: (Float, Float) = (0, 0)
-    private var lit: [String: CGImage] = [:]
+    private var parts: [String: CGImage] = [:]
 
-    init(mode: Int32) { self.mode = mode }
-
-    /// Скин и плащ из game/mc189 (после смены скина — снова).
-    func load() {
-        skin = Core.heroTexture(0)
-        cape = Core.heroTexture(1)
-        slim = Core.heroInfo().bool("slim")
-        lit.removeAll()
-    }
-
-    func tick(_ dt: Double) {
-        if !paused { t += min(max(dt, 0), 0.1) }
-    }
-
-    /// Курсор (точка окна) — голова плавно поворачивается к нему.
-    func follow(_ p: CGPoint, _ rect: CGRect) {
-        if paused || mode != 0 { return }
-        let target = Core.heroLook(p, rect)
-        if target.0.isFinite { look.0 += (target.0 - look.0) * 0.18 }
-        if target.1.isFinite { look.1 += (target.1 - look.1) * 0.18 }
-    }
-
-    /// Текстура со светом l (0,6..1): копия, затемнённая по точкам (готовая альфа — тёмное не вылезает за прозрачное).
-    private func shaded(_ img: CGImage, _ key: String, _ l: Float) -> CGImage {
-        let q = Int((l * 100).rounded())
-        let k = "\(key)\(q)"
-        if let i = lit[k] { return i }
-        let w = img.width, h = img.height
-        let ctx = bitmap(w, h)
-        ctx.interpolationQuality = .none
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
-        if let data = ctx.data {
-            let p = data.bindMemory(to: UInt8.self, capacity: ctx.bytesPerRow * h)
-            let m = UInt32(q)
-            for y in 0..<h {
-                let row = p + y * ctx.bytesPerRow
-                for x in 0..<w {
-                    let px = row + x * 4
-                    for i in 0..<3 { px[i] = UInt8(min(255, (UInt32(px[i]) * m + 50) / 100)) }
-                }
-            }
+    /// Скин из game/ (после смены скина — снова). Без ядра (снимки экрана) — силуэт.
+    func load(offline: Bool) {
+        parts.removeAll()
+        if offline {
+            skin = nil
+            return
         }
-        let out = ctx.makeImage() ?? img
-        lit[k] = out
+        skin = Core.heroTexture(0)
+        slim = Core.heroInfo().bool("slim")
+    }
+
+    private func part(_ x: Int, _ y: Int, _ w: Int, _ h: Int, mirror: Bool = false) -> CGImage? {
+        guard let s = skin else { return nil }
+        let k = s.width / 64
+        let key = "\(x),\(y),\(w),\(h),\(mirror)"
+        if let p = parts[key] { return p }
+        guard y * k + h * k <= s.height, let crop = s.cropping(to: CGRect(x: x * k, y: y * k, width: w * k, height: h * k)) else { return nil }
+        var out = crop
+        if mirror {
+            let c = bitmap(crop.width, crop.height)
+            c.translateBy(x: CGFloat(crop.width), y: 0)
+            c.scaleBy(x: -1, y: 1)
+            c.draw(crop, in: CGRect(x: 0, y: 0, width: crop.width, height: crop.height))
+            out = c.makeImage() ?? crop
+        }
+        parts[key] = out
         return out
     }
 
-    func draw(_ c: CGContext, _ rect: CGRect, clip: CGRect) {
-        guard let skin = skin else { return }
-        let q = Core.heroScene(mode: mode, slim: slim, cape: cape != nil, t: Float(t), look: look, rect: rect)
-        c.saveGState()
-        c.clip(to: clip)
-        c.setShouldAntialias(false)
-        c.interpolationQuality = .none
-        var i = 0
-        while i + 18 <= q.count {
-            let isCape = q[i + 17] > 0.5
-            guard let tex0 = isCape ? cape : skin else { i += 18; continue }
-            let tex = shaded(tex0, isCape ? "c" : "s", q[i + 16])
-            let tw = CGFloat(tex.width), th = CGFloat(tex.height)
-            var pos: [CGPoint] = []
-            var uv: [CGPoint] = []
-            for k in 0..<4 {
-                pos.append(CGPoint(x: CGFloat(q[i + k * 2]), y: CGFloat(q[i + k * 2 + 1])))
-                // место текселя в пространстве рисования картинки: строка v сверху → y = высота − v
-                uv.append(CGPoint(x: CGFloat(q[i + 8 + k * 2]) * tw, y: th - CGFloat(q[i + 8 + k * 2 + 1]) * th))
-            }
-            for tri in [[0, 1, 2], [0, 2, 3]] {
-                triangle(c, tex, [pos[tri[0]], pos[tri[1]], pos[tri[2]]], [uv[tri[0]], uv[tri[1]], uv[tri[2]]])
-            }
-            i += 18
+    /// Фигура 16×32 «единиц» по центру прямоугольника r.
+    func draw(_ p: P, _ r: CGRect) {
+        let u = floor(min(r.width / 16, r.height / 32))
+        let ox = (r.midX - 8 * u).rounded(), oy = (r.midY - 16 * u).rounded()
+        func at(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { return R(ox + x * u, oy + y * u, w * u, h * u) }
+        guard let s = skin else {
+            // нет скина — мягкий силуэт
+            let col = white(0.16)
+            p.round(at(4, 0, 8, 8), 2 * u / 2, col)
+            p.round(at(4, 8.3, 8, 11.7), u / 2, col)
+            p.round(at(0.6, 8.3, 3.1, 11.4), u / 2, col)
+            p.round(at(12.3, 8.3, 3.1, 11.4), u / 2, col)
+            p.round(at(4, 20.3, 3.85, 11.7), u / 2, col)
+            p.round(at(8.15, 20.3, 3.85, 11.7), u / 2, col)
+            return
         }
-        c.restoreGState()
-    }
-
-    /// Треугольник p с текстурой: аффинное преобразование, переводящее точки развёртки s в точки окна p.
-    private func triangle(_ c: CGContext, _ tex: CGImage, _ p: [CGPoint], _ s: [CGPoint]) {
-        let (x1, y1, x2, y2) = (s[1].x - s[0].x, s[1].y - s[0].y, s[2].x - s[0].x, s[2].y - s[0].y)
-        let det = x1 * y2 - x2 * y1
-        if abs(det) < 1e-9 { return }
-        let (u1, v1, u2, v2) = (p[1].x - p[0].x, p[1].y - p[0].y, p[2].x - p[0].x, p[2].y - p[0].y)
-        // M·(x1,y1) = (u1,v1), M·(x2,y2) = (u2,v2)
-        let a = (u1 * y2 - u2 * y1) / det
-        let cc = (u2 * x1 - u1 * x2) / det
-        let b = (v1 * y2 - v2 * y1) / det
-        let d = (v2 * x1 - v1 * x2) / det
-        let tx = p[0].x - a * s[0].x - cc * s[0].y
-        let ty = p[0].y - b * s[0].x - d * s[0].y
-        c.saveGState()
-        let path = CGMutablePath()
-        path.addLines(between: p)
-        path.closeSubpath()
-        c.addPath(path)
-        c.clip()
-        c.concatenate(CGAffineTransform(a: a, b: b, c: cc, d: d, tx: tx, ty: ty))
-        c.draw(tex, in: CGRect(x: 0, y: 0, width: tex.width, height: tex.height))
-        c.restoreGState()
+        let old = s.height * 2 == s.width
+        let aw = slim ? 3 : 4
+        let awf = CGFloat(aw)
+        // (развёртка x, y, w, h; второй слой x, y; место на фигуре x, y; зеркало для старых скинов)
+        typealias Piece = (Int, Int, Int, Int, Int?, Int?, CGFloat, CGFloat, Bool)
+        var list: [Piece] = [
+            (8, 8, 8, 8, 40, 8, 4, 0, false),                         // голова, шляпа
+            (20, 20, 8, 12, old ? nil : 20, old ? nil : 36, 4, 8, false), // тело
+            (44, 20, aw, 12, old ? nil : 44, old ? nil : 36, 4 - awf, 8, false), // правая рука (слева на экране)
+            (4, 20, 4, 12, old ? nil : 4, old ? nil : 36, 4, 20, false),   // правая нога
+        ]
+        if old {
+            list.append((44, 20, aw, 12, nil, nil, 12, 8, true))
+            list.append((4, 20, 4, 12, nil, nil, 8, 20, true))
+        } else {
+            list.append((36, 52, aw, 12, 52, 52, 12, 8, false))
+            list.append((20, 52, 4, 12, 4, 52, 8, 20, false))
+        }
+        p.c.saveGState()
+        // мягкая тень под фигурой
+        p.c.setShadow(offset: CGSize(width: 0, height: -6), blur: 18, color: black(0.45))
+        p.c.beginTransparencyLayer(auxiliaryInfo: nil)
+        for (x, y, w, h, lx, ly, dx, dy, mir) in list {
+            let dst = at(dx, dy, CGFloat(w), CGFloat(h))
+            if let img = part(x, y, w, h, mirror: mir) { p.image(img, dst, smooth: false) }
+            if let lx = lx, let ly = ly, let ov = part(lx, ly, w, h, mirror: mir) {
+                // второй слой чуть крупнее — как в игре
+                p.image(ov, dst.insetBy(dx: -u * 0.25, dy: -u * 0.25), smooth: false)
+            }
+        }
+        p.c.endTransparencyLayer()
+        p.c.restoreGState()
     }
 }

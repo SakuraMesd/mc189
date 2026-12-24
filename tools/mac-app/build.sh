@@ -66,7 +66,7 @@ for A in $ARCHS; do
     -I "$SRC/core" -L "$(dirname "$LIB")" \
     -module-name Cadance26 \
     "$SRC"/Sources/*.swift \
-    -framework AppKit -framework CoreText -framework QuartzCore -framework Security -framework SystemConfiguration \
+    -framework AppKit -framework CoreText -framework CoreImage -framework QuartzCore -framework Security -framework SystemConfiguration \
     "${SYS[@]}" \
     -o "$TGT/$A/Cadance26"
   BINS+=("$TGT/$A/Cadance26")

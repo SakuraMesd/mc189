@@ -1,20 +1,15 @@
-// Cadance26 для macOS (11 Big Sur и новее, Intel и Apple Silicon): окно без системной рамки 1180×664 со своей шапкой,
-// как CadanceApp26.exe на Windows. Логика — ядро на Rust (libcadance_core.a), окно — AppKit + Core Graphics.
+// Cadance26 для macOS (11 Big Sur и новее, Intel и Apple Silicon): обычное окно macOS — системная шапка с родными
+// кнопками «закрыть/свернуть», внутри область 1180×664. Логика — ядро на Rust (libcadance_core.a), окно — AppKit +
+// Core Graphics. «Cadance26 --shot <папка>» — снимки экранов в PNG без ядра и сети (Shot.swift), потом выход.
 import AppKit
 
-/// Окно без рамки: прозрачное за ступенчатыми углами, может быть ключевым (ввод в поля), сворачивается в Dock.
-final class LauncherWindow: NSWindow {
-    override var canBecomeKey: Bool { return true }
-    override var canBecomeMain: Bool { return true }
-
-    /// Своих init нет (наследуются все init NSWindow) — настройка здесь.
-    static func make() -> LauncherWindow {
-        let w = LauncherWindow(contentRect: NSRect(x: 0, y: 0, width: W, height: H), styleMask: [.borderless, .miniaturizable],
-                               backing: .buffered, defer: false)
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.hasShadow = true
+enum LauncherWindow {
+    static func make() -> NSWindow {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: W, height: H), styleMask: [.titled, .closable, .miniaturizable],
+                         backing: .buffered, defer: false)
         w.title = "Cadance"
+        w.appearance = NSAppearance(named: .darkAqua)
+        w.tabbingMode = .disallowed
         w.isReleasedWhenClosed = false
         w.center()
         return w
@@ -22,15 +17,19 @@ final class LauncherWindow: NSWindow {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var window: LauncherWindow!
+    var window: NSWindow!
     var canvas: Canvas!
 
     func applicationDidFinishLaunching(_ n: Notification) {
-        Fonts.load()
         menu()
         window = LauncherWindow.make()
         canvas = Canvas(frame: NSRect(x: 0, y: 0, width: W, height: H))
         window.contentView = canvas
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--shot"), i + 1 < args.count {
+            Shot.run(dir: args[i + 1], window: window, canvas: canvas)
+            return
+        }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(canvas)
         NSApp.activate(ignoringOtherApps: true)

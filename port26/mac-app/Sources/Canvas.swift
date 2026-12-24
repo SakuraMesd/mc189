@@ -1,6 +1,6 @@
 // Окно Cadance: состояние экранов (как App в ui/mod.rs), мышь, поля ввода, кадры. Рисование — Screens.swift.
-// Экраны: вход, регистрация (и смена пароля), главная (герой, «Играть», режимы, строка состояния, карточка ошибки),
-// профиль, настройки (и «Дополнительно»), окно загрузки после «Играть».
+// Экраны: вход, регистрация (и смена пароля), главная (карточки режимов, «Играть», строка состояния, карточка ошибки),
+// новости, профиль, настройки (и «Дополнительно»), окно загрузки после «Играть».
 import AppKit
 import QuartzCore
 
@@ -45,8 +45,12 @@ final class Canvas: NSView, NSTextFieldDelegate {
     var chosen = ""
     var logLines: [String] = []
     var logScroll: CGFloat = 0
-    let homeHero = Hero(mode: 0)
-    let profHero = Hero(mode: 1)
+    let skin = SkinFlat()
+    /// снимки экрана (--shot): без ядра и сети
+    static var offline = false
+    /// избранные режимы (звёздочка на карточке) и «только избранные» (звезда слева)
+    var favs: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "cad.fav") ?? [])
+    var favOnly = false
     var anim: [String: (CGFloat, CGFloat)] = [:]
     var hover: String? = nil
     var down: String? = nil
@@ -80,7 +84,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
             fl.isBordered = false
             fl.drawsBackground = false
             fl.focusRingType = .none
-            fl.font = nsFont(18)
+            fl.font = nsFont(16)
             fl.textColor = nsColor(TEXT)
             fl.delegate = self
             fl.target = self
@@ -126,12 +130,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
     func event(_ e: J) {
         switch e.str("ev") {
         case "state":
-            let was = run
             run = RunState(e)
-            if was.wait != run.wait {
-                homeHero.paused = run.wait
-                profHero.paused = run.wait
-            }
             if run.boot && boot == nil { pollBoot() }
             needsDisplay = true
         case "log":
@@ -147,7 +146,9 @@ final class Canvas: NSView, NSTextFieldDelegate {
 
     // ---------------------------------------------------------------- кадры
 
-    var scale: CGFloat { return window?.backingScaleFactor ?? 2 }
+    /// снимки экрана рисуются в удвоенном разрешении независимо от экрана
+    static var forceScale: CGFloat? = nil
+    var scale: CGFloat { return Canvas.forceScale ?? window?.backingScaleFactor ?? 2 }
 
     var visible: Bool {
         guard let w = window else { return false }
@@ -168,13 +169,16 @@ final class Canvas: NSView, NSTextFieldDelegate {
             NSApp.activate(ignoringOtherApps: true)
         }
         if !visible { return }
+        var dirty = boot != nil
         if !run.wait && now - lastModes > 2 {
             lastModes = now
             refreshModes()
+            dirty = true
         }
         if screen == .main && page == "settings" && now - lastSettings > 1 {
             lastSettings = now
             settings = Core.settings()
+            dirty = true
         }
         if let m = window?.mouseLocationOutsideOfEventStream {
             let p = convert(m, from: nil)
@@ -182,12 +186,10 @@ final class Canvas: NSView, NSTextFieldDelegate {
         }
         // пока открыта игра — только по событиям (как egui: окно не перерисовывается само)
         if run.wait && boot == nil { return }
-        homeHero.tick(dt)
-        profHero.tick(dt)
-        if let m = mouse { homeHero.follow(m, R(195.5, 90.5, 575, 767)) }
-        animate(dt)
+        if animate(dt) { dirty = true }
         layoutFields()
-        needsDisplay = true
+        // перерисовка только когда что-то изменилось: старым Mac так легче
+        if dirty { needsDisplay = true }
     }
 
     func pollBoot() {
@@ -218,14 +220,13 @@ final class Canvas: NSView, NSTextFieldDelegate {
 
     func refreshModes() {
         let m = Core.modes()
-        modes = Array(m.modes.prefix(3))
+        modes = Array(m.modes.prefix(4))
         chosen = m.chosen
     }
 
     func reloadSkin() {
-        settings = Core.settings()
-        homeHero.load()
-        profHero.load()
+        if !Canvas.offline { settings = Core.settings() }
+        skin.load(offline: Canvas.offline)
     }
 
     // ---------------------------------------------------------------- анимации наведения (transition в style.css)
@@ -237,30 +238,31 @@ final class Canvas: NSView, NSTextFieldDelegate {
         return v < t ? min(v + step, t) : max(v - step, t)
     }
 
-    func animate(_ dt: Double) {
+    /// Наведение (0..1, 0,15 с) и нажатие (0..1, 0,08 с) для каждого места нажатия; ответ — что-то сдвинулось.
+    func animate(_ dt: Double) -> Bool {
         let d = CGFloat(dt)
+        var moved = false
         for (id, _, on) in zones {
-            if id == "drag" || id.hasPrefix("w_") { continue }
-            let h = hov(id)
-            let isDown = down == id
-            var ta: CGFloat, tb: CGFloat = 0, dur: CGFloat, durB: CGFloat = 0.22
-            if id.hasPrefix("nav_") {
-                let p = String(id.dropFirst(4))
-                ta = p == page ? 1 : (h ? 0.42 : 0)
-                dur = 0.15
-                durB = dur
-            } else if id.hasPrefix("srv") {
-                ta = h ? 1 : 0
-                dur = 0.15
-                durB = dur
-            } else {
-                ta = !on ? 0 : (isDown ? 0.375 : (h ? 1 : 0))
-                tb = on && h ? 1 : 0
-                dur = isDown ? 0.08 : 0.22
-            }
+            let ta: CGFloat = on && hov(id) ? 1 : 0
+            let tb: CGFloat = on && down == id ? 1 : 0
             let cur = an(id)
-            anim[id] = (Canvas.approach(cur.0, ta, d / dur), Canvas.approach(cur.1, tb, d / durB))
+            let nx = (Canvas.approach(cur.0, ta, d / 0.15), Canvas.approach(cur.1, tb, d / 0.08))
+            if nx != cur {
+                anim[id] = nx
+                moved = true
+            }
         }
+        return moved
+    }
+
+    /// Режимы на экране: все или только избранные.
+    func shownModes() -> [Mode] {
+        return favOnly ? modes.filter { favs.contains($0.id) } : modes
+    }
+
+    func toggleFav(_ id: String) {
+        if favs.contains(id) { favs.remove(id) } else { favs.insert(id) }
+        if !Canvas.offline { UserDefaults.standard.set(Array(favs).sorted(), forKey: "cad.fav") }
     }
 
     // ---------------------------------------------------------------- мышь
@@ -282,7 +284,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
             hover = h
             needsDisplay = true
         }
-        if let z = z, z.2, z.0 != "drag", !z.0.hasPrefix("w_") {
+        if let z = z, z.2 {
             NSCursor.pointingHand.set()
         } else {
             NSCursor.arrow.set()
@@ -303,12 +305,10 @@ final class Canvas: NSView, NSTextFieldDelegate {
     override func mouseDown(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
         window?.makeFirstResponder(self)
-        guard let z = zone(at: p) else { return }
-        if z.0 == "drag" {
-            window?.performDrag(with: e)
+        guard let z = zone(at: p), z.2 else {
+            needsDisplay = true
             return
         }
-        guard z.2 else { return }
         down = z.0
         if z.0 == "ram" { ram(p.x) }
         needsDisplay = true
@@ -316,7 +316,10 @@ final class Canvas: NSView, NSTextFieldDelegate {
 
     override func mouseDragged(with e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
-        if down == "ram" { ram(p.x) }
+        if down == "ram" {
+            ram(p.x)
+            needsDisplay = true
+        }
     }
 
     override func mouseUp(with e: NSEvent) {
@@ -357,8 +360,8 @@ final class Canvas: NSView, NSTextFieldDelegate {
             if !fl.isHidden { fl.isHidden = true }
             return
         }
-        let lh: CGFloat = 24
-        let fr = CGRect(x: r.minX + 12, y: (r.midY - lh / 2).rounded(), width: r.width - 26, height: lh)
+        let lh: CGFloat = 22
+        let fr = CGRect(x: r.minX + 14, y: (r.midY - lh / 2).rounded(), width: r.width - 28, height: lh)
         if fl.frame != fr { fl.frame = fr }
         if fl.isHidden { fl.isHidden = false }
         fl.isEnabled = !asking
@@ -368,15 +371,14 @@ final class Canvas: NSView, NSTextFieldDelegate {
         let full = boot.map { $0.portal >= 1 } ?? false
         var at: [NSTextField: CGRect] = [:]
         if !full && screen == .auth {
-            let (y, _, _) = authGeom()
-            at[aNick] = R(426, (y + 184).rounded(), 328, 42)
-            at[aPass] = R(426, (y + 262).rounded(), 328, 42)
+            let g = authGeom()
+            at[aNick] = g.nick
+            at[aPass] = g.pass
         } else if !full && screen == .register {
-            let (y, _, _) = regGeom()
-            let fr = { (i: CGFloat) in R(412, (y + 123 + 69 * i).rounded(), 356, 38) }
-            at[changing ? rOld as NSTextField : rNick as NSTextField] = fr(0)
-            at[rPass] = fr(1)
-            at[rRepeat] = fr(2)
+            let g = regGeom()
+            at[changing ? rOld as NSTextField : rNick as NSTextField] = g.fields[0]
+            at[rPass] = g.fields[1]
+            at[rRepeat] = g.fields[2]
         }
         for fl in fields { place(fl, at[fl]) }
     }
@@ -384,7 +386,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
     func controlTextDidBeginEditing(_ n: Notification) {
         if let fe = window?.firstResponder as? NSTextView {
             fe.insertionPointColor = nsColor(TEXT)
-            fe.selectedTextAttributes = [.backgroundColor: nsColor(hex(0x2f64d6)), .foregroundColor: NSColor.white]
+            fe.selectedTextAttributes = [.backgroundColor: nsColor(hex(0x3d7cf0)), .foregroundColor: NSColor.white]
         }
         needsDisplay = true
     }
@@ -580,13 +582,13 @@ final class Canvas: NSView, NSTextFieldDelegate {
         p.allowsMultipleSelection = false
         p.canChooseDirectories = false
         p.title = cape ? "Плащ (PNG 64×32)" : "Скин (PNG 64×64)"
-        // отдельной панелью: у окна без рамки лист (sheet) встаёт неудобно
         p.begin { [weak self] resp in
             guard resp == .OK, let url = p.url, let self = self else { return }
             let r = Core.skinSet(url.path, cape: cape)
             self.profOk = r.ok
             self.profMsg = r.ok ? r.str("msg") : r.str("error")
             self.reloadSkin()
+            self.needsDisplay = true
         }
     }
 
@@ -597,7 +599,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
 
     func ram(_ x: CGFloat) {
         if run.busy { return }
-        let k = max(0, min(1, (x - 197 - 8) / (572 - 16)))
+        let k = max(0, min(1, (x - RAM.minX) / RAM.width))
         let v = 1024 + Int((k * 14).rounded()) * 512
         let cur = settings.int("mem_mb") ?? 4096
         if v != cur || settings.bool("mem_auto") {
@@ -607,12 +609,20 @@ final class Canvas: NSView, NSTextFieldDelegate {
 
     func click(_ id: String) {
         switch id {
-        case "w_min": window?.miniaturize(nil)
-        case "w_close": NSApp.terminate(nil)
-        case "nav_home", "nav_profile", "nav_settings":
+        case "tab_home", "tab_news":
             page = String(id.dropFirst(4))
             advanced = false
+        case "top_settings":
+            page = page == "settings" ? "home" : "settings"
+            advanced = false
             if page == "settings" { settings = Core.settings() }
+        case "side_profile":
+            page = page == "profile" ? "home" : "profile"
+            advanced = false
+        case "side_fav":
+            favOnly = !favOnly
+            page = "home"
+
         case "play": play()
         case "t_fix":
             let t = run.trouble
@@ -628,14 +638,19 @@ final class Canvas: NSView, NSTextFieldDelegate {
         case "t_close":
             Core.troubleClose()
             run.trouble = nil
-        case "srv0", "srv1", "srv2":
+        case "srv0", "srv1", "srv2", "srv3":
+            let list = shownModes()
             let i = Int(String(id.dropFirst(3))) ?? 0
-            if i < modes.count {
-                setting(["mode": modes[i].id])
-                chosen = modes[i].id
+            if i < list.count {
+                setting(["mode": list[i].id])
+                chosen = list[i].id
                 page = "home"
                 advanced = false
             }
+        case "fav0", "fav1", "fav2", "fav3":
+            let list = shownModes()
+            let i = Int(String(id.dropFirst(3))) ?? 0
+            if i < list.count { toggleFav(list[i].id) }
         case "logout": doLogout()
         case "passwd": showChange()
         case "skin_pick": pickSkin(cape: false)

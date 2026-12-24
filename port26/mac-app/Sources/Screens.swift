@@ -1,472 +1,524 @@
-// Кадр окна — перенос port26/launcher26/src/ui/draw.rs: те же координаты, цвета, шрифты и картинки.
+// Кадр окна Cadance для Mac: большой фон, сверху логотип, вкладки «Главная»/«Новости» и кнопка «Настройки»,
+// слева стеклянная колонка (профиль, избранное), ряд скруглённых карточек режимов, внизу синяя «Играть».
+// Всё гладкое: системный шрифт, скругления, мягкие тени, «стекло» — размытый фон под полупрозрачной заливкой.
 import AppKit
 
-private let SRV = ["srv0", "srv1", "srv2"]
-private let HERO_RECT = R(195.5, 90.5, 575, 767)
-private let AUTH_BASE: CGFloat = 462.2
-private let REG_BASE: CGFloat = 444.2
+/// Кнопка «Играть» (её центр — PLAY_AT в Boot.swift: оттуда раскрывается портал окна загрузки).
+let PLAY_RECT = R(410, 552, 360, 72)
+/// Дорожка ползунка памяти в настройках.
+let RAM = R(170, 230, 432, 6)
+/// Область страниц справа от колонки.
+private let PAGE = R(116, 96, 1036, 532)
+
+struct AuthGeom {
+    var card: CGRect
+    var y0: CGFloat, d: CGFloat
+    var nick: CGRect, pass: CGRect
+}
+
+struct RegGeom {
+    var card: CGRect
+    var y0: CGFloat, d: CGFloat
+    var fields: [CGRect]
+}
 
 extension Canvas {
-    func msgH(_ s: String, _ w: CGFloat) -> CGFloat {
-        return max(CGFloat(wrap(s, f(13), w).count) * 13 * 1.0898, 16)
+    // ---------------------------------------------------------------- геометрия форм (и для полей ввода)
+
+    func msgLines(_ s: String, _ w: CGFloat) -> [String] {
+        return s.isEmpty ? [] : wrap(s, f(13), w)
     }
 
-    /// Вход: верх панели, прибавка за сообщение, высота.
-    func authGeom() -> (CGFloat, CGFloat, CGFloat) {
-        let d = aMsg.isEmpty ? 0 : msgH(aMsg, 328) + 14
-        let h = AUTH_BASE + d
-        return (75 + (568 - h) / 2, d, h)
+    func authGeom() -> AuthGeom {
+        let n = msgLines(aMsg, 336).count
+        let d: CGFloat = n == 0 ? 0 : CGFloat(n) * 18 + 8
+        let h = 432 + d
+        let y0 = ((H - h) / 2).rounded()
+        return AuthGeom(card: R(390, y0, 400, h), y0: y0, d: d, nick: R(422, y0 + 172, 336, 44), pass: R(422, y0 + 252, 336, 44))
     }
 
-    func regGeom() -> (CGFloat, CGFloat, CGFloat) {
-        let d = rMsg.isEmpty ? 0 : msgH(rMsg, 356) + 10
-        let h = REG_BASE + d
-        return (75 + (568 - h) / 2, d, h)
+    func regGeom() -> RegGeom {
+        let n = msgLines(rMsg, 356).count
+        let d: CGFloat = n == 0 ? 0 : CGFloat(n) * 18 + 8
+        let h = 492 + d
+        let y0 = ((H - h) / 2).rounded()
+        let fields = (0..<3).map { R(412, y0 + 150 + 74 * CGFloat($0), 356, 44) }
+        return RegGeom(card: R(380, y0, 420, h), y0: y0, d: d, fields: fields)
     }
 
-    /// object-fit: cover в прямоугольник r, object-position ox% oy%.
-    func cover(_ p: P, _ img: CGImage, _ r: CGRect, _ ox: CGFloat, _ oy: CGFloat) {
-        let iw = CGFloat(img.width), ih = CGFloat(img.height)
-        let k = max(r.width / iw, r.height / ih)
+    // ---------------------------------------------------------------- фон и «стекло»
+
+    func bgImage() -> CGImage {
+        return tex.get("bg", scale, W, H) { c in P(c: c).cover(Res.image("bg"), R(0, 0, W, H)) }
+    }
+
+    func bgBlur() -> CGImage {
+        let s = scale
+        return tex.custom("bgblur", s) { blurred(self.bgImage(), 26 * s) }
+    }
+
+    /// Тень под скруглённым прямоугольником.
+    func softShadow(_ p: P, _ r: CGRect, _ rad: CGFloat, blur: CGFloat = 18, dy: CGFloat = 8, alpha: CGFloat = 0.35) {
+        let (img, pad) = tex.shadow(r.width.rounded(), r.height.rounded(), rad, blur, alpha)
+        p.image(img, R(r.minX - pad, r.minY - pad + dy, r.width.rounded() + 2 * pad, r.height.rounded() + 2 * pad))
+    }
+
+    /// Стеклянная панель: размытый фон, заливка tint, тонкая светлая кромка, мягкая тень.
+    func glass(_ p: P, _ r: CGRect, _ rad: CGFloat, tint: CGColor, edge: CGColor = white(0.2), shadow: Bool = true) {
+        if shadow { softShadow(p, r, rad) }
+        let path = rounded(r, rad)
         p.c.saveGState()
-        p.c.clip(to: r)
-        p.image(img, R(r.minX + (r.width - iw * k) * ox, r.minY + (r.height - ih * k) * oy, iw * k, ih * k))
+        p.c.addPath(path)
+        p.c.clip()
+        p.image(bgBlur(), R(0, 0, W, H))
+        p.fill(r.minX, r.minY, r.width, r.height, tint)
         p.c.restoreGState()
+        p.ring(r, rad, edge, 1)
+    }
+
+    /// Тихая подложка раздела внутри страницы.
+    func section(_ p: P, _ r: CGRect) {
+        p.round(r, 14, white(0.055))
+        p.ring(r, 14, white(0.09), 1)
     }
 
     func drawWindow(_ c: CGContext) {
         let p = P(c: c)
-        let s = scale
-        // фон окна: тёмно-синий и картинка со ступенчатыми углами
-        let bg = tex.get("bg", s, W, H) { cc in
-            let q = P(c: cc)
-            let inside = stepPath(5, 5, W - 10, H - 10, 6)
-            cc.setFillColor(NAVY); cc.addPath(inside); cc.fillPath()
-            cc.saveGState(); cc.addPath(inside); cc.clip()
-            self.cover(q, Res.image("bg"), R(5, 5, W - 10, H - 10), 0.5, 0.5)
-            cc.restoreGState()
-        }
-        p.image(bg, R(0, 0, W, H))
-
-        // шапка: перетаскивание окна, свернуть, закрыть
-        _ = hit("drag", R(5, 5, 1170, 54))
-        let wmin = hit("w_min", R(1081, 15, 40, 34))
-        let wclose = hit("w_close", R(1127, 15, 40, 34))
-        p.fill(5, 5, 1170, 54, veil())
-        p.image(tex.img("logo", s, 52, 52), R(25, 6, 52, 52))
-        p.text("Cadance", b(30), EDGE_DIM, 89, 18.5)
-        p.text("Cadance", b(30), WHITE, 87, 16.5)
-        for (id, h, x) in [("w_min", wmin, CGFloat(1081)), ("w_close", wclose, CGFloat(1127))] {
-            if h.hover { p.fill(x, 15, 40, 34, id == "w_close" ? hex(0xd63a48) : hex(0x1a3896)) }
-            p.image(tex.img(id, s, 16, 16), R(x + 12, 24, 16, 16))
-        }
-
+        p.image(bgImage(), R(0, 0, W, H))
+        // сверху и снизу чуть темнее — надписи и кнопка читаются на любой картинке
+        p.vertical(CGPath(rect: R(0, 0, W, H), transform: nil), R(0, 0, W, H),
+                   [(0, black(0.42)), (0.2, black(0.1)), (0.62, black(0.04)), (1, black(0.45))])
         if screen == .main {
             drawMain(p)
         } else {
             drawAuth(p)
         }
-
-        // рамка окна поверх всего (#app::after)
-        let ring = tex.get("ring", s, W, H) { cc in
-            let path = CGMutablePath()
-            path.addPath(stepPath(0, 0, W, H, 6))
-            path.addPath(stepPath(5, 5, W - 10, H - 10, 6))
-            cc.saveGState()
-            cc.addPath(path)
-            cc.clip(using: .evenOdd)
-            let a = 145 * CGFloat.pi / 180
-            let (dx, dy) = (sin(a), -cos(a))
-            let len = abs(W * dx) + abs(H * dy)
-            cc.drawLinearGradient(gradient([(0, hex(0x427de0)), (0.56, hex(0x263f92)), (1, hex(0x4f87e4))]),
-                                  start: CGPoint(x: W / 2 - dx * len / 2, y: H / 2 - dy * len / 2),
-                                  end: CGPoint(x: W / 2 + dx * len / 2, y: H / 2 + dy * len / 2),
-                                  options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-            cc.restoreGState()
-        }
-        p.image(ring, R(0, 0, W, H))
     }
 
-    // ---------------------------------------------------------------- главная, профиль, настройки, режимы
+    // ---------------------------------------------------------------- кнопки и ссылки
+
+    /// Синяя кнопка (Играть, Войти): наведение — светлее, нажатие — темнее и чуть меньше.
+    func blueButton(_ p: P, _ id: String, _ r: CGRect, _ label: String, _ font: CTFont, kern: CGFloat = 0, busy: Bool, rad: CGFloat = 16) {
+        let (a, d) = an(id)
+        let k = 1 - 0.03 * d
+        let rr = R(r.midX - r.width * k / 2, r.midY - r.height * k / 2, r.width * k, r.height * k)
+        softShadow(p, r, rad, blur: 16, dy: 7, alpha: busy ? 0.18 : 0.4 + 0.1 * a)
+        let col: CGColor = busy ? hex(0x5a6890) : (d > 0 ? mix(BLUE_HI, BLUE_LO, d) : mix(BLUE, BLUE_HI, a))
+        let path = rounded(rr, rad * k)
+        p.fill(path, col)
+        p.vertical(path, rr, [(0, white(0.2)), (0.55, white(0.02)), (1, white(0))])
+        p.ring(rr, rad * k, white(0.16), 1)
+        p.center(label, font, white(busy ? 0.75 : 1), rr, kern: kern)
+    }
+
+    /// Тихая кнопка (стекло): наведение — светлее.
+    func softButton(_ p: P, _ id: String, _ r: CGRect, _ label: String, en: Bool = true, font: CTFont = md(14)) {
+        let a = en ? an(id).0 : 0
+        let d = en ? an(id).1 : 0
+        p.round(r, min(12, r.height / 2), white(0.1 + 0.1 * a - 0.04 * d))
+        p.ring(r, min(12, r.height / 2), white(0.16 + 0.12 * a), 1)
+        p.center(label, font, en ? WHITE : white(0.45), r)
+    }
+
+    /// Ссылка (голубой текст; наведение — белый): x — левый край, midY — середина строки. Ответ — ширина.
+    @discardableResult
+    func link(_ p: P, _ id: String, _ s: String, _ x: CGFloat, _ midY: CGFloat, _ font: CTFont, en: Bool = true) -> CGFloat {
+        let w = width(s, font)
+        _ = hit(id, R(x - 4, midY - 12, w + 8, 24), true, en)
+        let col = !en ? DIM : mix(0x8fc3ff, 0xffffff, an(id).0)
+        p.mid(s, font, col, x, midY)
+        return w
+    }
+
+    /// Пометка «Авто»: включено — синяя плашка, иначе — кнопка-ссылка, включающая авто.
+    func chip(_ p: P, _ id: String, _ x: CGFloat, _ midY: CGFloat, _ on: Bool, en: Bool) {
+        let fnt = md(12)
+        let w = width("Авто", fnt) + 18
+        let r = R(x, midY - 11, w, 22)
+        if on {
+            p.round(r, 11, hex(0x3d7cf0, 0.35))
+            p.center("Авто", fnt, hex(0xcfe0ff), r)
+        } else {
+            _ = hit(id, r, true, en)
+            let a = an(id).0
+            p.ring(r, 11, white(0.25 + 0.3 * a), 1)
+            p.center("Авто", fnt, en ? mix(0xb4bdd8, 0xffffff, a) : DIM, r)
+        }
+    }
+
+    // ---------------------------------------------------------------- главная часть
 
     func drawMain(_ p: P) {
-        let s = scale
-        let busy = run.busy
-        let trouble = run.trouble
-        let pages = ["home", "profile", "settings"]
-        let navIds = ["nav_home", "nav_profile", "nav_settings"]
-        for i in 0..<3 { _ = hit(navIds[i], R(13, 73 + 110 * CGFloat(i), 90, 96)) }
-        let home = page == "home"
-        let stage = R(111, 61, 744, 590)
-        if home {
-            // герой — под кнопкой и строкой состояния
-            homeHero.draw(p.c, HERO_RECT, clip: stage)
+        drawTop(p)
+        drawSide(p)
+        switch page {
+        case "profile":
+            glass(p, PAGE, 22, tint: hex(0x0c1130, 0.66))
+            drawProfile(p, run.busy)
+        case "settings":
+            glass(p, PAGE, 22, tint: hex(0x0c1130, 0.66))
+            drawSettings(p, run.busy)
+        case "news":
+            drawNews(p)
+            drawPlay(p)
+        default:
+            drawHome(p)
+            drawPlay(p)
         }
-        _ = hit("play", R(283, 539.4, 400, 85.6), home, !busy)
-        let tr = trouble != nil && home
-        let fix = tr && trouble?.action != "-"
-        let tFix = hit("t_fix", R(227, 478, 250, 38), fix)
-        let tReport = hit("t_report", R(fix ? 489 : 358, 478, 250, 38), tr)
-        let tClose = hit("t_close", R(735, 366, 24, 24), tr)
-        for i in 0..<3 { _ = hit(SRV[i], R(873, 126 + 172 * CGFloat(i), 286, 160), i < modes.count) }
+    }
 
-        // ---- навигация
-        p.fill(5, 59, 104, 600, veil())
-        let names = ["Главная", "Профиль", "Настройки"]
-        let ics = ["ic_home", "ic_profile", "ic_settings"]
-        for i in 0..<3 {
-            let id = navIds[i]
-            let y = 73 + 110 * CGFloat(i)
+    /// Шапка: логотип, вкладки по центру, «Настройки» справа.
+    func drawTop(_ p: P) {
+        let s = scale
+        p.image(tex.img("logo", s, 40, 40), R(28, 22, 40, 40))
+        p.mid("Cadance", b(24), WHITE, 78, 42)
+
+        let tf = b(28)
+        let tabs: [(String, String, String)] = [("tab_home", "Главная", "home"), ("tab_news", "Новости", "news")]
+        let gap: CGFloat = 36
+        let total = tabs.map { width($0.1, tf) }.reduce(0, +) + gap * CGFloat(tabs.count - 1)
+        var x = (W / 2 - total / 2).rounded()
+        for (id, label, pg) in tabs {
+            let w = width(label, tf)
+            _ = hit(id, R(x - 10, 20, w + 20, 44))
+            let on = page == pg
+            p.mid(label, tf, on ? WHITE : white(0.5 + 0.3 * an(id).0), x, 42)
+            x += w + gap
+        }
+
+        let sf = sb(14)
+        let sw = (width("Настройки", sf) + 40).rounded()
+        let sr = R(1152 - sw, 25, sw, 34)
+        _ = hit("top_settings", sr)
+        let a = an("top_settings").0
+        if page == "settings" {
+            p.round(sr, 17, white(0.92))
+            p.center("Настройки", sf, hex(0x131a3c), sr)
+        } else {
+            glass(p, sr, 17, tint: white(0.12 + 0.12 * a), edge: white(0.3 + 0.2 * a), shadow: false)
+            p.center("Настройки", sf, WHITE, sr)
+        }
+    }
+
+    /// Колонка слева: профиль и избранное.
+    func drawSide(_ p: P) {
+        let r = R(28, 96, 64, 532)
+        glass(p, r, 32, tint: white(0.1), edge: white(0.26))
+        let items: [(String, CGFloat, Bool)] = [("side_profile", 140, page == "profile"), ("side_fav", 196, favOnly)]
+        for (id, cy, on) in items {
+            let cx: CGFloat = 60
+            let br = R(cx - 22, cy - 22, 44, 44)
+            _ = hit(id, br)
             let a = an(id).0
-            if a > 0 { p.image(tex.img("nav_on", s, 90, 96), R(13, y - 2, 90, 96), alpha: min(a, 1)) }
-            p.image(tex.img(ics[i], s, 44, 44), R(36, y + 12, 44, 44))
-            let on = pages[i] == page || hov(id)
-            p.center(names[i], f(15), on ? WHITE : hex(0xc4d2f0), 13, 90, y + 64)
-        }
-
-        // ---- сцена
-        for (x, y, w, h) in [(109, 59, 748, 2), (109, 651, 748, 2), (109, 61, 2, 590), (855, 61, 2, 590)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
-            p.fill(x, y, w, h, hex(0x366bcb))
-        }
-        p.c.saveGState()
-        p.c.clip(to: stage)
-        if home {
-            drawHomeOverlay(p, trouble, [tFix, tReport, tClose], busy)
-        } else {
-            p.fill(111, 61, 744, 590, CGColor(gray: 0, alpha: 107.0 / 255))
-            let panel = tex.get("panel:672x534", s, 672, 534) { cc in nine(cc, Res.image("panel"), 52, 26, R(0, 0, 672, 534)) }
-            p.image(panel, R(147, 89, 672, 534))
-            if page == "profile" { drawProfile(p, busy) } else { drawSettings(p, busy) }
-        }
-        p.c.restoreGState()
-        p.fill(109, 653, 748, 6, veil())
-
-        // ---- режимы
-        p.fill(857, 59, 318, 600, veil())
-        p.text("Режимы", b(30), WHITE, 873, 78)
-        for (i, md) in modes.enumerated() {
-            serverCard(p, md, md.id == chosen, 873, 126 + 172 * CGFloat(i), an(SRV[i]).0)
-        }
-    }
-
-    func drawHomeOverlay(_ p: P, _ t: Trouble?, _ b3: [Hit], _ busy: Bool) {
-        let st = run.status
-        if let t = t {
-            p.boxed(203, 358, 560, 172, 4, 3, hex(0xb07a3a), hex(0x060e32, 0.96))
-            p.center(t.title, b(19), WARN, 203, 560, 376)
-            var y: CGFloat = 406
-            for l in wrap(t.text, f(14), 500) {
-                p.center(l, f(14), TEXT, 203, 560, y)
-                y += 20
+            if on || a > 0 {
+                p.c.setFillColor(white(on ? 0.26 : 0.14 * a))
+                p.c.fillEllipse(in: br)
             }
-            let fix = t.action != "-"
-            for i in 0..<2 {
-                if i == 0 && !fix { continue }
-                let h = b3[i]
-                let x: CGFloat = (i == 0 || !fix) ? (i == 0 ? 227 : 358) : 489
-                p.boxed(x, 478, 250, 38, 4, 2, h.hover ? ACCENT : hex(0x4575cc), h.hover ? hex(0x1d4089) : hex(0x152b66))
-                let l = i == 1 ? "Собрать отчёт" : (t.action == "settings" ? "Открыть настройки" : "Проверить файлы")
-                p.center(l, f(15), WHITE, x, 250, 478 + 10)
-            }
-            let col = b3[2].hover ? WHITE : hex(0x96ace2)
-            for k in 0..<6 {
-                let kk = CGFloat(k)
-                p.fill(735 + 6 + kk * 2, 366 + 6 + kk * 2, 2, 2, col)
-                p.fill(735 + 16 - kk * 2, 366 + 6 + kk * 2, 2, 2, col)
-            }
-        } else if !st.isEmpty {
-            let warn = st.hasPrefix("Ошибка")
-            p.boxed(203, 491, 560, 36, 4, 3, EDGE_DIM, hex(0x060e32, 0.92))
-            let frac: CGFloat = busy && run.total > 0 ? min(CGFloat(run.done) / CGFloat(run.total), 1) : 0
-            if frac > 0 { p.fill(208, 496, max(frac * 560 - 10, 0), 26, SEL) }
-            let sh = ellipsis(st, f(15), 536)
-            p.center(sh, f(15), warn ? WARN : TEXT, 203, 560, 509 - 7.5)
-        }
-        playButton(p, "play", R(283, 539.4, 400, 85.6), busy, 0.08)
-    }
-
-    /// Кнопка-картинка play.png: при наведении растёт и светлеет; надпись — пиксельными буквами.
-    func playButton(_ p: P, _ id: String, _ r: CGRect, _ busy: Bool, _ grow: CGFloat) {
-        let s = scale
-        let (a, bb) = an(id)
-        let k = busy ? 1 : 1 + grow * a
-        let cc = CGPoint(x: r.midX, y: r.midY)
-        let sr = CGRect(x: cc.x - r.width * k / 2, y: cc.y - r.height * k / 2, width: r.width * k, height: r.height * k)
-        let (w, h) = (r.width, r.height)
-        let key = "play:\(w)x\(h)"
-        let base = tex.img("play", s, w, h)
-        if busy {
-            let dim = tex.get("\(key):busy", s, w, h) { c in P(c: c).image(filtered(base, 0.9, 0.45), R(0, 0, w, h)) }
-            p.image(dim, sr)
-        } else {
-            p.image(base, sr)
-            if bb > 0 {
-                let br = tex.get("\(key):bright", s, w, h) { c in P(c: c).image(filtered(base, 1.06, 1), R(0, 0, w, h)) }
-                p.image(br, sr, alpha: min(bb, 1))
-            }
-        }
-        let shadow = hex(0x081442, 0.25)
-        let (x, y) = (r.minX, r.minY)
-        if id == "play" {
-            if busy {
-                p.center("Подготовка…", f(30), INK, x, w, y + (h - 2.16 - 30) / 2)
+            let col = white(on ? 1 : 0.86 + 0.14 * a)
+            if id == "side_profile" {
+                p.c.setFillColor(col)
+                p.c.fillEllipse(in: R(cx - 6.5, cy - 12, 13, 13))
+                p.c.saveGState()
+                p.c.clip(to: R(cx - 13, cy + 3, 26, 10))
+                p.fill(rounded(R(cx - 11, cy + 3, 22, 20), 10), col)
+                p.c.restoreGState()
             } else {
-                p.mcWord("ИГРАТЬ", 5, INK, shadow, x + 97.5, y + 23.3, k, cc)
+                p.fill(starPath(CGPoint(x: cx, y: cy + 0.5), 12), col)
             }
-        } else if asking {
-            p.center("Проверяем…", f(22), INK, x, w, y + (h - 2.16 - 22) / 2)
-        } else if id == "r_go" && changing {
-            p.mcWord("СОХРАНИТЬ", 3, INK, shadow, x + 57, y + 20.5, k, cc)
-        } else if id == "a_go" {
-            p.mcWord("ВОЙТИ", 4, INK, shadow, x + 82, y + 17.2, k, cc)
-        } else {
-            p.mcWord("ЗАРЕГИСТРИРОВАТЬСЯ", 2, INK, shadow, x + 25, y + 24.1, k, cc)
         }
     }
 
-    /// Карточка режима: рамка-градиент, картинка (не выбранный — приглушённая), затемнение снизу, подпись, онлайн.
-    func serverCard(_ p: P, _ md: Mode, _ on: Bool, _ x: CGFloat, _ y: CGFloat, _ a: CGFloat) {
+    // ---------------------------------------------------------------- главная: карточки режимов
+
+    func drawHome(_ p: P) {
+        let list = shownModes()
+        let x0 = PAGE.minX, top = PAGE.minY, full = PAGE.width
+        let gap: CGFloat = 22, ch: CGFloat = 200
+        if list.isEmpty {
+            let r = R(x0, top, full, ch)
+            glass(p, r, 18, tint: hex(0x0c1130, 0.5))
+            let t = favOnly ? "Отметь режим звёздочкой — он появится здесь" : "Загружаем режимы…"
+            p.center(t, md(16), MUTED, r)
+            return
+        }
+        let n = CGFloat(max(list.count, 3))
+        let cw = ((full - gap * (n - 1)) / n).rounded(.down)
+        for (i, mode) in list.enumerated() {
+            let r = R(x0 + CGFloat(i) * (cw + gap), top, cw, ch)
+            modeCard(p, mode, i, r, mode.id == chosen, favs.contains(mode.id))
+        }
+    }
+
+    func modeCard(_ p: P, _ mode: Mode, _ i: Int, _ r0: CGRect, _ on: Bool, _ fav: Bool) {
         let s = scale
-        let (w, h): (CGFloat, CGFloat) = (286, 160)
-        let image = ["nebula", "outpost"].contains(md.image) ? md.image : "odyssey"
-        let key = "card:\(image):\(on)"
-        let make = { (c: CGContext) in
-            let q = P(c: c)
-            let (light, dark) = on ? (hex(0xddfaff), hex(0x54baff)) : (hex(0x649ded), hex(0x3453a0))
-            q.linear(stepPath(0, 0, w, h, 5), 150, R(0, 0, w, h), [(0, light), (0.58, dark), (1, light)])
-            let fs: CGFloat = 4
-            let inner = stepPath(fs, fs, w - 2 * fs, h - 2 * fs, 5)
-            let src = Res.image("servers/\(image)")
-            let img = on ? src : filtered(src, 0.77, 0.62)
-            c.saveGState(); c.addPath(inner); c.clip()
-            self.cover(q, img, R(fs, fs, w - 2 * fs, h - 2 * fs), 0.5, 0.42)
-            c.restoreGState()
-            q.linear(inner, 180, R(fs, fs, w - 2 * fs, h - 2 * fs), [(0, hex(0x070d2c, 0.06)), (0.2, hex(0x070d2c, 0.06)), (1, hex(0x070d2c, 0.96))])
+        let id = "srv\(i)"
+        _ = hit(id, r0)
+        let a = an(id).0
+        let r = r0.offsetBy(dx: 0, dy: -3 * a)
+        let rad: CGFloat = 16
+        let imgH = (r.height * 0.64).rounded()
+        softShadow(p, r, rad, blur: 16, dy: 8, alpha: on ? 0.5 : 0.32 + 0.1 * a)
+        let name = ["nebula", "outpost"].contains(mode.image) ? mode.image : "odyssey"
+        let color = Res.image("servers/\(name)")
+        let grey = tex.custom("grey:\(name)", s) { filtered(color, 0.8, 0) }
+        let imgR = R(r.minX, r.minY, r.width, imgH)
+        p.c.saveGState()
+        p.c.addPath(rounded(r, rad))
+        p.c.clip()
+        if on {
+            p.cover(color, imgR, 0.5, 0.45)
+        } else {
+            p.cover(grey, imgR, 0.5, 0.45)
+            if a > 0 { p.cover(color, imgR, 0.5, 0.45, alpha: a * 0.85) }
         }
-        let base = tex.get(key, s, w, h, make)
-        p.image(base, R(x, y, w, h))
-        if a > 0 {
-            let br = tex.get("\(key):bright", s, w, h) { c in P(c: c).image(filtered(base, 1.14, 1), R(0, 0, w, h)) }
-            p.image(br, R(x, y, w, h), alpha: min(a, 1))
+        p.vertical(CGPath(rect: imgR, transform: nil), imgR, [(0, black(0.28)), (0.45, black(0)), (1, black(0.12))])
+        p.fill(r.minX, r.minY + imgH, r.width, r.height - imgH, hex(0x151829, 0.97))
+        p.c.restoreGState()
+        if on {
+            p.ring(r, rad, WHITE, 2.5)
+        } else {
+            p.ring(r, rad, white(0.14 + 0.22 * a), 1)
         }
-        var size: CGFloat = 20
-        while size > 14 && width(md.name, b(size)) > w - 30 { size -= 1 } // длинное имя — мельче, а не обрезать
-        p.text(md.name, b(size), NAVY, x + 17, y + 92)
-        p.text(md.name, b(size), WHITE, x + 15, y + 90)
-        p.text(ellipsis(md.desc, f(13), w - 30), f(13), hex(0xc9d9fb), x + 15, y + 115)
-        let up = md.online != nil
-        p.fill(x + 15, y + 137, 8, 8, up ? hex(0x58d86a) : hex(0x6f7fae))
-        let o = md.online.map { "В игре: \($0)" } ?? "Нет данных"
-        p.text(o, f(13), up ? hex(0xbff3c8) : MUTED, x + 29, y + 134)
-        let st = on ? "Выбрано" : "Выбрать"
-        p.text(st, f(13), on ? hex(0x9ce7ff) : hex(0xbed6ff), x + w - 15 - width(st, f(13)), y + 134)
+        // значок режима и звёздочка «в избранное»
+        p.image(tex.img("logo", s, 30, 30), R(r.minX + 12, r.minY + 11, 30, 30))
+        let fid = "fav\(i)"
+        let sc = CGPoint(x: r.maxX - 24, y: r.minY + 25)
+        _ = hit(fid, R(sc.x - 16, sc.y - 16, 32, 32))
+        let fa = an(fid).0
+        let star = starPath(sc, 11)
+        if fav {
+            p.fill(star, hex(0xffd75e))
+        } else {
+            p.fill(star, white(0.12 + 0.2 * fa))
+            p.c.setLineJoin(.round)
+            p.stroke(star, white(0.8 + 0.2 * fa), 1.5)
+        }
+        // имя и онлайн
+        var size: CGFloat = 17
+        while size > 13 && width(mode.name, sb(size)) > r.width - 32 { size -= 1 } // длинное имя — мельче, а не обрезать
+        let nf = sb(size)
+        let ny = r.minY + imgH + 14
+        p.text(ellipsis(mode.name, nf, r.width - 32), nf, WHITE, r.minX + 16, ny)
+        let oy = ny + size + 14
+        let up = mode.online != nil
+        p.c.setFillColor(up ? hex(0x5bd96f) : hex(0x6f7896))
+        p.c.fillEllipse(in: R(r.minX + 16, oy - 3.5, 7, 7))
+        let o = mode.online.map { "В игре: \($0)" } ?? "Нет данных"
+        p.mid(o, f(13), up ? hex(0xc9cfe2) : DIM, r.minX + 30, oy)
     }
 
-    // ---- профиль
+    // ---------------------------------------------------------------- «Играть», строка состояния, карточка ошибки
 
-    func sm(_ p: P, _ id: String, _ r: CGRect, _ label: String, _ e: CGColor, _ fl: CGColor, _ fh: CGColor, _ on: Bool) {
-        p.boxed(r.minX, r.minY, r.width, r.height, 2, 2, e, hov(id) && on ? fh : fl)
-        p.text(label, f(14), TEXT, r.minX + 8, r.minY + 7)
+    func drawPlay(_ p: P) {
+        let busy = run.busy
+        if let t = run.trouble {
+            troubleCard(p, t)
+        } else if !run.status.isEmpty {
+            let r = R(370, 504, 440, 34)
+            glass(p, r, 17, tint: black(0.38), shadow: false)
+            let frac: CGFloat = busy && run.total > 0 ? min(CGFloat(run.done) / CGFloat(run.total), 1) : 0
+            if frac > 0 {
+                p.c.saveGState()
+                p.c.addPath(rounded(r, 17)); p.c.clip()
+                p.fill(r.minX, r.minY, r.width * frac, r.height, hex(0x3d7cf0, 0.8))
+                p.c.restoreGState()
+            }
+            let warn = run.status.hasPrefix("Ошибка")
+            let sf = md(13)
+            p.center(ellipsis(run.status, sf, r.width - 32), sf, warn ? WARN : TEXT, r)
+        }
+        _ = hit("play", PLAY_RECT, true, !busy)
+        blueButton(p, "play", PLAY_RECT, busy ? "Подготовка…" : "ИГРАТЬ", b(busy ? 24 : 30), kern: busy ? 0 : 2, busy: busy, rad: 18)
     }
+
+    func troubleCard(_ p: P, _ t: Trouble) {
+        let tw: CGFloat = 540
+        let lines = wrap(t.text, f(14), tw - 64)
+        let h: CGFloat = 26 + 24 + 12 + CGFloat(lines.count) * 20 + 22 + 40 + 24
+        let r = R(W / 2 - tw / 2, 536 - h, tw, h)
+        glass(p, r, 20, tint: hex(0x10142c, 0.8))
+        p.centerTop(t.title, sb(18), WARN, r.minX, r.width, r.minY + 26)
+        var y = r.minY + 62
+        for l in lines {
+            p.centerTop(l, f(14), TEXT, r.minX, r.width, y)
+            y += 20
+        }
+        let fix = t.action != "-"
+        let bw: CGFloat = 220, by = r.maxY - 24 - 40
+        var bx = fix ? r.midX - bw - 6 : r.midX - bw / 2
+        if fix {
+            let fr = R(bx, by, bw, 40)
+            _ = hit("t_fix", fr)
+            blueButton(p, "t_fix", fr, t.action == "settings" ? "Открыть настройки" : "Проверить файлы", sb(14), busy: false, rad: 12)
+            bx += bw + 12
+        }
+        let rr = R(bx, by, bw, 40)
+        _ = hit("t_report", rr)
+        softButton(p, "t_report", rr, "Собрать отчёт")
+        // крестик
+        let cr = R(r.maxX - 40, r.minY + 14, 26, 26)
+        _ = hit("t_close", cr)
+        let ca = an("t_close").0
+        if ca > 0 { p.c.setFillColor(white(0.12 * ca)); p.c.fillEllipse(in: cr) }
+        p.c.setStrokeColor(white(0.6 + 0.4 * ca)); p.c.setLineWidth(1.8); p.c.setLineCap(.round)
+        p.c.move(to: CGPoint(x: cr.midX - 5, y: cr.midY - 5)); p.c.addLine(to: CGPoint(x: cr.midX + 5, y: cr.midY + 5))
+        p.c.move(to: CGPoint(x: cr.midX + 5, y: cr.midY - 5)); p.c.addLine(to: CGPoint(x: cr.midX - 5, y: cr.midY + 5))
+        p.c.strokePath()
+    }
+
+    // ---------------------------------------------------------------- новости
+
+    func drawNews(_ p: P) {
+        let r = R(PAGE.minX, PAGE.minY, PAGE.width, 380)
+        glass(p, r, 22, tint: hex(0x0c1130, 0.55))
+        p.text("Новости", b(22), WHITE, r.minX + 28, r.minY + 24)
+        p.center("Новостей пока нет", sb(18), TEXT, R(r.minX, r.minY + 160, r.width, 28))
+        p.center("Здесь появятся обновления Cadance и режимов", f(14), MUTED, R(r.minX, r.minY + 194, r.width, 22))
+    }
+
+    // ---------------------------------------------------------------- профиль
 
     func drawProfile(_ p: P, _ busy: Bool) {
-        let s = scale
         let skinName = view.opt("skin"), capeName = view.opt("cape")
         let own = skinName != nil
-        let (p1, p2): (CGFloat, CGFloat) = (354, 413 + (own ? 30 : 0))
-        _ = hit("logout", R(421, 252, 174.7, 29))
-        _ = hit("passwd", R(604, 252, 148, 29))
-        func acts(_ top: CGFloat, _ own: Bool) -> (CGRect, CGRect?) {
-            let (pick, clear, y): (CGFloat, CGFloat, CGFloat) = (90.7, 72, top + 15.5)
-            if own { return (R(769 - clear - 6 - pick, y, pick, 29), R(769 - clear, y, clear, 29)) }
-            return (R(769 - pick, y, pick, 29), nil)
-        }
-        let (skPick, skClear) = acts(p1, own)
-        let (cpPick, cpClear) = acts(p2, capeName != nil)
-        _ = hit("skin_pick", skPick, true, !busy)
-        if let r = skClear { _ = hit("skin_clear", r, true, !busy) }
-        _ = hit("cape_pick", cpPick, true, !busy)
-        if let r = cpClear { _ = hit("cape_clear", r, true, !busy) }
-        _ = hit("slim", R(421, 413, 348, 30), own, !busy)
+        p.text("Профиль", b(26), WHITE, 148, 116)
 
-        p.text("Профиль", b(30), WHITE, 181, 120)
-        // витрина: рамка-градиент, свет на фоне, подставка
-        let show = tex.get("showcase", s, 208, 423) { c in
-            let q = P(c: c)
-            let (w, h): (CGFloat, CGFloat) = (208, 423)
-            q.linear(stepPath(0, 0, w, h, 4), 155, R(0, 0, w, h), [(0, hex(0x81c7ff)), (0.58, hex(0x2e50ba)), (1, hex(0x4276dc))])
-            let inner = stepPath(3, 3, w - 6, h - 6, 4)
-            q.linear(inner, 180, R(3, 3, w - 6, h - 6), [(0, hex(0x101f5c)), (1, hex(0x080f34))])
-            q.radial(inner, R(3, 3, w - 6, h - 6), 0.5, 0.34, [(0, hex(0x2555b2)), (0.66, hex(0x2555b2, 0))])
-            // подставка: трапеция сверху (20 точек), под ней — прямоугольник
-            let (px, py, pw, ph): (CGFloat, CGFloat, CGFloat, CGFloat) = (16, 373, 176, 32)
-            let ped = CGMutablePath()
-            ped.addLines(between: [CGPoint(x: px + 18, y: py), CGPoint(x: px + pw - 18, y: py), CGPoint(x: px + pw, y: py + 20),
-                                   CGPoint(x: px + pw, y: py + ph), CGPoint(x: px, y: py + ph), CGPoint(x: px, y: py + 20)])
-            ped.closeSubpath()
-            c.saveGState(); c.addPath(ped); c.clip()
-            q.fill(px, py, pw, 2, hex(0x4a87e2))
-            c.drawLinearGradient(gradient([(0, hex(0x1a3984)), (1, hex(0x111e50))]), start: CGPoint(x: 0, y: py + 2), end: CGPoint(x: 0, y: py + 24), options: [])
-            q.fill(px, py + 24, pw, 8, hex(0x284b9c))
-            c.restoreGState()
-        }
-        p.image(show, R(181, 170, 208, 423))
-        profHero.draw(p.c, R(181, 182, 208, 377), clip: R(184, 173, 202, 417))
+        // скин: плоско, спереди
+        let sr = R(148, 172, 260, 424)
+        p.vertical(rounded(sr, 18), sr, [(0, hex(0x3a5bd0, 0.42)), (1, hex(0x0a0f2c, 0.5))])
+        p.ring(sr, 18, white(0.12), 1)
+        skin.slim = view.bool("slim")
+        skin.draw(p, R(sr.minX + 30, sr.minY + 36, sr.width - 60, sr.height - 72))
 
         // аккаунт
-        p.boxed(405, 170, 380, 126, 4, 2, hex(0x304fa6), hex(0x101f52))
-        p.text("Аккаунт", b(19), ACCENT, 421, 186)
-        p.text("Ник", f(16), MUTED, 421, 222)
+        let ar = R(432, 172, 688, 132)
+        section(p, ar)
+        p.text("Аккаунт", md(13), MUTED, 452, 188)
         let nick = session ?? settings.str("nick")
-        p.text(ellipsis(nick, b(21), 300), b(21), WHITE, 463, 217)
-        let (e1, f1, f1h) = (hex(0x435b9c), hex(0x132352), hex(0x263a75))
-        sm(p, "logout", R(421, 252, 174.7, 29), "Выйти из аккаунта", e1, f1, f1h, true)
-        sm(p, "passwd", R(604, 252, 148, 29), "Сменить пароль", e1, f1, f1h, true)
+        p.text(ellipsis(nick.isEmpty ? "—" : nick, b(24), 640), b(24), WHITE, 452, 208)
+        var bx: CGFloat = 452
+        for (id, label) in [("logout", "Выйти из аккаунта"), ("passwd", "Сменить пароль")] {
+            let w = (width(label, md(14)) + 32).rounded()
+            let r = R(bx, 254, w, 32)
+            _ = hit(id, r)
+            softButton(p, id, r, label)
+            bx += w + 10
+        }
 
         // внешний вид
-        let ah: CGFloat = 168 + (own ? 30 : 0)
-        p.boxed(405, 308, 380, ah, 4, 2, hex(0x304fa6), hex(0x101f52))
-        p.text("Внешний вид", b(19), ACCENT, 421, 324)
-        let (e2, f2, f2h) = (EDGE_DIM, hex(0x142c78), hex(0x1e42aa))
-        let rows: [(CGFloat, String, String?, String, CGRect, CGRect?, String, String)] = [
-            (p1, "Скин", skinName, "Стандартный", skPick, skClear, "skin_pick", "skin_clear"),
-            (p2, "Плащ", capeName, "Не выбран", cpPick, cpClear, "cape_pick", "cape_clear"),
+        let ah: CGFloat = 172 + (own ? 44 : 0)
+        let vr = R(432, 320, 688, ah)
+        section(p, vr)
+        p.text("Внешний вид", md(13), MUTED, 452, 336)
+        let rows: [(String, String?, String, String, String)] = [
+            ("Скин", skinName, "Стандартный", "skin_pick", "skin_clear"),
+            ("Плащ", capeName, "Не выбран", "cape_pick", "cape_clear"),
         ]
-        for (top, name, val, none, pick, clear, pid, cid) in rows {
-            p.fill(421, top, 348, 1, hex(0x2c4488))
-            p.text(name, f(16), TEXT, 421, top + 12)
-            p.text(ellipsis(val ?? none, f(14), 249), f(14), val != nil ? OK : MUTED, 421, top + 33)
-            sm(p, pid, pick, "Выбрать…", e2, f2, f2h, !busy)
-            if let c = clear { sm(p, cid, c, "Убрать", e2, f2, f2h, !busy) }
+        for (i, row) in rows.enumerated() {
+            let top = 364 + 64 * CGFloat(i)
+            if i > 0 { p.fill(452, top - 12, 648, 1, white(0.08)) }
+            p.text(row.0, sb(15), TEXT, 452, top)
+            p.text(ellipsis(row.1 ?? row.2, f(13), 420), f(13), row.1 != nil ? OK : MUTED, 452, top + 22)
+            var rx: CGFloat = 1100
+            if row.1 != nil {
+                let w = (width("Убрать", md(14)) + 32).rounded()
+                let r = R(rx - w, top + 2, w, 32)
+                _ = hit(row.4, r, true, !busy)
+                softButton(p, row.4, r, "Убрать", en: !busy)
+                rx -= w + 10
+            }
+            let w = (width("Выбрать…", md(14)) + 32).rounded()
+            let r = R(rx - w, top + 2, w, 32)
+            _ = hit(row.3, r, true, !busy)
+            softButton(p, row.3, r, "Выбрать…", en: !busy)
         }
         if own {
-            p.checkbox(425, 418, view.bool("slim"))
-            p.text("Тонкие руки", f(14), hex(0xc9d9fb), 449, 417.5)
+            let top: CGFloat = 364 + 128
+            p.fill(452, top - 12, 648, 1, white(0.08))
+            _ = hit("slim", R(448, top - 4, 220, 28), true, !busy)
+            p.checkbox(452, top + 1, view.bool("slim"))
+            p.mid("Тонкие руки", f(14), mix(0xdfe5f5, 0xffffff, an("slim").0), 480, top + 10)
         }
         if !profMsg.isEmpty {
-            var y = 308 + ah + 12
-            for l in wrap(profMsg, f(13), 372) {
-                p.text(l, f(13), profOk ? OK : WARN, 409, y)
-                y += 13 * 1.0898
+            var y = vr.maxY + 14
+            for l in wrap(profMsg, f(13), 688) {
+                p.text(l, f(13), profOk ? OK : WARN, 436, y)
+                y += 18
             }
         }
     }
 
-    // ---- настройки
-
-    func link(_ p: P, _ id: String, _ s: String, _ x: CGFloat, _ top: CGFloat, _ size: CGFloat) {
-        let c = hov(id) ? WHITE : ACCENT
-        let w = p.text(s, f(size), c, x, top)
-        p.fill(x, (top + size * 0.888888 + 2).rounded(), w, 1, c)
-    }
+    // ---------------------------------------------------------------- настройки
 
     func choice(_ p: P, _ id: String, _ r: CGRect, _ strong: String, _ small: String, _ on: Bool, _ en: Bool) {
-        p.fill(r.minX, r.minY, r.width, r.height, on ? hex(0x183474) : hex(0x0c1742))
-        let e = on ? hex(0x6faaff) : (hov(id) && en ? hex(0x547fd7) : hex(0x2c4488))
-        p.c.setStrokeColor(e)
-        p.c.setLineWidth(1)
-        p.c.stroke(r.insetBy(dx: 0.5, dy: 0.5))
-        p.radio(r.minX + 11, r.minY + 18, on)
-        p.text(strong, b(16), TEXT, r.minX + 34, r.minY + 8)
-        p.text(small, f(13), hex(0xb7c9f3), r.minX + 34, r.minY + 27)
+        _ = hit(id, r, true, en && !on)
+        let a = en ? an(id).0 : 0
+        p.round(r, 11, on ? hex(0x3d7cf0, 0.24) : white(0.04 + 0.06 * a))
+        p.ring(r, 11, on ? hex(0x6aa6ff, 0.9) : white(0.09 + 0.1 * a), 1)
+        p.radio(r.minX + 22, r.midY, on)
+        p.mid(strong, sb(14), en || on ? TEXT : DIM, r.minX + 42, r.midY)
+        let sf = f(12)
+        p.mid(small, sf, MUTED, r.maxX - 16 - width(small, sf), r.midY)
     }
 
     func drawSettings(_ p: P, _ busy: Bool) {
         let adv = advanced
-        let linkW = width(adv ? "Назад" : "Дополнительно", f(15))
-        let adY: CGFloat = adv ? 352 : 588
-        _ = hit("adv", R(181, adY, linkW, 20))
         let v = view
+        p.text(adv ? "Дополнительно" : "Настройки", b(26), WHITE, 148, 116)
+        let ll = adv ? "‹ Назад" : "Дополнительно ›"
+        link(p, "adv", ll, 1120 - width(ll, md(14)), 132, md(14))
         if adv {
-            _ = hit("zgc", R(197, 216, 264, 49), true, !busy)
-            _ = hit("g1", R(197, 273, 264, 49), true, !busy)
-            let gcAuto = settings.bool("gc_auto")
-            let aw = width("Авто", f(15))
-            _ = hit("gc_auto", R(461 - aw, 188, aw, 20), true, !busy && !gcAuto)
-            p.text("Дополнительно", b(30), WHITE, 181, 120)
-            p.boxed(181, 170, 296, 167, 4, 2, hex(0x304fa6), hex(0x101f52))
-            p.text("Сборщик", b(19), ACCENT, 197, 186)
-            if gcAuto { p.text("Авто", f(15), MUTED, 461 - aw, 188) } else { link(p, "gc_auto", "Авто", 461 - aw, 188, 15) }
-            let isG1 = v.str("gc") == "g1"
-            choice(p, "zgc", R(197, 216, 264, 49), "ZGC", "Ровнее", !isG1, !busy)
-            choice(p, "g1", R(197, 273, 264, 49), "G1", "Выше средний FPS", isG1, !busy)
-            // AOT-кэш классов Java (aot.rs): по умолчанию выключен; строится фоном после закрытия игры
-            let hAot = hit("aot", R(489, 170, 296, 167), true, !busy)
-            p.boxed(489, 170, 296, 167, 4, 2, hAot.hover && !busy ? hex(0x547fd7) : hex(0x304fa6), hex(0x101f52))
-            p.text("Быстрая загрузка", b(19), ACCENT, 505, 186)
-            p.checkbox(505, 224, settings.bool("aot_cache"))
-            p.text("Кэш классов Java", b(16), TEXT, 528, 213)
-            p.text(v.str("aot_text"), f(13), hex(0xb7c9f3), 528, 233)
-            for (i, l) in ["Игра грузится быстрее.", "Первый раз — несколько минут", "фоном после закрытия игры."].enumerated() {
-                p.text(l, f(13), MUTED, 505, 262 + CGFloat(i) * 17)
-            }
-            link(p, "adv", "Назад", 181, adY, 15)
-            // журнал лаунчера — последние строки, прилипает к низу (колесо — вверх)
-            let lines = logLines.suffix(40).flatMap { wrap($0, f(12), 596) }
-            if !lines.isEmpty {
-                let r = R(181, 466, 604, 128)
-                let lh: CGFloat = 14
-                let total = CGFloat(lines.count) * lh
-                logScroll = min(logScroll, max(0, total - r.height))
-                p.c.saveGState()
-                p.c.clip(to: r)
-                var y = r.maxY - total + logScroll
-                for l in lines {
-                    if y + lh >= r.minY && y <= r.maxY { p.text(l, f(12), MUTED, r.minX, y) }
-                    y += lh
-                }
-                p.c.restoreGState()
-            }
+            drawAdvanced(p, busy, v)
             return
         }
-        _ = hit("ram", R(197, 216, 572, 24), true, !busy)
-        let hAuto = hit("auto", R(181, 284, 604, 54), true, !busy)
-        let hFolder = hit("folder", R(181, 350, 296, 46))
-        let hRep = hit("repair", R(489, 350, 296, 46), true, !busy)
-        let memAuto = settings.bool("mem_auto")
-        let ax = 197 + width("Память", b(19)) + 14
-        let aw = width("Авто", f(15))
-        _ = hit("mem_auto", R(ax, 188, aw, 20), true, !busy && !memAuto)
-        let mem = CGFloat(v.int("mem") ?? 4096)
-        p.text("Настройки", b(30), WHITE, 181, 120)
-        p.boxed(181, 170, 604, 102, 4, 2, hex(0x304fa6), hex(0x101f52))
-        p.text("Память", b(19), ACCENT, 197, 186)
-        if memAuto { p.text("Авто", f(15), MUTED, ax, 188) } else { link(p, "mem_auto", "Авто", ax, 188, 15) }
-        let rv = "\(Int(mem)) МБ"
-        p.text(rv, b(19), WHITE, 769 - width(rv, b(19)), 186)
-        let k = (mem - 1024) / 7168
-        // :disabled → filter: saturate(.5)
-        let k5: CGFloat = busy ? 0.5 : 1
-        let (c1, c2, th, ts) = (sat(0x72ccff, k5), sat(0x253f80, k5), sat(0xd3f3ff, k5), sat(0x68b7ef, k5))
-        p.fill(197, 224, 572, 8, c2)
-        p.fill(197, 224, 572 * k, 8, c1)
-        let tx = (197 + k * (572 - 16)).rounded()
-        p.fill(tx, 220, 16, 16, th)
-        p.fill(tx, 233, 16, 3, ts)
-        p.text("1 ГБ", f(13), MUTED, 197, 243)
-        p.text("8 ГБ", f(13), MUTED, 769 - width("8 ГБ", f(13)), 243)
 
-        p.boxed(181, 284, 604, 54, 4, 2, hAuto.hover && !busy ? hex(0x547fd7) : hex(0x304fa6), hex(0x101f52))
-        p.checkbox(197, 304, settings.bool("auto"))
-        p.text("Автонастройка качества", b(16), TEXT, 220, 293)
-        p.text(v.str("auto_text"), f(13), hex(0xb7c9f3), 220, 313)
-        for (h, x, en) in [(hFolder, CGFloat(181), true), (hRep, CGFloat(489), !busy)] {
-            let hv = h.hover && en
-            p.boxed(x, 350, 296, 46, 4, 2, hv ? ACCENT : hex(0x4575cc), hv ? hex(0x1d4089) : hex(0x152b66))
-        }
-        // значок папки
-        let (ix, iy): (CGFloat, CGFloat) = (181 + 85, 350 + 15)
-        p.fill(ix, iy, 8, 4, hex(0x88d9ff))
-        p.fill(ix, iy + 4, 18, 2, hex(0x88d9ff))
-        p.fill(ix, iy + 6, 20, 10, hex(0x5fb3f3))
-        p.text("Папка игры", f(16), hex(0xe2efff), 181 + 115, 350 + 14.5)
-        p.center("Проверить файлы", f(16), !busy ? hex(0xe2efff) : MUTED, 489, 296, 350 + 14.5)
-        // эффекты: профиль пишется в game/honoka-perf.json, действует со следующего запуска игры
-        let fx = v.str("effects")
-        p.boxed(181, 408, 604, 168, 4, 2, hex(0x304fa6), hex(0x101f52))
-        p.text("Эффекты", b(19), ACCENT, 197, 424)
+        // память
+        let mr = R(148, 172, 476, 112)
+        section(p, mr)
+        p.text("Память", sb(16), TEXT, 168, 188)
+        let memAuto = settings.bool("mem_auto")
+        chip(p, "mem_auto", 168 + width("Память", sb(16)) + 12, 198, memAuto, en: !busy)
+        let mem = CGFloat(v.int("mem") ?? 4096)
+        let rv = "\(Int(mem)) МБ"
+        p.text(rv, sb(16), WHITE, 604 - width(rv, sb(16)), 188)
+        _ = hit("ram", R(RAM.minX - 12, RAM.midY - 14, RAM.width + 24, 28), true, !busy)
+        let k = max(0, min(1, (mem - 1024) / 7168))
+        let al: CGFloat = busy ? 0.5 : 1
+        p.round(RAM, 3, white(0.16))
+        p.round(R(RAM.minX, RAM.minY, max(6, RAM.width * k), RAM.height), 3, hex(0x3d7cf0, al))
+        let tx = RAM.minX + RAM.width * k
+        p.c.saveGState()
+        p.c.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: black(0.4))
+        p.c.setFillColor(white(busy ? 0.6 : 1))
+        p.c.fillEllipse(in: R(tx - 10, RAM.midY - 10, 20, 20))
+        p.c.restoreGState()
+        p.text("1 ГБ", f(12), DIM, RAM.minX, 252)
+        p.text("8 ГБ", f(12), DIM, RAM.maxX - width("8 ГБ", f(12)), 252)
+
+        // автонастройка
+        let qr = R(148, 300, 476, 66)
+        _ = hit("auto", qr, true, !busy)
+        section(p, qr)
+        if an("auto").0 > 0 { p.ring(qr, 14, white(0.12 * an("auto").0), 1) }
+        p.text("Автонастройка качества", sb(15), TEXT, 168, 312)
+        p.text(ellipsis(v.str("auto_text"), f(12), 380), f(12), MUTED, 168, 334)
+        p.toggle(566, 322, settings.bool("auto"), !busy)
+
+        // папка и проверка
+        let fr = R(148, 382, 232, 44), rr = R(392, 382, 232, 44)
+        _ = hit("folder", fr)
+        _ = hit("repair", rr, true, !busy)
+        softButton(p, "folder", fr, "Папка игры")
+        softButton(p, "repair", rr, "Проверить файлы", en: !busy)
+        p.text("Игра не запускается — нажми «Проверить файлы»", f(12), DIM, 148, 440)
+
+        // эффекты
+        let er = R(648, 172, 472, 254)
+        section(p, er)
+        p.text("Эффекты", sb(16), TEXT, 668, 188)
         let note = "со следующего запуска игры"
-        p.text(note, f(13), MUTED, 769 - width(note, f(13)), 428)
+        p.text(note, f(12), DIM, 1100 - width(note, f(12)), 191)
+        let fx = v.str("effects")
         let rows: [(String, String, String, String)] = [
             ("fx_orig", "orig", "Исходный", "Всё как задумано"),
             ("fx_bal", "bal", "Баланс", "Меньше частиц окружения"),
@@ -474,131 +526,138 @@ extension Canvas {
             ("fx_own", "own", "Свой", "Правка honoka-perf.json"),
         ]
         for (i, row) in rows.enumerated() {
-            let r = R(197 + CGFloat(i % 2) * 290, 454 + CGFloat(i / 2) * 57, 282, 49)
-            let en = !busy && row.1 != "own" && fx != row.1
-            _ = hit(row.0, r, true, en)
+            let r = R(664, 216 + CGFloat(i) * 50, 440, 44)
             choice(p, row.0, r, row.2, row.3, fx == row.1, !busy && row.1 != "own")
         }
-        link(p, "adv", "Дополнительно", 181, adY, 15)
-        let hint = "Игра не запускается — нажми «Проверить файлы»"
-        p.text(hint, f(13), MUTED, 785 - width(hint, f(13)), adY + 1)
+    }
+
+    func drawAdvanced(_ p: P, _ busy: Bool, _ v: J) {
+        // сборщик мусора Java
+        let gr = R(148, 172, 476, 170)
+        section(p, gr)
+        p.text("Сборщик", sb(16), TEXT, 168, 188)
+        let gcAuto = settings.bool("gc_auto")
+        chip(p, "gc_auto", 168 + width("Сборщик", sb(16)) + 12, 198, gcAuto, en: !busy)
+        let isG1 = v.str("gc") == "g1"
+        choice(p, "zgc", R(168, 222, 436, 44), "ZGC", "Ровнее", !isG1, !busy)
+        choice(p, "g1", R(168, 276, 436, 44), "G1", "Выше средний FPS", isG1, !busy)
+
+        // AOT-кэш классов Java (aot.rs): по умолчанию выключен; строится фоном после закрытия игры
+        let ar = R(648, 172, 472, 170)
+        _ = hit("aot", ar, true, !busy)
+        section(p, ar)
+        if an("aot").0 > 0 { p.ring(ar, 14, white(0.12 * an("aot").0), 1) }
+        p.text("Быстрая загрузка", sb(16), TEXT, 668, 188)
+        p.toggle(1062, 186, settings.bool("aot_cache"), !busy)
+        p.text("Кэш классов Java", sb(14), TEXT, 668, 222)
+        p.text(ellipsis(v.str("aot_text"), f(12), 432), f(12), MUTED, 668, 244)
+        var y: CGFloat = 274
+        for l in wrap("Игра грузится быстрее. Первый раз — несколько минут фоном после закрытия игры.", f(12), 432) {
+            p.text(l, f(12), DIM, 668, y)
+            y += 17
+        }
+
+        // журнал лаунчера — последние строки, прилипает к низу (колесо — вверх)
+        let lr = R(148, 358, 972, 246)
+        section(p, lr)
+        p.text("Журнал лаунчера", sb(15), TEXT, 168, 372)
+        let fnt = mono(11)
+        let box = R(168, 400, 932, 190)
+        let lines = logLines.suffix(60).flatMap { wrap($0, fnt, box.width) }
+        if lines.isEmpty {
+            p.text("Пока пусто", f(12), DIM, box.minX, box.minY)
+            return
+        }
+        let lh: CGFloat = 15
+        let total = CGFloat(lines.count) * lh
+        logScroll = min(logScroll, max(0, total - box.height))
+        p.c.saveGState()
+        p.c.clip(to: box)
+        var ly = box.maxY - total + logScroll
+        if total < box.height { ly = box.minY }
+        for l in lines {
+            if ly + lh >= box.minY && ly <= box.maxY { p.text(l, fnt, hex(0xc3cbe4), box.minX, ly) }
+            ly += lh
+        }
+        p.c.restoreGState()
     }
 
     // ---------------------------------------------------------------- вход и регистрация
 
-    /// Панель формы с тенью drop-shadow(0 14px 28px rgba(2,5,23,.6)).
-    func authPanel(_ p: P, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
-        let pad: CGFloat = 60
-        let img = tex.get("panel-shadow:\(w)x\(h)", scale, w + 2 * pad, h + 2 * pad) { c in
-            c.saveGState()
-            // тень — вниз на 14 (в контексте точек y вниз, а смещение тени — в пространстве устройства, y вверх)
-            c.setShadow(offset: CGSize(width: 0, height: -14 * self.scale), blur: 28 * self.scale, color: hex(0x020517, 0.6))
-            c.beginTransparencyLayer(auxiliaryInfo: nil)
-            nine(c, Res.image("panel"), 52, 26, R(pad, pad, w, h))
-            c.endTransparencyLayer()
-            c.restoreGState()
-        }
-        p.image(img, R(x - pad, y - pad, w + 2 * pad, h + 2 * pad))
-    }
-
-    /// Логотип с голубым свечением drop-shadow(0 0 14px rgba(58,128,255,.6)).
-    func glowLogo(_ p: P, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat) {
-        let pad: CGFloat = 30
-        let img = tex.get("logo-glow:\(size)", scale, size + 2 * pad, size + 2 * pad) { c in
-            c.saveGState()
-            c.setShadow(offset: .zero, blur: 14 * self.scale, color: hex(0x3a80ff, 0.6))
-            P(c: c).image(Res.image("logo"), R(pad, pad, size, size))
-            c.restoreGState()
-        }
-        p.image(img, R(x - pad, y - pad, size + 2 * pad, size + 2 * pad))
-    }
-
-    /// Рамка и заливка поля (сам текст — NSTextField поверх): в фокусе — голубая рамка и подсветка снаружи.
+    /// Рамка и заливка поля (сам текст — NSTextField поверх): в фокусе — голубая кромка и мягкое кольцо.
     func fieldBox(_ p: P, _ r: CGRect, _ fl: NSTextField, hint: String) {
         let foc = isFocused(fl)
-        if foc {
-            let c = hex(0x3a80ff, 0.22)
-            p.fill(r.minX - 2, r.minY - 2, r.width + 4, 2, c)
-            p.fill(r.minX - 2, r.maxY, r.width + 4, 2, c)
-            p.fill(r.minX - 2, r.minY, 2, r.height, c)
-            p.fill(r.maxX, r.minY, 2, r.height, c)
-        }
-        p.fill(r.minX, r.minY, r.width, r.height, hex(0x040a24, 0.86))
-        let e = foc ? ACCENT : EDGE_DIM
-        p.fill(r.minX, r.minY, r.width, 2, e)
-        p.fill(r.minX, r.maxY - 2, r.width, 2, e)
-        p.fill(r.minX, r.minY, 2, r.height, e)
-        p.fill(r.maxX - 2, r.minY, 2, r.height, e)
-        // бледная подсказка в пустом поле — на 2 точки правее текста, по середине высоты
+        if foc { p.stroke(rounded(r.insetBy(dx: -2.5, dy: -2.5), 14.5), hex(0x5b9bff, 0.35), 3) }
+        p.round(r, 12, black(0.3))
+        p.ring(r, 12, foc ? hex(0x6aa6ff) : white(0.16), foc ? 1.5 : 1)
         if !hint.isEmpty && fl.stringValue.isEmpty {
-            p.text(hint, f(16), MUTED, r.minX + 16, r.minY + (r.height - 17) / 2)
+            p.mid(hint, f(15), DIM, r.minX + 16, r.midY)
         }
     }
 
     func drawAuth(_ p: P) {
         let s = scale
-        let vig = tex.get("auth-bg", s, 1170, 600) { c in
-            P(c: c).radial(CGPath(rect: R(0, 0, 1170, 600), transform: nil), R(0, 0, 1170, 600), 0.5, 0.43,
-                           [(0, hex(0x0c2373, 0.12)), (1, hex(0x040922, 0.66))])
-        }
-        p.image(vig, R(5, 59, 1170, 600))
+        p.fill(0, 0, W, H, black(0.22))
         if screen == .auth {
-            let (y, d, h) = authGeom()
-            let by = y.rounded()
-            let fw = width("Забыть", f(14))
-            _ = hit("a_forget", R(754 - fw, y + 239, fw, 18), aHint && !asking)
-            _ = hit("a_go", R(440, y + 318 + d, 300, 64.2), true, !asking)
-            _ = hit("a_register", R(563.7, y + 414.2 + d, 183.3, 19), true, !asking)
-            authPanel(p, 384, by, 412, h.rounded())
-            glowLogo(p, 557, by + 35, 66)
-            p.center("Вход в Cadance", f(29), WHITE, 426, 328, by + 113)
-            p.text("Ник", f(15), hex(0xc9d9fb), 426, by + 162)
-            p.text("Пароль", f(15), hex(0xc9d9fb), 426, by + 240)
-            if aHint && !asking { link(p, "a_forget", "Забыть", 754 - fw, by + 240, 14) }
-            fieldBox(p, R(426, (y + 184).rounded(), 328, 42), aNick, hint: "")
-            fieldBox(p, R(426, (y + 262).rounded(), 328, 42), aPass, hint: aHint ? "Пароль запомнен" : "")
-            if !aMsg.isEmpty {
-                var ty = by + 318
-                for l in wrap(aMsg, f(13), 328) {
-                    p.center(l, f(13), WARN, 426, 328, ty + (13 * 1.0898 - 13) / 2)
-                    ty += 13 * 1.0898
-                }
+            let g = authGeom()
+            let (card, y0, d) = (g.card, g.y0, g.d)
+            glass(p, card, 24, tint: hex(0x0c1130, 0.66), edge: white(0.18))
+            p.image(tex.img("logo", s, 56, 56), R(card.midX - 28, y0 + 28, 56, 56))
+            p.centerTop("Вход в Cadance", b(24), WHITE, card.minX, card.width, y0 + 98)
+            p.text("Ник", md(13), MUTED, 422, y0 + 150)
+            p.text("Пароль", md(13), MUTED, 422, y0 + 230)
+            if aHint && !asking {
+                let fw = width("Забыть", md(13))
+                link(p, "a_forget", "Забыть", 758 - fw, y0 + 238, md(13))
             }
-            playButton(p, "a_go", R(440, y + 318 + d, 300, 64.2), asking, 0.06)
-            p.fill(426, (by + 398.2 + d).rounded(), 328, 1, hex(0x8adeff, 0.24))
-            p.text("Нет аккаунта?", f(14), hex(0xc9d9fb), 433, by + 416.2 + d)
-            link(p, "a_register", "Зарегистрироваться!", 566.7, by + 416.2 + d, 14)
+            fieldBox(p, g.nick, aNick, hint: "")
+            fieldBox(p, g.pass, aPass, hint: aHint ? "Пароль запомнен" : "")
+            var ty = y0 + 308
+            for l in msgLines(aMsg, 336) {
+                p.centerTop(l, f(13), WARN, 422, 336, ty)
+                ty += 18
+            }
+            let br = R(422, y0 + 312 + d, 336, 48)
+            _ = hit("a_go", br, true, !asking)
+            blueButton(p, "a_go", br, asking ? "Проверяем…" : "Войти", sb(17), busy: asking, rad: 12)
+            p.fill(422, y0 + 380 + d, 336, 1, white(0.12))
+            footer(p, "Нет аккаунта?", "Зарегистрироваться", "a_register", card, y0 + 404 + d)
             return
         }
         let ch = changing
-        let (y, d, h) = regGeom()
-        let by = y.rounded()
-        _ = hit("r_go", R(440, y + 309 + d, 300, 64.2), true, !asking)
-        _ = hit("r_back", R(ch ? 564 : 647.7, y + 396.2 + d, 52.7, 19), true, !asking)
-        authPanel(p, 370, by, 440, h.rounded())
-        glowLogo(p, 413, by + 35, 52)
-        p.text(ch ? "Сменить пароль" : "Создать аккаунт", f(29), WHITE, 477, by + 46)
+        let g = regGeom()
+        let (card, y0, d) = (g.card, g.y0, g.d)
+        glass(p, card, 24, tint: hex(0x0c1130, 0.66), edge: white(0.18))
+        p.image(tex.img("logo", s, 48, 48), R(card.midX - 24, y0 + 26, 48, 48))
+        p.centerTop(ch ? "Сменить пароль" : "Создать аккаунт", b(22), WHITE, card.minX, card.width, y0 + 86)
         let ls = ch ? ["Старый пароль", "Новый пароль", "Повтори новый пароль"] : ["Ник", "Пароль", "Повтори пароль"]
-        for (i, l) in ls.enumerated() { p.text(l, f(15), hex(0xc9d9fb), 412, by + 102 + 69 * CGFloat(i)) }
-        let fr = { (i: CGFloat) in R(412, (y + 123 + 69 * i).rounded(), 356, 38) }
-        fieldBox(p, fr(0), ch ? rOld as NSTextField : rNick as NSTextField, hint: "")
-        fieldBox(p, fr(1), rPass, hint: "")
-        fieldBox(p, fr(2), rRepeat, hint: "")
-        if !rMsg.isEmpty {
-            var ty = by + 309
-            for l in wrap(rMsg, f(13), 356) {
-                p.text(l, f(13), WARN, 412, ty + (13 * 1.0898 - 13) / 2)
-                ty += 13 * 1.0898
-            }
+        for (i, l) in ls.enumerated() { p.text(l, md(13), MUTED, 412, y0 + 128 + 74 * CGFloat(i)) }
+        fieldBox(p, g.fields[0], ch ? rOld as NSTextField : rNick as NSTextField, hint: "")
+        fieldBox(p, g.fields[1], rPass, hint: "")
+        fieldBox(p, g.fields[2], rRepeat, hint: "")
+        var ty = y0 + 358
+        for l in msgLines(rMsg, 356) {
+            p.centerTop(l, f(13), WARN, 412, 356, ty)
+            ty += 18
         }
-        playButton(p, "r_go", R(440, y + 309 + d, 300, 64.2), asking, 0.06)
-        p.fill(412, (by + 385.2 + d).rounded(), 356, 1, hex(0x8adeff, 0.24))
+        let br = R(412, y0 + 362 + d, 356, 48)
+        _ = hit("r_go", br, true, !asking)
+        blueButton(p, "r_go", br, asking ? "Проверяем…" : (ch ? "Сохранить" : "Зарегистрироваться"), sb(17), busy: asking, rad: 12)
+        p.fill(412, y0 + 430 + d, 356, 1, white(0.12))
         if ch {
-            let bw = width("Назад", f(14))
-            link(p, "r_back", "Назад", 564 + (52.7 - bw) / 2, by + 398.2 + d, 14)
+            let fw = width("Назад", sb(14))
+            link(p, "r_back", "Назад", card.midX - fw / 2, y0 + 460 + d, sb(14), en: !asking)
         } else {
-            p.text("Уже есть аккаунт?", f(14), hex(0xc9d9fb), 479.7, by + 398.2 + d)
-            link(p, "r_back", "Войти", 650.7, by + 398.2 + d, 14)
+            footer(p, "Уже есть аккаунт?", "Войти", "r_back", card, y0 + 460 + d)
         }
+    }
+
+    /// «Вопрос? Ссылка» по центру карточки.
+    func footer(_ p: P, _ q: String, _ l: String, _ id: String, _ card: CGRect, _ midY: CGFloat) {
+        let qf = f(14), lf = sb(14)
+        let tw = width(q, qf) + 6 + width(l, lf)
+        let x = card.midX - tw / 2
+        p.mid(q, qf, MUTED, x, midY)
+        link(p, id, l, x + width(q, qf) + 6, midY, lf, en: !asking)
     }
 }
