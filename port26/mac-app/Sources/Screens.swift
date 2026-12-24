@@ -380,12 +380,6 @@ extension Canvas {
 
     func drawNews(_ p: P) {
         drawNewsFeed(p)
-        return
-        let r = R(PAGE.minX, PAGE.minY, PAGE.width, 380)
-        glass(p, r, 22, tint: hex(0x0c1130, 0.75))
-        p.text("Новости", b(22), WHITE, r.minX + 28, r.minY + 24)
-        p.center("Новостей пока нет", sb(18), TEXT, R(r.minX, r.minY + 160, r.width, 28))
-        p.center("Здесь появятся обновления Cadance и режимов", f(14), MUTED, R(r.minX, r.minY + 194, r.width, 22))
     }
 
     // ---------------------------------------------------------------- профиль

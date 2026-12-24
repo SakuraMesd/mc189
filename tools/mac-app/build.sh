@@ -140,7 +140,13 @@ tell application "Finder"
 end tell
 OSA
     sync
-    hdiutil detach "$MNT" >/dev/null || hdiutil detach -force "$MNT" >/dev/null
+    # «Resource busy» бывает у Spotlight/Finder сразу после записи — несколько попыток, потом -force
+    sync; ok=0
+    for i in 1 2 3 4 5; do
+      if hdiutil detach "$MNT" >/dev/null 2>&1 || hdiutil detach -force "$MNT" >/dev/null 2>&1; then ok=1; break; fi
+      sleep 2
+    done
+    [ "$ok" = 1 ] || { echo "не удалось отключить $MNT"; exit 1; }
   fi
   rm -f "$DMG"
   hdiutil convert "$RW" -format UDZO -imagekey zlib-level=9 -o "$DMG" >/dev/null
