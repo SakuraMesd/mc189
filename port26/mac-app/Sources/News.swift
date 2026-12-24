@@ -4,6 +4,7 @@
 // первой новости уменьшается один раз (Tex). Подключение к Screens.swift — README, раздел «Новости».
 import AppKit
 import ImageIO
+import CadanceCore
 
 struct NewsItem {
     let title: String, date: String, when: String, text: String
