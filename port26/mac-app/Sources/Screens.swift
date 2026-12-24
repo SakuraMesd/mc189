@@ -87,7 +87,7 @@ extension Canvas {
         p.image(bgImage(), R(0, 0, W, H))
         // сверху и снизу чуть темнее — надписи и кнопка читаются на любой картинке
         p.vertical(CGPath(rect: R(0, 0, W, H), transform: nil), R(0, 0, W, H),
-                   [(0, black(0.42)), (0.2, black(0.1)), (0.62, black(0.04)), (1, black(0.45))])
+                   [(0, black(0.5)), (0.16, black(0.22)), (0.3, black(0.04)), (0.66, black(0.04)), (1, black(0.45))])
         if screen == .main {
             drawMain(p)
         } else {
@@ -156,7 +156,9 @@ extension Canvas {
             glass(p, PAGE, 22, tint: hex(0x0c1130, 0.66))
             drawProfile(p, run.busy)
         case "settings":
-            glass(p, PAGE, 22, tint: hex(0x0c1130, 0.66))
+            // обычные настройки короче страницы — панель по содержимому, «Дополнительно» (журнал) — во всю высоту
+            let pr = advanced ? PAGE : R(PAGE.minX, PAGE.minY, PAGE.width, 380)
+            glass(p, pr, 22, tint: hex(0x0c1130, 0.66))
             drawSettings(p, run.busy)
         case "news":
             drawNews(p)
@@ -170,8 +172,8 @@ extension Canvas {
     /// Шапка: логотип, вкладки по центру, «Настройки» справа.
     func drawTop(_ p: P) {
         let s = scale
-        p.image(tex.img("logo", s, 40, 40), R(28, 22, 40, 40))
-        p.mid("Cadance", b(24), WHITE, 78, 42)
+        p.shadowed { p.image(self.tex.img("logo", s, 40, 40), R(28, 22, 40, 40)) }
+        p.shadowed { p.mid("Cadance", b(24), WHITE, 78, 42) }
 
         let tf = b(28)
         let tabs: [(String, String, String)] = [("tab_home", "Главная", "home"), ("tab_news", "Новости", "news")]
@@ -182,7 +184,8 @@ extension Canvas {
             let w = width(label, tf)
             _ = hit(id, R(x - 10, 20, w + 20, 44))
             let on = page == pg
-            p.mid(label, tf, on ? WHITE : white(0.5 + 0.3 * an(id).0), x, 42)
+            let col = on ? WHITE : white(0.55 + 0.3 * an(id).0)
+            p.shadowed(blur: 10, alpha: 0.6) { p.mid(label, tf, col, x, 42) }
             x += w + gap
         }
 
@@ -203,7 +206,7 @@ extension Canvas {
     /// Колонка слева: профиль и избранное.
     func drawSide(_ p: P) {
         let r = R(28, 96, 64, 532)
-        glass(p, r, 32, tint: white(0.1), edge: white(0.26))
+        glass(p, r, 32, tint: hex(0x0c1130, 0.22), edge: white(0.28))
         let items: [(String, CGFloat, Bool)] = [("side_profile", 140, page == "profile"), ("side_fav", 196, favOnly)]
         for (id, cy, on) in items {
             let cx: CGFloat = 60
@@ -573,10 +576,14 @@ extension Canvas {
         logScroll = min(logScroll, max(0, total - box.height))
         p.c.saveGState()
         p.c.clip(to: box)
-        var ly = box.maxY - total + logScroll
-        if total < box.height { ly = box.minY }
-        for l in lines {
-            if ly + lh >= box.minY && ly <= box.maxY { p.text(l, fnt, hex(0xc3cbe4), box.minX, ly) }
+        // только целые строки: снизу вверх от последней видимой
+        let fit = Int(box.height / lh)
+        let skip = Int((logScroll / lh).rounded())
+        let end = max(0, lines.count - skip)
+        let start = max(0, end - fit)
+        var ly = box.minY
+        for l in lines[start..<end] {
+            p.text(l, fnt, hex(0xc3cbe4), box.minX, ly)
             ly += lh
         }
         p.c.restoreGState()

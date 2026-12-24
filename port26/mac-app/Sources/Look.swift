@@ -267,6 +267,16 @@ struct P {
         }
     }
 
+    /// Всё, что нарисует body, — с мягкой тенью (надписи поверх яркой картинки).
+    func shadowed(blur: CGFloat = 8, alpha: CGFloat = 0.55, _ body: () -> Void) {
+        c.saveGState()
+        c.setShadow(offset: CGSize(width: 0, height: -1), blur: blur, color: black(alpha))
+        c.beginTransparencyLayer(auxiliaryInfo: nil)
+        body()
+        c.endTransparencyLayer()
+        c.restoreGState()
+    }
+
     /// Градиент сверху вниз в фигуре path для прямоугольника r.
     func vertical(_ path: CGPath, _ r: CGRect, _ stops: [(CGFloat, CGColor)]) {
         c.saveGState()

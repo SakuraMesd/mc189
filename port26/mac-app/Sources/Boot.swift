@@ -118,8 +118,13 @@ final class Splash {
         }
         let m = CGFloat(rr * 1.62)
         drawPiece(p, "moon", CGFloat(cx) - m / 2, CGFloat(cy) - m / 2, m, 0xffffff, s)
-        label(p, "title", CGFloat(cx), CGFloat(cy + rr + un * 0.055), CGFloat(un * 0.085), 0xffffff, s)
-        label(p, "open", CGFloat(cx), CGFloat(cy + rr + un * 0.150), CGFloat(un * 0.042), 0x8adeff, s)
+        // надписи — гладким системным шрифтом (не пиксельными картинками из splash.png)
+        let tf = b(CGFloat(un * 0.075)), of = md(CGFloat(un * 0.034))
+        let ty = CGFloat(cy + rr + un * 0.06)
+        p.shadowed(blur: 12, alpha: 0.6 * s) {
+            p.text("Cadance", tf, white(s), CGFloat(cx) - width("Cadance", tf) / 2, ty)
+            p.text("Открываем игру", of, hex(0x9fd0ff, s), CGFloat(cx) - width("Открываем игру", of) / 2, CGFloat(cy + rr + un * 0.16))
+        }
         if !lk.status.isEmpty {
             // первая установка или проверка файлов — видно, что идёт
             let y = CGFloat(cy + rr + un * 0.215)
