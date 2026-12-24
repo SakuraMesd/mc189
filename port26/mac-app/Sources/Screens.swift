@@ -279,8 +279,8 @@ extension Canvas {
         p.c.saveGState()
         p.c.addPath(rounded(r, rad))
         p.c.clip()
-        // наведение — сразу цветная картинка (без плавного перехода)
-        p.image(cardImage(name, !(on || a > 0), imgR), imgR, smooth: false)
+        // цветная только у выбранного режима; наведение лишь подсвечивает рамку
+        p.image(cardImage(name, !on, imgR), imgR, smooth: false)
         p.vertical(CGPath(rect: imgR, transform: nil), imgR, [(0, black(0.28)), (0.45, black(0)), (1, black(0.12))])
         p.fill(r.minX, r.minY + imgH, r.width, r.height - imgH, hex(0x151829, 0.97))
         p.c.restoreGState()
