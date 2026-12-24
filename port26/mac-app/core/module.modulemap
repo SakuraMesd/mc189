@@ -1,0 +1,5 @@
+module CadanceCore {
+    header "cadance_core.h"
+    link "cadance_core"
+    export *
+}

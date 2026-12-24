@@ -1,0 +1,45 @@
+[package]
+name = "cadance26"
+version = "0.1.0"
+edition = "2021"
+
+# Ядро (вся логика лаунчера без окна): на Windows — библиотека для окна egui (src/ui), на Mac — staticlib
+# libcadance_core.a с C API (src/capi.rs) для приложения на Swift (port26/mac-app, сборка tools/mac-app/build.sh:
+# cargo rustc --lib --crate-type staticlib --no-default-features).
+[lib]
+name = "cadance_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Cadance26"
+path = "src/main.rs"
+required-features = ["window"]
+
+[features]
+default = ["window"]
+# окно egui (Windows/Linux) и выбор файла rfd; без них собирается только ядро
+window = ["dep:eframe", "dep:rfd"]
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"], optional = true }
+# геометрия героя (hero.rs) без egui — тот же emath, что внутри eframe 0.31
+emath = "0.31"
+ureq = { version = "2", features = ["json"] }
+# корневые сертификаты из Windows (install.rs agent)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+webpki-roots = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1_smol = "1"
+md5 = "0.7"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+keyring = {version="3", features=["windows-native","apple-native"]}
+rfd = { version = "0.15", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
+# отчёт (report.rs) и проверка агента (install.rs)
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# подписанные обновления и самообновление (docs/CLIENT-UPDATES26.md)
+upd26 = { path = "../upd26" }
+[workspace]

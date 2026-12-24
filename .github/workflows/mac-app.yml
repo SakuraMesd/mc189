@@ -1,0 +1,17 @@
+name: mac-app
+on:
+  push:
+    branches: [mac-app]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка Cadance26.app и .dmg
+        run: bash tools/mac-app/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cadance26-mac
+          path: dist/mac-app/
+          retention-days: 14
