@@ -32,6 +32,8 @@ int main(int argc, char **argv) {
     ok &= show("accounts", cad_accounts(), "\"remembered\"");
     ok &= show("play без входа", cad_play("{}"), "\"ok\":false");
     ok &= show("boot", cad_boot(), "\"active\":false");
+    ok &= show("mac_state", cad_mac_state(), "\"staged\":null");
+    ok &= show("mac_apply без скачанного", cad_mac_apply("/Applications/Cadance26.app"), "\"ok\":false");
     float q[96 * CAD_QUAD_FLOATS];
     size_t n = cad_hero_scene(1, 0, 0, 0.5f, 0, 0, 181, 182, 208, 377, q, 96);
     printf("%s hero_scene: %zu граней, свет первой %.2f\n", n > 25 && n < 60 ? "ok " : "BAD", n, n ? q[16] : 0.f);

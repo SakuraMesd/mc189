@@ -15,9 +15,11 @@ pub mod hero;
 pub mod home;
 #[allow(dead_code)]
 pub mod install;
+pub mod macupd;
 #[allow(dead_code)]
 pub mod modes;
 pub mod net;
+pub mod news;
 pub mod play;
 #[allow(dead_code)]
 pub mod remember;

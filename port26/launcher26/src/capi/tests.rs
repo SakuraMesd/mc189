@@ -201,10 +201,36 @@ fn whole_window_flow() {
     assert!(Path::new(rp["file"].as_str().unwrap()).is_file());
     assert!(take(cad_log(5))["lines"].as_array().unwrap().len() <= 5);
 
+    // самообновление Mac через C API: без сети — нечего; итог прошлой замены — один раз; поставить нескачанное — отказ
+    let st = take(cad_mac_state());
+    assert!(st["ok"] == json!(true) && st["staged"].is_null() && st["last"].is_null(), "{st}");
+    let mdir = root.join("upd26").join("mac");
+    std::fs::create_dir_all(&mdir).unwrap();
+    std::fs::write(mdir.join("result"), "fail 50 подпись копии не сошлась").unwrap();
+    let st = take(cad_mac_state());
+    assert_eq!((st["last"]["ok"].clone(), st["last"]["build"].clone()), (json!(false), json!(50)), "{st}");
+    assert!(take(cad_mac_state())["last"].is_null());
+    extern "C" fn no_progress(_: *mut c_void, _: u64, _: u64) {}
+    let d = take(cad_mac_download(Some(no_progress), std::ptr::null_mut()));
+    assert_eq!(d["ok"], json!(false), "{d}");
+    let bad = c("Cadance26");
+    assert!(take(cad_mac_apply(bad.as_ptr()))["error"].as_str().unwrap().contains("путь"));
+    assert_eq!(take(cad_mac_check())["ok"], json!(false));
+
     // забыть: ключ стёрт
     assert_eq!(take(cad_logout())["ok"], json!(true));
     assert_eq!(take(cad_forget(n.as_ptr()))["ok"], json!(true));
     assert_eq!(cad_has_key(n.as_ptr()), 0);
+
+    // новости через C API: поддельный сайт, ответ — JSON со списком; сайт пропал — сохранённая копия
+    let (base, pages) = crate::news::fake::serve();
+    pages.lock().unwrap().push(("/news.json".into(), 200, r#"{"v":1,"items":[{"title":"Т","when":"20 декабря"}]}"#.into()));
+    std::env::set_var("CADANCE_NEWS", format!("{base}/news.json"));
+    let nw = take(cad_news());
+    assert_eq!((nw["ok"].clone(), nw["source"].clone(), nw["items"][0]["title"].clone()), (json!(true), json!("net"), json!("Т")), "{nw}");
+    pages.lock().unwrap().clear();
+    assert_eq!(take(cad_news())["source"], json!("cache"));
+    std::env::remove_var("CADANCE_NEWS");
 
     *TEST_START.lock().unwrap() = None;
     *s.status.lock().unwrap() = json!({"ok": true, "modes": []});
@@ -217,13 +243,17 @@ fn whole_window_flow() {
 
 #[test]
 fn mac_update_entry() {
-    let l = json!({"app": {"build": 44}, "loader_build": "l7", "app_mac": {"build": 45, "url": "https://mc-ru.org/Cadance26.dmg", "sha256": "ab", "size": 9}});
+    let sha = "ab".repeat(32);
+    let l = json!({"app": {"build": 44}, "loader_build": "l7", "app_mac": {"build": 45, "url": "https://mc-ru.org/Cadance26.dmg", "sha256": sha, "size": 9}});
     let v = mac_update(&l, 44);
     assert_eq!((v["newer"].clone(), v["mac"]["build"].clone(), v["latest"].clone()), (json!(true), json!(45), json!(44)));
+    assert_eq!(v["mac"]["sha256"], json!(sha));
     assert_eq!(mac_update(&l, 45)["newer"], json!(false));
-    for bad in ["http://mc-ru.org/x.dmg", "https://mc-ru.org/x.exe", "https://a b/x.dmg"] {
-        let l = json!({"app_mac": {"build": 99, "url": bad}});
+    for bad in ["http://mc-ru.org/x.dmg", "https://a b/x.dmg"] {
+        let l = json!({"app_mac": {"build": 99, "url": bad, "sha256": sha, "size": 9}});
         assert!(mac_update(&l, 1)["mac"].is_null(), "{bad}");
     }
+    // без sha256 и размера самообновление невозможно — записи нет
+    assert!(mac_update(&json!({"app_mac": {"build": 99, "url": "https://mc-ru.org/x.dmg"}}), 1)["mac"].is_null());
     assert!(mac_update(&json!({}), 1)["mac"].is_null());
 }

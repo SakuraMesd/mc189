@@ -379,6 +379,8 @@ extension Canvas {
     // ---------------------------------------------------------------- новости
 
     func drawNews(_ p: P) {
+        drawNewsFeed(p)
+        return
         let r = R(PAGE.minX, PAGE.minY, PAGE.width, 380)
         glass(p, r, 22, tint: hex(0x0c1130, 0.75))
         p.text("Новости", b(22), WHITE, r.minX + 28, r.minY + 24)

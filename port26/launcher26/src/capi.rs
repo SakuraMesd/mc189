@@ -15,7 +15,7 @@ use crate::play::{self, Hooks, Run};
 use crate::remember::{Keyring, Keys, Session, Store};
 use crate::settings::{self, Machine, Settings};
 use crate::trouble::Trouble;
-use crate::{effects, skin, splash};
+use crate::{effects, macupd, skin, splash};
 use serde_json::{json, Value};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
@@ -191,7 +191,7 @@ pub extern "C" fn cad_init(root: *const c_char, resources: *const c_char, cb: Ca
             }
             if let Ok(u) = update_info(&bg.paths) {
                 if u["newer"] == json!(true) {
-                    let t = format!("Вышел новый лаунчер (выпуск {}) — скачай Cadance26.dmg", u["mac"]["build"]);
+                    let t = format!("Вышел новый лаунчер (выпуск {})", u["mac"]["build"]);
                     *bg.run.notice.lock().unwrap() = t.clone();
                     bg.run.ui.emit(&json!({"ev": "notice", "text": t, "update": u}));
                 }
@@ -729,17 +729,11 @@ fn update_info(paths: &Paths) -> Res<Value> {
     Ok(mac_update(&m.json, upd26::build()))
 }
 
-/// Разбор "app_mac" из списка выпусков: адрес — только https (сам список подписан).
+/// Разбор "app_mac" из списка выпусков (macupd::MacApp: номер, sha256, размер, адрес только https; сам список подписан).
 pub fn mac_update(list: &Value, build: u64) -> Value {
-    let a = &list["app_mac"];
-    let mac = match (a["build"].as_u64(), a["url"].as_str()) {
-        (Some(b), Some(u)) if u.starts_with("https://") && u.ends_with(".dmg") && !u.contains(char::is_whitespace) => {
-            Some(json!({"build": b, "url": u, "sha256": a["sha256"].as_str().unwrap_or(""), "size": a["size"].as_u64().unwrap_or(0)}))
-        }
-        _ => None,
-    };
-    let newer = mac.as_ref().is_some_and(|m| m["build"].as_u64().unwrap_or(0) > build);
-    json!({"build": build, "latest": list["app"]["build"], "loader": list["loader_build"], "mac": mac, "newer": newer})
+    let mac = macupd::MacApp::from_list(list);
+    let newer = mac.as_ref().is_some_and(|m| m.build > build);
+    json!({"build": build, "latest": list["app"]["build"], "loader": list["loader_build"], "mac": mac.map(|m| m.json()), "newer": newer})
 }
 
 /// Проверить обновления (сеть, блокирует): ответ update_info | {"ok":false,"error"}.
@@ -752,6 +746,109 @@ pub extern "C" fn cad_update() -> *mut c_char {
         }
         Err(e) => err(e),
     })
+}
+
+// ---------------------------------------------------------------- самообновление приложения Mac (macupd.rs)
+
+/// Ход загрузки: user — что передали, done/total — байты. Зовётся из потока, который вызвал cad_mac_download.
+pub type Progress = Option<extern "C" fn(user: *mut c_void, done: u64, total: u64)>;
+
+/// Скачанное и итог прошлой замены: {"build","staged":{…}|null,"last":{"ok","build","why"}|null}.
+fn mac_local(c: &Core) -> Value {
+    let st = macupd::Stage::new(&c.paths.root);
+    let build = upd26::build();
+    let staged = st.staged().filter(|a| a.build > build).map(|a| a.json());
+    json!({"build": build, "staged": staged, "last": st.last().map(|l| l.json())})
+}
+
+/// Без сети: скачан ли новый лаунчер и чем кончилась прошлая замена (`last` — один раз, при следующем вызове null).
+/// Звать при запуске окна: last.ok=false — показать причину и «скачать вручную».
+#[no_mangle]
+pub extern "C" fn cad_mac_state() -> *mut c_char {
+    with_core(|c| {
+        let mut v = mac_local(c);
+        v["ok"] = true.into();
+        v
+    })
+}
+
+/// Проверить (сеть, блокирует): как cad_update + "staged" и "last" из cad_mac_state.
+#[no_mangle]
+pub extern "C" fn cad_mac_check() -> *mut c_char {
+    with_core(|c| match update_info(&c.paths) {
+        Ok(mut v) => {
+            let l = mac_local(c);
+            v["staged"] = l["staged"].clone();
+            v["last"] = l["last"].clone();
+            v["ok"] = true.into();
+            v
+        }
+        Err(e) => err(e),
+    })
+}
+
+/// Скачать новый лаунчер (сеть, блокирует; ход — cb). Список выпусков — свежий, без связи — последний принятый
+/// (подпись проверяется всегда). Ответ: {"ok","build","dmg","size"} | {"ok":false,"error"}.
+#[no_mangle]
+pub extern "C" fn cad_mac_download(cb: Progress, user: *mut c_void) -> *mut c_char {
+    let user = user as usize;
+    with_core(move |c| {
+        let u = upd26::Upd::new(&c.paths.root);
+        let m = match u.latest() {
+            Ok((m, _)) => m,
+            Err(e) => return err(e),
+        };
+        let Some(app) = macupd::MacApp::from_list(&m.json) else { return err("в списке выпусков нет лаунчера для Mac") };
+        if app.build <= upd26::build() {
+            return err(format!("у тебя уже последний выпуск ({})", upd26::build()));
+        }
+        let mut urls = u.file_urls(&m, &app.sha256);
+        urls.push(app.url.clone());
+        let mut tell = |d: u64, t: u64| {
+            if let Some(f) = cb {
+                f(user as *mut c_void, d, t);
+            }
+        };
+        match macupd::Stage::new(&c.paths.root).download(&app, &urls, &mut tell) {
+            Ok(p) => json!({"ok": true, "build": app.build, "dmg": p, "size": app.size}),
+            Err(e) => err(e),
+        }
+    })
+}
+
+/// Поставить скачанный лаунчер: app_path — где лежит это приложение (Bundle.main.bundlePath). Запускает помощника
+/// (apply.sh), который дождётся закрытия окна, заменит приложение и откроет его снова. ok — окну сразу выйти
+/// (NSApp.terminate). Пока идёт подготовка или игра — отказ.
+#[no_mangle]
+pub extern "C" fn cad_mac_apply(app_path: *const c_char) -> *mut c_char {
+    let app_path = arg(app_path);
+    with_core(move |c| {
+        if c.run.busy.load(Ordering::SeqCst) || c.run.wait.load(Ordering::SeqCst) {
+            return err("дождись конца игры — потом обновим");
+        }
+        let st = macupd::Stage::new(&c.paths.root);
+        let (a, argv) = match st.apply_cmd(&app_path, std::process::id()) {
+            Ok(v) => v,
+            Err(e) => return err(e),
+        };
+        match macupd::spawn(&argv, st.dir()) {
+            Ok(pid) => {
+                install::log(&c.run.prog, &format!("самообновление: ставлю выпуск {} (помощник {pid})", a.build));
+                json!({"ok": true, "build": a.build, "pid": pid})
+            }
+            Err(e) => err(e),
+        }
+    })
+}
+
+// ---------------------------------------------------------------- новости
+
+/// Новости с сайта (news.rs; сеть, блокирует до ~8 с на адрес — звать не из главного потока): {"ok":true,"items":
+/// [{"title","date"?,"when"?,"text"?,"image"?}],"source":"net"|"cache","fetched"} | {"ok":false,"error","items":[]}.
+/// Без сети — сохранённая копия; новостей нет нигде — пустой список.
+#[no_mangle]
+pub extern "C" fn cad_news() -> *mut c_char {
+    with_core(|c| crate::news::load(&c.paths.root, &crate::news::urls()))
 }
 
 #[cfg(test)]

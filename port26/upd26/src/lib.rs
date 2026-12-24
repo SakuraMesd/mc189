@@ -452,6 +452,12 @@ impl Upd {
         Ok(())
     }
 
+    /// Адреса файла `files/<sha>` на всех хостах выпусков по очереди (сайт, зеркала из списка, запасной; CADANCE_UPD_BASE)
+    /// — для тех, кто качает сам, по кускам и с ходом загрузки (самообновление приложения Mac, launcher26 macupd.rs).
+    pub fn file_urls(&self, m: &Manifest, sha: &str) -> Vec<String> {
+        self.urls(Some(&m.json)).iter().map(|b| at(b, &format!("files/{sha}"))).collect()
+    }
+
     /// Самообновление (docs/CLIENT-UPDATES26.md): в подписанном списке выпуск лаунчера новее build — скачать его
     /// (sha256 из списка) с загрузчиком выпуска в `<base>\b<N>\` и записать `<base>\current`: Cadance26.exe при следующем
     /// запуске возьмёт его вместо вшитого. base — папка распаковщика (app_dir()). Some(N) — скачан выпуск N.

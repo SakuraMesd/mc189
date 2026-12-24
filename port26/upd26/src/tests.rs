@@ -216,3 +216,12 @@ fn fresh_check_skips_network() {
     let _ = std::fs::remove_dir_all(&srv);
     let _ = std::fs::remove_dir_all(&data);
 }
+
+/// Адреса files/<sha> для того, кто качает сам (приложение Mac): по всем хостам, в том же порядке.
+#[test]
+fn file_urls_all_hosts() {
+    let k = sk(10);
+    let u = Upd::new(&tmp("urls")).with_key(pk(&k)).with_bases(vec!["https://a/upd26/".into(), "https://b/x/{}".into()]);
+    let m = Manifest { seq: 1, json: json!({"seq": 1}) };
+    assert_eq!(u.file_urls(&m, "ab12"), vec!["https://a/upd26/files/ab12".to_string(), "https://b/x/ab12".to_string()]);
+}

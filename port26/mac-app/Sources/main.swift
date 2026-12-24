@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeFirstResponder(canvas)
         NSApp.activate(ignoringOtherApps: true)
         canvas.start()
-        Updates.watch()
+        MacUpdate.watch()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { return true }

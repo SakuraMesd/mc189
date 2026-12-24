@@ -1,7 +1,7 @@
 /* Ядро Cadance26 (Rust, port26/launcher26/src/capi.rs) — C API для приложения Mac. ABI 1: менять вместе с capi.rs,
  * только дописывать. Строки на входе — UTF-8 с нулём (NULL = пустая). char* на выходе — JSON, освобождать cad_free.
  * Callback зовётся из ФОНОВОГО потока; строка действует только на время вызова. Долгие вызовы (login, register,
- * change_pass, report, update) блокируют — звать не из главного потока. */
+ * change_pass, report, update, news) блокируют — звать не из главного потока. */
 #ifndef CADANCE_CORE_H
 #define CADANCE_CORE_H
 
@@ -55,6 +55,22 @@ char *cad_repair(void);
 char *cad_report(void);
 char *cad_trouble_close(void);
 char *cad_update(void);
+
+/* Самообновление приложения (launcher26/src/macupd.rs, README «Самообновление»).
+ * cad_mac_state — без сети: {"ok","build","staged":{build,url,sha256,size}|null,"last":{"ok","build","why"}|null}
+ *   (last — итог прошлой замены, отдаётся один раз);
+ * cad_mac_check — сеть: ответ cad_update + "staged","last";
+ * cad_mac_download — сеть, блокирует: скачать новый .dmg (sha256 и размер из подписанного списка), ход — cb из того же
+ *   потока (не чаще ~1%); {"ok","build","dmg","size"};
+ * cad_mac_apply — запустить помощника замены (app_path = Bundle.main.bundlePath); ok — окну сразу выйти. */
+typedef void (*cad_progress)(void *user, uint64_t done, uint64_t total);
+char *cad_mac_state(void);
+char *cad_mac_check(void);
+char *cad_mac_download(cad_progress cb, void *user);
+char *cad_mac_apply(const char *app_path);
+
+/* новости с сайта (блокирует; без сети — сохранённая копия): {"ok","items":[{title,date?,when?,text?,image?}],"source"} */
+char *cad_news(void);
 
 #ifdef __cplusplus
 }
