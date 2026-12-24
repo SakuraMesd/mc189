@@ -167,12 +167,12 @@ extension Canvas {
         drawSide(p)
         switch page {
         case "profile":
-            glass(p, PAGE, 22, tint: hex(0x0c1130, 0.82))
+            glass(p, PAGE, 22, tint: hex(0x0c1130, 0.88))
             drawProfile(p, run.busy)
         case "settings":
             // обычные настройки короче страницы — панель по содержимому, «Дополнительно» (журнал) — во всю высоту
             let pr = advanced ? PAGE : R(PAGE.minX, PAGE.minY, PAGE.width, 380)
-            glass(p, pr, 22, tint: hex(0x0c1130, 0.82))
+            glass(p, pr, 22, tint: hex(0x0c1130, 0.88))
             drawSettings(p, run.busy)
         case "news":
             drawNews(p)
@@ -192,7 +192,7 @@ extension Canvas {
         let total = tabs.map { width($0.1, tf) }.reduce(0, +) + gap * CGFloat(tabs.count - 1)
         var x = (W / 2 - total / 2).rounded()
         // Тёмная стеклянная подложка под вкладками: на светлых облаках фона неактивная вкладка иначе почти не видна.
-        glass(p, R(x - 26, 16, total + 52, 52), 26, tint: hex(0x0c1130, 0.55), edge: white(0.18), shadow: false)
+        glass(p, R(x - 26, 16, total + 52, 52), 26, tint: hex(0x0c1130, 0.74), edge: white(0.18), shadow: false)
         for (id, label, pg) in tabs {
             let w = width(label, tf)
             _ = hit(id, R(x - 10, 20, w + 20, 44))
@@ -211,7 +211,7 @@ extension Canvas {
             p.round(sr, 17, white(0.92))
             p.center("Настройки", sf, hex(0x131a3c), sr)
         } else {
-            glass(p, sr, 17, tint: a > 0 ? hex(0x2a3466, 0.8) : hex(0x0c1130, 0.55), edge: white(0.3 + 0.2 * a), shadow: false)
+            glass(p, sr, 17, tint: a > 0 ? hex(0x2a3466, 0.8) : hex(0x0c1130, 0.74), edge: white(0.3 + 0.2 * a), shadow: false)
             p.center("Настройки", sf, WHITE, sr)
         }
     }
@@ -219,7 +219,7 @@ extension Canvas {
     /// Колонка слева: профиль и избранное.
     func drawSide(_ p: P) {
         let r = R(28, 96, 64, 532)
-        glass(p, r, 32, tint: hex(0x0c1130, 0.5), edge: white(0.22))
+        glass(p, r, 32, tint: hex(0x0c1130, 0.76), edge: white(0.2))
         let items: [(String, CGFloat, Bool)] = [("side_profile", 140, page == "profile"), ("side_fav", 196, favOnly)]
         for (id, cy, on) in items {
             let cx: CGFloat = 60
