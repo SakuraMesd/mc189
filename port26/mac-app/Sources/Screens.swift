@@ -180,11 +180,13 @@ extension Canvas {
         let gap: CGFloat = 36
         let total = tabs.map { width($0.1, tf) }.reduce(0, +) + gap * CGFloat(tabs.count - 1)
         var x = (W / 2 - total / 2).rounded()
+        // Тёмная стеклянная подложка под вкладками: на светлых облаках фона неактивная вкладка иначе почти не видна.
+        glass(p, R(x - 26, 16, total + 52, 52), 26, tint: hex(0x0c1130, 0.42), edge: white(0.18), shadow: false)
         for (id, label, pg) in tabs {
             let w = width(label, tf)
             _ = hit(id, R(x - 10, 20, w + 20, 44))
             let on = page == pg
-            let col = on ? WHITE : white(0.55 + 0.3 * an(id).0)
+            let col = on ? WHITE : white(0.62 + 0.3 * an(id).0)
             p.shadowed(blur: 10, alpha: 0.6) { p.mid(label, tf, col, x, 42) }
             x += w + gap
         }
