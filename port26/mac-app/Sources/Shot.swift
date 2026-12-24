@@ -75,7 +75,6 @@ enum Shot {
         c.boot = nil
         c.hover = nil
         c.down = nil
-        c.anim = [:]
         c.logLines = []
         c.skin.load(offline: true)
         for fl in c.fields { fl.stringValue = "" }
@@ -104,7 +103,6 @@ enum Shot {
             ("04-home", { _ in }),
             ("05-home-hover", { c in
                 c.hover = "play"
-                c.anim = ["play": (1, 0), "srv1": (1, 0)]
             }),
             ("06-home-progress", { c in
                 c.run.busy = true
@@ -133,7 +131,7 @@ enum Shot {
                 c.favOnly = true
             }),
             ("13-boot", { c in
-                c.boot = BootLook(["portal": 1, "show": 1, "alpha": 1, "ring": 0.6, "status": "Проверяем файлы…"])
+                c.boot = BootLook(["ring": 0.6, "status": "Проверяем файлы…"])
             }),
         ]
     }

@@ -1,10 +1,11 @@
 // Кадр окна Cadance для Mac: большой фон, сверху логотип, вкладки «Главная»/«Новости» и кнопка «Настройки»,
 // слева стеклянная колонка (профиль, избранное), ряд скруглённых карточек режимов, внизу синяя «Играть».
-// Всё гладкое: системный шрифт, скругления, мягкие тени, «стекло» — размытый фон под полупрозрачной заливкой.
+// Лёгкое для старых Mac (MacBook Pro 2013): без размытия и живых теней — панели просто полупрозрачные, тени — готовые
+// картинки, фон с логотипом и картинки карточек готовятся один раз; окно перерисовывается только по событиям.
 import AppKit
 
-/// Кнопка «Играть» (её центр — PLAY_AT в Boot.swift: оттуда раскрывается портал окна загрузки).
-let PLAY_RECT = R(410, 552, 360, 72)
+/// Кнопка «Играть»: компактная, по центру внизу.
+let PLAY_RECT = R(482, 566, 216, 48)
 /// Дорожка ползунка памяти в настройках.
 let RAM = R(170, 230, 432, 6)
 /// Область страниц справа от колонки.
@@ -48,32 +49,50 @@ extension Canvas {
 
     // ---------------------------------------------------------------- фон и «стекло»
 
-    func bgImage() -> CGImage {
-        return tex.get("bg", scale, W, H) { c in P(c: c).cover(Res.image("bg"), R(0, 0, W, H)) }
+    /// Фон окна с затемнением сверху и снизу — одна готовая картинка (на главной — вместе с логотипом и «Cadance»,
+    /// на входе — с общим затемнением). Готовится один раз на масштаб экрана.
+    func bgImage(_ main: Bool) -> CGImage {
+        return tex.get(main ? "bg:main" : "bg:auth", scale, W, H) { c in
+            let p = P(c: c)
+            p.cover(Res.image("bg"), R(0, 0, W, H))
+            // сверху и снизу чуть темнее — надписи и кнопка читаются на любой картинке
+            p.vertical(CGPath(rect: R(0, 0, W, H), transform: nil), R(0, 0, W, H),
+                       [(0, black(0.5)), (0.16, black(0.22)), (0.3, black(0.04)), (0.66, black(0.04)), (1, black(0.45))])
+            if main {
+                p.shadowed { p.image(Res.image("logo"), R(28, 22, 40, 40)) }
+                p.shadowed { p.mid("Cadance", b(24), WHITE, 78, 42) }
+            } else {
+                p.fill(0, 0, W, H, black(0.22))
+            }
+        }
     }
 
-    func bgBlur() -> CGImage {
-        let s = scale
-        return tex.custom("bgblur", s) { blurred(self.bgImage(), 26 * s) }
-    }
-
-    /// Тень под скруглённым прямоугольником.
+    /// Тень под скруглённым прямоугольником: готовая картинка (не считается каждый кадр).
     func softShadow(_ p: P, _ r: CGRect, _ rad: CGFloat, blur: CGFloat = 18, dy: CGFloat = 8, alpha: CGFloat = 0.35) {
         let (img, pad) = tex.shadow(r.width.rounded(), r.height.rounded(), rad, blur, alpha)
         p.image(img, R(r.minX - pad, r.minY - pad + dy, r.width.rounded() + 2 * pad, r.height.rounded() + 2 * pad))
     }
 
-    /// Стеклянная панель: размытый фон, заливка tint, тонкая светлая кромка, мягкая тень.
+    /// Панель: простая полупрозрачная заливка tint и тонкая светлая кромка (без размытия фона), по желанию — тень.
     func glass(_ p: P, _ r: CGRect, _ rad: CGFloat, tint: CGColor, edge: CGColor = white(0.2), shadow: Bool = true) {
         if shadow { softShadow(p, r, rad) }
-        let path = rounded(r, rad)
-        p.c.saveGState()
-        p.c.addPath(path)
-        p.c.clip()
-        p.image(bgBlur(), R(0, 0, W, H))
-        p.fill(r.minX, r.minY, r.width, r.height, tint)
-        p.c.restoreGState()
+        p.fill(rounded(r, rad), tint)
         p.ring(r, rad, edge, 1)
+    }
+
+    /// Надпись с дешёвой тенью: тёмная копия на 1 точку ниже (вместо размытой тени каждый кадр).
+    func shadowMid(_ p: P, _ s: String, _ font: CTFont, _ col: CGColor, _ x: CGFloat, _ midY: CGFloat) {
+        p.mid(s, font, black(0.45), x, midY + 1.5)
+        p.mid(s, font, col, x, midY)
+    }
+
+    /// Картинка режима, уже уменьшенная под карточку (цветная или серая) — готовится один раз.
+    func cardImage(_ name: String, _ grey: Bool, _ r: CGRect) -> CGImage {
+        let w = r.width, h = r.height
+        return tex.get("cardimg:\(name):\(grey):\(w)x\(h)", scale, w, h) { c in
+            let src = Res.image("servers/\(name)")
+            P(c: c).cover(grey ? filtered(src, 0.8, 0) : src, R(0, 0, w, h), 0.5, 0.45)
+        }
     }
 
     /// Тихая подложка раздела внутри страницы.
@@ -84,10 +103,7 @@ extension Canvas {
 
     func drawWindow(_ c: CGContext) {
         let p = P(c: c)
-        p.image(bgImage(), R(0, 0, W, H))
-        // сверху и снизу чуть темнее — надписи и кнопка читаются на любой картинке
-        p.vertical(CGPath(rect: R(0, 0, W, H), transform: nil), R(0, 0, W, H),
-                   [(0, black(0.5)), (0.16, black(0.22)), (0.3, black(0.04)), (0.66, black(0.04)), (1, black(0.45))])
+        p.image(bgImage(screen == .main), R(0, 0, W, H), smooth: false)
         if screen == .main {
             drawMain(p)
         } else {
@@ -97,18 +113,16 @@ extension Canvas {
 
     // ---------------------------------------------------------------- кнопки и ссылки
 
-    /// Синяя кнопка (Играть, Войти): наведение — светлее, нажатие — темнее и чуть меньше.
+    /// Синяя кнопка (Играть, Войти): наведение — светлее, нажатие — темнее (сразу, без переходов).
     func blueButton(_ p: P, _ id: String, _ r: CGRect, _ label: String, _ font: CTFont, kern: CGFloat = 0, busy: Bool, rad: CGFloat = 16) {
         let (a, d) = an(id)
-        let k = 1 - 0.03 * d
-        let rr = R(r.midX - r.width * k / 2, r.midY - r.height * k / 2, r.width * k, r.height * k)
-        softShadow(p, r, rad, blur: 16, dy: 7, alpha: busy ? 0.18 : 0.4 + 0.1 * a)
-        let col: CGColor = busy ? hex(0x5a6890) : (d > 0 ? mix(BLUE_HI, BLUE_LO, d) : mix(BLUE, BLUE_HI, a))
-        let path = rounded(rr, rad * k)
+        softShadow(p, r, rad, blur: 10, dy: 5, alpha: 0.35)
+        let col: CGColor = busy ? hex(0x5a6890) : (d > 0 ? hex(BLUE_LO) : (a > 0 ? hex(BLUE_HI) : hex(BLUE)))
+        let path = rounded(r, rad)
         p.fill(path, col)
-        p.vertical(path, rr, [(0, white(0.2)), (0.55, white(0.02)), (1, white(0))])
-        p.ring(rr, rad * k, white(0.16), 1)
-        p.center(label, font, white(busy ? 0.75 : 1), rr, kern: kern)
+        p.vertical(path, r, [(0, white(0.2)), (0.55, white(0.02)), (1, white(0))])
+        p.ring(r, rad, white(0.16), 1)
+        p.center(label, font, white(busy ? 0.75 : 1), r, kern: kern)
     }
 
     /// Тихая кнопка (стекло): наведение — светлее.
@@ -153,12 +167,12 @@ extension Canvas {
         drawSide(p)
         switch page {
         case "profile":
-            glass(p, PAGE, 22, tint: hex(0x0c1130, 0.66))
+            glass(p, PAGE, 22, tint: hex(0x0c1130, 0.82))
             drawProfile(p, run.busy)
         case "settings":
             // обычные настройки короче страницы — панель по содержимому, «Дополнительно» (журнал) — во всю высоту
             let pr = advanced ? PAGE : R(PAGE.minX, PAGE.minY, PAGE.width, 380)
-            glass(p, pr, 22, tint: hex(0x0c1130, 0.66))
+            glass(p, pr, 22, tint: hex(0x0c1130, 0.82))
             drawSettings(p, run.busy)
         case "news":
             drawNews(p)
@@ -171,23 +185,20 @@ extension Canvas {
 
     /// Шапка: логотип, вкладки по центру, «Настройки» справа.
     func drawTop(_ p: P) {
-        let s = scale
-        p.shadowed { p.image(self.tex.img("logo", s, 40, 40), R(28, 22, 40, 40)) }
-        p.shadowed { p.mid("Cadance", b(24), WHITE, 78, 42) }
-
+        // логотип и «Cadance» уже нарисованы в готовом фоне (bgImage)
         let tf = b(28)
         let tabs: [(String, String, String)] = [("tab_home", "Главная", "home"), ("tab_news", "Новости", "news")]
         let gap: CGFloat = 36
         let total = tabs.map { width($0.1, tf) }.reduce(0, +) + gap * CGFloat(tabs.count - 1)
         var x = (W / 2 - total / 2).rounded()
         // Тёмная стеклянная подложка под вкладками: на светлых облаках фона неактивная вкладка иначе почти не видна.
-        glass(p, R(x - 26, 16, total + 52, 52), 26, tint: hex(0x0c1130, 0.42), edge: white(0.18), shadow: false)
+        glass(p, R(x - 26, 16, total + 52, 52), 26, tint: hex(0x0c1130, 0.55), edge: white(0.18), shadow: false)
         for (id, label, pg) in tabs {
             let w = width(label, tf)
             _ = hit(id, R(x - 10, 20, w + 20, 44))
             let on = page == pg
             let col = on ? WHITE : white(0.62 + 0.3 * an(id).0)
-            p.shadowed(blur: 10, alpha: 0.6) { p.mid(label, tf, col, x, 42) }
+            shadowMid(p, label, tf, col, x, 42)
             x += w + gap
         }
 
@@ -200,7 +211,7 @@ extension Canvas {
             p.round(sr, 17, white(0.92))
             p.center("Настройки", sf, hex(0x131a3c), sr)
         } else {
-            glass(p, sr, 17, tint: white(0.12 + 0.12 * a), edge: white(0.3 + 0.2 * a), shadow: false)
+            glass(p, sr, 17, tint: a > 0 ? hex(0x2a3466, 0.8) : hex(0x0c1130, 0.55), edge: white(0.3 + 0.2 * a), shadow: false)
             p.center("Настройки", sf, WHITE, sr)
         }
     }
@@ -208,7 +219,7 @@ extension Canvas {
     /// Колонка слева: профиль и избранное.
     func drawSide(_ p: P) {
         let r = R(28, 96, 64, 532)
-        glass(p, r, 32, tint: hex(0x0c1130, 0.22), edge: white(0.28))
+        glass(p, r, 32, tint: hex(0x0c1130, 0.5), edge: white(0.22))
         let items: [(String, CGFloat, Bool)] = [("side_profile", 140, page == "profile"), ("side_fav", 196, favOnly)]
         for (id, cy, on) in items {
             let cx: CGFloat = 60
@@ -241,7 +252,7 @@ extension Canvas {
         let gap: CGFloat = 22, ch: CGFloat = 200
         if list.isEmpty {
             let r = R(x0, top, full, ch)
-            glass(p, r, 18, tint: hex(0x0c1130, 0.5))
+            glass(p, r, 18, tint: hex(0x0c1130, 0.7))
             let t = favOnly ? "Отметь режим звёздочкой — он появится здесь" : "Загружаем режимы…"
             p.center(t, md(16), MUTED, r)
             return
@@ -259,23 +270,17 @@ extension Canvas {
         let id = "srv\(i)"
         _ = hit(id, r0)
         let a = an(id).0
-        let r = r0.offsetBy(dx: 0, dy: -3 * a)
+        let r = r0
         let rad: CGFloat = 16
         let imgH = (r.height * 0.64).rounded()
-        softShadow(p, r, rad, blur: 16, dy: 8, alpha: on ? 0.5 : 0.32 + 0.1 * a)
+        softShadow(p, r, rad, blur: 12, dy: 6, alpha: 0.4)
         let name = ["nebula", "outpost"].contains(mode.image) ? mode.image : "odyssey"
-        let color = Res.image("servers/\(name)")
-        let grey = tex.custom("grey:\(name)", s) { filtered(color, 0.8, 0) }
         let imgR = R(r.minX, r.minY, r.width, imgH)
         p.c.saveGState()
         p.c.addPath(rounded(r, rad))
         p.c.clip()
-        if on {
-            p.cover(color, imgR, 0.5, 0.45)
-        } else {
-            p.cover(grey, imgR, 0.5, 0.45)
-            if a > 0 { p.cover(color, imgR, 0.5, 0.45, alpha: a * 0.85) }
-        }
+        // наведение — сразу цветная картинка (без плавного перехода)
+        p.image(cardImage(name, !(on || a > 0), imgR), imgR, smooth: false)
         p.vertical(CGPath(rect: imgR, transform: nil), imgR, [(0, black(0.28)), (0.45, black(0)), (1, black(0.12))])
         p.fill(r.minX, r.minY + imgH, r.width, r.height - imgH, hex(0x151829, 0.97))
         p.c.restoreGState()
@@ -319,12 +324,12 @@ extension Canvas {
         if let t = run.trouble {
             troubleCard(p, t)
         } else if !run.status.isEmpty {
-            let r = R(370, 504, 440, 34)
-            glass(p, r, 17, tint: black(0.38), shadow: false)
+            let r = R(390, 514, 400, 32)
+            glass(p, r, 16, tint: black(0.55), shadow: false)
             let frac: CGFloat = busy && run.total > 0 ? min(CGFloat(run.done) / CGFloat(run.total), 1) : 0
             if frac > 0 {
                 p.c.saveGState()
-                p.c.addPath(rounded(r, 17)); p.c.clip()
+                p.c.addPath(rounded(r, 16)); p.c.clip()
                 p.fill(r.minX, r.minY, r.width * frac, r.height, hex(0x3d7cf0, 0.8))
                 p.c.restoreGState()
             }
@@ -333,15 +338,15 @@ extension Canvas {
             p.center(ellipsis(run.status, sf, r.width - 32), sf, warn ? WARN : TEXT, r)
         }
         _ = hit("play", PLAY_RECT, true, !busy)
-        blueButton(p, "play", PLAY_RECT, busy ? "Подготовка…" : "ИГРАТЬ", b(busy ? 24 : 30), kern: busy ? 0 : 2, busy: busy, rad: 18)
+        blueButton(p, "play", PLAY_RECT, busy ? "Подготовка…" : "ИГРАТЬ", b(busy ? 16 : 19), kern: busy ? 0 : 1.5, busy: busy, rad: 24)
     }
 
     func troubleCard(_ p: P, _ t: Trouble) {
         let tw: CGFloat = 540
         let lines = wrap(t.text, f(14), tw - 64)
         let h: CGFloat = 26 + 24 + 12 + CGFloat(lines.count) * 20 + 22 + 40 + 24
-        let r = R(W / 2 - tw / 2, 536 - h, tw, h)
-        glass(p, r, 20, tint: hex(0x10142c, 0.8))
+        let r = R(W / 2 - tw / 2, 548 - h, tw, h)
+        glass(p, r, 20, tint: hex(0x10142c, 0.92))
         p.centerTop(t.title, sb(18), WARN, r.minX, r.width, r.minY + 26)
         var y = r.minY + 62
         for l in lines {
@@ -375,7 +380,7 @@ extension Canvas {
 
     func drawNews(_ p: P) {
         let r = R(PAGE.minX, PAGE.minY, PAGE.width, 380)
-        glass(p, r, 22, tint: hex(0x0c1130, 0.55))
+        glass(p, r, 22, tint: hex(0x0c1130, 0.75))
         p.text("Новости", b(22), WHITE, r.minX + 28, r.minY + 24)
         p.center("Новостей пока нет", sb(18), TEXT, R(r.minX, r.minY + 160, r.width, 28))
         p.center("Здесь появятся обновления Cadance и режимов", f(14), MUTED, R(r.minX, r.minY + 194, r.width, 22))
@@ -492,11 +497,11 @@ extension Canvas {
         p.round(RAM, 3, white(0.16))
         p.round(R(RAM.minX, RAM.minY, max(6, RAM.width * k), RAM.height), 3, hex(0x3d7cf0, al))
         let tx = RAM.minX + RAM.width * k
-        p.c.saveGState()
-        p.c.setShadow(offset: CGSize(width: 0, height: -1), blur: 4, color: black(0.4))
+        // бегунок без живой тени: тонкое тёмное кольцо
         p.c.setFillColor(white(busy ? 0.6 : 1))
         p.c.fillEllipse(in: R(tx - 10, RAM.midY - 10, 20, 20))
-        p.c.restoreGState()
+        p.c.setStrokeColor(black(0.3)); p.c.setLineWidth(1)
+        p.c.strokeEllipse(in: R(tx - 9.5, RAM.midY - 9.5, 19, 19))
         p.text("1 ГБ", f(12), DIM, RAM.minX, 252)
         p.text("8 ГБ", f(12), DIM, RAM.maxX - width("8 ГБ", f(12)), 252)
 
@@ -606,11 +611,10 @@ extension Canvas {
 
     func drawAuth(_ p: P) {
         let s = scale
-        p.fill(0, 0, W, H, black(0.22))
         if screen == .auth {
             let g = authGeom()
             let (card, y0, d) = (g.card, g.y0, g.d)
-            glass(p, card, 24, tint: hex(0x0c1130, 0.66), edge: white(0.18))
+            glass(p, card, 24, tint: hex(0x0c1130, 0.84), edge: white(0.18))
             p.image(tex.img("logo", s, 56, 56), R(card.midX - 28, y0 + 28, 56, 56))
             p.centerTop("Вход в Cadance", b(24), WHITE, card.minX, card.width, y0 + 98)
             p.text("Ник", md(13), MUTED, 422, y0 + 150)
@@ -636,7 +640,7 @@ extension Canvas {
         let ch = changing
         let g = regGeom()
         let (card, y0, d) = (g.card, g.y0, g.d)
-        glass(p, card, 24, tint: hex(0x0c1130, 0.66), edge: white(0.18))
+        glass(p, card, 24, tint: hex(0x0c1130, 0.84), edge: white(0.18))
         p.image(tex.img("logo", s, 48, 48), R(card.midX - 24, y0 + 26, 48, 48))
         p.centerTop(ch ? "Сменить пароль" : "Создать аккаунт", b(22), WHITE, card.minX, card.width, y0 + 86)
         let ls = ch ? ["Старый пароль", "Новый пароль", "Повтори новый пароль"] : ["Ник", "Пароль", "Повтори пароль"]

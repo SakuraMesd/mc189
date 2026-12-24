@@ -1,9 +1,8 @@
-// Оформление Cadance для Mac: гладкий вид — системный шрифт (SF), скруглённые углы, мягкие тени, «стекло»
-// (размытый фон под полупрозрачной заливкой). Координаты — точки области окна 1180×664 под системной шапкой macOS,
+// Оформление Cadance для Mac: гладкий вид — системный шрифт (SF), скруглённые углы, полупрозрачные панели без
+// размытия, тени — только готовыми картинками. Координаты — точки области окна 1180×664 под системной шапкой macOS,
 // вид перевёрнут (y вниз), на Retina всё рисуется в удвоенном разрешении само.
 import AppKit
 import CoreText
-import CoreImage
 import ImageIO
 
 let W: CGFloat = 1180
@@ -235,11 +234,8 @@ struct P {
         let r = R(x, y, 38, 22)
         round(r, 11, on ? hex(0x3d7cf0, enabled ? 1 : 0.5) : white(enabled ? 0.22 : 0.12))
         let kx = on ? x + 18 : x + 2
-        c.saveGState()
-        c.setShadow(offset: CGSize(width: 0, height: -1), blur: 3, color: black(0.3))
         c.setFillColor(white(enabled ? 1 : 0.7))
         c.fillEllipse(in: R(kx, y + 2, 18, 18))
-        c.restoreGState()
     }
 
     /// Кружок выбора.
@@ -267,7 +263,7 @@ struct P {
         }
     }
 
-    /// Всё, что нарисует body, — с мягкой тенью (надписи поверх яркой картинки).
+    /// Всё, что нарисует body, — с мягкой тенью. Дорого: только при подготовке готовых картинок (Tex), не в кадре.
     func shadowed(blur: CGFloat = 8, alpha: CGFloat = 0.55, _ body: () -> Void) {
         c.saveGState()
         c.setShadow(offset: CGSize(width: 0, height: -1), blur: blur, color: black(alpha))
@@ -320,7 +316,7 @@ func wrap(_ s: String, _ font: CTFont, _ maxW: CGFloat) -> [String] {
 
 // ---------------------------------------------------------------- готовые картинки (кэш под масштаб экрана)
 
-/// Всё, что дорого рисовать каждый кадр (размытый фон, тени, серые картинки режимов), готовится в картинку
+/// Всё, что дорого рисовать каждый кадр (фон, тени, уменьшенные картинки режимов), готовится в картинку
 /// размером w×h точек при масштабе экрана и хранится до его смены.
 final class Tex {
     var scale: CGFloat = 0
@@ -382,17 +378,6 @@ final class Tex {
         }
         return (img, pad)
     }
-}
-
-/// Размытие по Гауссу (Core Image), размер не меняется.
-func blurred(_ img: CGImage, _ radius: CGFloat) -> CGImage {
-    let ci = CIImage(cgImage: img)
-    guard let fl = CIFilter(name: "CIGaussianBlur") else { return img }
-    fl.setValue(ci.clampedToExtent(), forKey: kCIInputImageKey)
-    fl.setValue(radius, forKey: kCIInputRadiusKey)
-    guard let out = fl.outputImage?.cropped(to: ci.extent) else { return img }
-    let ctx = CIContext(options: nil)
-    return ctx.createCGImage(out, from: ci.extent) ?? img
 }
 
 /// Яркость bright и насыщенность sat (0 — серое) по точкам.

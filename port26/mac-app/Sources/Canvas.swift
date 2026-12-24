@@ -51,15 +51,16 @@ final class Canvas: NSView, NSTextFieldDelegate {
     /// избранные режимы (звёздочка на карточке) и «только избранные» (звезда слева)
     var favs: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "cad.fav") ?? [])
     var favOnly = false
-    var anim: [String: (CGFloat, CGFloat)] = [:]
     var hover: String? = nil
     var down: String? = nil
     /// места нажатий прошлого кадра: (id, прямоугольник, можно нажать)
     var zones: [(String, CGRect, Bool)] = []
     var building: [(String, CGRect, Bool)] = []
     var mouse: CGPoint? = nil
-    var lastT = CACurrentMediaTime()
-    var timer: Timer? = nil
+    /// редкий опрос ядра (режимы, настройки) раз в 2 с — без перерисовки, если ничего не поменялось
+    var poll: Timer? = nil
+    /// опрос окна загрузки (5 раз в секунду) — только пока оно открыто
+    var bootPoll: Timer? = nil
     var boot: BootLook? = nil
     var bootHidden = false
     var lastModes: Double = 0
@@ -79,6 +80,8 @@ final class Canvas: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
+        // слой перерисовывается только по needsDisplay (не при каждом изменении размера/показе)
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
         for fl in fields {
             fl.isBezeled = false
             fl.isBordered = false
@@ -123,8 +126,12 @@ final class Canvas: NSView, NSTextFieldDelegate {
         reloadSkin()
         run = Core.state()
         if session == nil { showAuth() }
-        timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(timer!, forMode: .common)
+        // Никаких кадров 60 в секунду: окно перерисовывается только по событиям (мышь, клавиши, ядро)
+        // и когда редкий опрос нашёл перемены.
+        let t = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.tick() }
+        t.tolerance = 0.5
+        RunLoop.main.add(t, forMode: .common)
+        poll = t
     }
 
     func event(_ e: J) {
@@ -132,6 +139,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
         case "state":
             run = RunState(e)
             if run.boot && boot == nil { pollBoot() }
+            backAfterGame()
             needsDisplay = true
         case "log":
             logLines.append(e.str("line"))
@@ -155,12 +163,26 @@ final class Canvas: NSView, NSTextFieldDelegate {
         return w.isVisible && !w.isMiniaturized && w.occlusionState.contains(.visible)
     }
 
+    /// Редкий опрос (раз в 2 с): новые режимы/онлайн и настройки. Перерисовка — только если что-то поменялось.
     func tick() {
-        let now = CACurrentMediaTime()
-        let dt = min(max(now - lastT, 0), 0.1)
-        lastT = now
-        if boot != nil || run.boot { pollBoot() }
-        // игра закрылась после окна загрузки — лаунчер снова на экране
+        backAfterGame()
+        if !visible || run.wait || boot != nil { return }
+        var dirty = false
+        let before = modesKey()
+        refreshModes()
+        if modesKey() != before { dirty = true }
+        if screen == .main && page == "settings" {
+            let s = Core.settings()
+            if !NSDictionary(dictionary: s).isEqual(to: settings) {
+                settings = s
+                dirty = true
+            }
+        }
+        if dirty { needsDisplay = true }
+    }
+
+    /// Игра закрылась после окна загрузки — лаунчер снова на экране.
+    func backAfterGame() {
         if bootHidden && !run.wait && !run.busy {
             bootHidden = false
             window?.alphaValue = 1
@@ -168,53 +190,54 @@ final class Canvas: NSView, NSTextFieldDelegate {
             window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
-        if !visible { return }
-        var dirty = boot != nil
-        if !run.wait && now - lastModes > 2 {
-            lastModes = now
-            refreshModes()
-            dirty = true
-        }
-        if screen == .main && page == "settings" && now - lastSettings > 1 {
-            lastSettings = now
-            settings = Core.settings()
-            dirty = true
-        }
-        if let m = window?.mouseLocationOutsideOfEventStream {
-            let p = convert(m, from: nil)
-            mouse = bounds.contains(p) ? p : nil
-        }
-        // пока открыта игра — только по событиям (как egui: окно не перерисовывается само)
-        if run.wait && boot == nil { return }
-        if animate(dt) { dirty = true }
-        layoutFields()
-        // перерисовка только когда что-то изменилось: старым Mac так легче
-        if dirty { needsDisplay = true }
     }
 
+    func modesKey() -> String {
+        return chosen + "|" + modes.map { "\($0.id),\($0.name),\($0.image),\($0.online ?? -1)" }.joined(separator: ";")
+    }
+
+    /// Окно загрузки: простое — фон, луна, полоса из 48 делений по ходу и строка состояния. Без портала, вращения
+    /// и затухания. Опрос 5 раз в секунду, перерисовка — только когда сменилось число горящих делений или надпись.
     func pollBoot() {
         let j = Core.boot()
         guard j.bool("active") else {
-            if boot != nil {
-                boot = nil
-                window?.level = .normal
-                window?.alphaValue = 1
-            }
+            stopBoot()
             return
         }
         let lk = BootLook(j)
+        if lk.done {
+            stopBoot()
+            bootHidden = true
+            window?.orderOut(nil)
+            return
+        }
         if boot == nil {
             // поверх всех: окно игры появляется ПОД окном загрузки
             window?.level = .floating
+            layoutFields()
+            let t = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.pollBoot() }
+            t.tolerance = 0.05
+            RunLoop.main.add(t, forMode: .common)
+            bootPoll = t
+            boot = lk
+            needsDisplay = true
+            return
         }
-        boot = lk
-        window?.alphaValue = max(0, min(1, lk.alpha))
-        if lk.done {
+        if boot!.lit != lk.lit || boot!.status != lk.status {
+            boot = lk
+            needsDisplay = true
+        }
+    }
+
+    func stopBoot() {
+        bootPoll?.invalidate()
+        bootPoll = nil
+        if boot != nil {
             boot = nil
-            bootHidden = true
-            window?.orderOut(nil)
-            window?.alphaValue = 1
             window?.level = .normal
+            window?.alphaValue = 1
+            layoutFields()
+            needsDisplay = true
         }
     }
 
@@ -229,30 +252,14 @@ final class Canvas: NSView, NSTextFieldDelegate {
         skin.load(offline: Canvas.offline)
     }
 
-    // ---------------------------------------------------------------- анимации наведения (transition в style.css)
+    // ---------------------------------------------------------------- наведение и нажатие (мгновенно, без переходов)
 
     func hov(_ id: String) -> Bool { return hover == id || down == id }
-    func an(_ id: String) -> (CGFloat, CGFloat) { return anim[id] ?? (0, 0) }
 
-    static func approach(_ v: CGFloat, _ t: CGFloat, _ step: CGFloat) -> CGFloat {
-        return v < t ? min(v + step, t) : max(v - step, t)
-    }
-
-    /// Наведение (0..1, 0,15 с) и нажатие (0..1, 0,08 с) для каждого места нажатия; ответ — что-то сдвинулось.
-    func animate(_ dt: Double) -> Bool {
-        let d = CGFloat(dt)
-        var moved = false
-        for (id, _, on) in zones {
-            let ta: CGFloat = on && hov(id) ? 1 : 0
-            let tb: CGFloat = on && down == id ? 1 : 0
-            let cur = an(id)
-            let nx = (Canvas.approach(cur.0, ta, d / 0.15), Canvas.approach(cur.1, tb, d / 0.08))
-            if nx != cur {
-                anim[id] = nx
-                moved = true
-            }
-        }
-        return moved
+    /// (наведено, нажато) — 0 или 1 сразу, без плавных переходов: перерисовка одна, при смене места под мышью.
+    func an(_ id: String) -> (CGFloat, CGFloat) {
+        guard hov(id), zones.contains(where: { $0.0 == id && $0.2 }) else { return (0, 0) }
+        return (1, down == id ? 1 : 0)
     }
 
     /// Режимы на экране: все или только избранные.
@@ -368,7 +375,7 @@ final class Canvas: NSView, NSTextFieldDelegate {
     }
 
     func layoutFields() {
-        let full = boot.map { $0.portal >= 1 } ?? false
+        let full = boot != nil
         var at: [NSTextField: CGRect] = [:]
         if !full && screen == .auth {
             let g = authGeom()
@@ -687,14 +694,18 @@ final class Canvas: NSView, NSTextFieldDelegate {
 
     // ---------------------------------------------------------------- кадр
 
+    /// Поля ввода встают на место перед каждой перерисовкой (а не по таймеру).
+    override func viewWillDraw() {
+        layoutFields()
+        super.viewWillDraw()
+    }
+
     override func draw(_ dirty: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         c.clear(bounds)
         building = []
         if let lk = boot {
-            // пока портал раскрывается — под ним сам лаунчер
-            if lk.portal < 1 { drawWindow(c) }
-            splash.paint(c, bounds, PLAY_AT, lk, CACurrentMediaTime())
+            splash.paint(c, bounds, lk, scale)
         } else {
             drawWindow(c)
         }

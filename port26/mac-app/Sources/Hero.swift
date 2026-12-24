@@ -70,10 +70,7 @@ final class SkinFlat {
             list.append((36, 52, aw, 12, 52, 52, 12, 8, false))
             list.append((20, 52, 4, 12, 4, 52, 8, 20, false))
         }
-        p.c.saveGState()
-        // мягкая тень под фигурой
-        p.c.setShadow(offset: CGSize(width: 0, height: -6), blur: 18, color: black(0.45))
-        p.c.beginTransparencyLayer(auxiliaryInfo: nil)
+        // без живой тени под фигурой: старым Mac так легче
         for (x, y, w, h, lx, ly, dx, dy, mir) in list {
             let dst = at(dx, dy, CGFloat(w), CGFloat(h))
             if let img = part(x, y, w, h, mirror: mir) { p.image(img, dst, smooth: false) }
@@ -82,7 +79,5 @@ final class SkinFlat {
                 p.image(ov, dst.insetBy(dx: -u * 0.25, dy: -u * 0.25), smooth: false)
             }
         }
-        p.c.endTransparencyLayer()
-        p.c.restoreGState()
     }
 }
