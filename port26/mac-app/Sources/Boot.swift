@@ -59,8 +59,14 @@ final class Splash {
         let cover = CGRect(x: r.midX - bw * k / 2, y: r.midY - bh * k / 2, width: bw * k, height: bh * k)
         c.saveGState()
         if lk.portal < 1 {
-            let far = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)]
-                .map { (($0.x - at.x) * ($0.x - at.x) + ($0.y - at.y) * ($0.y - at.y)).squareRoot() }.max() ?? 0
+            let corners: [CGPoint] = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+                                      CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)]
+            var far: CGFloat = 0
+            for q in corners {
+                let dx: CGFloat = q.x - at.x
+                let dy: CGFloat = q.y - at.y
+                far = max(far, (dx * dx + dy * dy).squareRoot())
+            }
             let rad = far * lk.portal
             if rad < 1 { c.restoreGState(); return }
             let circle = CGRect(x: at.x - rad, y: at.y - rad, width: 2 * rad, height: 2 * rad)
