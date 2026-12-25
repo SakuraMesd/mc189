@@ -18,6 +18,8 @@ jobs:
           key: mac-rust-${{ hashFiles('port26/launcher26/Cargo.lock', 'port26/upd26/Cargo.lock') }}
           restore-keys: mac-rust-
       - name: Сборка Cadance26.app и .dmg
+        env:
+          CADANCE_BUILD: "50"
         run: bash tools/mac-app/build.sh
       - name: Снимки экранов (--shot)
         run: |
